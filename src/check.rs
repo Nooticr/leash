@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 174] = [
+pub const EVENT_KINDS: [&str; 175] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -279,6 +279,7 @@ pub const EVENT_KINDS: [&str; 174] = [
     "task.paused",
     "task.told",
     "task.escalated",
+    "task.handed",
     "agent.rests",
     "task.done",
     "task.failed",
@@ -3471,6 +3472,39 @@ impl<'a> Checker<'a> {
     /// exists, and it is given what it takes. Named with nothing, it is the
     /// agent as a workflow above gave it its inputs, or with its defaults.
     /// One handed to the workflow comes as it was given.
+    /// A line of a test that says the task goes to another agent, or what one
+    /// that was given the floor says.
+    fn changes_hands(&mut self, n: &str, a: &ScriptAttempt, t: &TestDecl) {
+        let all = crate::memory::tasks(self.f);
+        let Some(task) = all.into_iter().find(|t| t.name == n) else {
+            return;
+        };
+        let of = |m: String| format!("test \"{}\": {m}", t.name);
+        if let Some((to, _)) = &a.hands {
+            let Some(h) = &task.hands else {
+                let m = of(format!("task `{n}` never goes to another agent: one that may says to whom (`handoffs: [{to}]`)"));
+                return self.err(t.line, m);
+            };
+            let own = task.by.iter().chain(&h.to);
+            let known: Vec<&AgentRef> = own.collect();
+            let sure = !known.iter().any(|r| r.handed) && task.by.is_some();
+            if self.f.agent(to).is_none() || sure && !known.iter().any(|r| r.name == *to) {
+                let names = known.iter().map(|r| r.name.as_str());
+                let hint = near(to, names.clone());
+                let list: Vec<String> = names.map(|n| format!("`{n}`")).collect();
+                let m = of(format!(
+                    "task `{n}` cannot go to `{to}`: it goes from hand to hand among {}{hint}",
+                    list.join(", ")
+                ));
+                self.err(t.line, m);
+            }
+        }
+        if a.says.is_some() && !task.hands.as_ref().is_some_and(|h| h.led) {
+            let m = of(format!("`says` is what an agent answers that was given the floor, in a task with `speakers:`. What `{n}` hands in is `returns`"));
+            self.err(t.line, m);
+        }
+    }
+
     fn agent_use(&mut self, r: &AgentRef, scopes: &Scopes, inh: &Inherited<'a>) {
         if r.handed {
             self.held(r, scopes, "agent");
@@ -4483,6 +4517,39 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            if let Some(why) = crate::desks::cannot_bring(a) {
+                self.err(a.line, why);
+            }
+            for (i, n) in a.tools.iter().enumerate() {
+                if a.tools[..i].contains(n) {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `tools` names `{n}` twice", a.name),
+                    );
+                }
+                let set = set_of_every(n);
+                let known = self.tools.contains(n.as_str())
+                    || set.is_some_and(|s| self.f.tools.iter().any(|e| e.name == s));
+                if !known {
+                    let hint = near(n, self.tools.iter().copied());
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `tools`: no tool `{n}`{hint}", a.name),
+                    );
+                }
+            }
+            for k in &a.knows {
+                if self.f.knowledge_of(&k.source).is_none() {
+                    let hint = near(&k.source, self.f.knowledge.iter().map(|k| k.name.as_str()));
+                    self.err(
+                        k.line,
+                        format!(
+                            "agent `{}`: `knows`: no `knowledge {}`{hint}",
+                            a.name, k.source
+                        ),
+                    );
+                }
+            }
             if a.no_tools && a.tool_calls.as_deref() == Some("native") {
                 self.err(
                     a.line,
@@ -5310,6 +5377,9 @@ impl<'a> Checker<'a> {
                         let Some(mut stands) = self.stands.get(n.as_str()).cloned() else {
                             continue;
                         };
+                        for a in attempts {
+                            self.changes_hands(n, a, t);
+                        }
                         for (tool, args) in attempts.iter().flat_map(|a| &a.calls) {
                             let own = |t: &Task, name: &str| {
                                 let mut given = t.fixed.iter().filter(|x| x.tool == *tool);
@@ -5351,10 +5421,7 @@ impl<'a> Checker<'a> {
                             .iter()
                             .flat_map(|a| {
                                 let args = a.calls.iter().flat_map(|(_, args)| args);
-                                args.map(|(_, e)| e)
-                                    .chain(&a.so_far)
-                                    .chain(&a.returns)
-                                    .chain(&a.fails)
+                                args.map(|(_, e)| e).chain(a.values())
                             })
                             .chain(when);
                         for e in given {
@@ -7882,6 +7949,12 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        for r in t.hands.iter().flat_map(|h| &h.to) {
+            self.agent_use(r, scopes, inh);
+        }
+        for m in crate::desks::wrong(self.f, t) {
+            self.err(t.line, format!("task `{}`: {m}", t.name));
+        }
         for d in &t.delegates {
             if self.f.agent(d).is_none() {
                 let hint = near(d, self.f.agents.iter().map(|a| a.name.as_str()));
@@ -7909,7 +7982,7 @@ impl<'a> Checker<'a> {
             .filter(|a| a.provider == "remote")
         {
             for (what, names) in [
-                ("tools", &t.tools),
+                ("tools", &t.tools_of(&remote.name)),
                 ("requires", &t.requires),
                 ("answer", &t.answer_from),
             ] {
@@ -7933,7 +8006,7 @@ impl<'a> Checker<'a> {
             .filter(|a| a.no_tools)
         {
             for (what, names) in [
-                ("tools", &t.tools),
+                ("tools", &t.tools_of(&blind.name)),
                 ("requires", &t.requires),
                 ("answer", &t.answer_from),
             ] {
@@ -8052,7 +8125,7 @@ impl<'a> Checker<'a> {
             t.kept
                 .knows
                 .iter()
-                .filter(|k| self.f.knowledge_of(&k.source).is_some())
+                .filter(|k| k.of.is_none() && self.f.knowledge_of(&k.source).is_some())
                 .map(|k| k.source.clone()),
         );
         let kept_pushed = !kept_names.is_empty();

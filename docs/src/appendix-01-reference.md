@@ -1610,10 +1610,12 @@ main(name: Text = "Ana") {
 | `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
-| `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
+| `tools:` | `[refund, notion.*]`, or `none` | the tools it brings to every task it does, offered to it and to no other agent of that task ([What an agent brings](ch08-05-together.md#what-an-agent-brings-tools-and-knows)). `none`: a model that cannot call tools, which is asked for its result directly |
+| `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
+| `rest:` | `10m after 5 failures` | when its service failed that many times in a row, over all the runs, it is left alone for that long ([A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest)) |
 | `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
 | `can:` | `["French", "contracts"]` | what it is good for, in your own words: read as `a.can` (and its name as `a.name`), and told to a model that chooses among the agents |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
@@ -3573,6 +3575,8 @@ test "no wish, no model" {
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
 | `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
+| `handoffs: [billing, tech] up to 4` | whoever has the task may give it to one of these, who goes on in the same conversation; 8 times at most when it is not said ([Handing a task over](ch08-05-together.md#handing-a-task-over-handoffs)) |
+| `speakers: [critic, writer] up to 10` | the task's agent leads a talk: it gives the floor to one of these, who answers in words, and hands in the result itself ([Agents that talk](ch08-05-together.md#agents-that-talk-speakers)) |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
 | `empty: ok` | an empty text is a result; without it one is refused, or `none` for a `Text?` |
@@ -4320,7 +4324,7 @@ ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ..
   [else <role> after <duration, a minute or more>]
   [pass to <role>[(<person>, ...)] after <duration>] ...
   [release after <duration>]  [suspend up to <duration>]  [begin at once]
-  [timeout <duration> then <notify ... | abort>]
+  [timeout <duration> then <notify ... | abort | skip>]
   [early: yes]
 }
 ```
@@ -4333,7 +4337,7 @@ choices, a text for a number) is refused to them, and the question stays open. A
 its `ensure` does not hold for is asked for again, with the words after `else`. A `T?` may be
 declined, and is then `none`. `label` is fixed text; values go in
 `show`. After `timeout`, what follows `then` happens once and the question
-stays open, or the run stops with `abort`. `leash answer` and the server's
+stays open, or the run stops with `abort`. For a `T?`, `then skip` goes on with `none`, and nobody can answer it any more. `leash answer` and the server's
 `POST /runs/{id}/answers` answer it. Unanswered after so long, `else manager after 4h` puts it to
 that role too. `teaches: describe` keeps what the person
 says of `show` (a no, or a text of their own in its place) as an example for
@@ -5172,7 +5176,8 @@ let <name> = least_busy(<List>)
 
 **Meaning.** The one of a list of people who has the fewest questions and items open, over all the runs of the program: of two who have as many, the
 one who was given something longest ago, then the first of the list. The list is of names, or of records with a `name`. What counts is what is
-theirs: a question put to them alone, taken by them or passed on to them, and an item of a queue in their hands. A step of its own, on the
+theirs: a question put to them alone, taken by them or passed on to them, and an item of a queue in their hands. One who was just given counts as having
+one more for a minute, or until they are asked. A step of its own, on the
 journal (`least.given`). An empty list fails the workflow. In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is.
 
 **Example.**
@@ -5192,13 +5197,14 @@ workflow check(id: Text, team: List<Text>) -> Text {
 ### worked()
 
 ```leash,fragment
-let <name> = worked(<List>)
+let <name> = worked(<List>[, of: "<workflow>.<step>"][, within: <N>d])
 ```
 
 **Meaning.** What each of these people has open and has done, over all the runs of the program: a `List<PersonWork>`, in the order of the list. A
-`PersonWork` has `who`, `open` and `done` (how many questions and items), `minutes` (how long one took them on average, from when it was theirs),
-`last` (a `Text?`, the moment of the latest) and `steps`, a `Map<Int>` of how often they did each: `"claim.paid"` is the question `paid` of the workflow `claim`,
-`"fixes"` an item of that queue. It is counted from the first run of a program that says `worked` or `least_busy`; nothing done before is.
+`PersonWork` has `who`, `open` and `done` (how many questions and items), `failed` (how many they declined, or closed as `blocked`), `minutes` (how long one took them on average, from when it was theirs),
+`last` (a `Text?`, the moment of the latest) and `steps`, a `Map<Text, Int>` of how often they did each: `"claim.paid"` is the question `paid` of the workflow `claim`,
+`"fixes"` an item of that queue. `of: "claim.paid"` counts that step alone, `within: 90d` what was done in the last ninety days (1 to 366). The list may be of agents: their tasks are counted, those that passed their
+checks as `done` and the others as `failed`. It is counted from the first run of a program that says `worked` or `least_busy`; nothing done before is.
 A step of its own, on the journal (`worked.counted`). In a test, `given team = [PersonWork { ... }]` says it.
 
 **Example.**
@@ -5941,6 +5947,7 @@ access {
   run:    [<role>, ...]
   watch:  [<role>, ...]
   decide: [<role>, ...]
+  [answer <question>: [<role>, ...]]
   [cancel: [...]] [pause: [...]] [tell: [...]] [fork: [...]]
   [pass: [...]] [release: [...]] [suspend: [...]] [offered: [...]] [taken: [...]]
 }
@@ -5951,7 +5958,8 @@ decide in it (`decide`): answer what a policy or a failure asks where neither na
 told what is notified, speak to its agents. An `ask` step names whom it asks itself. `leash run` starts as the first role that
 may run the workflow, unless `--as` says who. A nested workflow may narrow
 its parent's access, never widen it. A workflow that runs another cannot be
-started by a role the other does not allow.
+started by a role the other does not allow. `answer finalise: [director]` says who may answer the question `finalise`, whoever it is put to: the others it is for
+see it, take it and prepare it, and are refused when they answer ([Who may answer](ch11-08-people.md#who-may-answer-answer-finalise)).
 
 The rest is said where it differs. `cancel`, `pause`, `tell` and `fork`: who may stop a run, hold it up, speak to its agents and
 begin again from a point of it, instead of those who may run it. `pass`: who hands a question on, instead of whoever has it (`holder`, in that list, is them).
@@ -7805,6 +7813,8 @@ never asked for.
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after. The test fails if one of them was never asked for |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn: those that only read go out together, as in a run |
 | `task t calls a(…) then calls b(…) then returns v` | turn by turn: it calls `a`, reads the answer, calls `b`, hands in. Where a call fails the attempt, what is left is for the next attempt |
+| `task t hands over to <agent> ["<why>"] then …` | its agent gives the task, or the floor, to another; what follows `then` is that one's ([Agents that work together](ch08-05-together.md)) |
+| `task t … then says "<words>" then …` | the words of a speaker who was given the floor |
 | `task t fails "<words>" then returns v` | its model does not answer, with these words (`529 overloaded`): the kind of the failure is read from them; then it does |
 | `task t takes <duration> returns v` | the answer comes after so long, when a `later` brings it on; without it, at once |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
@@ -7846,7 +7856,7 @@ never asked for.
 | `expect asked <agent> [in <task>] [<N> times]`, `expect !asked <agent>` | an attempt of a task, of that one when it is named, was that agent's, or it was asked as a judge; so many times, or not at all |
 | `expect loaded <skill> [<N> times]`, `expect !loaded <skill>` | the run loaded that skill (`load_skill`), so many times, or not at all |
 | `expect read <skill> "<path>" [<N> times]`, `expect !read …` | the run read that file of the skill (`read_skill_file`), or did not |
-| `expect emitted <signal>[(<field>: <value>, ...)]` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
+| `expect emitted <signal>[(<field>: <value>, ...)]`, `expect emitted <signal>("<text>")` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
 | `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
 | `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |
 | `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |

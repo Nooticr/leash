@@ -36,7 +36,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// are over (`from` is where the one that goes on begins): the tool, and
     /// what it was given. Not what a tool the task `requires` did, which has
     /// words of its own, nor what only reads.
-    pub(super) fn done_for(&self, t: &Task, a: &str, from: usize) -> Vec<(String, Value)> {
+    pub(super) fn done_for(
+        &self,
+        t: &Task,
+        a: &str,
+        from: usize,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> Vec<(String, Value)> {
         let f = self.file;
         let owed: Vec<String> = t.requires.iter().filter_map(|r| f.full_tool(r)).collect();
         let acts = |full: &str| match full.strip_prefix("leash.") {
@@ -44,8 +50,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => crate::unrecorded::acts(f, full),
         };
         self.journal.with(|j| {
-            let mine: Vec<_> = (j.placed(a).take_while(|(i, _)| *i < from))
-                .map(|(_, e)| e)
+            // Not what stands in the conversation it goes on with: the calls
+            // of a stretch that ended in other hands.
+            let mut all: Vec<&Value> = vec![];
+            let mut since = 0;
+            for (_, e) in j.placed(a).take_while(|(i, _)| *i < from) {
+                match e["kind"].as_str() {
+                    Some("task.handed") => {
+                        if shown(e["data"]["from"].as_str().unwrap_or("")) {
+                            all.truncate(since);
+                        }
+                        since = all.len();
+                    }
+                    Some("task.attempt_failed" | "task.attempt_interrupted") => since = all.len(),
+                    _ => all.push(e),
+                }
+            }
+            let mine: Vec<_> = (all.into_iter())
                 .filter(|e| e["data"]["by"].is_null())
                 .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
                 .map(crate::journal::as_it_was)

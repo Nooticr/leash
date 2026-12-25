@@ -156,7 +156,8 @@ A question may be left lying. What happens then is written in it:
 | `else manager after 1d` | the managers are asked too, and the clerks still are |
 | `pass to manager("mia") after 1d` | it is Mia's now, and nobody else's, in whoever's hands it was. Several may follow one another, each later than the one before |
 | `release after 2h` | whoever took it and has not answered two hours after has it no more: it is anyone's again |
-| `timeout 4d then abort` | nobody is to answer it any more |
+| `timeout 4d then abort` | nobody is to answer it any more, and the run stops |
+| `timeout 4d then skip` | nobody is to answer it any more, and the run goes on with `none`. For a question that gives a `T?` |
 | `suspend up to 5d` | whoever has it may let its time stand still while they wait for something, for five days in all. A question with none of these lines has no clock, and may be laid aside for as long as they like |
 
 *Listing 11-51: a question that does not wait for one person (main.leash)*
@@ -331,6 +332,40 @@ workflow claim(case: Text) -> Text {
 
 A manager then has the clerks' open questions on their own worklist, with `"yours": false`: they see them and do not
 answer them. `seen by manager` does the same for the items of a queue; any other role is told that it is not for them.
+
+### Who may answer: `answer finalise`
+
+Whom a question is put to and who may answer it can be two things. A clerk takes a report in hand and writes it; a director says that it is final:
+
+*Listing 11-53b: a clerk prepares it, and a director signs (main.leash)*
+
+```leash
+use roles { owner, clerk, director }
+
+workflow report(topic: Text) -> Text {
+  access {
+    run: [owner]
+    answer finalise: [director]
+  }
+  ask clerk -> figures: Text { label: "The figures?"  show: topic }
+  ask clerk, director -> finalise: Text { label: "The final text?"  show: figures }
+  return finalise
+}
+
+test "a clerk prepares it, and a director signs" {
+  run report(topic: "2026") as owner
+  answer figures with provide "up by 4%" as clerk who ana
+  answer finalise with claim as clerk who ana
+  answer finalise with draft "Up by 4%." as clerk who ana
+  answer finalise with provide "Up by 4%." as clerk who ana refused "director"
+  answer finalise with pass "eva" as clerk who ana
+  answer finalise with provide "Up by 4%, as planned." as director who eva
+  expect result == "Up by 4%, as planned."
+}
+```
+
+Ana has the question on her worklist, takes it, and keeps a draft with it. Her answer is refused, and the refusal names who may give it. Eva
+finds the draft and answers. The question has to be put to one of the roles that may answer it.
 
 ## Who the people are
 

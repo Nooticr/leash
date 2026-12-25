@@ -522,6 +522,15 @@ fn tasks_of<'a>(list: &'a [Step], out: &mut Vec<&'a Task>) {
     }
 }
 
+/// `` `a`, `b` or `c` ``.
+fn list_of(names: &[String]) -> String {
+    let all: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    match all.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} or {last}", before.join(", ")),
+        _ => all.join(""),
+    }
+}
+
 fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<String> {
     let mut lines = vec![];
     let by = t.by.as_ref().map(|r| r.name.as_str()).or(agent);
@@ -570,6 +579,18 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<Str
                 lines.push(format!("    {l}"));
             }
         }
+    }
+    // What an agent brings, and who else may have the task.
+    for (tool, who) in &t.theirs {
+        lines.push(format!("`{tool}` is offered to {} alone", list_of(who)));
+    }
+    if let Some(h) = &t.hands {
+        let to: Vec<String> = h.to.iter().map(|r| r.spelled()).collect();
+        let (does, most) = (list_of(&to), h.most);
+        lines.push(match h.led {
+            true => format!("a talk: whoever does the task gives the floor to {does}, {most} times at most, and hands in the result"),
+            false => format!("whoever has the task may hand it to {does}, who goes on in the same conversation, {most} times at most"),
+        });
     }
     if t.on_fail.is_none() {
         lines.push(when_it_fails(file, by, around));

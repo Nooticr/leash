@@ -66,7 +66,7 @@ const TESTS: [&str; 14] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 40] = [
+const AGENT: [&str; 41] = [
     "can",
     "provider",
     "model",
@@ -85,6 +85,7 @@ const AGENT: [&str; 40] = [
     "thinking",
     "tool_calls",
     "tools",
+    "knows",
     "context",
     "port",
     "max_tokens",
@@ -110,7 +111,7 @@ const AGENT: [&str; 40] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 23] = [
+const TASK: [&str; 25] = [
     "label",
     "by",
     "system",
@@ -119,6 +120,8 @@ const TASK: [&str; 23] = [
     "without",
     "tools",
     "requires",
+    "handoffs",
+    "speakers",
     "reads",
     "learns",
     "autonomy",

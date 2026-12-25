@@ -808,6 +808,12 @@ impl Parser<'_> {
                 "an answer is held to a condition with `ensure reply.words < 80 else \"under 80 words\"`"
             }
             "tool" => "the tools of a task are `tools: [search, fetch]`",
+            "handoff" | "hand_off" | "transfer_to" | "transfer" => {
+                "whom it may go to while it is done is `handoffs: [billing, tech] up to 4`"
+            }
+            "participants" | "group" | "talk" | "debate" => {
+                "agents that say their words, the task's own agent leading, are `speakers: [critic, writer] up to 10`"
+            }
             _ => return None,
         };
         Some(format!("there is no `{w}:` in a task: {meant}"))
@@ -1000,6 +1006,10 @@ impl Parser<'_> {
             ),
             "schedule" | "every" | "on" => format!(
                 "`{w}` stands inside the workflow it begins, among its first lines: `main {{ {w} ... }}`"
+            ),
+            "tool" | "mcp" => "a tool stands in a set, which says where it is reached: `tools shop { url: SHOP_URL  tool refund(id: Text) -> Text once \"Gives money back\" }`".into(),
+            "swarm" | "crew" | "handoff" | "handoffs" | "speakers" | "supervisor" | "group" => format!(
+                "there is no `{w}`: agents that do a task together are named in it, `handoffs: [billing, tech]` where whoever has it goes on with it, `speakers: [critic, writer]` where the task's own agent leads a talk"
             ),
             "team" if matches!(self.peek_n(1), Tok::Ident(_)) => "a program has one `team`, and it has no name: `team { goal: \"...\"  metric begun: Int = 0 }`".into(),
             "mutex" | "rwlock" | "semaphore" => format!(

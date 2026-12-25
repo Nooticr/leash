@@ -747,6 +747,30 @@ workflow main(company: Text) -> Text {
 `agent: junior(company)` is the same list with one name in it. A workflow
 says `agent:` or `agents:` once; naming one agent twice is refused.
 
+### What an agent brings: `tools`, `knows`
+
+```
+agent billing {
+  provider: anthropic  model: "claude-haiku-5-5"
+  can:   ["invoices", "refunds"]
+  tools: [invoices, refund, notion.*]
+  knows: [tariffs top 3]
+}
+```
+
+`tools: [...]` in an agent is offered to it in every task it does, beside the task's own, and to no other agent the task may
+go to; `knows: [...]` is looked up for it in the same way. Both are written as in a task, but read nothing of the task. The rules on
+untrusted text, private data and approvals hold for a task as if the tools of every agent it may come to stood in its own list. `tools: none` is another thing: a
+model that takes no tools. An agent `from` another has what it brings, unless it says its own. A judge, a remote agent and a media model bring nothing.
+
+### Left alone while its service is down: `rest`
+
+`rest: 10m after 5 failures` in an agent: once its model has failed that often in a row, over all the runs of the program, nobody asks it for so long. What counts is
+a failure of the service (`transient`, `auth`, `quota`, `unavailable`), and not an answer a check refuses. Meanwhile a task of its fails at once, with no request made, as
+`unavailable`, with a reason that says until when. Its `on fail` is played with no plain `retry`, which would find the same: an `escalate to` takes it to another agent at once. A section for the kind
+(`on fail unavailable { retry 3 wait 5m }`) waits as it says, and tries again. When the rest is over, one task tries the agent: its answer ends the rest, its failure begins another. The count is kept on the board, by agent and tenant, and the moment a rest begins
+is on the journal (`agent.rests`, with `failures`, `until` and `reason`). The length is 1s to 24h, the number 1 to 100.
+
 ### An agent's own `on fail`
 
 An agent may say itself what happens when its work fails, with the same
@@ -1960,7 +1984,7 @@ is new to both.
   again either: the agent is told it was done in that attempt and given its
   answer (`once.found` in the journal). A call that failed, or whose answer
   never came, may have done its work: asked again, it is sent again, under
-  the same key. `once by order` does a thing once **across runs**, for each
+  the same key. `once by order` (or `once by bill.number`, a field of a record it takes) does a thing once **across runs**, for each
   value of an input (*Done once*, below). A tool whose calls undo one
   another (open, close) is not `once`.
 - **The engine's own calls are held too**: a `call` step reads the type the
@@ -4230,6 +4254,38 @@ judge gives:
   attempts, and the picker one line `judge hook by expert picks 2 "why"`.
   It costs N times the task, plus a turn when more than one candidate is left.
 
+### A task that changes hands: `handoffs`, `speakers`
+
+```
+task reply -> answer: Text {
+  by: triage
+  goal: "{question}"
+  handoffs: [billing, tech] up to 4
+  ensure answer.words <= 80
+}
+task agree -> slogan: Text {
+  by: editor
+  goal: "A slogan for {product}"
+  speakers: [writer, critic] up to 6
+  ensure slogan.words <= 5
+}
+```
+
+**`handoffs`.** The agent that has the task may give it to another of the group: those named, and the task's own agent. It does so with `hand_over(to, why)`, a tool the engine offers while the
+task may still change hands. What else that turn called is done first. The other goes on in the same conversation, with its own `system`, its own [tools and knowledge](#what-an-agent-brings-tools-knows) beside the task's, and
+none of the first one's. It reads the task, the words each agent wrote, under its name, and what each called, with the answers. Whoever has the task at the end hands in the result, held to every `ensure`.
+
+**`speakers`.** The task's agent leads. It gives the floor to one of those named, with what it wants of them; that one reads the goal, what the task `reads:` and all that was said, may use the tools it brings itself,
+and answers in words, which are held to nothing. Then it is the leader's turn again. Only the leader hands in, and only it has the task's own tools.
+
+- `up to N`, of 1 to 100, is how many times the task changes hands, 8 where it is not said. After that `hand_over` is not offered, and a call of it is refused with that reason.
+- It is no failure: it takes nothing from a `retry`, and neither `{attempt}` nor `work(reply).attempts` counts it. An attempt that fails is made again by whoever had the task, on the conversation as it
+  stood when they got it. `escalate to` begins the task anew with the agent above, who may hand it on too where it is one of the group.
+- `requires: [t]` is met by whichever agent called `t`.
+- On the journal it is `task.handed` (`from`, `to`, `why`, and `said` for a speaker's words). A run that stops in between goes on with whoever had the task, and makes no call again. `work(reply).by` is who handed in, and `.log` has every part under its agent's name.
+- The agents are named, or held by a value of the type `Agent`. Refused: an agent that is `remote` or `quarantined` or a media model; one with `tools: none`, but as a speaker; `handoffs` beside `speakers`; either beside `best of`, `reuse` or `answer`.
+- In a test: `task reply hands over to billing "why" then calls refund(...) then returns "..."`, and `says "..."` for a speaker's words. A test that sends the task to an agent it cannot go to is refused.
+
 ### A result used again: `reuse`
 
 Many runs ask an agent the same thing: which kind of message this is, what
@@ -4765,7 +4821,8 @@ beside: as always, a task cannot rest on judges alone, sampled or not.
 passed over.
 
 **What a judge is sent.** The `system` text of its agent, then that it checks a result against one
-criterion and is to be strict; the criterion, the result and what `with` names. A `rubric` takes `with [...]` too
+criterion and is to be strict; the criterion, the result and what `with` names. It is not told what the task read: where the criterion speaks of it, name it
+(`ensure judge by critic "says only what the passages say" with [handbook]`, for a source the task `knows:`, or a value of the program, of any type). A `rubric` takes `with [...]` too
 (`ensure judge by critic rubric brand_voice with [price_list]`): it is shown with each criterion.
 
 **A judge that looks.** `judge by vision "the first frame shows the product"
@@ -7558,12 +7615,13 @@ A question (`ask`) offers closed choices: `retry` grants one more attempt,
 ask owner -> ok: Approval {
   label: "Approve the contacts before sending"
   show:  unique
-  timeout 48h then notify admin "Still unanswered"   // or: then abort
+  timeout 48h then notify admin "Still unanswered"   // or: then abort; or, for a `T?`: then skip
 }
 ```
 
 Once the `timeout` has passed, what is written happens once, and the question
-stays open (or the run stops, with `abort`). The server does it when the moment
+stays open (or the run stops, with `abort`). A question that gives a `T?` may be gone on without: `timeout 2d then skip`, after a `notify` or alone, takes it
+away from those it is for (`ask.timeout`, with `over`), and the value is `none`. The server does it when the moment
 comes.
 
 An `Approval` is a gate, not a choice: a person's *reject* fails the `ask`
@@ -8500,7 +8558,7 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   in all, whether they resume it or not; `timeout` waits too. A question with none of these lines may be laid aside with no limit. A server acts at the moment; so does `leash run`, and `leash tick`, when it is played next.
 - *Before its turn.* A question with `early: yes` is put as its workflow begins, before the first step, and may be answered from then on; the step takes the answer when the run
   comes to it. Its `context` has `early: true`. The compiler refuses one that reads what a step or a note gives, that has a `timeout`, `else`, `pass to`, `release` or `suspend`, or that
-  stands in a block (`if`, `for`, `parallel`...). Where the workflow ends without coming to it, it is withdrawn.
+  stands in a block (`if`, `for`, `parallel`...). Where the workflow ends without coming to it, it is withdrawn. The run that comes to one still open says so (`ask.reached`): it is early no more.
 - *Who the people are.* `import "f.json" as n: T` is a value of the type `T`, held to it by the compiler, and part of the program. `people: n`, or `people: f()` with a function that takes
   nothing, once in a program, names a list of records with a `name` and a `role` or `roles`. A name of a person that is on no such list, or not for the role it is given for, is then refused: by the
   compiler where it is written out, by a run where it is worked out (the step fails), and by `leash` and the server (`403`) in an answer, a `pass`, a `take`, or as who begins a run.
@@ -9789,7 +9847,8 @@ fail the workflow where the list is empty.
 
 `let who = least_busy(team)` gives the one of a list of people (names, or records with a `name`: it gives the record) who has the fewest questions and items open over all the runs of the program: a question put to one
 person alone, or taken by them, or passed on to them; an item in their hands. Of two with as many, the one who was given something longest ago, then the first of the list. `let all = worked(team)` gives
-a `PersonWork { who: Text, open: Int, done: Int, minutes: Int, last: Text?, steps: Map<Int> }` for each: `steps` counts what they answered, by workflow and question (`"claim.paid"`), and closed, by queue. Both are read from a tally on the board, which only a
+a `PersonWork { who: Text, open: Int, done: Int, failed: Int, minutes: Int, last: Text?, steps: Map<Text, Int> }` for each: `steps` counts what they answered, by workflow and question (`"claim.paid"`), and closed, by queue; `failed` is
+what they declined, or closed as `blocked`. `worked(team, of: "claim.paid", within: 90d)` counts that step only, and only what was done in so many days (1 to 366), each or both. A list of agents is counted the same, by their tasks (`of: "write.draft"`): `done` is what passed its checks, `failed` what did not. Both are read from a tally on the board, which only a
 program that says either word keeps, from its first run on, and what they gave is on the journal (`least.given`, `worked.counted`). One whom `least_busy` just gave counts as having one more for a minute, or until they are asked.
 
 In a test, each `run` goes on from the one before, and `given who = "ana"` says who it is, one of the list. The same line says whom `hold desk(one of team) -> who` gives; where that one is held by another run, the step waits for it.

@@ -234,7 +234,7 @@ main/write  (agent care, attempt 1)
     | 
     | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
     | 
-    | This task is done with `add_note`: call it first. You can hand in only after it has answered.
+    | This task is done with `add_note`: call it before you hand in. You can hand in only after it has answered.
     | 
     | `said` is accepted only if every one of these holds:
     | - said.contains(to): it says who the note is for

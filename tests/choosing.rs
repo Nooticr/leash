@@ -490,7 +490,7 @@ fn what_an_agent_says_it_holds_and_cannot_do_is_held_to_the_rest_of_what_it_says
     );
     refused(
         &one("agent a { provider: openai url: \"http://x.invalid\" model: \"m\" tools: some }"),
-        "`tools` is `none` (a model that cannot call tools), not `some`",
+        "`tools: [some]`, or `none`, for a model that cannot call any",
     );
     refused(
         &one("agent a { provider: openai url: \"http://x.invalid\" model: \"m\" tools: none tool_calls: native }"),

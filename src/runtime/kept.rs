@@ -49,6 +49,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             saved.push((r.name.clone(), self.globals.insert(r.name.clone(), v)));
         }
         for (j, k) in t.kept.knows.iter().enumerate() {
+            // An agent's own is looked up when it has the task.
+            if k.of.is_some() {
+                continue;
+            }
             let ids = self.kept_know(t, k, j as u32, a, p)?;
             saved.push((k.source.clone(), self.globals.insert(k.source.clone(), ids)));
         }
@@ -59,8 +63,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// its goal shows it: none where `x` is no such name.
     pub(super) fn passages_of(&self, x: &Expr) -> Option<Vec<Value>> {
         let Expr::Var(name) = x else { return None };
-        let (_, hits, _) = self.know.iter().find(|(source, ..)| source == name)?;
-        let said = hits
+        let its = |k: &&Known| k.source == *name && k.of.is_none();
+        let said = (self.know.iter().find(its)?.hits)
             .iter()
             .map(|h| json!({"passage": h["id"], "text": h["text"]}));
         Some(said.collect())
@@ -437,7 +441,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The passages a source gives for one task, found once and on the
     /// journal. Answers their ids, as the task reads them.
-    fn kept_know(&mut self, t: &'a Task, k: &'a Knows, j: u32, a: &str, p: &str) -> R<Value> {
+    pub(super) fn kept_know(
+        &mut self,
+        t: &'a Task,
+        k: &'a Knows,
+        j: u32,
+        a: &str,
+        p: &str,
+    ) -> R<Value> {
         let decl = self
             .file
             .knowledge_of(&k.source)
@@ -498,7 +509,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             hits
         };
         let ids = hits.iter().map(|h| h["id"].clone()).collect();
-        self.know.push((k.source.clone(), hits, untrusted));
+        self.know.push(Known {
+            source: k.source.clone(),
+            hits,
+            untrusted,
+            of: k.of.clone(),
+        });
         Ok(Value::Array(ids))
     }
 
@@ -654,13 +670,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    /// What the task has been given of its knowledge, to be read beside what
-    /// it reads.
-    pub(super) fn know_text(&self) -> String {
+    /// What the task has been given of its knowledge, and what this agent
+    /// brings of its own, to be read beside what it reads.
+    pub(super) fn know_text(&self, agent: &str) -> String {
         let mut s = String::new();
-        for (source, hits, untrusted) in &self.know {
+        let its = |k: &&Known| k.of.as_ref().is_none_or(|of| of == agent);
+        for k in self.know.iter().filter(its) {
             s.push_str("\n\n");
-            s.push_str(&crate::knowledge::render(source, hits, *untrusted));
+            s.push_str(&crate::knowledge::render(&k.source, &k.hits, k.untrusted));
         }
         s
     }

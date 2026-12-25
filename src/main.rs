@@ -4300,7 +4300,7 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
         println!("test \"{}\"", r.name);
         // The first message of the attempt before, for each task: an
         // attempt that follows a refusal is shown by what it adds.
-        let mut before: HashMap<&str, &str> = HashMap::new();
+        let mut before: HashMap<&str, (&str, &str)> = HashMap::new();
         for x in turns.iter().copied() {
             shown += 1;
             println!();
@@ -4316,13 +4316,17 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 }
             );
             if x.turn == 0 {
-                let own = x.messages.iter().find(|(who, _)| *who == "engine");
-                let first = own.map(|(_, m)| m.as_str()).unwrap_or("");
+                let own = x.messages.iter().position(|(who, _)| *who == "engine");
+                let first = own.map_or("", |i| x.messages[i].1.as_str());
                 match before.get(x.path.as_str()) {
-                    Some(last) if x.attempt > 1 => {
+                    // Another agent has it now: it is sent all of its own.
+                    Some((by, last)) if x.attempt > 1 && *by == x.agent => {
                         let had: Vec<&str> = last.lines().collect();
                         let added: Vec<&str> = first.lines().filter(|l| !had.contains(l)).collect();
-                        lines("sent again, with this added", &added.join("\n"));
+                        match added.is_empty() {
+                            true => println!("  sent again"),
+                            false => lines("sent again, with this added", &added.join("\n")),
+                        }
                     }
                     _ => {
                         if !x.system.trim().is_empty() {
@@ -4343,7 +4347,14 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                         }
                     }
                 }
-                before.insert(x.path.as_str(), first);
+                before.insert(x.path.as_str(), (x.agent.as_str(), first));
+                // What was said and done before it went to this agent.
+                for (who, m) in own.map_or(&x.messages[..0], |i| &x.messages[i + 1..]) {
+                    match *who {
+                        "engine" => lines("and, to end with", m),
+                        who => lines(&format!("said since, by the {who}"), m),
+                    }
+                }
             } else {
                 // Later turns of an attempt: what came back since.
                 // A turn that called tools and handed in is answered on both.

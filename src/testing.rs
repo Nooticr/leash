@@ -697,6 +697,26 @@ impl TestHost<'_> {
                 ..Default::default()
             });
         }
+        // It gives the task to another agent.
+        if let Some((to, why)) = &script.hands {
+            let why = text_in(self.file, why, req.scope)?;
+            let args = json!({"to": to, "why": why});
+            return Ok(Turn {
+                calls: vec![ToolCall {
+                    id: call_id(req.turn, 0),
+                    name: crate::desks::TOOL.into(),
+                    args,
+                }],
+                ..Default::default()
+            });
+        }
+        // Its words, where another agent leads.
+        if let Some(e) = &script.says {
+            return Ok(Turn {
+                text: text_in(self.file, e, req.scope)?,
+                ..Default::default()
+            });
+        }
         // The model itself did not answer.
         if let Some(e) = &script.fails {
             if let Some(cut) = &script.so_far {
@@ -1624,7 +1644,8 @@ fn given_run(
         from: if after.is_some() { from } else { 0 },
         after: None,
         begun: w.body.one_per.is_some(),
-        at_work: !over && g.state != "waiting",
+        // One that is `done after 15m` is at work until then.
+        at_work: g.state != "waiting" && (!over || after.is_some()),
     })
 }
 
@@ -1894,7 +1915,8 @@ fn asked_no_more(journal: &Journal, name: &str, choice: &str) -> Option<String> 
     if journal.pending().iter().any(named) {
         return None;
     }
-    let ask = journal.of_kind("ask.waiting").filter(|e| named(e)).last()?;
+    let mut asks = journal.of_kind("ask.waiting").filter(|e| named(e));
+    let ask = asks.next_back()?;
     let id = ask["data"]["id"].as_str()?;
     let role = ask["data"]["roles"][0].as_str().unwrap_or("");
     let mut j = Journal::of_a_test(&journal.plan, journal.events.clone());
@@ -4306,7 +4328,7 @@ fn play_run<'f>(
                     task.as_ref().is_none_or(|t| at == t)
                 };
                 let asks = |ev: &Value| {
-                    ev["kind"] == "task.started"
+                    ev["kind"] == "task.started" && ev["data"]["resting"] != true
                         || ev["kind"] == "agent.turn" && ev["data"]["judge"] == true
                 };
                 let place = task

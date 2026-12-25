@@ -372,6 +372,11 @@ fn steps(
             Step::Task(t) => {
                 let mut extra =
                     format!("tools=[{}] ensure x{}", t.tools.join(", "), t.ensures.len());
+                if let Some(h) = &t.hands {
+                    let to: Vec<String> = h.to.iter().map(|r| r.spelled()).collect();
+                    let word = crate::desks::word(h);
+                    extra.push_str(&format!(" {word}=[{}] up to {}", to.join(", "), h.most));
+                }
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
                 }

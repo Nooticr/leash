@@ -2520,11 +2520,10 @@ impl<'f> Taint<'f> {
                 read.join(&self.whole(&v));
             }
         }
-        if let Some(by) = &t.by {
-            for a in &by.args {
-                let v = self.ev(a, &mut vec![]);
-                read.join(&self.whole(&v));
-            }
+        let to = t.hands.iter().flat_map(|h| &h.to);
+        for a in t.by.iter().chain(to).flat_map(|r| &r.args) {
+            let v = self.ev(a, &mut vec![]);
+            read.join(&self.whole(&v));
         }
         let mut origin = read.origin();
         // What a tool answers is read as well.

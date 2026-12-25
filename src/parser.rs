@@ -3293,15 +3293,36 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "tools" if self.is_sym("[") => {
+                    let (tools, fixed, sometimes) = self.offered_list()?;
+                    if let Some(n) = (fixed.first().map(|x| &x.tool))
+                        .or(sometimes.first().map(|x| &x.name))
+                    {
+                        return Err(format!(
+                            "line {line}: agent `{}`: the tools an agent brings are named alone, `tools: [{n}]`: an input the program gives, or a condition, is said by the task (`tools: [{n}(customer: order.customer)]`, `tools: [{n} when verified]`)",
+                            a.name
+                        ));
+                    }
+                    a.tools = tools;
+                }
                 "tools" => match self.ident()?.as_str() {
                     "none" => a.no_tools = true,
                     other => {
                         return Err(format!(
-                            "line {line}: agent `{}`: `tools` is `none` (a model that cannot call tools), not `{other}`; a model that can is left unsaid",
+                            "line {line}: agent `{}`: `tools` is the list of those it brings to every task it does, `tools: [{other}]`, or `none`, for a model that cannot call any",
                             a.name
                         ))
                     }
                 },
+                "knows" => {
+                    a.knows = self.knows_list()?;
+                    if let Some(k) = a.knows.iter().find(|k| k.about.is_some()) {
+                        return Err(format!(
+                            "line {line}: agent `{}`: what it knows is looked up by the goal of the task it does, `knows: [{}]`: `about` is said by a task",
+                            a.name, k.source
+                        ));
+                    }
+                }
                 "timeout" => match self.bump() {
                     Tok::Dur(d) => a.timeout = Some(d),
                     _ => {
@@ -3312,6 +3333,13 @@ impl<'s> Parser<'s> {
                 },
                 "quiet" => a.quiet = Some(self.silence()?),
                 "rest" => a.rest = Some(self.rest_after()?),
+                "handoffs" | "handoff" | "speakers" | "agents" | "subagents" | "sub_agents"
+                | "transfer_to" => {
+                    return self.stop(&format!(
+                        "whom an agent may give its work to is said in the task, not in the agent: `handoffs: [billing, tech] up to 4` beside its `by: {}` (each goes on in the same conversation), or `speakers: [...]`, where `{}` leads and the others say their words",
+                        a.name, a.name
+                    ))
+                }
                 // As other tools call it.
                 "trip" | "breaker" | "circuit_breaker" | "cooldown" | "cool_down" => {
                     return self.stop(&format!(
@@ -3320,13 +3348,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
-                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
+                                "thinking", "tool_calls", "tools", "knows", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -5729,8 +5757,18 @@ impl<'s> Parser<'s> {
                         a.returns = Some(self.expr()?);
                     } else if self.eat_kw("fails") {
                         a.fails = Some(self.expr()?);
+                    } else if self.is_kw("hands")
+                        && matches!(self.peek_n(1), Tok::Ident(o) if o == "over")
+                    {
+                        self.bump();
+                        self.bump();
+                        self.expect_kw("to")?;
+                        let to = self.ident()?;
+                        a.hands = Some((to, self.expr()?));
+                    } else if self.eat_kw("says") {
+                        a.says = Some(self.expr()?);
                     }
-                    let answers = a.returns.is_some() || a.fails.is_some();
+                    let answers = a.ends();
                     attempts.push(a);
                     let more = self.eat_kw("then");
                     // `returns "a", "b"`, `returns "a" then "b"`.
@@ -6487,6 +6525,50 @@ impl<'s> Parser<'s> {
             }
             _ => Ok(name),
         }
+    }
+
+    /// `handoffs: [billing, tech] up to 4`, `speakers: [critic, writer] up
+    /// to 10`: whom a task may go to while it is done.
+    fn hands(&mut self) -> PResult<Hands> {
+        let line = self.line();
+        let word = self.ident()?;
+        self.expect_sym(":")?;
+        if !self.is_sym("[") {
+            return self.stop(&format!(
+                "`{word}` is a list of agents: `{word}: [billing, tech] up to 4`"
+            ));
+        }
+        self.expect_sym("[")?;
+        let mut to = vec![];
+        while !self.is_sym("]") {
+            to.push(self.agent_ref()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        let mut most = crate::desks::MOST;
+        if self.is_kw("max") || self.is_kw("at") {
+            return self.stop(&format!(
+                "how often the task changes hands is said with `up to`: `{word}: [...] up to 4`"
+            ));
+        }
+        if self.eat_kw("up") {
+            self.expect_kw("to")?;
+            most = match self.bump() {
+                Tok::Int(n) if (1..=100).contains(&n) => n as u32,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `{word}: [...] up to 4` says how many times the task changes hands at most, from 1 to 100"
+                    ))
+                }
+            };
+        }
+        Ok(Hands {
+            to,
+            most,
+            led: word == "speakers",
+            line,
+            floor: Default::default(),
+        })
     }
 
     /// `[search, refund(customer: order.customer)]`: the tools of a task,
@@ -13830,6 +13912,8 @@ impl<'s> Parser<'s> {
             tools_when: vec![],
             without: vec![],
             tools: vec![],
+            theirs: vec![],
+            hands: None,
             reads: vec![list.clone()],
             fixed: vec![],
             requires: vec![],
@@ -13956,6 +14040,8 @@ impl<'s> Parser<'s> {
             by: None,
             system: None,
             tools: vec![],
+            theirs: vec![],
+            hands: None,
             reads: vec![],
             fixed: vec![],
             requires: vec![],
@@ -14073,6 +14159,11 @@ impl<'s> Parser<'s> {
                 t.history = Some(self.expr_src()?);
             } else if self.setting("tools")? {
                 (t.tools, t.fixed, t.tools_when) = self.offered_list()?;
+            } else if self.is_kw("handoffs") || self.is_kw("speakers") {
+                if t.hands.is_some() {
+                    return self.err("a task says whom it may go to once: `handoffs: [billing, tech] up to 4`, or `speakers: [critic, writer] up to 10`");
+                }
+                t.hands = Some(self.hands()?);
             } else if self.setting("without")? {
                 if !t.without.is_empty() {
                     return self.err("a task says `without:` once");
@@ -14183,6 +14274,8 @@ impl<'s> Parser<'s> {
                             "tools",
                             "without",
                             "requires",
+                            "handoffs",
+                            "speakers",
                             "delegates",
                             "makes",
                             "reads",
@@ -14240,7 +14333,7 @@ impl<'s> Parser<'s> {
                     return self.stop(&why);
                 }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

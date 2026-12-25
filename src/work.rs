@@ -454,6 +454,9 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut attempt = 1;
     // How often it was tried, and what the last try fell on.
     let mut tried = 0;
+    // How often it went to another agent: that is no try.
+    let mut handed_on = 0;
+    let mut passed_on = false;
     let mut turns = 0;
     let (mut tokens_in, mut tokens_out) = (0, 0);
     let mut failed = Value::Null;
@@ -473,7 +476,10 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 let n = d["attempt"].as_u64().unwrap_or(1);
                 tried = tried.max(n);
                 if n > attempt {
-                    log.push(format!("(attempt {n})"));
+                    if !passed_on {
+                        log.push(format!("(attempt {})", n - handed_on));
+                    }
+                    passed_on = false;
                     so_far.clear();
                     attempt = n;
                 }
@@ -557,6 +563,20 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     so_far = cut.to_string();
                 }
             }
+            "task.handed" => {
+                handed_on += 1;
+                passed_on = true;
+                let from = words(&d["from"]);
+                match (d["back"] == true, log.last_mut()) {
+                    // Its words, on the floor it was given.
+                    (true, Some(said)) => *said = format!("({from}) {said}"),
+                    (true, None) => {}
+                    _ => {
+                        let (to, why) = (words(&d["to"]), words(&d["why"]));
+                        log.push(format!("({from}, to {to}) {why}"));
+                    }
+                }
+            }
             "task.attempt_failed" | "task.failed" | "call.failed" => {
                 failed = json!(words(&d["reason"]));
                 if e["kind"] == "call.failed" {
@@ -588,7 +608,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     }
     let called = called_as_kept(&calls);
     json!({"so_far": so_far, "calls": calls, "called": called, "log": log.join("\n"),
-        "failed": failed, "attempts": tried, "turns": turns,
+        "failed": failed, "attempts": tried.saturating_sub(handed_on), "turns": turns,
         "tokens_in": tokens_in, "tokens_out": tokens_out, "by": by})
 }
 

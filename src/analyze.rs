@@ -715,6 +715,7 @@ fn read(path: &str) -> Report {
     if linked.is_empty() {
         linked = crate::house::apply(&mut file);
     }
+    crate::desks::apply(&mut file);
     let mut broke = false;
     if linked.is_empty() {
         let rules = crate::check::check(&file);

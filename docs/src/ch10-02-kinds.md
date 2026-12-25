@@ -746,8 +746,61 @@ gives the second try the same key as the first, so a service that reads the key 
 not render the film twice ([Declaring
 tools](ch08-01-declaring.md)).
 
+## A service that is down: `rest`
+
+A service that is down fails every task of every run. Each of them tries, waits and tries again before it goes to another
+agent. `rest` keeps count over all the runs, and leaves the agent alone once it has failed often enough:
+
+*Listing 10-28: a spare agent takes over while the first one rests (main.leash)*
+
+```leash
+use roles { owner }
+
+agent quick {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  rest:     10m after 2 failures
+}
+agent spare { provider: openai  model: "gpt-5-mini" }
+
+main(name: Text) -> Text {
+  task greet -> line: Text {
+    by: quick
+    goal: "Greet {name}."
+    ensure line.words <= 20 else "at most twenty words"
+    on fail { retry 1  escalate to spare  notify owner "{failure_reason}"  abort }
+  }
+  return line
+}
+
+test "the second run does not ask it, and a later one does" {
+  task greet when name == "Ana" fails "503 busy" then fails "503 busy" then returns "Hello, Ana."
+  task greet returns "Hello."
+  run main(name: "Ana") as owner
+  expect event agent.rests
+  expect event task.escalated
+  run main(name: "Ben") as owner
+  expect !asked quick
+  expect asked spare
+  later 11m
+  run main(name: "Cem") as owner
+  expect asked quick
+  expect !asked spare
+}
+```
+
+- Two failures in a row, in one run or in several, and `quick` is left alone for ten minutes. Ben's run sends it no request:
+  its task fails at once and goes to `spare`. The plain `retry` is not spent, as it would find the same.
+- Only the service counts: no answer, no room, a key it refuses. An answer that an `ensure` refuses is an answer.
+- After ten minutes one task tries it, and the others still go to `spare`. If it answers, the rest is over. If
+  not, another ten minutes begin.
+- A task with no other agent can wait for it: `on fail unavailable { retry 3 wait 5m }`.
+
+`agent.rests` is on the journal of the run whose failure began it, with the reason and until when.
+
 ## Summary
 
+- `rest: 10m after 5 failures` leaves an agent alone while its service is down, over all the runs.
 - Every failure of a model or a tool has one of nine kinds, read from its
   status and its words; `output` is a refused answer.
 - `on fail <kind> { … }` handles a kind: its own retries, a `backoff` that

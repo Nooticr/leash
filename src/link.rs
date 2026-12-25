@@ -156,6 +156,8 @@ impl Linker {
                     if let Some(by) = &mut t.by {
                         self.agent(by);
                     }
+                    let to = t.hands.iter_mut().flat_map(|h| &mut h.to);
+                    to.for_each(|r| self.agent(r));
                     if let Some(acts) = &mut t.on_fail {
                         self.actions(acts);
                     }
@@ -495,8 +497,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                     }
                     TestStep::Task(_, attempts, _) => {
                         for a in attempts {
-                            let said = a.returns.iter_mut().chain(&mut a.fails);
-                            said.chain(&mut a.so_far).for_each(&each);
+                            a.values_mut().for_each(&each);
                         }
                     }
                     _ => {}

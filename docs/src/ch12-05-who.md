@@ -160,8 +160,13 @@ test "Ana has one open, and Ben none" {
 
 - `least_busy(team)` gives the one with the fewest open: what was put to them alone, what they took, what was passed on to them, and the items
   they hold. Of two with as many, it is the one who was given something longest ago.
-- `worked(team)` gives a record for each: `open`, `done`, `minutes`, `last`, and `steps`, how often they did each step (`"claim.fine"`, or the name of a
-  queue).
+  One whom it just gave counts as having one more for a minute, or until they are asked: two runs that begin together do not
+  both choose Ben.
+- `worked(team)` gives a record for each: `open`, `done`, `failed`, `minutes`, `last`, and `steps`, how often they did each step (`"claim.fine"`, or the name of a
+  queue). `failed` is what they declined, or closed as `blocked`.
+- `worked(team, of: "claim.fine", within: 90d)` counts one step, and the last ninety days only. Each may be said alone.
+- The list may be of [agents](#whoever-can-can): `worked([quick, deep], of: "write.draft")` says how often each one's draft passed its checks (`done`) and
+  how often it did not (`failed`).
 - The list is of names, or of records with a `name`: `least_busy(staff.filter(p => p.can.contains("French")))` gives one of them, whole.
 - It is counted from the first run of a program that says either word. What was done before is not known.
 
@@ -268,7 +273,8 @@ the answer in its place. Of a question, `work(answer).who` is who answered it.
 
 - `hold desk(one of team) -> who { … }` gives the work to whoever has room, and waits when nobody has.
 - `in_turn(team)` goes round, over all the runs; `random(team)` draws.
-- `least_busy(team)` is the person with the fewest questions and items open; `worked(team)` says what each has open and has done.
+- `least_busy(team)` is the person with the fewest questions and items open; `worked(team)` says what each has open and has done, of one
+  step and in so many days where that is said.
 - `can: ["French"]` says what an agent is good for; `a.can` and `a.name` read it.
 - `work(task).by` is the agent that did a task.
 - An agent that is handed out by any of these must have an `on fail`, or the task or its workflow must: the compiler [follows each of them](ch05-03-variants.md#the-compiler-follows-agent-values).

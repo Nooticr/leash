@@ -21,6 +21,7 @@ mod again;
 mod branches;
 mod call;
 mod coming;
+mod desk;
 mod hold;
 mod kept;
 mod learn;
@@ -227,6 +228,9 @@ enum Fault {
     /// An attempt that failed in a way with a kind (SPEC §7, failure kinds):
     /// what it said, and the model turns it cost.
     Kinded(Failure, i64),
+    /// Not a failure: the agent handed the task to another (`handoffs:`), or
+    /// gave it the floor (`speakers:`), after so many turns.
+    Handed(desk::Over, i64),
 }
 
 /// Which of a task's checks are asked now. A task with `best of` asks the
@@ -788,6 +792,16 @@ fn failure_values(last: &Value, reason: &str) -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Passages of a source a task was given. `of`: the agent whose own the
+/// knowledge is, which alone reads them.
+#[derive(Debug, Clone)]
+struct Known {
+    source: String,
+    hits: Vec<Value>,
+    untrusted: bool,
+    of: Option<String>,
+}
+
 /// One step of a failed task's climb: who tries, how many times, and the
 /// `on fail` that is played while the task is with them.
 struct Rung<'a> {
@@ -1198,7 +1212,7 @@ pub struct Runtime<'a, 'h> {
     kept_found: Arc<Mutex<HashMap<String, (u64, Value)>>>,
     /// What the task being played was given of its knowledge: the source,
     /// the passages, and whether they came from outside.
-    know: Vec<(String, Vec<Value>, bool)>,
+    know: Vec<Known>,
     run_id: String,
     /// The run whose name a step asks its tools under, where it is not this
     /// one's: it was tried there, and may have done its work (`fork --failed`).
@@ -7665,6 +7679,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         // An agent the compiler could not name (it was handed over as a
         // value) holds the task to its house rules now.
+        let whole: &'a Task = t;
         let t: &'a Task = crate::house::held(t, &first.agent);
         // What happens when it fails: what the task says, else what its
         // agent says, else what the workflows around it say, innermost first.
@@ -7799,7 +7814,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // its second life is written in full; it does not count as a
         // failure either.
         let begun = self.journal.started(&a);
-        let lives = self.journal.failed(&a) + self.journal.interrupted(&a);
+        let lives =
+            self.journal.failed(&a) + self.journal.interrupted(&a) + self.journal.handed(&a);
         if begun > lives + self.journal.resumed(&a) {
             let (kind, attempt) = if self.journal.paused(&a) {
                 ("task.attempt_resumed", lives + 1)
@@ -7927,13 +7943,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let agent: &AgentDecl = &up.agent;
             // The answer came while the run waited: the task fails on it
             // without a model being called to hear the same no.
+            let lost = self.journal.interrupted(&a) + self.journal.handed(&a);
             if !refused.is_empty() && failed == 0 && granted == 0 {
                 self.emit(
                     &a,
                     &p,
                     "task.attempt_failed",
-                    self.journal.interrupted(&a) + 1,
-                    json!({"attempt": self.journal.interrupted(&a) + 1,
+                    lost + 1,
+                    json!({"attempt": lost + 1,
                         "reason": refused[0], "cost": 0, "kind": "other"}),
                 );
                 continue;
@@ -8066,12 +8083,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if calls.iter().any(|ap| ap.answer.is_none()) && !self.journal.newly_answered(&a) {
                 return Err(Stop::Waiting);
             }
-            let attempt = failed + self.journal.interrupted(&a) + 1;
+            let attempt = failed + lost + 1;
             // An attempt that waited on a person is played again from its
             // start: what it writes now comes after what it wrote before.
             if self.journal.resumed(&a) > 0 {
                 self.journal.write_past(&a, attempt);
             }
+            // Where it changes hands: who has it now, and what was said.
+            let (mut desk, up) = match &t.hands {
+                None => (None, up),
+                Some(h) => match self.desk(h, &up, &a) {
+                    Ok((desk, up)) => (Some(desk), up),
+                    Err(why) => return self.task_failed(&a, &p, &why),
+                },
+            };
+            let agent: &AgentDecl = &up.agent;
+            let t: &'a Task = match &desk {
+                Some(d) if d.speaks => {
+                    let made = || Box::new(crate::desks::floor(whole));
+                    d.hands.floor.get_or_init(made)
+                }
+                Some(d) if !d.hands.led => crate::house::held(whole, agent),
+                _ => t,
+            };
+            self.know_own(t, &agent.name, &a, &p)?;
             // An earlier run had this result, from the same words: no agent
             // is asked.
             let given = json!(up.values);
@@ -8093,8 +8128,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
             } else {
-                self.attempt(t, agent, &given, &a, &p, attempt)
+                self.attempt(t, agent, &given, &a, &p, attempt, desk.as_mut())
             };
+            // Its words on the floor it was given: the floor goes back.
+            let spoke = desk.as_ref().is_some_and(|d| d.speaks);
+            let mut back = false;
+            if let (true, Ok((said, turns))) = (spoke, &done) {
+                back = true;
+                let to = first.agent.name.clone();
+                let why = expr::text(said);
+                done = Err(Fault::Handed(desk::Over { to, why }, *turns));
+            }
             // In a run played again from its record, it is as it was there.
             if let (true, Err(Fault::Kinded(f, _))) = (self.no_sleep, &mut done) {
                 if crate::rest::said(&f.reason) {
@@ -8134,6 +8178,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
                     return self.task_failed(&a, &p, "budget exceeded");
+                }
+                Err(Fault::Handed(over, turns)) => {
+                    let mut data = json!({"attempt": attempt, "from": agent.name, "to": over.to, "why": over.why, "cost": turns});
+                    if back {
+                        data["back"] = json!(true);
+                    }
+                    let said = desk.map(|d| d.said).unwrap_or_default();
+                    if !said.is_empty() {
+                        data["said"] = json!(said);
+                    }
+                    self.emit(&a, &p, "task.handed", attempt, data);
                 }
                 Err(Fault::Waiting) => return Err(Stop::Waiting),
                 Err(Fault::Cancelled) => return Err(Stop::Cancelled),
@@ -8275,7 +8330,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             // Refused, for what it wrote: it wrote something.
-            Ok(_) | Err(Fault::Kinded(..)) => {
+            Ok(_) | Err(Fault::Kinded(..) | Fault::Handed(..)) => {
                 let kept = self.keeps_rest(
                     "",
                     Rop::Look {
@@ -8477,7 +8532,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for k in 1..=b.count {
             self.picking.cand = k;
             self.picking.asked = Asked::Computed;
-            match self.attempt(t, agent, given, a, p, attempt) {
+            match self.attempt(t, agent, given, a, p, attempt, None) {
                 Ok((v, n)) => {
                     turns += n;
                     kept.push((k, v));
@@ -8717,10 +8772,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         a: &str,
         p: &str,
         attempt: u32,
+        desk: Option<&mut desk::Desk<'a>>,
     ) -> Result<(Value, i64), Fault> {
         self.picking.kept = None;
         let was = std::mem::replace(&mut self.unrecorded, agent.unrecorded);
-        let done = self.attempt_played(t, agent, given, a, p, attempt);
+        let done = self.attempt_played(t, agent, given, a, p, attempt, desk);
         self.unrecorded = was;
         match (done, self.picking.kept.take()) {
             (
@@ -8740,8 +8796,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         a: &str,
         p: &str,
         attempt: u32,
+        mut desk: Option<&mut desk::Desk<'a>>,
     ) -> Result<(Value, i64), Fault> {
         self.refresh_figures();
+        // How often it was tried: going to another agent is not a try.
+        let tried = attempt - self.journal.handed(a).min(attempt - 1);
+        let speaks = desk.as_ref().is_some_and(|d| d.speaks);
         // What the engine tells a task beside its goal, the goal may say
         // itself: `{checks}` and, in a `repeat`, `{rounds}` are put where
         // it names them, and not a second time. On the record the goal is
@@ -8759,7 +8819,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         for said in [&mut places, &mut written] {
-            self.tell_attempt(said, attempt);
+            self.tell_attempt(said, tried);
         }
         self.scopes.push(written);
         let as_written = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
@@ -8821,7 +8881,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Nor is a tool whose condition does not hold.
         if !t.tools_when.is_empty() {
             let mut told = HashMap::new();
-            self.tell_attempt(&mut told, attempt);
+            self.tell_attempt(&mut told, tried);
             self.scopes.push(told);
             let mut now = Ok(vec![]);
             for n in &task_tools {
@@ -9112,6 +9172,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if in_words {
             tools.pop();
         }
+        // And the one that hands the task to another agent.
+        let hands_on = desk.as_ref().and_then(|d| d.tool(self.file));
+        let may_hand = hands_on.is_some();
+        tools.extend(hands_on);
         // Each attempt asks afresh: a page may have changed since.
         self.early.clear();
         // What the task's tools worked out stays worked out from one
@@ -9242,14 +9306,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else {
                 laid_out(&read, 0)
             },
-            self.know_text(),
+            self.know_text(&agent.name),
             self.lessons_text(t)
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
         } else if t.exact {
             let bare = read.as_object().is_none_or(|v| v.is_empty());
-            let beside = format!("{}{}", self.know_text(), self.lessons_text(t));
+            let beside = format!("{}{}", self.know_text(&agent.name), self.lessons_text(t));
             match (bare, beside.is_empty()) {
                 (true, true) => goal.clone(),
                 (true, false) => format!("{goal}{beside}"),
@@ -9291,12 +9355,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The contract is no secret: found with real models, every one of
         // which, the strongest included, failed a task whose rules it had to
         // discover one refusal at a time.
-        if !t.requires.is_empty() && !t.exact {
-            let all: Vec<String> = t.requires.iter().map(|r| format!("`{r}`")).collect();
+        // What answered whoever had the task before.
+        let mut answered_by: Vec<String> = vec![];
+        for name in desk.iter().flat_map(|d| d.answered()) {
+            let own = crate::offered::own(self.file, &name).to_string();
+            if t.tools.contains(&own) && !answered_by.contains(&own) {
+                answered_by.push(own);
+            }
+        }
+        let still = t.requires.iter().filter(|r| !answered_by.contains(r));
+        let still: Vec<String> = still.map(|r| self.has_it(t, r, agent)).collect();
+        if !still.is_empty() && !t.exact {
             prompt.push_str(&format!(
-                "\n\nThis task is done with {}: call it first. You can hand in only after it has answered.",
-                all.join(" and ")
+                "\n\nThis task is done with {}: call it before you hand in. You can hand in only after it has answered.",
+                still.join(" and ")
             ));
+        }
+        if may_hand && !t.exact {
+            prompt.push_str(match desk.as_ref().is_some_and(|d| d.hands.led) {
+                true => "\n\nYou lead: give the floor to those whose words you need, with `hand_over`. The result is yours to hand in.",
+                false => "\n\nWhere it is another's to do, hand it over with `hand_over` instead: that ends your part.",
+            });
         }
         if let Some(v) = &example {
             prompt.push_str(&format!(
@@ -9512,7 +9591,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Every refusal so far, not the last alone: told only the last, an
         // agent mends one rule and breaks the one it had mended before.
         // (One refused in place is read where it was handed in, further on.)
-        let mut refused = self.journal.errors(a);
+        let mut refused = match speaks {
+            true => vec![],
+            false => self.journal.errors(a),
+        };
         let here = |j: &mut Journal| j.refused_in_place(a, &agent.name);
         refused.truncate(refused.len().saturating_sub(self.journal.with(here)));
         if !refused.is_empty() {
@@ -9548,8 +9630,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .into_iter()
             .partition(|ap| ap.nth < from);
         let done = match self.picking.cand {
-            0 => self.done_for(t, a, from),
+            0 => self.done_for(t, a, from, &|_| false),
             _ => vec![],
+        };
+        let undone = match (&desk, self.picking.cand) {
+            (Some(d), 0) => self.done_for(t, a, from, &|by| d.shows(by, &agent.name)),
+            _ => done.clone(),
         };
         // What to tell it if its turns cannot be read back: something its
         // task reads has changed meanwhile.
@@ -9600,9 +9686,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // It starts again from nothing, but what it did is done: untold, a
         // model does it a second time in other words.
-        if !done.is_empty() {
-            prompt.push_str("\n\nWhat you did for this task in an earlier attempt is done, and stands. Do not do it again, in the same words or in others, unless the task itself asks for more of it:");
-            for (tool, args) in done.iter().rev().take(20).rev() {
+        if !undone.is_empty() {
+            prompt.push_str(match &desk {
+                Some(_) => "\n\nWhat was done for this task before now is done, and stands. ",
+                None => {
+                    "\n\nWhat you did for this task in an earlier attempt is done, and stands. "
+                }
+            });
+            prompt.push_str("Do not do it again, in the same words or in others, unless the task itself asks for more of it:");
+            for (tool, args) in undone.iter().rev().take(20).rev() {
                 let name = (t.tools.iter())
                     .find(|n| self.file.full_tool(n).as_deref() == Some(tool.as_str()))
                     .map(|n| crate::offered::to_model(self.file, n, t.exact))
@@ -9647,6 +9739,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut messages = earlier;
         messages.push(Msg::User(prompt));
+        // What was said and done by whoever had the task before.
+        if let Some(d) = &desk {
+            let opens = messages.len();
+            d.before(&agent.name, &mut messages);
+            for m in &mut messages[opens..] {
+                let Msg::Earlier { calls, .. } = m else {
+                    continue;
+                };
+                for c in calls {
+                    let full = self
+                        .file
+                        .full_tool(crate::offered::own(self.file, &c.tool))
+                        .unwrap_or_default();
+                    if let Some(mode) = self.marked_as(&full) {
+                        c.answer = spot.hold(&c.answer, mode);
+                    }
+                }
+            }
+        }
+        let mut own = desk::Own {
+            from: messages.len(),
+            heard: vec![],
+        };
         // What the policy does to what a model is sent, and what the engine
         // holds each call to: both are looked at as the turn is made.
         for spec in &tools {
@@ -9678,9 +9793,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // is told it failed, so it asks again. It is not sent again: one
         // yes from a person is one call, and so is one of a limit's.
         let mut unfit_calls: HashMap<String, String> = HashMap::new();
-        // The tools this attempt has called and been answered by: what the
-        // task `requires` is held against it.
-        let mut answered_by: Vec<String> = vec![];
         // A required tool that does its thing once has one call to make for
         // the task, not one an attempt. What the journal holds of it:
         //   - an answer: the thing is done. This attempt does not owe the
@@ -9889,14 +10001,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // An attempt whose model could not be had goes on in this one: its
         // turns are read back, and the one nobody answered is asked again.
         let before = self.journal.failed(a) - self.journal.unanswered(a, &agent.name);
-        let turn_key = format!("{}:{a}:{before}{ctag}", self.run_id);
+        let htag = match self.journal.handed(a) {
+            0 => String::new(),
+            n => format!("h{n}"),
+        };
+        let turn_key = format!("{}:{a}:{before}{ctag}{htag}", self.run_id);
         let mut turns = 0i64;
 
         // An agent that says it calls no tools is not given a task that
         // needs them: the attempt fails here, before its server is started.
         if agent.no_tools {
             if let Some((what, names)) = [
-                ("tools", &t.tools),
+                ("tools", &t.tools_of(&agent.name)),
                 ("requires", &t.requires),
                 ("answer", &t.answer_from),
             ]
@@ -9962,6 +10078,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
                 heard.push(n);
+                own.heard.push((messages.len(), said.clone()));
                 // Two messages of the same side running are more than some
                 // models are made to read.
                 match messages.last_mut() {
@@ -10563,6 +10680,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
             let mut results = vec![];
+            // Whom the agent hands the task to on this turn.
+            let mut over: Option<desk::Over> = None;
             // Set where the engine itself refuses a call in a way that
             // cannot change: what "going round" is counted on.
             let mut certain = false;
@@ -10731,6 +10850,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         call
                     };
+                // The task goes to another agent, once every call of this turn
+                // was answered: whoever goes on reads them.
+                if let Some(d) = desk
+                    .as_ref()
+                    .filter(|_| may_hand && call.name == crate::desks::TOOL)
+                {
+                    let said = match (d.asked(&call.args), &over) {
+                        (Ok(_), Some(_)) => Err("one at a time: the first stands".to_string()),
+                        (Ok(o), None) => {
+                            let said = format!("{} has it after this turn.", o.to);
+                            over = Some(o);
+                            Ok(said)
+                        }
+                        (Err(why), _) => Err(format!("Not handed over: {why}.")),
+                    };
+                    certain |= said.is_err();
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        is_error: said.is_err(),
+                        content: said.unwrap_or_else(|why| why),
+                        media: vec![],
+                    });
+                    continue;
+                }
                 // The engine's own tools for skills: read from the skills the
                 // program holds, never from the disk.
                 if !skills.is_empty()
@@ -10777,7 +10921,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         content: format!(
                             "Not yet: this task is done by calling {} first. Call it, then hand in the result.",
                             owed.iter()
-                                .map(|o| format!("`{}`", crate::offered::to_model(self.file, o, t.exact)))
+                                .map(|o| self.has_it(t, o, agent))
                                 .collect::<Vec<_>>()
                                 .join(" and ")
                         ),
@@ -11975,6 +12119,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     continue;
                 }
             }
+            // Handed over, unless its result came with it.
+            if let (None, Some(over)) = (&submitted, over) {
+                let said = self.tale(&own, &messages, &results, &sieve);
+                if let Some(d) = desk.as_mut() {
+                    d.said = said;
+                }
+                return Err(Fault::Handed(over, turns));
+            }
+            if let (true, Some(_)) = (speaks, &submitted) {
+                let said = self.tale(&own, &messages, &results, &sieve);
+                if let Some(d) = desk.as_mut() {
+                    d.said = said;
+                }
+            }
             if let Some(handed) = submitted {
                 // Refused by an attempt before this one, which goes on from
                 // there (`retry 2 in place`): it reads why, and mends it.
@@ -12104,7 +12262,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             });
                             continue;
                         }
-                        self.find_holes(t, Some(agent), &output, &inputs, p);
+                        // Words said on the way are held to nothing.
+                        if !speaks {
+                            self.find_holes(t, Some(agent), &output, &inputs, p);
+                        }
                         Ok((output, turns))
                     }
                     // Refused for what it became, not for what was written:
@@ -16571,7 +16732,7 @@ const APPROVED: &str = "A person approved these calls. Make them exactly as writ
 /// task names it; a remote agent works with its own tools; and a `prompt:`
 /// is sent with the tools the task names and no other.
 fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
-    let mut out = t.tools.clone();
+    let mut out = t.tools_of(&agent.name);
     let small = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
     if !small && !t.exact && agent.provider != "remote" && !out.iter().any(|n| n == "calc") {
         out.push("calc".into());

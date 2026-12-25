@@ -161,6 +161,18 @@ pub fn link(file: &mut File) -> Vec<String> {
         for w in &mut file.workflows {
             each_task(&mut w.body.steps, &mut settle);
         }
+        // Those an agent brings with it.
+        for a in &mut file.agents {
+            for name in &mut a.tools {
+                if tools.contains(name.as_str()) {
+                    continue;
+                }
+                if let Some(full) = file_workflow(name) {
+                    found.push((full.clone(), a.line));
+                    *name = short(&full).to_string();
+                }
+            }
+        }
     }
     for (full, line) in &found {
         let name = short(full).to_string();

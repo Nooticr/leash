@@ -114,6 +114,20 @@ fn declarations(file: &File) -> u32 {
         if !a.headers.is_empty() {
             all.push_str(&format!(" headers {:?}\n", a.headers));
         }
+        // What it brings to every task it does.
+        if !a.tools.is_empty() || !a.knows.is_empty() {
+            let knows: Vec<String> = (a.knows.iter())
+                .map(|k| {
+                    format!(
+                        "{} top {:?} {:?}",
+                        k.source,
+                        k.top,
+                        k.about.as_ref().map(|a| &a.1)
+                    )
+                })
+                .collect();
+            all.push_str(&format!(" brings {:?} {knows:?}\n", a.tools));
+        }
         // What an agent is given, what its text reads, where its address is
         // kept and what it does on a failure: only when there is any, so a
         // program written before agents took inputs reads as it did.

@@ -65,6 +65,8 @@ struct Site {
     task: String,
     line: usize,
     tools: Vec<String>,
+    /// Those of them that an agent brings, and which agents.
+    theirs: Vec<(String, Vec<String>)>,
     performers: Vec<Who>,
     ups: Vec<Who>,
     /// It hands work on to other agents, or makes steps.
@@ -248,7 +250,8 @@ impl<'f> Walk<'f> {
             task: t.name.clone(),
             line: t.line,
             tools,
-            performers: vec![who],
+            performers: std::iter::once(who).chain(Self::others(t, top)).collect(),
+            theirs: t.theirs.clone(),
             ups: ups.to_vec(),
             hands_on: !t.delegates.is_empty() || t.makes.is_some(),
         });
@@ -288,6 +291,12 @@ impl<'f> Walk<'f> {
         let known = named.into_iter().filter(|n| self.f.agent(n).is_some());
         out.extend(known.map(|n| Origin::Named(n.to_string(), line)));
         out
+    }
+
+    /// Whom a task may be handed to while it is done.
+    fn others<'w>(t: &'w Task, top: &'w str) -> impl Iterator<Item = Who> + 'w {
+        let to = t.hands.iter().flat_map(|h| &h.to);
+        to.map(move |r| Self::who(r, top))
     }
 
     fn who(r: &AgentRef, top: &str) -> Who {
@@ -334,7 +343,9 @@ impl<'f> Walk<'f> {
                         };
                         let performer = t.by.as_ref().or(at.first).map(|r| Self::who(r, top));
                         if self.f.asked.contains(&t.name) {
-                            let did = self.did(performer.iter().chain(&ups), t.line);
+                            let others: Vec<Who> = Self::others(t, top).collect();
+                            let all = performer.iter().chain(&others).chain(&ups);
+                            let did = self.did(all, t.line);
                             self.give(node(&crate::expr::work_key(&t.name)), did);
                         }
                         self.site(t, top, performer, &ups);
@@ -682,15 +693,21 @@ pub fn analyze(f: &File) -> Flow {
             at += 1;
         }
         for agent in &agents {
+            // Not those that another agent brings.
+            let its = |n: &&String| {
+                let whose = site.theirs.iter().find(|(x, _)| x == *n);
+                whose.is_none_or(|(_, who)| who.contains(agent))
+            };
+            let offered = || site.tools.iter().filter(its);
+            let mut tools = offered().peekable();
             // A quarantined agent is offered no tool, and hands in nothing
             // but the program's own words and fields marked `untrusted`.
             if f.agent(agent).is_some_and(|a| a.quarantined) {
                 let mut said = vec![];
-                if !site.tools.is_empty() {
+                if tools.peek().is_some() {
                     said.push(format!(
                         "it is offered {}: a quarantined agent has no tool",
-                        site.tools
-                            .iter()
+                        tools
                             .map(|t| format!("`{}`", f.full_tool(t).unwrap_or_else(|| t.clone())))
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -725,7 +742,7 @@ pub fn analyze(f: &File) -> Flow {
                         flow.errs.push(e);
                     }
                 }
-                for short in &site.tools {
+                for short in offered() {
                     let full = f.full_tool(short).unwrap_or_else(|| short.clone());
                     if !crate::unrecorded::acts(f, &full) {
                         continue;
@@ -739,7 +756,7 @@ pub fn analyze(f: &File) -> Flow {
                     }
                 }
             }
-            for short in &site.tools {
+            for short in offered() {
                 let full = f.full_tool(short).unwrap_or_else(|| short.clone());
                 let own = f.agent(agent);
                 if let Some(why) = own.and_then(|a| crate::by_provider::refuses(f, a, &full)) {

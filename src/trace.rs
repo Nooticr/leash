@@ -532,6 +532,14 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     t.attr(at, "leash.waited", true);
                 }
             }
+            // Another agent goes on with it: this one's part is over.
+            "task.handed" => {
+                if let Some(at) = t.open_attempt.remove(addr) {
+                    t.close(at, ts);
+                    t.attr(at, "leash.handed.to", d["to"].clone());
+                    t.attr(at, "leash.handed.why", d["why"].clone());
+                }
+            }
             "task.attempt_failed" | "task.attempt_interrupted" => {
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);

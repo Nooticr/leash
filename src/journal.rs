@@ -443,6 +443,7 @@ pub struct Journal {
     /// Attempts that waited on a person and went on, the same attempt,
     /// once the answer was in.
     resumed: HashMap<String, u32>,
+    handed: HashMap<String, u32>,
     /// Set when a line could not be written: a run must not go on unrecorded.
     pub broken: Option<String>,
     cost: HashMap<String, i64>,
@@ -515,6 +516,7 @@ impl Journal {
             started: HashMap::new(),
             interrupted: HashMap::new(),
             resumed: HashMap::new(),
+            handed: HashMap::new(),
             offered_calls: vec![],
             broken: None,
             cost: HashMap::new(),
@@ -923,6 +925,10 @@ impl Journal {
                 self.done.insert(addr, d["output"].clone());
             }
             "task.started" => *self.started.entry(addr).or_default() += 1,
+            "task.handed" => {
+                *self.handed.entry(addr.clone()).or_default() += 1;
+                *self.cost.entry(addr).or_default() += d["cost"].as_i64().unwrap_or(0);
+            }
             "agent.turn" | "tool.returned" => {
                 *self.ms.entry(addr).or_default() += d["ms"].as_i64().unwrap_or(0);
                 // It answered after all: it is there for the calls to come.
@@ -1219,6 +1225,10 @@ impl Journal {
     }
     pub fn resumed(&self, addr: &str) -> u32 {
         self.resumed.get(addr).copied().unwrap_or(0)
+    }
+    /// How many times the task here went from one agent to another.
+    pub fn handed(&self, addr: &str) -> u32 {
+        self.handed.get(addr).copied().unwrap_or(0)
     }
     /// Whether the last attempt begun at this step stopped to wait on a
     /// person (an approval of one of its calls, a rule that asks) and did
@@ -1527,6 +1537,7 @@ impl Journal {
             .rev()
             .filter(|e| {
                 e["kind"] == "task.attempt_failed"
+                    || e["kind"] == "task.handed"
                     || e["kind"] == "task.attempt_interrupted" && fell(e)
             })
             .take_while(|e| e["data"]["goes_on"] == agent)
@@ -2077,6 +2088,9 @@ impl Shared {
     pub fn resumed(&self, addr: &str) -> u32 {
         self.with(|j| j.resumed(addr))
     }
+    pub fn handed(&self, addr: &str) -> u32 {
+        self.with(|j| j.handed(addr))
+    }
     pub fn paused(&self, addr: &str) -> bool {
         self.with(|j| j.paused(addr))
     }
@@ -2176,7 +2190,9 @@ pub fn fell(e: &Value) -> bool {
 /// Whether this ends the conversation an attempt of `agent` could go on in:
 /// an attempt that fell, or one that another agent was to go on from.
 pub fn ended(e: &Value, agent: &str) -> bool {
-    fell(e) || e["kind"] == "task.attempt_failed" && e["data"]["goes_on"] != agent
+    fell(e)
+        || e["kind"] == "task.handed"
+        || e["kind"] == "task.attempt_failed" && e["data"]["goes_on"] != agent
 }
 
 pub fn key_of(parts: &[&str]) -> u32 {
@@ -2626,6 +2642,15 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["agent"]),
             d["failures"],
             s(&d["reason"])
+        ),
+        "task.handed" if d["back"] == true => {
+            format!("{}: {}", s(&d["from"]), short(&d["why"], 80))
+        }
+        "task.handed" => format!(
+            "{} to {}: {}",
+            s(&d["from"]),
+            s(&d["to"]),
+            short(&d["why"], 80)
         ),
         "task.escalated" => format!(
             "handed up from {} to {} after {} refused attempt(s)",

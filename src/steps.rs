@@ -239,14 +239,16 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
     }
     step.runs.insert(run.to_string());
     step.executions += 1;
-    let attempts = started.len() as u64;
+    // A task that goes from hand to hand is not tried again by it.
+    let handed = ex.events.iter().filter(|e| e["kind"] == "task.handed");
+    let attempts = (started.len() - handed.count().min(started.len() - 1)) as u64;
     step.attempts.push(attempts);
     let first = started[0]["data"]["agent"]
         .as_str()
         .unwrap_or("")
         .to_string();
     let mut current = first.clone();
-    let mut changed = false;
+    let (mut changed, mut handed) = (false, false);
     let t0 = started[0]["ts"].as_u64().unwrap_or(0);
     let mut t1 = t0;
     // Judge turns wait for the ensure line that follows them.
@@ -257,11 +259,12 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
         t1 = t1.max(e["ts"].as_u64().unwrap_or(0));
         match e["kind"].as_str().unwrap_or("") {
             "task.started" => {
-                current = d["agent"].as_str().unwrap_or("").to_string();
-                if current != first {
-                    changed = true;
-                }
+                let now = d["agent"].as_str().unwrap_or("").to_string();
+                let handed = std::mem::take(&mut handed);
+                changed |= now != current && !handed;
+                current = now;
             }
+            "task.handed" => handed = true,
             "tool.returned" => step.busy_ms += d["ms"].as_u64().unwrap_or(0),
             "judge.sampled" => {
                 if d["decision"] == "judged" {
@@ -284,7 +287,7 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
                     "picker"
                 } else if is_judge {
                     "judge"
-                } else if who != first {
+                } else if changed && who != first {
                     "escalation"
                 } else {
                     "producer"
@@ -520,6 +523,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
                 Some(
                     "task.started"
                         | "task.attempt_failed"
+                        | "task.handed"
                         | "task.done"
                         | "task.failed"
                         | "agent.turn"

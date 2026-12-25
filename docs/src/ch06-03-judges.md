@@ -447,10 +447,13 @@ passed over; see [the next section](ch06-04-learning.md).
 
 `with [frame]` shows the judge the values listed, beside the result: an
 `Image` (a picture file) or a `Url` of a picture is shown as a picture; any
-other text is shown in words (a transcript of a recording, for instance). In
+other text is shown in words (a transcript of a recording, for instance), and a record or a list as its fields. In
 Listing 6-13, `sonnet` is shown the photo and asked whether it shows the
 product. A file that is missing or is not a picture is a no that says so, and
 no judge is asked.
+
+A judge is shown the result and the criterion, and not what the task read. Where the criterion speaks of that, name it: `with [handbook]`, for a task that `knows: [handbook top 3]`, shows the
+passages the agent was given, so that *"says only what the passages say"* can be judged.
 
 Any judge may be shown texts. Only an `anthropic` agent, or an `openai` agent not asked for JSON text
 (`tool_calls: json`), can be sent pictures:

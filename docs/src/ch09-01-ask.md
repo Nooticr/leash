@@ -367,6 +367,8 @@ test "nobody answers" {
 - `timeout 48h then notify admin "..."`: after 48 hours, the admins are told
   once, and the question stays open.
 - `timeout 2d then abort`: after two days the run stops, failed.
+- `timeout 2d then skip`: after two days the run goes on without an answer. The question has to give a `T?`, which is then `none`, and
+  nobody can answer it any more. `timeout 2d then notify admin "..." skip` tells somebody first.
 
 A duration is a number and a unit: `30s`, `10m`, `48h`, `3d`. In a test,
 `later 49h` moves the run's clock on, as if the time had passed, and

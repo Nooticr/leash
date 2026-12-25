@@ -577,6 +577,7 @@ impl<'s> Parser<'s> {
                 source,
                 top,
                 about,
+                of: None,
                 line,
             });
             self.eat_sym(",");

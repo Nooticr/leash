@@ -519,7 +519,10 @@ impl<'a> Feed<'a> {
                 let ends_run = matches!(kind, "run.done" | "run.failed" | "run.cancelled");
                 // An attempt that was refused, or whose server died: another
                 // begins, and nothing of this one comes after that.
-                let cut = matches!(kind, "task.attempt_failed" | "task.attempt_interrupted");
+                let cut = matches!(
+                    kind,
+                    "task.attempt_failed" | "task.attempt_interrupted" | "task.handed"
+                );
                 let ends = cut || matches!(kind, "task.done" | "task.failed");
                 if ends_run || (ours && ends) {
                     let (now, later): (Vec<Bit>, Vec<Bit>) = bits.into_iter().partition(|b| {

@@ -140,6 +140,11 @@ impl Spotlight {
         out
     }
 
+    /// A text with what is held in it as it was, and no mark.
+    pub fn plain(&self, s: &str) -> String {
+        self.pieces(s).iter().map(|(text, _)| *text).collect()
+    }
+
     /// How many characters a text has with what is held in it.
     pub fn size(&self, s: &str) -> usize {
         self.pieces(s)

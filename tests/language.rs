@@ -9913,7 +9913,11 @@ workflow main() -> Text {
         "{}",
         host.prompt
     );
-    assert!(host.prompt.contains("call it first"), "{}", host.prompt);
+    assert!(
+        host.prompt.contains("call it before you hand in"),
+        "{}",
+        host.prompt
+    );
     // What a check says of the result that a shape can say is in the shape.
     let out = &host.shapes[0]["properties"]["out"];
     assert_eq!(out["minLength"], 1);

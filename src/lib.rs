@@ -37,6 +37,7 @@ pub mod db;
 pub mod deep;
 pub mod deploy;
 pub mod deployment;
+pub mod desks;
 pub mod doc;
 pub mod durable;
 mod each;
@@ -309,6 +310,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     if errs.is_empty() {
         errs = house::apply(file);
     }
+    desks::apply(file);
     webhook::give_roles(file);
     staff::of_the_case(file);
     if errs.is_empty() {
@@ -3588,7 +3590,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
                 continue;
             }
             "workflow.cancelled" => "cancelled",
-            "workflow.started" | "task.started" | "ask.answered" => "running",
+            "workflow.started" | "task.started" | "task.handed" | "ask.answered" => "running",
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
             "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
@@ -4040,6 +4042,7 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
             "task.started"
                 | "workflow.started"
                 | "task.attempt_failed"
+                | "task.handed"
                 | "agent.turn"
                 | "tool.returned"
                 | "ensure.passed"
@@ -4063,10 +4066,20 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
         };
         match kind {
             "workflow.started" => m["label"] = d["label"].clone(),
+            // To whom it went, each time: those are no tries of it.
+            "task.handed" => {
+                let r = json!({"from": d["from"], "to": d["to"], "why": d["why"]});
+                match m["handed"].as_array_mut() {
+                    Some(all) => all.push(r),
+                    None => m["handed"] = json!([r]),
+                }
+            }
             "task.started" => {
+                let went = m["handed"].as_array().map_or(0, |h| h.len() as u64);
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)
+                    .saturating_sub(went)
                     .max(m["attempts"].as_u64().unwrap_or(0));
                 m["attempts"] = json!(n);
                 for k in ["agent", "model", "label"] {
@@ -4076,9 +4089,11 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 }
             }
             "task.attempt_failed" => {
+                let went = m["handed"].as_array().map_or(0, |h| h.len() as u64);
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)
+                    .saturating_sub(went)
                     .max(m["attempts"].as_u64().unwrap_or(0));
                 m["attempts"] = json!(n);
             }

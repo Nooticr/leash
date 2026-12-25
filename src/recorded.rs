@@ -68,6 +68,10 @@ enum Says {
     Nothing,
     Returns(Value),
     Fails(String),
+    /// It gave the task to another agent: to whom, and why.
+    Hands(String, String),
+    /// Its words, where another agent leads.
+    Words(String),
 }
 
 /// Yes or no, why, and whether the judge was sure.
@@ -256,7 +260,9 @@ impl Tape {
                     }
                     for c in calls.into_iter().flatten() {
                         let called = text(&c["name"]);
-                        if called == "submit" {
+                        if called == crate::desks::TOOL {
+                            // Said by the event of its own, once it is done.
+                        } else if called == "submit" {
                             now.says = Says::Returns(match task_of(&path) {
                                 Some(t) => expr::handed_in(&c["args"], &t.out_name, &t.out_type, file),
                                 None => c["args"]
@@ -375,6 +381,19 @@ impl Tape {
                         if let Some(now) = tries.last_mut() {
                             now.says = Says::Fails(why.to_string());
                         }
+                    }
+                }
+                "task.handed" => {
+                    let tries = tape.tasks.entry(path.clone()).or_default();
+                    if open.insert(path, false) != Some(true) {
+                        tries.push(Try::default());
+                    }
+                    if let Some(now) = tries.last_mut() {
+                        let last = d["said"].as_array().and_then(|s| s.last());
+                        now.says = match d["back"] == true {
+                            true => Says::Words(last.map_or("", |s| text(&s["text"])).into()),
+                            false => Says::Hands(text(&d["to"]).into(), text(&d["why"]).into()),
+                        };
                     }
                 }
                 "task.done" => {
@@ -688,6 +707,18 @@ impl Tape {
         match &this.says {
             Says::Nothing => Ok(Turn {
                 text: String::new(),
+                ..Default::default()
+            }),
+            Says::Hands(to, why) => Ok(Turn {
+                calls: vec![ToolCall {
+                    id: crate::testing::call_id(req.turn, 0),
+                    name: crate::desks::TOOL.into(),
+                    args: json!({"to": to, "why": why}),
+                }],
+                ..Default::default()
+            }),
+            Says::Words(words) => Ok(Turn {
+                text: words.clone(),
                 ..Default::default()
             }),
             Says::Fails(why) => {
@@ -1503,6 +1534,8 @@ impl Writer<'_> {
         match s {
             Says::Nothing => None,
             Says::Fails(why) => Some(format!("fails {}", quoted(why))),
+            Says::Hands(to, why) => Some(format!("hands over to {to} {}", quoted(why))),
+            Says::Words(words) => Some(format!("says {}", quoted(words))),
             Says::Returns(v) => match lit(v, ty, self.file, 4) {
                 Ok(t) => Some(format!("returns {t}")),
                 Err(m) => {
@@ -2191,6 +2224,7 @@ fn happened(file: &File, events: &[Value], given: &[String]) -> Vec<String> {
         let line = match kind {
             "ensure.failed"
             | "task.attempt_failed"
+            | "task.handed"
             | "task.failed"
             | "tool.denied"
             | "gate.blocked"

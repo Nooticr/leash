@@ -125,11 +125,36 @@ fn spread(file: &mut File, sets: &[(String, Vec<String>)]) {
                     None => when.push(s.clone()),
                 }
             }
+            let whose = std::mem::take(&mut t.theirs);
+            for (n, who) in whose {
+                match of(&n) {
+                    Some(names) => t.theirs.extend(
+                        (names.iter().filter(|x| !said.contains(x)))
+                            .map(|x| (x.clone(), who.clone())),
+                    ),
+                    None => t.theirs.push((n, who)),
+                }
+            }
             t.tools = out;
             t.tools_when = when;
         };
     for w in &mut file.workflows {
         tasks(&mut w.body.steps, &mut each);
+    }
+    // And of what an agent brings with it.
+    for a in &mut file.agents {
+        if a.tools.iter().any(|n| of(n).is_some()) {
+            let mut out: Vec<String> = vec![];
+            for n in std::mem::take(&mut a.tools) {
+                let all = of(&n).cloned().unwrap_or_else(|| vec![n]);
+                out.extend(
+                    all.into_iter()
+                        .filter(|x| !out.contains(x))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            a.tools = out;
+        }
     }
 }
 

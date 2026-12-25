@@ -436,6 +436,8 @@ fn probe(file: &File) -> Vec<String> {
         tools_when: vec![],
         without: vec![],
         tools: vec![],
+        theirs: vec![],
+        hands: None,
         reads: vec![],
         fixed: vec![],
         requires: vec![],
@@ -604,6 +606,19 @@ impl Writing<'_> {
                         t.by.as_ref()
                             .map(|r| self.doer(r))
                             .unwrap_or_else(|| first.clone());
+                    // Whoever has it in the end hands it in, and holds it to
+                    // its own rules (`held`, as it runs).
+                    let to = t.hands.iter().filter(|h| !h.led).flat_map(|h| &h.to);
+                    let mut others: Vec<String> = to.filter_map(|r| self.doer(r)).collect();
+                    if !others.is_empty() {
+                        others.extend(who);
+                        for name in others {
+                            let e = self.seen.entry(name).or_default();
+                            e.0 += 1;
+                            e.1 += usize::from(t.out_type == Type::Text);
+                        }
+                        continue;
+                    }
                     match who {
                         Some(name) => {
                             let e = self.seen.entry(name.clone()).or_default();

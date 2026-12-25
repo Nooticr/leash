@@ -170,12 +170,6 @@ import "staff.json" as staff: List<Staff>
 people: staff
 "#;
 
-fn folder_of(name: &str) -> PathBuf {
-    std::env::temp_dir()
-        .join(format!("leash-seventeenth-{}", std::process::id()))
-        .join(name)
-}
-
 fn staffed(name: &str, src: &str) -> PathBuf {
     let d = folder(name, &format!("{STAFF}{src}"));
     std::fs::write(d.join("staff.json"), PEOPLE).unwrap();
@@ -418,3 +412,317 @@ test "an agent that fails" {
   expect result == "quick 0/0 0, deep 0/1 0"
 }
 "#;
+
+// `given report("r1") done after 15m`: until then it is at work, and hears
+// what is said to it.
+#[test]
+fn a_run_that_ends_later_hears_what_is_said_to_it() {
+    all_pass(
+        r#"
+use roles { owner }
+workflow report(topic: Text) -> Text { return topic }
+workflow desk(minutes: Int) -> Text {
+  spawn report(topic: "tides") -> id
+  wait minutes * 1m
+  tell report(id) "Half a page is enough" -> heard
+  return "{heard}"
+}
+test "in time" {
+  given report("r1") done after 15m returns "Tides."
+  run desk(minutes: 10) as owner
+  expect told report("r1") "Half a page"
+  expect result == "true"
+}
+test "too late" {
+  given report("r1") done after 15m returns "Tides."
+  run desk(minutes: 20) as owner
+  expect !told report("r1")
+  expect result == "false"
+}
+"#,
+    );
+}
+
+// An agent whose service failed too often is not asked, by the next run
+// either; when its rest is over, one task tries it. On both kinds of board.
+#[test]
+fn an_agent_whose_service_is_down_is_left_alone() {
+    all_pass(
+        r#"
+use roles { owner }
+agent quick { provider: anthropic  model: "m"  rest: 10m after 2 failures }
+agent spare { provider: anthropic  model: "m" }
+workflow hello(name: Text) -> Text {
+  task greet -> line: Text {
+    by: quick
+    goal: "Greet {name}"
+    ensure line.len > 0 else "it says something"
+    on fail { retry 1  escalate to spare  notify owner "{failure_reason}"  abort }
+  }
+  return line
+}
+workflow patient(name: Text) -> Text {
+  task greet -> line: Text {
+    by: quick
+    goal: "Greet {name}"
+    ensure line.len > 0 else "it says something"
+    on fail unavailable { retry 3 wait 5m }
+    on fail { notify owner "{failure_reason}"  abort }
+  }
+  return line
+}
+test "left alone, then tried again" {
+  task greet when name == "Ana" fails "503 busy" then fails "503 busy" then returns "Hello"
+  task greet returns "Hello"
+  run hello(name: "Ana") as owner
+  expect event agent.rests
+  expect event task.escalated
+  run hello(name: "Ben") as owner
+  expect !asked quick
+  expect asked spare
+  later 11m
+  run hello(name: "Cem") as owner
+  expect asked quick
+  expect !asked spare
+}
+test "one waits for it" {
+  task greet when name == "Ana" fails "503 busy" then fails "503 busy" then returns "Hello"
+  task greet returns "Hello"
+  run hello(name: "Ana") as owner
+  run patient(name: "Ben") as owner
+  later 20m
+  expect result == "Hello"
+  expect asked quick 1 times
+}
+"#,
+    );
+    refused(
+        "agent a { provider: anthropic  model: \"m\"  rest: 10m }\nmain() { say \"x\" }",
+        "`rest: 10m after 5 failures`",
+    );
+}
+
+// Nobody answered a question that may be gone on without.
+#[test]
+fn a_question_may_be_gone_on_without() {
+    all_pass(
+        r#"
+use roles { owner, clerk, boss }
+workflow a(id: Text) -> Text {
+  ask clerk -> word: Text? { label: "What do they say?"  show: id  timeout 2d then notify boss "no word on {id}" skip }
+  return "{id}: {word ?? "no word"}"
+}
+test "in time" {
+  run a(id: "1") as owner
+  later 1d
+  answer word with provide "yes" as clerk
+  expect result == "1: yes"
+}
+test "late" {
+  run a(id: "1") as owner
+  later 3d
+  expect result == "1: no word"
+  expect notified boss "no word on 1" 1 times
+}
+test "and an answer that comes later is refused" {
+  run a(id: "1") as owner
+  later 3d
+  answer word with provide "yes" as clerk refused
+}
+"#,
+    );
+    refused(
+        r#"use roles { owner }
+main() -> Text { ask owner -> word: Text { label: "Yes?"  timeout 2d then skip }  return word }"#,
+        "Text?",
+    );
+}
+
+// A tool done once for each number of the bill it takes, and a signal that
+// is a text.
+#[test]
+fn once_by_a_field_and_a_signal_that_is_a_text() {
+    all_pass(
+        r#"
+use roles { owner }
+type Bill { number: Text, cents: Int }
+tools bank {
+  url: "http://127.0.0.1:9/mcp"
+  tool pay(bill: Bill) -> Text once by bill.number "Pays a bill."
+}
+signal closed: Text
+workflow settle(bill: Bill) -> Text {
+  call pay(bill: bill) -> how: Text
+  emit closed("till {bill.number}")
+  return how
+}
+test "the second run pays nothing" {
+  tool pay returns "paid"
+  run settle(bill: { number: "7", cents: 100 }) as owner
+  expect called pay
+  expect emitted closed("till 7")
+  expect !emitted closed("till 8")
+  run settle(bill: { number: "7", cents: 120 }) as owner
+  expect !called pay
+  expect result == "paid"
+}
+"#,
+    );
+}
+
+// Several tabs of one person ask for the next piece of work at once: each is
+// given another. Two could be given the same one.
+#[test]
+fn the_next_piece_is_given_once() {
+    let d = staffed(
+        "next",
+        "workflow check(id: Text) -> Text { ask clerk -> fine: Bool { label: \"Fine?\"  show: id }  return \"{fine}\" }",
+    );
+    let s = serve(&d);
+    for i in 0..6 {
+        s.begin("check", json!({"id": format!("c{i}")}), "owner", "olga");
+    }
+    s.list("as=clerk&who=ana", 6);
+    let mut had: Vec<String> = std::thread::scope(|t| {
+        let ask = || s.post("/worklist/next", json!({"as": "clerk", "who": "ana"}));
+        let all: Vec<_> = (0..6).map(|_| t.spawn(ask)).collect();
+        all.into_iter()
+            .map(|h| {
+                let (code, r) = h.join().unwrap();
+                assert_eq!(code, 200, "{r}");
+                r.to_string()
+            })
+            .collect()
+    });
+    let runs = |v: &String| {
+        let v: Value = serde_json::from_str(v).unwrap();
+        v.pointer("/question/run")
+            .or(v.get("run"))
+            .unwrap_or(&v)
+            .to_string()
+    };
+    had = had.iter().map(runs).collect();
+    had.sort();
+    had.dedup();
+    assert_eq!(had.len(), 6, "{had:?}");
+}
+
+// Whom a question is put to, and who may answer it.
+#[test]
+fn a_clerk_prepares_what_a_manager_answers() {
+    let d = staffed(
+        "rights",
+        r#"
+workflow report(topic: Text) -> Text {
+  access { run: [owner]  answer finalise: [manager] }
+  ask clerk, manager -> finalise: Text { label: "The final text?"  show: topic }
+  return finalise
+}
+"#,
+    );
+    let s = serve(&d);
+    let run = s.begin("report", json!({"topic": "2026"}), "owner", "olga");
+    let l = s.list("as=clerk&who=ana", 1);
+    let ask = l["questions"][0]["ask"].clone();
+    let answer = |body: Value| s.post(&format!("/runs/{run}/answers"), body);
+    let (code, r) = answer(json!({"ask": ask, "answer": "claim", "as": "clerk", "who": "ana"}));
+    assert_eq!(code, 200, "{r}");
+    let (code, r) = answer(
+        json!({"ask": ask, "answer": "provide", "value": "Up.", "as": "clerk", "who": "ana"}),
+    );
+    assert!(
+        code == 400 && r.to_string().contains("manager"),
+        "{code} {r}"
+    );
+    let (code, r) =
+        answer(json!({"ask": ask, "answer": "pass", "to": "max", "as": "clerk", "who": "ana"}));
+    assert_eq!(code, 200, "{r}");
+    let (code, r) = answer(
+        json!({"ask": ask, "answer": "provide", "value": "Up.", "as": "manager", "who": "max"}),
+    );
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(s.output(&run), "Up.");
+    refused(
+        "use roles { owner, clerk }\nmain() -> Text { access { answer wrong: [owner] }  ask clerk -> x: Text { label: \"a\" }  return x }",
+        "wrong",
+    );
+}
+
+// A question put before its turn is early until its run has come to it.
+#[test]
+fn a_question_is_early_until_its_turn() {
+    let d = staffed(
+        "early",
+        r#"
+workflow trip(to: Text) -> Text {
+  ask manager -> budget: Bool { label: "Is there money?"  show: to }
+  ask clerk -> visa: Text { label: "What does a visa need?"  show: to  early: yes }
+  return "{budget} {visa}"
+}
+"#,
+    );
+    let s = serve(&d);
+    let run = s.begin("trip", json!({"to": "Lima"}), "owner", "olga");
+    let l = s.list("as=clerk&who=ana", 1);
+    assert_eq!(l["questions"][0]["early"], true, "{l}");
+    let m = s.list("as=manager&who=max", 1);
+    let ask = m["questions"][0]["ask"].clone();
+    let yes =
+        json!({"ask": ask, "answer": "provide", "value": true, "as": "manager", "who": "max"});
+    let (code, r) = s.post(&format!("/runs/{run}/answers"), yes);
+    assert_eq!(code, 200, "{r}");
+    let from = Instant::now();
+    loop {
+        let l = s.list("as=clerk&who=ana", 1);
+        if l["questions"][0]["early"] != true {
+            break;
+        }
+        assert!(from.elapsed() < Duration::from_secs(20), "{l}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// Two workflows of one name, one of which asks somebody: said, and not
+// looked at for ever.
+#[test]
+fn two_workflows_of_one_name_are_said_at_once() {
+    let d = staffed(
+        "twice",
+        r#"
+workflow part(id: Text) -> Text { ask clerk -> x: Text { label: "a"  show: id }  return x }
+workflow part(id: Text) -> Text { run part(id) -> y  return y }
+workflow whole(id: Text) -> Text { run part(id) -> y  return y }
+"#,
+    );
+    let from = Instant::now();
+    let o = leash(&d, &["check", "."]);
+    assert!(
+        !o.status.success() && said(&o).contains("part"),
+        "{}",
+        said(&o)
+    );
+    assert!(from.elapsed() < Duration::from_secs(20));
+}
+
+// What somebody declined counts apart from what they did.
+#[test]
+fn what_was_declined_is_no_work_done() {
+    staff_pass(
+        "declined",
+        r#"
+workflow check(id: Text) -> Text? { ask clerk -> x: Text? { label: "a"  show: id }  return x }
+workflow figures() -> Text {
+  let all = worked(["ana"], of: "check.x", within: 7d)
+  return all.map(p => "{p.done}/{p.failed}").join(",")
+}
+test "one of two" {
+  run check(id: "1") as owner who olga
+  answer x with provide "yes" as clerk who ana
+  run check(id: "2") as owner who olga
+  answer x with reject as clerk who ana
+  run figures() as owner who olga
+  expect result == "1/1"
+}
+"#,
+    );
+}

@@ -44,6 +44,9 @@ This chapter has four sections:
   hosts the engine may speak to.
 - [Agents that buy](ch08-04-buying.md): shops, proof that a person agreed, services
   paid by the call, sign-ins, and payments abroad that wait for outside checks.
+- [Agents that work together](ch08-05-together.md): what an agent brings to every
+  task it does, a task that goes from one agent to another, and agents that talk
+  with one of them leading.
 
 The running example is the shop's support desk from
 [Custom types](ch07-00-custom-types.md), now given a shop to act on: an API

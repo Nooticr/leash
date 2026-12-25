@@ -279,5 +279,5 @@ paid for once, even when its answer is lost. A `mandate` is signed only on a
 person's yes to that very purchase. What the law asks of a payment is answered
 by services you choose, and the payment waits for them.
 
-The next chapter, [People and approvals](ch09-00-people.md), is about the
-person who is asked.
+The next section, [Agents that work together](ch08-05-together.md), is about a task
+that several agents do between them.

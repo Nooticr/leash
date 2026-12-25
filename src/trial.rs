@@ -105,13 +105,22 @@ impl Trial {
     pub fn print(&self, file: &File) -> String {
         let of = |a: &AgentDecl| {
             let voice: Vec<&str> = a.house.persona.iter().map(|p| p.src.as_str()).collect();
-            json!([
+            let mut all = json!([
                 a.name,
                 crate::reuse::print_of(a),
                 format!("{:?}", a.system_parts),
                 a.max_turns,
                 voice
-            ])
+            ]);
+            // What it brings, where it brings any: a trial begun before
+            // agents did reads as it was.
+            if !a.tools.is_empty() || !a.knows.is_empty() {
+                let knows = a.knows.iter().map(|k| format!("{} {}", k.source, k.top));
+                all.as_array_mut().into_iter().for_each(|x| {
+                    x.push(json!([a.tools, knows.clone().collect::<Vec<_>>()]));
+                });
+            }
+            all
         };
         let all: Vec<Value> = self
             .agents()
@@ -565,7 +574,7 @@ fn read_run(
     // The tasks the agent began, and what became of each.
     let mut tasks: BTreeMap<&str, (bool, u64)> = BTreeMap::new();
     for e in events.iter().filter(|e| e["kind"] == "task.started") {
-        if e["data"]["agent"] == t.agent.as_str() {
+        if e["data"]["agent"] == t.agent.as_str() && e["data"]["resting"] != true {
             tasks
                 .entry(e["addr"].as_str().unwrap_or(""))
                 .or_insert((false, 0));

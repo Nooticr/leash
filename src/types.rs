@@ -957,7 +957,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
                             read(e, test.line, &mut t);
                         }
-                        for e in a.returns.iter().chain(&a.fails).chain(&a.so_far) {
+                        for e in a.values() {
                             read(e, test.line, &mut t);
                         }
                     }
@@ -6051,7 +6051,7 @@ impl<'a> Typer<'a> {
             kind.says()
         );
         for (what, names) in [
-            ("tools", &t.tools),
+            ("tools", &t.tools_of(&agent.name)),
             ("requires", &t.requires),
             ("answer", &t.answer_from),
         ] {
@@ -6231,7 +6231,7 @@ impl<'a> Typer<'a> {
                 let got = self.expr(e, scopes, &mut vec![], k.line);
                 self.fits(&got, &Type::Text, k.line, &format!("`about {src}`"));
             }
-            if self.f.knowledge_of(&k.source).is_some() {
+            if k.of.is_none() && self.f.knowledge_of(&k.source).is_some() {
                 names.insert(k.source.clone(), Some(Type::List(Box::new(Type::Text))));
             }
         }
@@ -6591,7 +6591,8 @@ impl<'a> Typer<'a> {
                     self.holds_past(&u.on, &u.src, u.line, scopes);
                 }
                 self.needs(&t.needs[from..], scopes, out, wf);
-                if let Some(by) = &t.by {
+                let to = t.hands.iter().flat_map(|h| &h.to);
+                for by in t.by.iter().chain(to) {
                     self.agent_ref(by, scopes);
                 }
                 if let Some(b) = t.best.as_ref().filter(|b| !b.by.handed) {

@@ -67,6 +67,7 @@ every word below as taken.
 | `route`, `reply`, `body` | puts a workflow at a plain address: a page, a form, a JSON call | [Serving](ch15-02-serving.md#pages-and-calls-of-your-own-route) |
 | `signed_in`, `claims` | takes callers who signed in elsewhere, and reads inputs from who they are | [Serving](ch15-02-serving.md#callers-who-signed-in-signed_in) |
 | `access` | who may start, watch and answer a workflow | [Roles and `ask`](ch09-01-ask.md) |
+| `answer` | in an `access`: who may answer one question, whoever it is put to | [Who may answer](ch11-08-people.md#who-may-answer-answer-finalise) |
 
 ### Steps
 
@@ -201,7 +202,7 @@ anywhere else: a value may be called `note` or `limit`.
 |---|---|---|
 | `label`, `show` | the question an `ask` puts, and what it shows | [Roles and `ask`](ch09-01-ask.md) |
 | `provide` | in an `ask` or `on fail`: a person supplies the value | [Roles and `ask`](ch09-01-ask.md) |
-| `timeout`, `then` | how long an `ask` or a wait lasts, and what happens after | [Roles and `ask`](ch09-01-ask.md) |
+| `timeout`, `then` | how long an `ask` or a wait lasts, and what happens after (`notify`, `abort`, `skip`) | [Roles and `ask`](ch09-01-ask.md) |
 | `approve`, `reject` | in a policy: a person says yes to each call; in a test, the answers | [Approvals and gates](ch09-02-approvals.md) |
 | `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
 | `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
@@ -264,6 +265,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `fresh` | in a test, after `pass`, `release` or `begin`: with nothing of what was drafted | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
+| `handoffs` | in a task: the agents it may be given to while it is worked on | [Agents that work together](ch08-05-together.md#handing-a-task-over-handoffs) |
+| `speakers` | in a task: the agents that talk, led by the task's own | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |
+| `rest` | in an agent: how long it is left alone once its service has failed so often | [A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |
 | `within`, `quiet` | on a task or a `call`: how long one attempt may take; on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
@@ -274,6 +278,7 @@ anywhere else: a value may be called `note` or `limit`.
 |---|---|---|
 | `expect` | what a test checks at the end | [Tests](ch14-01-tests.md) |
 | `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
+| `hands over to`, `says` | an agent gives a scripted task to another; a speaker's words | [Agents that work together](ch08-05-together.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |

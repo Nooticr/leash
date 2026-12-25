@@ -623,7 +623,7 @@ An outcome is one kind of expectation. The others read what the run left:
 | `expect event ensure.failed in answer` | the journal has that event, in that step if `in` is given |
 | `expect told answer "A-17"`, `expect !told answer "4111"` | the agent of task `answer` was sent that text in its first message, or was not |
 | `expect begun celebrate` | a `spawn` or a signal began that workflow (put on record, not played); `expect begun celebrate(who: "Ana")`, with this |
-| `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it |
+| `expect emitted order_paid` | the run said that signal; `expect emitted order_paid(id: "A-17")`, with this in it (`expect emitted closed("till 3")`, for one that is a text) |
 | `expect notified owner "not charged"` | a `notify` to that role had these words (any, without them) |
 | `expect emitted order_paid 2 times`, `expect !event run.failed` | so many of them, or none: of an `event`, of what was `begun`, `emitted` or `notified` |
 | `expect asked claude in answer`, `expect !asked gpt` | that agent was given the task (each attempt counts), or was asked nothing. For a program that chooses its agent, or hands a task to another when one fails |

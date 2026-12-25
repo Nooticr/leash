@@ -285,6 +285,8 @@ struct St {
     /// Its place by name (`main/reply`), as the pieces of an answer say it.
     path: String,
     attempt: u64,
+    /// How often it went to another agent: those are no tries.
+    handed: u64,
     started: Option<u64>,
     ended: Option<u64>,
     /// Why the last attempt was refused, while the task is tried again.
@@ -515,7 +517,8 @@ impl View {
                 st.path = s(&ev["path"]);
                 st.status = Status::Running;
                 st.started.get_or_insert(ts);
-                st.attempt = d["attempt"].as_u64().unwrap_or(1);
+                let n = d["attempt"].as_u64().unwrap_or(1);
+                st.attempt = n.saturating_sub(st.handed).max(1);
                 st.agent = d["agent"].as_str().map(String::from);
                 st.turns = 0;
                 st.tool = None;
@@ -537,6 +540,7 @@ impl View {
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
             "task.attempt_interrupted" => {}
+            "task.handed" => self.steps.entry(addr).or_default().handed += 1,
             "task.attempt_resumed" => {
                 let st = self.steps.entry(addr).or_default();
                 if st.status == Status::Waiting {

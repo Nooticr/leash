@@ -41,7 +41,7 @@ pub const MAX_SOURCE: usize = 20_000;
 
 /// Lines of what an agent wrote are numbered from here, so that an error of
 /// the compiler can be told to be about it.
-const SPAN: usize = 999 * crate::FILE_SPAN;
+pub(crate) const SPAN: usize = 999 * crate::FILE_SPAN;
 
 /// Whether a tool, by its full name, is one of these two.
 pub fn is(full: &str) -> bool {
@@ -358,6 +358,9 @@ impl Walk<'_> {
                     }
                     if let Some(acts) = &t.on_fail {
                         self.actions(acts, t.line);
+                    }
+                    for r in t.hands.iter().flat_map(|h| &h.to) {
+                        self.agent(r, t.line);
                     }
                     if !t.delegates.is_empty() {
                         for d in &t.delegates {

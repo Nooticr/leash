@@ -82,6 +82,35 @@ what it does about it (a choice type, `.vouch("…")`, an approval).
   the status. The same holds for an MCP server's refusal of a request. What an MCP tool itself answers with `isError` is its answer, and is read.
 - An input that the program gives a tool by itself (`tools: [refund(customer: order.customer)]`) could be read by the agent in what it was told of its earlier calls.
 
+**A task may go from one agent to another, and agents may talk.** Who should go on is sometimes known only once the work has begun: a customer writes to the front desk, and what
+they want is a refund ([Agents that work together](docs/src/ch08-05-together.md)).
+
+- `handoffs: [billing, tech] up to 4` in a task: whoever has it may give it to one of these, who goes on in the same conversation, with its own system text and its own tools. Whoever has the task at the end hands in
+  the result, held to every `ensure`. It counts as no failure and as no attempt; a run that stops in between goes on with whoever had it, and makes no call twice.
+- `speakers: [writer, critic] up to 6`: the task's agent leads a talk. It gives the floor to one of them, who reads all that was said and answers in words; only the leader hands in the result.
+- An agent may bring its own `tools: [refund]` and `knows: [tariffs top 3]` to every task it does. The rules on untrusted text and on private data see the tools of every agent a task may come to.
+- `work(reply).by` is who handed in, so the next message of a customer can go to whoever answered the last one. `work(reply).log` is the whole talk.
+- In a test, `task reply hands over to billing "why" then calls refund(...) then returns "..."`, and `then says "..."` for a speaker. `leash explain` shows what each of them is sent, and a recorded run becomes a test with them.
+
+**An agent whose service is down is left alone.** `rest: 10m after 5 failures` in an agent counts the failures of its service over all the runs. Then its tasks go to their `escalate to` at once, with no request made, until one
+task has tried it again after ten minutes ([Kinds of failure](docs/src/ch10-02-kinds.md)).
+
+**Questions to people.**
+
+- `timeout 2d then skip` goes on with `none` where nobody answered, for a question that gives a `T?`.
+- `access { answer finalise: [director] }` says who may answer one question, apart from whom it is put to: a clerk takes it and prepares it, a director answers.
+- `worked(team, of: "claim.paid", within: 90d)` counts one step, and the last ninety days. `failed` is what was declined, or closed as `blocked`. The list may be of agents, counted by their tasks.
+
+**Smaller things.**
+
+- `once by bill.number` names a field of a record the tool takes.
+- A judge may be shown what the task looked up, `with [handbook]`, and any value: a list of records passed `leash check` and failed every time.
+- `expect emitted closed("till 3")` is for a signal that is a text, and `expect !begun other` sees a workflow that was played by `run`.
+- `let before = <metric>` read after a wait gave the metric as it was then, and not as it was when the line was played.
+- `xs.count(x => x.bad)` was refused as untrusted text, where `xs.filter(x => x.bad).len` was not. A number may stand before `=>`: `"regular" if sum < 100 EUR => 2`.
+- `.slice(0, 7)` passed `leash check` and failed each run: places are counted from 1, and the compiler says so.
+- `leash check` warns of an `on fail` that nothing in its workflow would play, as for a refusal by a person.
+
 **A limit on an agent's turns or money over a window did not hold.** `limit turns 60 per 1m`, and `limit money "5.00" USD per hour for writer`, count each turn on the board,
 under the run's name and the place of the step. That was cut to 24 letters, of which the run's name takes most: the turns of a loop, or of one task, were counted as one.
 With a limit of 2 turns a day a run of 2.8.0 took 12, and with one of 3 dollars it spent 12. **2.8.0 has this.** Each turn is counted now. Limits on calls

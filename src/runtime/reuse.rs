@@ -121,7 +121,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             system,
             goal,
             read,
-            self.know_text(),
+            self.know_text(&agent.name),
             self.lessons_text(t),
             self.rounds
                 .iter()

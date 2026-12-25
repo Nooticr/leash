@@ -414,7 +414,8 @@ doing the thing twice.
 - **Across runs**, `once by <input>` makes the value of that input name the
   thing done. Whichever run asks, for whatever other arguments, the call is
   made once for each value; the next run that asks is given the first
-  answer, and nobody is asked to approve a call that is not made.
+  answer, and nobody is asked to approve a call that is not made. Where the tool takes a record, a field of it
+  names the thing: `tool pay(bill: Bill) -> Text once by bill.number`.
 
 *Listing 8-3: a refund done once for each order, whichever run asks (main.leash)*
 
@@ -628,7 +629,7 @@ main/settle  (agent desk, attempt 1)
     | 
     | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
     | 
-    | This task is done with `refund`: call it first. You can hand in only after it has answered.
+    | This task is done with `refund`: call it before you hand in. You can hand in only after it has answered.
     | 
     | `said` is accepted only if every one of these holds:
     | - said.lower.contains("refund"): it says what was done

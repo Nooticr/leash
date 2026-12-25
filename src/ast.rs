@@ -754,6 +754,25 @@ impl Task {
     pub fn may_be_left(&self) -> bool {
         !self.unless.is_empty() || self.on_fail.as_deref().is_some_and(crate::failure::skips)
     }
+
+    /// Whether this agent is offered this tool of the task: one of the
+    /// task's own, or one that the agent brings.
+    pub fn offers(&self, tool: &str, agent: &str) -> bool {
+        let its = self.theirs.iter().find(|(n, _)| n == tool);
+        its.is_none_or(|(_, who)| who.iter().any(|w| w == agent))
+    }
+
+    /// The tools this agent is offered when it does the task.
+    pub fn tools_of(&self, agent: &str) -> Vec<String> {
+        let its = |n: &&String| self.offers(n, agent);
+        self.tools.iter().filter(its).cloned().collect()
+    }
+
+    /// The tools the task names itself, whoever does it.
+    pub fn tools_named(&self) -> Vec<String> {
+        let own = |n: &&String| !self.theirs.iter().any(|(x, _)| x == *n);
+        self.tools.iter().filter(own).cloned().collect()
+    }
 }
 
 impl Step {
@@ -766,6 +785,8 @@ impl Step {
                 if let Some(by) = &mut t.by {
                     out.extend(by.args.iter_mut());
                 }
+                let to = t.hands.iter_mut().flat_map(|h| &mut h.to);
+                out.extend(to.flat_map(|r| &mut r.args));
                 if let Some(parts) = &mut t.system {
                     parts_mut(parts, &mut out);
                 }
@@ -3128,6 +3149,22 @@ pub struct Sometimes {
     pub line: usize,
 }
 
+/// `handoffs: [billing, tech] up to 4`: whom the agent at work may hand the
+/// task to, who goes on in the same conversation. `speakers: [critic, writer]
+/// up to 10`: whom the task's agent, which leads, may give the floor to.
+#[derive(Debug, Clone)]
+pub struct Hands {
+    pub to: Vec<AgentRef>,
+    /// How many times it changes hands at most.
+    pub most: u32,
+    /// Only the task's own agent says who goes on, and hands in: whoever it
+    /// names speaks once, and the floor is its own again.
+    pub led: bool,
+    pub line: usize,
+    /// The task as whoever is given the floor has it, made when first asked.
+    pub floor: std::sync::OnceLock<Box<Task>>,
+}
+
 /// A tool of a task with some of its inputs given by the program.
 #[derive(Debug, Clone)]
 pub struct Fixed {
@@ -3167,6 +3204,12 @@ pub struct Task {
     /// result that the agent may not hand in (`crate::narrow`).
     pub without: Vec<Sometimes>,
     pub tools: Vec<String>,
+    /// Of these, the ones an agent brings with it (`agent billing { tools:
+    /// [refund] }`), each with the agents that do: nobody else who does the
+    /// task is offered them.
+    pub theirs: Vec<(String, Vec<String>)>,
+    /// Whom the task may be handed to while it is done.
+    pub hands: Option<Hands>,
     /// `tools: [refund(customer: order.customer)]`: what the program gives
     /// a tool itself. The agent is not told of these inputs, and what it
     /// calls the tool with cannot change them.
@@ -3262,7 +3305,10 @@ impl Task {
             && text
             && agent.does.is_none()
             && agent.provider != "remote"
-            && !(shaped && !(self.tools.is_empty() && agent.skills.is_empty()))
+            && !(shaped
+                && !(self.tools_of(&agent.name).is_empty()
+                    && self.hands.is_none()
+                    && agent.skills.is_empty()))
     }
 }
 
@@ -3357,6 +3403,9 @@ pub struct Knows {
     pub source: String,
     pub top: usize,
     pub about: Option<(Expr, String)>,
+    /// The agent that brings it (`agent billing { knows: [tariffs] }`): it is
+    /// looked up when that agent does the task, and for it alone.
+    pub of: Option<String>,
     pub line: usize,
 }
 
@@ -5007,6 +5056,11 @@ pub struct AgentDecl {
     /// `tools: none`: a model that cannot call tools (its tasks may name
     /// none, and what a task needs of tools goes to an agent that can).
     pub no_tools: bool,
+    /// `tools: [refund, invoices]`: what it is offered in every task it does,
+    /// beside the task's own.
+    pub tools: Vec<String>,
+    /// `knows: [tariffs top 3]`: the same of what it looks things up in.
+    pub knows: Vec<Knows>,
     /// `model: huggingface("owner/name", "q4_k_m")`: a model fetched from
     /// the hub, for `provider: local`.
     pub source: Option<(String, String)>,
@@ -5514,13 +5568,44 @@ pub struct ScriptAttempt {
     pub returns: Option<Expr>,
     /// `fails "529 overloaded"`: the model itself does not answer, and why.
     pub fails: Option<Expr>,
+    /// `hands over to billing "a refund"`: whom it hands the task to, or
+    /// gives the floor to, and why.
+    pub hands: Option<(String, Expr)>,
+    /// `says "too long"`: what it says on the floor it was given.
+    pub says: Option<Expr>,
 }
 
 impl ScriptAttempt {
     /// Whether it says what the agent calls, and not how the attempt ends:
     /// what comes after its `then` is the next turn, where there is one.
     pub fn goes_on(&self) -> bool {
-        !self.calls.is_empty() && self.returns.is_none() && self.fails.is_none()
+        !self.calls.is_empty() && !self.ends()
+    }
+
+    /// Whether it says how the attempt ends.
+    pub fn ends(&self) -> bool {
+        self.returns.is_some()
+            || self.fails.is_some()
+            || self.hands.is_some()
+            || self.says.is_some()
+    }
+
+    /// The values its line holds, beside what its calls are given.
+    pub fn values(&self) -> impl Iterator<Item = &Expr> {
+        let why = self.hands.as_ref().map(|(_, e)| e);
+        let ends = [&self.returns, &self.fails, &self.says, &self.so_far];
+        ends.into_iter().flatten().chain(why)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let why = self.hands.as_mut().map(|(_, e)| e);
+        let ends = [
+            &mut self.returns,
+            &mut self.fails,
+            &mut self.says,
+            &mut self.so_far,
+        ];
+        ends.into_iter().flatten().chain(why)
     }
 }
 
@@ -6665,6 +6750,10 @@ impl AgentDecl {
         }
         if !writes(self, "tools") {
             self.no_tools = base.no_tools;
+            self.tools = base.tools.clone();
+        }
+        if !writes(self, "knows") {
+            self.knows = base.knows.clone();
         }
         if !writes(self, "max_tokens") {
             self.max_tokens = base.max_tokens;

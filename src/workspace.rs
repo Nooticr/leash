@@ -2057,7 +2057,8 @@ pub fn facts(file: &File) -> Facts {
                     .or_default()
                     .push(r.target.clone()),
                 Step::Task(t) => {
-                    if let Some(by) = &t.by {
+                    let to = t.hands.iter().flat_map(|h| &h.to);
+                    for by in t.by.iter().chain(to) {
                         let v = f.agents.entry(wf.to_string()).or_default();
                         if !v.contains(&by.name) {
                             v.push(by.name.clone());

@@ -540,6 +540,7 @@ function one(id) {
       case "ensure.passed": return p("Held: ", el("code", null, d.ensure));
       case "ensure.failed": return p(el("b", { class: "wrong" }, "Refused: "), el("code", null, d.ensure), d.why && ` ${d.why}`, d.output !== undefined && el("pre", null, words(d.output)));
       case "task.attempt_failed": return p(el("b", { class: "wrong" }, `Try ${d.attempt} failed`), el("pre", null, words(d.reason)));
+      case "task.handed": return p(d.back ? "Said its words; back to " : "Handed over to ", el("b", null, d.to), d.why && el("pre", null, words(d.why)));
       case "task.failed": case "workflow.failed": return p(el("b", { class: "wrong" }, "Failed"), el("pre", null, words(d.reason)));
       case "task.done": return p(el("b", null, "Handed in"), el("pre", null, words(d.output)));
       case "tools.together": return p("Called together: ", el("b", null, (d.tools || []).join(", ")));

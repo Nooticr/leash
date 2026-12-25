@@ -25,6 +25,7 @@ const TIMEOUT: u8 = 6;
 const RECEIVED: u8 = 7;
 const ON_ERROR: u8 = 8;
 const ON_CANCEL: u8 = 9;
+const HANDED: u8 = 10;
 
 fn key<T>(node: &T, what: u8) -> Key {
     (node as *const T as usize, what)
@@ -344,6 +345,7 @@ impl<'a> Marker<'a> {
                         .iter()
                         .any(|k| self.ix.has(&a, k));
                     self.mark(key(t, FAILED), failed);
+                    self.mark(key(t, HANDED), self.ix.has(&a, "task.handed"));
                 }
                 Step::Ask(k) => {
                     let a = num(k.num);
@@ -578,6 +580,14 @@ impl<'a> Lister<'a, '_> {
                     let handled = t.on_fail.is_some()
                         || policy.on_fail
                         || agent.is_some_and(|a| self.agent_has_policy(&a));
+                    if t.hands.is_some() {
+                        self.push(
+                            key(t, HANDED),
+                            true,
+                            format!("task `{}` going to another agent", t.name),
+                            t.line,
+                        );
+                    }
                     if handled {
                         self.push(
                             key(t, FAILED),
