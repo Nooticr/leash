@@ -303,6 +303,21 @@ ok    one for the other side of the sea
 A wait reads them too: `wait for signal paid where p.id == id && (received(p).source ?? "") == "https://bank.example" timeout 2d -> p`. From
 outside they are `--subject`, `--source`, `--time` and `--expires` of `leash emit`, and fields of the same names in the body of `POST /signals`.
 
+A signal is kept a week, or as long as its declaration says, for a run that is under way and has not come to its wait yet
+([Exactly once](ch11-02-waiting.md#exactly-once)). `leash signals` shows those that are kept, and takes back one that was said by mistake:
+
+```text
+$ leash signals . paid --where 'cents > 100'
+paid             2026-12-25T11:22:24.901Z  A2  by owner  {"id":"A2","cents":200}
+1 kept
+$ leash signals . drop paid A2
+1 signal(s) `paid` taken back
+```
+
+No run hears it after that; a run that it began goes on. `drop paid --where '…'` takes back each of which the
+condition holds. A server does the same at `GET /signals?name=paid&where=…`, `DELETE /signals/paid/A2` and
+`DELETE /signals/paid?where=…`.
+
 Another program can hear your signals, and you its, in a format that is not of Leash: see
 [events between programs](ch15-02-serving.md#events-between-programs-cloudevents).
 

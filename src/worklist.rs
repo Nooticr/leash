@@ -327,7 +327,7 @@ fn compared(a: &Value, b: &Value) -> Ordering {
 
 /// `where`: a condition over the fields of the work, as one is written in a
 /// program, of fields, values and what compares them.
-fn condition(src: &str) -> Result<Expr, String> {
+pub(crate) fn condition(src: &str) -> Result<Expr, String> {
     let wrong = |m: &str| {
         format!("`where` is a condition over the fields of the work, `cents > 1000 && store == \"north\"`: {m}")
     };
@@ -365,7 +365,34 @@ fn names(e: &Expr) -> Vec<String> {
 /// Whether the condition holds of a piece of work: not where it lacks what
 /// is asked of it.
 fn holds(file: &File, only: &Expr, v: &Value) -> bool {
-    let fields = work(v);
+    fits(file, only, work(v))
+}
+
+/// A condition that reads what none of these has is a mistake, and said:
+/// it would hold of nothing.
+pub(crate) fn readable(only: &Expr, all: &[Value]) -> Result<(), String> {
+    for n in names(only) {
+        if all.is_empty() || all.iter().any(|v| !v[n.as_str()].is_null()) {
+            continue;
+        }
+        let mut known: Vec<&str> = all
+            .iter()
+            .filter_map(Value::as_object)
+            .flat_map(|o| o.iter().filter(|(_, v)| !v.is_null()))
+            .map(|(k, _)| k.as_str())
+            .collect();
+        known.sort_unstable();
+        known.dedup();
+        return Err(format!(
+            "`where` reads `{n}`, which none of these has: they have {}",
+            known.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// The same, of its fields.
+pub(crate) fn fits(file: &File, only: &Expr, fields: &Value) -> bool {
     let known = names(only).iter().all(|n| !fields[n.as_str()].is_null());
     known && crate::testing::eval_in(file, only, fields).is_ok_and(|r| r == true)
 }

@@ -165,6 +165,10 @@ impl Own {
                 "every" => {
                     let d = text()?;
                     schedule::validate_when(&When::Every(d.clone()), None).map_err(&bad)?;
+                    // The program may say seconds; a tenant's own is a minute at least.
+                    if schedule::duration(&d).is_ok_and(|ms| ms < 60_000) {
+                        return Err(bad(format!("`every {d}`: a minute at least")));
+                    }
                     own.every = Some(d);
                 }
                 "zone" => {
@@ -404,6 +408,8 @@ pub struct Hours<'a> {
     /// Whether the tenant named that zone.
     pub own_zone: bool,
     spread: i64,
+    /// `after`: by how much the tenant's first run is put off.
+    share: i64,
     quiet: Option<Held>,
 }
 
@@ -488,6 +494,13 @@ enum Kind {
     Written,
     /// On the grid of a duration.
     Every(i64),
+    /// `step` after the last run ended, and each `step` from there as long as
+    /// none begins. `first`: none was ever begun.
+    After {
+        base: i64,
+        step: i64,
+        first: bool,
+    },
     /// Moments of days, in the tenant's zone.
     Days(Days),
 }
@@ -608,8 +621,14 @@ pub fn hours<'a>(
         zone: written,
         own_zone: false,
         spread: schedule::offset_ms(s, tenant),
+        share: 0,
         quiet: None,
     };
+    if matches!(s.when, When::After(_)) {
+        // Unknown until `from_last` says how the last run stands.
+        h.kind = Kind::Never;
+        h.share = std::mem::take(&mut h.spread);
+    }
     let Some(decl) = s
         .shift
         .as_ref()
@@ -758,11 +777,31 @@ fn kind(
             }),
             day,
         ),
-        When::At(_) | When::Start => return None,
+        When::At(_) | When::Start | When::After(_) => return None,
     })
 }
 
 impl Hours<'_> {
+    /// `after 10m`: its moments are a run's. The run that is going, if one is:
+    /// there is no moment until it has ended. `since`: from when the first run
+    /// is due, where none was ever begun.
+    pub fn from_last(&mut self, last: schedule::Last, since: i64) -> Option<String> {
+        let When::After(d) = &self.s.when else {
+            return None;
+        };
+        let step = schedule::duration(d).unwrap_or(i64::MAX / 4);
+        let (base, first) = match last {
+            schedule::Last::Going(id) => {
+                self.kind = Kind::Never;
+                return Some(id);
+            }
+            schedule::Last::Ended(at) => (at, false),
+            schedule::Last::Never => (since + self.share - step, true),
+        };
+        self.kind = Kind::After { base, step, first };
+        None
+    }
+
     /// The moments after `after` and before `until`, in order, `most` at most.
     pub fn following(&self, after: i64, until: i64, most: usize) -> Vec<Moment> {
         match &self.quiet {
@@ -864,6 +903,16 @@ impl Hours<'_> {
                     at = t;
                 }
             }
+            Kind::After { base, step, first } => {
+                let mut n = ((after - base).div_euclid(*step) + 1).max(1);
+                while base + n * step < until && out.len() < most {
+                    let at = base + n * step;
+                    // The first has one name, whichever server begins it.
+                    let run = self.name(if *first { 0 } else { at });
+                    out.push(Moment { at, run });
+                    n += 1;
+                }
+            }
             Kind::Every(step) => {
                 let mut t = (after - spread).div_euclid(*step) * step + step;
                 while t + spread < until && out.len() < most {
@@ -884,7 +933,7 @@ impl Hours<'_> {
     }
 
     fn name(&self, at: i64) -> String {
-        schedule::run_id(self.workflow, self.index, at)
+        schedule::moment_id(self.s, self.workflow, self.index, at)
     }
 
     fn days(
@@ -989,10 +1038,13 @@ impl Hours<'_> {
     /// A moment as people read it, in the zone it is kept in.
     pub fn show(&self, at: i64) -> String {
         match Utc.timestamp_millis_opt(at).single() {
-            Some(t) => t
-                .with_timezone(&self.zone)
-                .format("%Y-%m-%d %H:%M %Z")
-                .to_string(),
+            Some(t) => {
+                let shape = match schedule::fine(self.s) {
+                    true => "%Y-%m-%d %H:%M:%S %Z",
+                    false => "%Y-%m-%d %H:%M %Z",
+                };
+                t.with_timezone(&self.zone).format(shape).to_string()
+            }
             None => at.to_string(),
         }
     }

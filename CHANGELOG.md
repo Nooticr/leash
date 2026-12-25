@@ -151,6 +151,13 @@ places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 brokers speak. They are heard whole, by their headers, or several at once. What runs say is sent from their journals, at least once and in order, and waits while the other side is down. Seven of the seventeenth round's readers' lines
 came down to an envelope written by hand.
 
+**Part of a queue cleared, and signals taken back.** `leash carried . jobs drop --where 'kind == "old"'` drops each item that is so, and
+`leash signals . paid` lists the signals that are kept for runs under way; `leash signals . drop paid A2` takes one back ([What a signal says of
+itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)). The server does the same: `DELETE /carried/jobs?where=…`, `GET /signals`, `DELETE /signals/paid/A2`.
+
+**`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
+took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).
+
 **All of it, or none: `together { close orders o done  note shop.left -= o.count  add parcels p  emit packed(o) }`.** ([together](docs/src/ch12-03-notes.md#all-of-it-or-none-together)) What
 the steps of the block write is one change: no other run sees half of it, and where one step is refused nothing is kept and no signal goes out. A run that stops right after the change says the signals when it goes on.
 A tool, an agent or a person cannot stand in it: the compiler says so. `together` is a word of the language now where `{` follows it.

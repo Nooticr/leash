@@ -3203,6 +3203,9 @@ pub enum When {
     Cron(String),
     /// A duration, counted from the hour: `every 15m` is :00, :15, :30, :45.
     Every(String),
+    /// That long after the last run it began has ended; the first, when a
+    /// server starts and it never began one.
+    After(String),
     /// Once, at a date and time.
     At(String),
     /// Each time a server starts with the program.
@@ -3214,6 +3217,7 @@ impl When {
         match self {
             When::Cron(c) => format!("cron \"{c}\""),
             When::Every(d) => format!("every {d}"),
+            When::After(d) => format!("after {d}"),
             When::At(t) => format!("at \"{t}\""),
             When::Start => "at start".into(),
         }

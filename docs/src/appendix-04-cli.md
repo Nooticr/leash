@@ -350,7 +350,12 @@ leash: a workflow language for agents
                                          `queue pass|share ID NAME`, `queue note ID WORDS` and
                                          `queue draft ID JSON`, each with --as ROLE --who NAME (and
                                          `close` with --evidence JSON);
+                                         `queue drop --where 'size > 10'`: each item that is so;
                                          `--figures`: time to take and close, reopened, overdue, approvals
+  leash signals <program> [NAME | drop NAME [ID]] [--where CONDITION] [--runs DIR] [--json yes]
+                                         the signals that are kept for runs under way that wait for
+                                         one, or have not come to their wait;
+                                         `drop`: taken back, so that none hears them
   leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
                 [--step NAME] [--state offered|taken|suspended] [--where COND] [--limit N]
                 [--sort pressing|priority|due|oldest|newest|FIELD|-FIELD] [--runs DIR] [--json yes]
@@ -462,6 +467,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |
 | `leash emit <program-or-workspace> <signal> --as <role> [--transport URL]` | a signal from outside (with a transport, published to the log for members on other machines) |
+| `leash signals <program> [NAME \| drop NAME [ID]] [--where CONDITION] [--json yes]` | the signals kept for runs under way that wait for one, or have not come to their wait; `drop`: taken back, so that none hears them |
 | `leash new --list` | the examples that are inside `leash`, each with a line on what it is |
 | `leash new <dir> --from <example>` | that example, written into `<dir>` (new, or empty), then the next steps: `cd`, `leash check`, `leash test`, and `cp .env.example .env` when it has one; refused with `--agent` |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |

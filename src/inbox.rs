@@ -403,6 +403,25 @@ impl FileInbox {
         out
     }
 
+    /// Every signal that is kept, in no order.
+    pub fn every(&self) -> Vec<Signal> {
+        let all = self.all().into_iter();
+        all.filter_map(|(path, _)| read(&path)).collect()
+    }
+
+    /// Takes one back: from now on it is for nobody. Its id is known still,
+    /// so that the same delivery again is the same event.
+    pub fn take_back(&self, s: &Signal) -> Result<(), String> {
+        let mut gone = s.clone();
+        gone.value = Value::Null;
+        gone.about.until = Some(now_ms());
+        let target = self.file_of(&s.id);
+        let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
+        crate::private::write(&tmp, gone.to_json().to_string())
+            .and_then(|()| std::fs::rename(&tmp, &target))
+            .map_err(|e| format!("{}: {e}", target.display()))
+    }
+
     /// What has been kept as long as it is to be is let go of.
     pub fn forget_old(&self) {
         let now = now_ms();

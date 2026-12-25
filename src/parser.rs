@@ -9015,8 +9015,14 @@ impl<'s> Parser<'s> {
                 at_shift = true;
                 When::Cron(String::new())
             }
-            _ => match self.bump() {
-                Tok::Dur(d) => When::Every(d),
+            word => match (self.bump(), word) {
+                (Tok::Dur(d), "after") => When::After(d),
+                (Tok::Dur(d), _) => When::Every(d),
+                (_, "after") => {
+                    return Err(format!(
+                        "line {line}: `schedule after` takes a duration, how long after its last run has ended the next begins: 30s, 10m, 1d"
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "line {line}: `schedule every` takes a duration: 15m, 6h, 1d"
@@ -9695,7 +9701,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 b.budget = Some(self.budget()?);
             } else if self.is_kw("schedule")
-                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at" | "shift"))
+                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "after" | "at" | "shift"))
             {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {

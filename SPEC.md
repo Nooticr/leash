@@ -7057,6 +7057,7 @@ workflow digest(topic: Text = "the week") -> Text {
   schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
   schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
   schedule every 1d as owner with (topic: "yesterday")       // what the run is given
+  schedule after 10m as owner                                // ten minutes after its last run ended
   schedule at start as owner                                 // each time a server starts
   …
 }
@@ -7064,10 +7065,16 @@ workflow digest(topic: Text = "the week") -> Text {
 
 - `cron` takes the five usual fields (minute, hour, day of month, month, day
   of week), with lists, ranges, steps and names (`mon`, `jan`). `every` is
-  counted from the round hour in UTC, not from when the server woke. `at`
+  counted from the round hour in UTC, not from when the server woke, and may be a matter of
+  seconds (`every 10s`; a server looks at its clock each second then, each five otherwise). `at`
   happens once. `zone` is an IANA time zone: the program's `zone` (below) if
   unset, UTC if the program has none either; an hour the clocks skip does not
   happen, one they repeat happens once.
+- `after 10m` begins a run that long after the last one the schedule began has ended, however it ended (done, failed, cancelled), so that two never
+  overlap and the pause between them is always the same. The first begins as soon as a server is there, if the schedule never began one (or none
+  is kept). One that came due while no server ran begins as soon as one does. A moment its `when` says no to, or that is skipped or paused, is followed by the next, as long after. A run that `begin again`s
+  has ended when the last in its place has. It takes no `zone`, `late`, shift nor `overlap allow`; a `spread` puts off a
+  tenant's first run only. `GET /schedules` gives its `next` once the last run has ended, and until then `after_run`, the run it waits for.
 - `at start` is no moment of a clock: a run begins each time `leash serve` starts with the program, for
   what is to be done once a server is there (telling a service the address it is to call). Several
   servers on one folder each begin one, so what it does must bear being done twice. If its last run
@@ -9050,6 +9057,10 @@ needs to read no value, and no type has to make room for them.
   The rest is the engine's, save the `id` of an event from outside.
 - The name of an attribute is of small letters and digits, 40 at most; its text is a line of 1,000 characters at most.
 - **From outside**: `leash emit … --id --subject --source --time --expires`, and the same names in the body of `POST /signals`, `attributes` too.
+- **Those that are kept** are listed by `leash signals <program> [NAME] [--where CONDITION] [--json yes]` and `GET /signals[?name=&where=]`, and taken back
+  by `leash signals <program> drop NAME [ID] [--where CONDITION]` and `DELETE /signals/{name}[/{id}][?where=]`: no run hears one that is
+  taken back, and a run it began goes on. Its id is known still: sent again, it is the same event, and for nobody. The condition is one over the fields of the value, `value`
+  itself, and `id`, `by`, `subject`, `source`; one that reads what none of them has is refused.
 - **In a test**: `signal paid(Order { … }) { source: "https://bank.example" }` while a run waits, and `run ship from signal
   order_placed(Order { … }) { id: "A7" }` for the run that a signal begins, with the role that listens. What `skip` leaves out, and what has expired, is
   a run `refused`.
@@ -9912,6 +9923,7 @@ board is `--runs DIR`'s `board.json`.
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
 | hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?, "replacing"?: true}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
+| drop each item of which a condition holds (over its fields, and `state`, `reason`, `by`, `attempts`), open or closed | `… <queue> drop --where 'kind == "old" && state == "ready"'` | `DELETE /carried/{queue}?where=…` |
 
 **What is kept, for how long.** The `policy` says it, as for journals:
 
@@ -13124,6 +13136,8 @@ PUT  /agents                    {agents: {name: {model, thinking}}}  chooses, al
 GET  /team                      the team's goal, figures, targets, spending and runs
 POST /signals                   {signal, value, as}   -> the runs it began (`begun`), and those that live for
                                 the same and will hear it (`lives`: §6, `one per`)
+GET  /signals?name=&where=      those that are kept, for a run under way that has not come to its wait (§6)
+DELETE /signals/{name}[/{id}]   takes them back; `?where=`: those of which the condition holds
 GET  /runs?as=role&state=       the runs this role may watch; `&called=NAME`: only those in which an
                                 agent started that workflow as a tool, each with its calls (§4);
                                 `&last=N`: only N of them, those written to last

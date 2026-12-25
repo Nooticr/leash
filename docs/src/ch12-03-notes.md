@@ -798,6 +798,7 @@ A queue is worked by runs, and looked after by its operator with these. One that
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
+| drop each item that is so, open or closed | `… <queue> drop --where 'kind == "old" && state == "ready"'` | `DELETE /carried/{queue}?where=…` |
 | take, pass on, note, by a person of a queue `for` them | `… <queue> take ID`, `pass ID NAME`, `note ID "…"`, with `--as` and `--who` | `POST /carried/{queue}/{id}/take\|pass\|note` |
 
 An item that a run holds is closed by the operator only once it is released, so that two do not write over each other.

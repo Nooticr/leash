@@ -34,6 +34,7 @@ The forms:
 ```leash,fragment
 schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
+schedule after <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 schedule at start as <role> [with (...)] [overlap allow]
 ```
@@ -42,7 +43,9 @@ schedule at start as <role> [with (...)] [overlap allow]
   day of week, with lists, ranges, steps and names (`mon`, `jan`).
   `"0 9 * * 1-5"` is nine o'clock on weekdays.
 - **`every`** is counted from the round hour in UTC, not from the moment the
-  server started: `every 6h` is midnight, six, noon and six.
+  server started: `every 6h` is midnight, six, noon and six. It may be seconds: `every 10s`.
+- **`after`** begins a run that long after the last one has ended, however it ended: `after 10m` leaves ten minutes between two, whether a run takes a second
+  or an hour. The first begins as soon as a server runs. One that came due while none did begins as soon as one is back.
 - **`at`** happens once.
 - **`at start`** is each time a server starts with the program: to tell a service the address it is to call,
   or to fill what the others read. Two servers on one folder each begin one.

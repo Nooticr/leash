@@ -2227,6 +2227,12 @@ struct ClockState {
     /// The run each schedule last began: whether it has ended is read from
     /// that one journal, not from every journal the schedule ever made.
     previous: std::collections::HashMap<(String, usize), String>,
+    /// `after 10m`: when this process first looked at the schedule, which is
+    /// when its first run is due if it never began one.
+    first: std::collections::HashMap<(String, usize), i64>,
+    /// The run a schedule of seconds was last said to wait for: once, not at
+    /// each of its moments.
+    held_by: std::collections::HashMap<(String, usize), String>,
     /// Why the tenant's schedules cannot run (no profile where the program
     /// asks for one in a file): said once, and the tenant is passed over.
     unserved: Option<String>,
@@ -2276,6 +2282,8 @@ impl ClockState {
             told,
             held_file,
             previous: Default::default(),
+            first: Default::default(),
+            held_by: Default::default(),
             unserved,
             when_said: Default::default(),
             profile_said: None,
@@ -2310,13 +2318,20 @@ fn schedule_grace_ms() -> i64 {
 /// How late a run of this schedule may begin: what it says itself (`late 12h`),
 /// or the server's grace.
 fn grace_of(s: &crate::ast::Schedule) -> i64 {
+    // Counted from the end of a run: whenever it comes, it is not too late.
+    if matches!(s.when, crate::ast::When::After(_)) {
+        return i64::MAX / 4;
+    }
     crate::schedule::late_ms(s).unwrap_or_else(schedule_grace_ms)
 }
 
 /// The longest of the program's: from how far back a server that starts looks.
 fn longest_grace(file: &crate::ast::File) -> i64 {
     let all = file.workflows.iter().flat_map(|w| &w.body.schedules);
-    all.map(grace_of).max().unwrap_or(0)
+    all.filter(|s| !matches!(s.when, crate::ast::When::After(_)))
+        .map(grace_of)
+        .max()
+        .unwrap_or(0)
 }
 
 /// The last moment after `from` and before `until`.
@@ -2572,7 +2587,7 @@ fn clock_tick(
                 continue;
             }
             let known = known.and_then(|(_, m)| m.clone());
-            let hours = crate::shift::hours(
+            let mut hours = crate::shift::hours(
                 &clock.program.file,
                 w,
                 i,
@@ -2580,7 +2595,28 @@ fn clock_tick(
                 &lock(&clock.shifts).set,
                 &clock.tenant,
             );
-            let first = held.clone().or(known).or_else(|| hours.next(looked));
+            // `after 10m`: from how its last run stands now. One that goes on
+            // has no moment before that long from now.
+            let after = matches!(s.when, crate::ast::When::After(_));
+            if let crate::ast::When::After(d) = &s.when {
+                let step = crate::schedule::duration(d).unwrap_or(60_000);
+                let runs = std::path::Path::new(&clock.runs);
+                let last = crate::schedule::last_run(runs, &w.name, i, st.previous.get(&key));
+                let since = *st.first.entry(key.clone()).or_insert(now);
+                if let Some(id) = hours.from_last(last, since) {
+                    st.previous.insert(key.clone(), id);
+                    let again = crate::shift::Moment {
+                        at: now + step,
+                        run: String::new(),
+                    };
+                    st.due.insert(key, (version, Some(again)));
+                    continue;
+                }
+            }
+            let first = held
+                .clone()
+                .or(known.filter(|_| !after))
+                .or_else(|| hours.next(if after { i64::MIN / 4 } else { looked }));
             // What the quota held back is late by no fault of its own.
             let grace = grace_of(s) + if held.is_some() { QUOTA_WAIT_MS } else { 0 };
             let Some(first) = first.filter(|m| m.at <= now) else {
@@ -2756,7 +2792,11 @@ fn clock_tick(
                     None => crate::schedule::busy_run(runs, &w.name, i),
                 };
                 if let Some(prev) = going {
-                    st.previous.insert(key.clone(), prev);
+                    st.previous.insert(key.clone(), prev.clone());
+                    let said = st.held_by.insert(key.clone(), prev.clone());
+                    if crate::schedule::fine(s) && said == Some(prev) {
+                        continue;
+                    }
                     eprintln!(
                         "leash: schedule of `{}` skipped at {}: its last run has not ended",
                         w.name,
@@ -2942,7 +2982,13 @@ fn schedules(server: &Arc<Server>, query: &str) -> (u16, Value) {
     let mut list = vec![];
     for w in &file.workflows {
         for (i, s) in w.body.schedules.iter().enumerate() {
-            let hours = crate::shift::hours(file, w, i, s, &set, &server.tenant);
+            let mut hours = crate::shift::hours(file, w, i, s, &set, &server.tenant);
+            let mut waits_for = None;
+            if matches!(s.when, crate::ast::When::After(_)) {
+                let runs = std::path::Path::new(&server.runs);
+                let last = crate::schedule::last_run(runs, &w.name, i, None);
+                waits_for = hours.from_last(last, now + 1);
+            }
             let stopped = unread.is_some() && s.shift.is_some();
             let zone = if hours.own_zone {
                 Some(hours.zone.name().to_string())
@@ -3004,6 +3050,10 @@ fn schedules(server: &Arc<Server>, query: &str) -> (u16, Value) {
             if window.is_some() {
                 v["moments"] = json!(moments);
             }
+            // There is no next until that run has ended.
+            if let Some(id) = waits_for {
+                v["after_run"] = json!(id);
+            }
             if let Some(why) = unread.clone().filter(|_| stopped).or(why) {
                 v["unread"] = json!(why);
             }
@@ -3044,7 +3094,13 @@ fn skip(server: &Arc<Server>, body: &Value) -> (u16, Value) {
                 if !run.starts_with(&format!("{prefix}-")) {
                     return None;
                 }
-                crate::shift::hours(file, w, i, s, &t.set, &server.tenant)
+                let mut hours = crate::shift::hours(file, w, i, s, &t.set, &server.tenant);
+                if matches!(s.when, crate::ast::When::After(_)) {
+                    let runs = std::path::Path::new(&server.runs);
+                    let last = crate::schedule::last_run(runs, &w.name, i, None);
+                    hours.from_last(last, now + 1);
+                }
+                hours
                     .following(now, now + AHEAD_MS, 2_400)
                     .into_iter()
                     .map(|m| t.set.run(m))
@@ -3254,6 +3310,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     let stopped: Option<i64> = std::fs::read_to_string(&mark)
         .ok()
         .and_then(|t| t.trim().parse().ok());
+    // Each second where a schedule counts in them.
+    let mut all = file.workflows.iter().flat_map(|w| &w.body.schedules);
+    let look = if all.any(crate::schedule::fine) { 1 } else { 5 };
     std::thread::spawn(move || {
         let mut states: std::collections::HashMap<String, ClockState> = Default::default();
         let mut host: Option<crate::live::LiveHost> = None;
@@ -3261,7 +3320,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             begin_at_start(&clock, &tag);
         }
         loop {
-            std::thread::sleep(Duration::from_secs(5));
+            std::thread::sleep(Duration::from_secs(look));
             if crate::serve_ops::draining() {
                 continue;
             }
@@ -4965,6 +5024,26 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 post_signal(server, signal, &b["value"], by, id, about, &Value::Null);
             respond(&stream, code, &body)
         }
+        // Those that are kept, and those taken back.
+        ("GET", ["signals"]) | ("DELETE", ["signals", _] | ["signals", _, _]) => {
+            let said = |k| query_value(&req.query, k).map(decoded);
+            let (name, only) = (said("name"), said("where"));
+            let path: Vec<String> = segments[1..].iter().map(|s| decoded(s)).collect();
+            let which = crate::kept_signals::Which {
+                name: path.first().or(name.as_ref()).map(String::as_str),
+                id: path.get(1).map(String::as_str),
+                only: only.as_deref(),
+            };
+            let (file, runs) = (&server.program.file, std::path::Path::new(&server.runs));
+            let done = match req.method.as_str() {
+                "GET" => crate::kept_signals::list(file, runs, &which),
+                _ => crate::kept_signals::drop(file, runs, &which),
+            };
+            match done {
+                Ok(v) => respond(&stream, 200, &v),
+                Err(m) => respond(&stream, 400, &json!({"error": m})),
+            }
+        }
         // What the runs are following, and what the gathering listeners hold.
         ("GET", ["follows"]) => {
             let mut list = vec![];
@@ -5803,7 +5882,7 @@ fn as_named(segments: &[&str]) -> Vec<String> {
 }
 
 /// `no%20longer+needed` as it was written.
-fn decoded(text: &str) -> String {
+pub(crate) fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

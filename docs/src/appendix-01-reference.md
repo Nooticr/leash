@@ -7117,13 +7117,14 @@ leash serve examples/org        # all members in one process: runs in runs/<memb
 ```leash,fragment
 schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [late <duration>] [overlap allow]
 schedule every <duration> as <role> [with (...)]
+schedule after <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
 schedule at start as <role> [with (...)] [overlap allow]
 ```
 
 **Meaning.** In a top-level workflow: `leash serve` begins a whole run on the
 clock, as the role named. `cron` takes the five usual fields. `every` counts
-from the round hour in UTC. `at` happens once. `at start` is each time a server starts with the program. `zone` is an IANA time zone:
+from the round hour in UTC, in seconds if need be (`every 10s`). `after` begins a run that long after the last one has ended, and the first as soon as a server runs. `at` happens once. `at start` is each time a server starts with the program. `zone` is an IANA time zone:
 the program's [zone](#zone) if unset, else UTC. `with (…)` gives the run its inputs, written out; every other
 input needs a default. While the last scheduled run has not ended, the next
 moment is skipped, unless `overlap allow`. `late 12h` lets the last moment
@@ -9061,9 +9062,10 @@ no program, `leash run` uses the current directory.
 | `leash schedule <program>` | when each scheduled workflow begins next |
 | `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |
 | `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened (to every member that hears it, for a workspace) |
+| `leash signals <program> [NAME \| drop NAME [ID]] [--where CONDITION]` | the signals kept for runs under way that wait for one, or have not come to their wait; `drop`: taken back |
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
-| `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `--figures`: work figures |
+| `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `drop --where …`: each item that is so; `--figures`: work figures |
 | `leash locks <program> [release NAME [KEY]]` | the locks runs hold and wait for; `release`: lets go of one whose run is gone |
 | `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers |
 | `leash models` | the catalogue of models a program can name |

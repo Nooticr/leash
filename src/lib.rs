@@ -72,6 +72,7 @@ pub mod judges;
 pub mod keep;
 pub mod keep_admin;
 mod kept;
+pub mod kept_signals;
 pub mod knowledge;
 pub mod language;
 pub mod learn;

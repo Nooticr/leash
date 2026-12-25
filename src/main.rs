@@ -368,7 +368,12 @@ const USAGE: &str = "leash: a workflow language for agents
                                          `queue pass|share ID NAME`, `queue note ID WORDS` and
                                          `queue draft ID JSON`, each with --as ROLE --who NAME (and
                                          `close` with --evidence JSON);
+                                         `queue drop --where 'size > 10'`: each item that is so;
                                          `--figures`: time to take and close, reopened, overdue, approvals
+  leash signals <program> [NAME | drop NAME [ID]] [--where CONDITION] [--runs DIR] [--json yes]
+                                         the signals that are kept for runs under way that wait for
+                                         one, or have not come to their wait;
+                                         `drop`: taken back, so that none hears them
   leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
                 [--step NAME] [--state offered|taken|suspended] [--where COND] [--limit N]
                 [--sort pressing|priority|due|oldest|newest|FIELD|-FIELD] [--runs DIR] [--json yes]
@@ -675,6 +680,7 @@ fn real_main() -> i32 {
                 | "schedule"
                 | "team"
                 | "emit"
+                | "signals"
                 | "notes"
                 | "memory"
                 | "knowledge"
@@ -949,10 +955,18 @@ fn real_main() -> i32 {
                         ..Default::default()
                     };
                     let dir = std::path::Path::new(dir);
-                    leash::keep_admin::carried_command(&program.file, &board, dir, &args, &by)
+                    let only = flags.get("where").map(String::as_str);
+                    leash::keep_admin::carried_command(&program.file, &board, dir, &args, &by, only)
                 }
             })
         }
+        Some("signals") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let only = flags.get("where").map(String::as_str);
+            let json = flag_on(&flags, "json");
+            let dir = std::path::Path::new(dir);
+            leash::kept_signals::command(&program.file, dir, &pos[2..], only, json)
+        }),
         Some("policy") if pos.len() == 3 && pos[1] == "show" => load(&pos[2]).map(|p| {
             let lines = leash::policy_scope::show(&p.file);
             let data = leash::data_policy::show(&p.file);
@@ -2942,7 +2956,7 @@ fn emit_into(
     }
     let got = leash::receive_signal_with(program, dir, signal, value, by, id, about)?;
     if got.expired {
-        println!("signal {signal}: it is past the moment it `expires`: nobody hears it");
+        println!("signal {signal}: it is past the moment it `expires`, or was taken back: nobody hears it");
         return Ok(());
     }
     if got.duplicate {
@@ -3163,6 +3177,11 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
                 .unwrap_or(0);
             if matches!(s.when, leash::ast::When::Start) {
                 println!("    each time a server starts");
+            }
+            if let leash::ast::When::After(d) = &s.when {
+                println!(
+                    "    as soon as a server runs, then {d} after each run it began has ended"
+                );
             }
             for _ in 0..3 {
                 match leash::schedule::next_after(s, at) {

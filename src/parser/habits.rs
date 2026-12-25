@@ -540,7 +540,7 @@ impl Parser<'_> {
             "limit" | "allow" | "deny" | "gate" => format!(
                 "`{w}` is a line of a policy, which stands at the top of a file: `policy {{ limit turns 80 }}` for the whole program, `policy for writer {{ limit turns 80  deny tools mail.send }}` for one agent. A task has the tools it names in its `tools: [...]`, and no other"
             ),
-            "schedule" => "a schedule says when with `cron`, `every` or `at`, among the first lines of its workflow: `schedule cron \"30 23 * * *\" zone \"Europe/Paris\" as owner`, `schedule every 6h as owner`, `schedule at \"2027-01-04T09:00\" as owner`".into(),
+            "schedule" => "a schedule says when with `cron`, `every`, `after` or `at`, among the first lines of its workflow: `schedule cron \"30 23 * * *\" zone \"Europe/Paris\" as owner`, `schedule every 6h as owner`, `schedule at \"2027-01-04T09:00\" as owner`".into(),
             "timeout" if self.a_wait_of_require() => "a workflow's `require` is about what it is given, and is looked at before it begins: a run waits with a step, `wait until <condition> timeout 3d` (`else wait timeout 3d` is of a task's `require`)".into(),
             "timeout" => "a workflow's time is its budget: `budget { time: 12h }`; `timeout:` is a setting of a task, a call or a wait".into(),
             "foreach" => "a list is gone over with `for x in xs { ... }`".into(),

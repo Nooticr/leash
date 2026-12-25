@@ -589,11 +589,28 @@ pub fn act_at(
 
 /// Every item of a queue dropped, open and closed: the queue starts again
 /// empty. An item is named by its key in a path, which a key with a space or
-/// a `/` cannot be; this names none.
-pub fn empty(file: &File, board: &dyn Board, queue: &str) -> Result<Value, String> {
+/// a `/` cannot be; this names none. With a condition, those of which it
+/// holds: it reads the fields of the item, and `state`, `reason`, `by`,
+/// `attempts` where the item has none of that name.
+pub fn empty(
+    file: &File,
+    board: &dyn Board,
+    queue: &str,
+    only: Option<&str>,
+) -> Result<Value, String> {
     if file.queue(queue).is_none() {
         return Err(format!("no queue `{queue}`"));
     }
+    let only = only.map(crate::worklist::condition).transpose()?;
+    let fields = |i: &Value| {
+        let mut fields = i["value"].clone();
+        for k in ["state", "reason", "by", "attempts"] {
+            if fields[k].is_null() && fields.is_object() {
+                fields[k] = i[k].clone();
+            }
+        }
+        fields
+    };
     let queue = queue.to_string();
     let now = now();
     let items = kept(
@@ -604,12 +621,21 @@ pub fn empty(file: &File, board: &dyn Board, queue: &str) -> Result<Value, Strin
         },
         now,
     )?;
+    let items = items.as_array().map_or(&[][..], Vec::as_slice);
+    let read: Vec<Value> = items.iter().map(fields).collect();
+    if let Some(e) = &only {
+        crate::worklist::readable(e, &read)?;
+    }
+    let fits = |v: &Value| {
+        only.as_ref()
+            .is_none_or(|e| crate::worklist::fits(file, e, v))
+    };
     let mut dropped = 0;
     for id in items
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|i| i["id"].as_str())
+        .iter()
+        .zip(&read)
+        .filter(|(_, v)| fits(v))
+        .filter_map(|(i, _)| i["id"].as_str())
     {
         let op = Op::ItemDrop {
             queue: queue.clone(),
@@ -770,7 +796,10 @@ pub fn route(
             };
             ok(act(file, board, q, id, what, &hand))
         }
-        ("DELETE", ["carried", q]) => ok(empty(file, board, q)),
+        ("DELETE", ["carried", q]) => {
+            let only = crate::serve::query_value(query, "where").map(crate::serve::decoded);
+            ok(empty(file, board, q, only.as_deref()))
+        }
         ("DELETE", ["carried", q, id]) => {
             let as_whom = |k| crate::serve::query_value(query, k).unwrap_or("");
             let hand = Hand {
@@ -1033,6 +1062,7 @@ pub fn carried_command(
     runs: &std::path::Path,
     args: &[String],
     by: &Hand,
+    only: Option<&str>,
 ) -> Result<i32, String> {
     match args {
         [f] if f == "--figures" || f == "figures" && file.queue("figures").is_none() => {
@@ -1197,6 +1227,13 @@ pub fn carried_command(
             )?;
             println!("{}", r);
         }
+        [q, what] if what == "drop" => {
+            let only = only.ok_or_else(|| {
+                format!("`{q} drop` takes the id of an item, or `--where 'kind == \"old\"'` for each that is so; `--where true` for all of them")
+            })?;
+            let all = (only != "true").then_some(only);
+            println!("{} item(s) of `{q}` dropped", empty(file, board, q, all)?["dropped"]);
+        }
         [q, what, id] if matches!(what.as_str(), "take" | "begin" | "release" | "ready" | "drop" | "suspend" | "resume") => {
             act(file, board, q, id, what, by)?;
             println!("`{id}` of `{q}`: {what} done");
@@ -1222,7 +1259,7 @@ pub fn carried_command(
             act(file, board, q, id, "close", &hand)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|begin|suspend|resume|release|ready|drop ID | queue pass|share ID NAME | queue note ID WORDS | queue draft ID JSON | queue close ID done|blocked [reason]] [--as ROLE --who NAME] [--fresh yes]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|begin|suspend|resume|release|ready|drop ID | queue pass|share ID NAME | queue note ID WORDS | queue draft ID JSON | queue close ID done|blocked [reason] | queue drop --where CONDITION] [--as ROLE --who NAME] [--fresh yes]".into()),
     }
     Ok(0)
 }

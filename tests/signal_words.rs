@@ -730,3 +730,121 @@ fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
     assert_ne!(code, 0);
     assert!(said.contains("`SW_URL` is not set"), "{said}");
 }
+
+const LEFT: &str = r#"
+use roles { owner }
+type Paid { id: Text, cents: Int }
+type Job { id: Text, kind: Text }
+signal paid: Paid
+queue jobs: Job by id
+workflow waits(id: Text) -> Text {
+  access { run: [owner] }
+  wait 3s
+  wait for signal paid where p.id == id timeout 1s -> p
+  return if p == none { "nobody" } else { "paid" }
+}
+"#;
+
+/// Those kept are listed and taken back, and a part of a queue is cleared, by
+/// a condition: on the command line and at the server.
+#[test]
+fn what_is_left_over_is_listed_and_taken_back() {
+    let dir = folder("left", LEFT);
+    let ok = |args: &[&str]| {
+        let (code, said) = leash(&dir, args, &[]);
+        assert_eq!(code, 0, "{args:?}: {said}");
+        said
+    };
+    let wrong = |args: &[&str], why: &str| {
+        let (code, said) = leash(&dir, args, &[]);
+        assert!(code != 0 && said.contains(why), "{args:?}: {said}");
+    };
+    let server = serve(&dir, &[("LEASH_TOKEN", "k")]);
+    let key = [("authorization", "Bearer k")];
+    let ask = |method: &str, at: &str| call(server.port, method, at, &key, "");
+    // Under way before the signals are said, and not at their wait yet.
+    for id in ["a", "b", "c", "d"] {
+        let body = json!({"workflow": "waits", "as": "owner", "inputs": {"id": id}}).to_string();
+        let heads = [key[0], ("content-type", "application/json")];
+        assert_eq!(call(server.port, "POST", "/runs", &heads, &body).0, 201);
+    }
+    for (id, cents) in [("a", 100), ("b", 200), ("c", 300), ("d", 400)] {
+        let value = format!(r#"{{"id":"{id}","cents":{cents}}}"#);
+        ok(&[
+            "emit", ".", "paid", "--as", "owner", "--value", &value, "--id", id,
+        ]);
+        let kind = if cents < 300 { "old" } else { "new" };
+        let item = format!(r#"{{"id":"{id}/1","kind":"{kind}"}}"#);
+        ok(&["carried", ".", "jobs", "add", &item]);
+    }
+    let said = ok(&["signals", ".", "paid", "--where", "cents > 100"]);
+    assert!(
+        said.contains("3 kept") && !said.contains(r#""id":"a""#),
+        "{said}"
+    );
+    wrong(
+        &["signals", ".", "payed"],
+        "no signal `payed`: the program has paid",
+    );
+    wrong(
+        &["signals", ".", "--where", "cent > 1"],
+        "reads `cent`, which none of these has",
+    );
+    ok(&["signals", ".", "drop", "paid", "a"]);
+    assert!(ok(&["signals", "."]).contains("3 kept"));
+    // The same delivery again is the same event, and for nobody.
+    let again = [
+        "emit",
+        ".",
+        "paid",
+        "--as",
+        "owner",
+        "--value",
+        r#"{"id":"a","cents":100}"#,
+        "--id",
+        "a",
+    ];
+    assert!(ok(&again).contains("was taken back"));
+
+    wrong(
+        &["carried", ".", "jobs", "drop"],
+        "takes the id of an item, or `--where",
+    );
+    wrong(
+        &["carried", ".", "jobs", "drop", "--where", "kid == 1"],
+        "reads `kid`",
+    );
+    let said = ok(&[
+        "carried",
+        ".",
+        "jobs",
+        "drop",
+        "--where",
+        r#"kind == "old" && id != "a/1""#,
+    ]);
+    assert!(said.contains("1 item(s) of `jobs` dropped"), "{said}");
+
+    assert_eq!(call(server.port, "GET", "/signals", &[], "").0, 401);
+    let (code, _, v) = ask("GET", "/signals?name=paid&where=cents%20%3C%20400");
+    assert_eq!(
+        (code, v["signals"].as_array().unwrap().len()),
+        (200, 2),
+        "{v}"
+    );
+    assert_eq!(
+        ask("DELETE", "/signals/paid?where=cents%20%3D%3D%20300").2["dropped"],
+        1
+    );
+    assert_eq!(ask("DELETE", "/signals/paid/d").2["dropped"], 1);
+    assert_eq!(ask("DELETE", "/signals/other").0, 400);
+    assert_eq!(
+        ask("DELETE", "/carried/jobs?where=kind%20%3D%3D%20%22old%22").2["dropped"],
+        1
+    );
+    let left = ask("GET", "/carried/jobs").2;
+    assert_eq!(left["items"].as_array().unwrap().len(), 2, "{left}");
+    // A run that comes to its wait hears what is left, and nothing else.
+    assert_eq!(results(&dir, 4), ["nobody", "nobody", "nobody", "paid"]);
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
