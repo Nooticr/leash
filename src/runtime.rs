@@ -3383,7 +3383,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
-                let work_v = self.work_value(q, work)?;
+                let mut work_v = self.work_value(q, work)?;
+                self.as_the_queue_says(q, &mut work_v);
                 let until_v = match until {
                     None => Value::Null,
                     Some(Until::After(d)) => {
@@ -3468,7 +3469,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             KeepOp::Mark { queue, item, work } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, _) = self.item(q, item).map_err(&fail)?;
-                let work_v = self.work_value(q, work)?;
+                let mut work_v = self.work_value(q, work)?;
+                // Another time: it goes where the queue says still.
+                if work_v.get("expires").is_some() {
+                    self.as_the_queue_says(q, &mut work_v);
+                }
                 let op = Op::Mark {
                     queue: queue.clone(),
                     id: id.clone(),
@@ -3522,7 +3527,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
-                let work_v = self.work_value(q, work)?;
+                let mut work_v = self.work_value(q, work)?;
+                self.as_the_queue_says(q, &mut work_v);
                 let why = self.reason_of(reason.as_ref())?;
                 let now = self.clock();
                 // With its own queue forgotten it would be open in both, and
@@ -3651,7 +3657,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 self.emit(&a, &p, event, 0, data);
             }
-            KeepOp::Take { queue, bind, limit } => {
+            KeepOp::Take {
+                queue,
+                bind,
+                limit,
+                fit,
+            } => {
                 let now = self.clock();
                 // A handoff whose time has passed says so before work is
                 // taken: an escalated item is urgent, and taken first.
@@ -3668,44 +3679,55 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut ready = vec![];
                 let mut later = 0;
                 let mut aside = 0;
+                let mut others = 0;
                 let mut unsure = vec![];
+                let q = self.file.queue(queue).expect("checked at compile time");
                 for it in all.as_array().into_iter().flatten() {
                     let until = it["until"].clone();
-                    let go = match it["state"].as_str() {
+                    let due = match it["state"].as_str() {
                         Some("deferred") if crate::keep::is_aside(it) => {
                             aside += 1;
                             continue;
                         }
-                        Some("ready") => true,
-                        Some("deferred") => match crate::keep::due(&until, now) {
-                            Some(d) => d,
-                            None => {
-                                // A rule says: asked of the item, with what it was
-                                // given when it was deferred.
-                                let name = until["rule"].as_str().unwrap_or("");
-                                let args: Vec<Expr> = until["args"]
-                                    .as_array()
-                                    .map(|l| l.iter().cloned().map(Expr::Lit).collect())
-                                    .unwrap_or_default();
-                                // What it asked of a tool goes on the
-                                // record, as a check's calls do.
-                                match self.eval_noting(&Expr::Rule(name.to_string(), args), false) {
-                                    Ok(Value::Bool(b)) => b,
-                                    Ok(other) => {
-                                        unsure.push(json!({"id": it["id"], "why": format!("the rule `{name}` answered {other}, not true or false")}));
-                                        false
+                        Some("ready") => Some(true),
+                        Some("deferred") => crate::keep::due(&until, now),
+                        _ => continue,
+                    };
+                    // One that is not asked for stays as it is.
+                    if let (true, Some(f)) = (due != Some(false), fit) {
+                        let seen = crate::keep::seen_as(self.file, q, it, now);
+                        if !self.asked_for(f, seen).map_err(&fail)? {
+                            others += 1;
+                            continue;
+                        }
+                    }
+                    let go = match due {
+                        Some(d) => d,
+                        None => {
+                            // A rule says: asked of the item, with what it was
+                            // given when it was deferred.
+                            let name = until["rule"].as_str().unwrap_or("");
+                            let args: Vec<Expr> = until["args"]
+                                .as_array()
+                                .map(|l| l.iter().cloned().map(Expr::Lit).collect())
+                                .unwrap_or_default();
+                            // What it asked of a tool goes on the
+                            // record, as a check's calls do.
+                            match self.eval_noting(&Expr::Rule(name.to_string(), args), false) {
+                                Ok(Value::Bool(b)) => b,
+                                Ok(other) => {
+                                    unsure.push(json!({"id": it["id"], "why": format!("the rule `{name}` answered {other}, not true or false")}));
+                                    false
+                                }
+                                Err(m) => {
+                                    if crate::stackless::was_halted(&m) {
+                                        return Err(Stop::Cancelled);
                                     }
-                                    Err(m) => {
-                                        if crate::stackless::was_halted(&m) {
-                                            return Err(Stop::Cancelled);
-                                        }
-                                        unsure.push(json!({"id": it["id"], "why": m}));
-                                        false
-                                    }
+                                    unsure.push(json!({"id": it["id"], "why": m}));
+                                    false
                                 }
                             }
-                        },
-                        _ => false,
+                        }
                     };
                     if go {
                         ready.push((
@@ -3720,15 +3742,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.flush_checks(&a, &p, 0);
                 // The most pressing first, then the soonest due, then the oldest.
                 ready.sort_by_key(|x| x.2);
-                let q = self.file.queue(queue).expect("checked at compile time");
-                let own: Vec<String> = match &q.ty {
-                    crate::ast::Type::Named(base) => self
-                        .file
-                        .type_decl(base)
-                        .map(|t| t.fields.iter().map(|(n, _)| n.clone()).collect())
-                        .unwrap_or_default(),
-                    _ => vec![],
-                };
+                let own = crate::testing::own_fields(self.file, q);
                 let op = Op::Take {
                     queue: queue.clone(),
                     ids: ready.into_iter().map(|(i, u, _)| (i, u)).collect(),
@@ -3746,6 +3760,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if aside > 0 {
                     data["aside"] = json!(aside);
+                }
+                if others > 0 {
+                    data["others"] = json!(others);
                 }
                 self.emit(&a, &p, event, 0, data);
                 let list: Vec<Value> = taken
@@ -3809,6 +3826,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(l) = &w.late {
             out.insert("late".into(), self.late_value(l)?);
         }
+        if let Some(at) = &w.expires {
+            let at = self.moment_of(at, "expires")?;
+            out.insert("expires".into(), at);
+            // Another time: what is said here of it, or nothing.
+            let gone = match &w.gone {
+                Some(l) => self.late_value(l)?,
+                None => json!({}),
+            };
+            out.insert("gone".into(), gone);
+        }
         if let Some(said) = &w.then {
             out.insert("then".into(), self.said_later(said)?);
         }
@@ -3828,31 +3855,59 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             out.insert("priority".into(), json!(word));
         }
-        match &w.due {
-            Some(crate::ast::Due::In(d)) => {
-                let ms = expr::duration_ms(d).unwrap_or(0).max(0) as u64;
-                out.insert("due".into(), json!(self.clock() + ms));
-            }
-            Some(crate::ast::Due::At(e)) => {
-                let t = self.ev(e)?;
-                let text = t.as_str().unwrap_or("").to_string();
-                match crate::keep::moment(&text, self.zone_of_day().as_deref()) {
-                    Some(at) => {
-                        out.insert("due".into(), json!(at));
-                    }
-                    None if text.is_empty() => {
-                        out.insert("due".into(), Value::Null);
-                    }
-                    None => {
-                        return Err(Stop::Failed(format!(
-                            "`due` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
-                        )))
-                    }
-                }
-            }
-            None => {}
+        if let Some(at) = &w.due {
+            let at = self.moment_of(at, "due")?;
+            out.insert("due".into(), at);
         }
         Ok(out)
+    }
+
+    /// `due in 2d`, `expires order.until`: the moment in ms, or null where
+    /// the text is empty.
+    fn moment_of(&mut self, at: &crate::ast::Due, word: &str) -> R<Value> {
+        let e = match at {
+            crate::ast::Due::In(d) => {
+                let ms = expr::duration_ms(d).unwrap_or(0).max(0) as u64;
+                return Ok(json!(self.clock() + ms));
+            }
+            crate::ast::Due::At(e) => e,
+        };
+        let t = self.ev(e)?;
+        let text = t.as_str().unwrap_or("").to_string();
+        match crate::keep::moment(&text, self.zone_of_day().as_deref()) {
+            Some(at) => Ok(json!(at)),
+            None if text.is_empty() => Ok(Value::Null),
+            None => Err(Stop::Failed(format!(
+                "`{word}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
+            ))),
+        }
+    }
+
+    /// What the queue says of every item that is carried to it: how long it
+    /// is for anybody, and where it goes then.
+    fn as_the_queue_says(&self, q: &crate::ast::QueueDecl, work: &mut Value) {
+        let Some((long, to)) = &q.expires else { return };
+        if !work.is_object() {
+            *work = json!({});
+        }
+        work["lasts"] = json!(expr::duration_ms(long).unwrap_or(0).max(0));
+        if let Some(to) = to {
+            if !work["gone"].is_object() {
+                work["gone"] = json!({});
+            }
+            work["gone"]["to"] = json!(to);
+        }
+    }
+
+    /// Whether an item that is ready is one the loop asks for.
+    fn asked_for(&mut self, f: &crate::ast::Fit, item: Value) -> Result<bool, String> {
+        self.scopes.push(HashMap::from([(f.name.clone(), item)]));
+        let got = self.eval(&f.cond);
+        self.scopes.pop();
+        match got? {
+            Value::Bool(b) => Ok(b),
+            other => Err(format!("`where {}` is {other}, not true or false", f.src)),
+        }
     }
 
     /// What is to happen once a time passes, worked out now: who is told and

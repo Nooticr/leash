@@ -798,6 +798,9 @@ impl Body {
             let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
             out.extend(on.map(|(_, cond, _)| cond));
         }
+        for l in &mut self.ready_listens {
+            out.extend(l.skip.iter_mut().map(|(_, cond, _)| cond));
+        }
         for l in &mut self.when_listens {
             out.push(&mut l.on);
             out.extend(l.looks.iter_mut().filter_map(|q| q.key.as_mut()));
@@ -1019,7 +1022,8 @@ impl Step {
                 KeepOp::StopEvery { reason, .. } => out.extend(reason.iter_mut()),
                 KeepOp::Move(m) => out.extend(m.exprs_mut()),
                 KeepOp::Tell { which, text, .. } => out.extend([which, text]),
-                KeepOp::Take { .. } | KeepOp::Count { .. } => {}
+                KeepOp::Take { fit, .. } => out.extend(fit.iter_mut().map(|f| &mut f.cond)),
+                KeepOp::Count { .. } => {}
             },
             Step::Hold(h) => {
                 out.extend(h.on.iter_mut().flat_map(|o| o.args.iter_mut()));
@@ -2078,6 +2082,9 @@ pub struct QueueDecl {
     /// `release after 2h`: whoever has had an item in hand for so long has
     /// it no more.
     pub release: Option<Lapse>,
+    /// `expires in 30m to dead`: how long an item that says nothing else is
+    /// for anybody, and the queue it goes to then.
+    pub expires: Option<(String, Option<String>)>,
     pub line: usize,
 }
 
@@ -2109,6 +2116,9 @@ pub struct Work {
     pub comment: Option<Expr>,
     /// What happens once `due` has passed.
     pub late: Option<Late>,
+    /// `expires in 30m`: nobody takes it after that; and what happens then.
+    pub expires: Option<Due>,
+    pub gone: Option<Late>,
     /// `assign ops`: written as a word, the name of an agent or a role.
     pub assign_word: bool,
     /// `then emit fixed(f)`: the signal said once it is closed, by whoever.
@@ -2140,6 +2150,7 @@ impl Work {
             && self.evidence.is_none()
             && self.comment.is_none()
             && self.late.is_none()
+            && self.expires.is_none()
             && self.then.is_none()
     }
     /// Whether it says only what a helper may add: evidence and comments.
@@ -2150,28 +2161,34 @@ impl Work {
             && self.stage.is_none()
             && self.next.is_none()
             && self.late.is_none()
+            && self.expires.is_none()
             && self.then.is_none()
     }
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out: Vec<&mut Expr> = vec![];
         out.extend(self.priority.iter_mut());
-        if let Some(Due::At(e)) = &mut self.due {
-            out.push(e);
+        for at in [&mut self.due, &mut self.expires] {
+            if let Some(Due::At(e)) = at {
+                out.push(e);
+            }
         }
         out.extend(self.assign.iter_mut());
         out.extend(self.stage.iter_mut());
         out.extend(self.next.iter_mut());
         out.extend(self.evidence.iter_mut());
         out.extend(self.comment.iter_mut());
-        out.extend(self.late.iter_mut().flat_map(|l| l.exprs_mut()));
+        let times = [&mut self.late, &mut self.gone];
+        out.extend(times.into_iter().flatten().flat_map(|l| l.exprs_mut()));
         out.extend(self.then.iter_mut().map(|(_, e)| e));
         out
     }
     pub fn exprs(&self) -> Vec<&Expr> {
         let mut out: Vec<&Expr> = vec![];
         out.extend(self.priority.iter());
-        if let Some(Due::At(e)) = &self.due {
-            out.push(e);
+        for at in [&self.due, &self.expires] {
+            if let Some(Due::At(e)) = at {
+                out.push(e);
+            }
         }
         out.extend(self.assign.iter());
         out.extend(self.stage.iter());
@@ -2204,11 +2221,22 @@ pub const RECEIVED: &str = "Received";
 pub struct ReadyListen {
     pub queue: String,
     pub role: String,
+    /// `skip j when j.kind != "letter"`: such an item begins no run.
+    pub skip: Option<(String, Expr, String)>,
     /// `ahead`: somebody waits for what is in the queue. Its runs are not
     /// refused by a window of the quota shorter than a day, and go before
     /// the tenant's others.
     pub ahead: bool,
     pub line: usize,
+}
+
+/// Which of the items that are ready a loop takes: its own name for one, the
+/// condition, and the condition as written.
+#[derive(Debug, Clone)]
+pub struct Fit {
+    pub name: String,
+    pub cond: Expr,
+    pub src: String,
 }
 
 /// `when desk.free < 3 as owner`, `on change desk.free as owner`, in a
@@ -2330,6 +2358,8 @@ pub enum KeepOp {
         queue: String,
         bind: String,
         limit: Option<i64>,
+        /// `where j.kind == "letter"`: the others stay as they are.
+        fit: Option<Fit>,
     },
     /// `let s = reviews.status(key)`: what state the item of that key is
     /// in, and which workflow holds or closed it, without taking it.
@@ -2544,6 +2574,7 @@ impl Keep {
         handed
             .into_iter()
             .chain(self.work().and_then(|w| w.late.as_ref()))
+            .chain(self.work().and_then(|w| w.gone.as_ref()))
     }
     /// The signals said for it later: when a time passes, and when its item
     /// is closed.

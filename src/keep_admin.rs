@@ -193,6 +193,7 @@ fn item_json(i: &Value, owner: &str) -> Value {
         "draft": i["draft"],
         "priority": i["priority"].as_str().unwrap_or("normal"),
         "due": i["due"].as_u64().map(show), "overdue": crate::keep::overdue(i, now()),
+        "expires": i["expires"].as_u64().map(show),
         "assignee": assignee, "responsible": if assignee.is_empty() { owner } else { assignee },
         "stage": i["stage"].as_str().unwrap_or(""), "next": i["next"].as_str().unwrap_or(""),
         "evidence": i.get("evidence").cloned().unwrap_or(json!([])),
@@ -1077,13 +1078,17 @@ pub fn carried_command(
             }
             for i in items(file, board, q, state)?.as_array().into_iter().flatten() {
                 println!(
-                    "{:<16} {:<9} {:<7}{}{} attempts {}  {}{}{}",
+                    "{:<16} {:<9} {:<7}{}{}{} attempts {}  {}{}{}",
                     i["id"].as_str().unwrap_or(""),
                     i["state"].as_str().unwrap_or(""),
                     i["priority"].as_str().unwrap_or("normal"),
                     match i["due"].as_str() {
                         Some(d) if i["overdue"] == true => format!(" OVERDUE since {d}"),
                         Some(d) => format!(" due {d}"),
+                        None => String::new(),
+                    },
+                    match i["expires"].as_str().filter(|_| i["state"] != "done" && i["state"] != "blocked") {
+                        Some(at) => format!(" expires {at}"),
                         None => String::new(),
                     },
                     match i["responsible"].as_str() {

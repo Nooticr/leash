@@ -343,6 +343,14 @@ pub const RECEIVED: &str = "received";
 /// Noted where a program reads it.
 pub const READS: &str = "received of";
 
+/// Noted where a program reads `received`, of every signal that began its run,
+/// and where it reads something that is said of a signal by its name.
+pub const READS_ALL: &str = "received of each";
+pub const READS_SAID: &str = "said of a signal";
+
+/// What of it the sender chose the words of, or whoever wrote to them.
+pub const OF_THE_SENDER: [&str; 3] = ["subject", "source", "attributes"];
+
 /// The name the engine keeps it under, beside `order`: what the parser makes
 /// of `received(order)`.
 pub fn key(name: &str) -> String {
@@ -388,6 +396,16 @@ pub fn ty(sure: bool) -> Type {
 /// Whether the program reads what comes with a signal.
 pub fn is_read(file: &File) -> bool {
     file.asked.contains(READS) || file.workflows.iter().any(|w| !w.body.listens.is_empty())
+}
+
+/// Whether the program reads words that a sender chose: such text is held to
+/// what holds for all that comes from outside. A run that only listens for
+/// signals has read nothing of that.
+pub fn from_senders(file: &File) -> bool {
+    let has = |k: &str| file.asked.contains(k);
+    has(READS)
+        || has(READS_ALL) && has(READS_SAID)
+        || has(crate::ast::RECEIVED) && is_named(file) && has(READS_SAID)
 }
 
 /// Whether the type of it is the language's: where it is read, and where a
@@ -452,7 +470,7 @@ pub fn declared() -> TypeDecl {
         fields: fields.into_iter().map(|(n, t, _)| (own(&n), t)).collect(),
         choices: vec![],
         // Whoever wrote to the sender may have written these.
-        untrusted: vec!["subject".into(), "source".into(), "attributes".into()],
+        untrusted: OF_THE_SENDER.iter().map(own).collect(),
         labels: vec![],
         variants: vec![],
         line: 0,

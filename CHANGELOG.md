@@ -136,6 +136,12 @@ work](docs/src/ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try))
 - **A failure is a value**: `work(receipt).failure`, a `Failure` with its `kind`, `reason`, `status`, `code`, `tool` and `step`; `isolated as lost with failure`; `failure_code` in an `on fail`.
 - **A program says its own**: `fail "no lamp left" as validation code "out_of_stock"`, and `fail work(r).failure ?? …` hands one on as it was.
 
+**A loop takes only the items it can do: `for j in jobs.ready where j.kind == "letter" limit 50`.** ([Only some of them](docs/src/ch12-03-notes.md#only-some-of-them-where)) The others
+keep their place and their attempts. `on ready jobs as clerk skip j when j.kind != "letter"` begins no run for them.
+
+**Work that is worth nothing later: `add rides r expires in 10m else emit unserved(r)`.** ([Until when](docs/src/ch12-03-notes.md#until-when-expires)) An item nobody has in hand by then is closed, and
+nobody takes it. `queue rides: Ride by id expires in 2h to missed` says it of all its items, and where they go.
+
 **A policy said once: `failures patient { on fail transient { … } on fail { … } }`, and `on fail as patient` wherever it holds.** ([The same policy in several
 places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 - `retry for 1h backoff 1m` goes on for an hour and no longer. `backoff 2s plus 5s` waits five seconds longer each time, and `jitter 1s to 5s` adds a part between the two.

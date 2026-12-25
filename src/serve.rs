@@ -3607,7 +3607,11 @@ fn begin_ready(
         // Runs it began for this queue that failed one after another hold it
         // back, longer each time, unless work came that they never saw.
         if let Some(h) = ready_hold(runs, &wf) {
-            let fresh = crate::keep::ready_changed(&board, &queue, now, &h.runs) > h.began;
+            let file = &server.program.file;
+            let its = file.workflow(&wf).map(|w| &w.body.ready_listens);
+            let its = its.into_iter().flatten().find(|l| l.queue == queue);
+            let begins = |i: &Value| its.is_none_or(|l| crate::keep::begins_for(file, l, i, now));
+            let fresh = crate::keep::ready_changed(&board, &queue, now, &h.runs, &begins) > h.began;
             if !fresh && now < h.until {
                 if held_said.get(&wf) != Some(&h.failed) {
                     eprintln!(
@@ -4777,12 +4781,13 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             let mut list = vec![];
             for w in &server.program.file.workflows {
                 for l in &w.body.ready_listens {
-                    let hold =
-                        ready_hold(std::path::Path::new(&server.runs), &w.name).filter(|h| {
-                            now < h.until
-                                && crate::keep::ready_changed(&board, &l.queue, now, &h.runs)
-                                    <= h.began
-                        });
+                    let begins =
+                        |i: &Value| crate::keep::begins_for(&server.program.file, l, i, now);
+                    let changed = |runs: &[String]| {
+                        crate::keep::ready_changed(&board, &l.queue, now, runs, &begins)
+                    };
+                    let hold = ready_hold(std::path::Path::new(&server.runs), &w.name)
+                        .filter(|h| now < h.until && changed(&h.runs) <= h.began);
                     list.push(json!({
                         "workflow": w.name, "queue": l.queue, "as": l.role, "ahead": l.ahead,
                         "ready": ready.iter().any(|(wf, _, q)| wf == &w.name && q == &l.queue),

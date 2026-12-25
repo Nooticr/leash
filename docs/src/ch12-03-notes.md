@@ -330,6 +330,43 @@ application's own data decides when work is ready. [`examples/carried`](https://
 defers each fix `until connected(f.store)`, a rule that asks the shop's API
 whether the store is connected.
 
+### Only some of them: `where`
+
+Two workflows may work through one queue, each taking what it can do. `where` after `.ready` says which items a loop takes:
+
+*Listing 12-35: the letters for one machine, the parcels for another (main.leash)*
+
+```leash
+use roles { owner }
+
+type Job { id: Text, kind: Text, pages: Int }
+queue jobs: Job by id
+
+workflow letters() -> List<Text> {
+  printed = for j in jobs.ready where j.kind == "letter" && j.pages <= 20 limit 50 {
+    close jobs j done
+    yield j.id
+  }
+  return printed
+}
+
+test "a parcel stays where it is" {
+  given queue jobs has [
+    { id: "a", kind: "letter", pages: 2 },
+    { id: "b", kind: "parcel", pages: 1 },
+    { id: "c", kind: "letter", pages: 300 },
+  ]
+  run letters() as owner
+  expect result == ["a"]
+  expect jobs.filter(j => j.id == "b").first.state == "ready"
+  expect jobs.filter(j => j.id == "b").first.attempts == 0
+}
+```
+
+The condition reads the item by the loop's own name for it, and whatever else the run has at hand. What it leaves is not
+touched: it keeps its place and its attempts, for another run. `limit 50` counts what is taken. A condition calls no
+tool; to ask one, take the item, ask, and give it back with `defer`.
+
 What is deferred is out of the runs' way, and not under lock and key: a [person](ch11-08-people.md#a-queue-that-people-work) for whom the queue is may still take it by its name before its time.
 
 ### The last word: `replacing`
@@ -659,6 +696,12 @@ neither closed it nor put it back no longer begins runs by itself. So no
 item begins runs without end. An item waiting on a rule does not begin a run,
 since a rule is asked by a run; the application says when it holds, with
 `POST /carried/fixes/ID/ready`.
+
+Where the loop takes only some of the items, the others should begin no run. `skip` says which:
+
+```leash,fragment
+on ready jobs as owner skip j when j.kind != "letter"
+```
 
 A run begun by ready work is given no inputs:
 
@@ -1086,6 +1129,56 @@ again counts `reopened`.
 Two more clauses say a [signal](ch11-01-signals.md), once. `due in 2d else emit late(f)` says it when the item is due and still
 open; `then emit mended(f)` when it is closed, by a run or by a person. A workflow that listens begins, and a run that waits for the
 signal goes on.
+
+### Until when: `expires`
+
+Some work is worth nothing later: a code that is good for ten minutes, a table held until eight. `expires` says until when an
+item is for anybody:
+
+*Listing 12-36: what nobody took in time (main.leash)*
+
+```leash
+use roles { owner, driver }
+
+type Ride { id: Text, from: Text }
+queue rides: Ride by id expires in 2h to missed
+queue missed: Ride by id
+signal unserved: Ride
+
+workflow ask_for(ride: Ride, hurry: Bool = false) -> Text {
+  if hurry {
+    add rides ride expires in 10m else emit unserved(ride)
+  } else {
+    add rides ride
+  }
+  return ride.id
+}
+
+test "nobody came within ten minutes" {
+  run ask_for(ride: Ride { id: "R1", from: "station" }, hurry: true) as owner
+  later 11m
+  expect rides.first.state == "blocked"
+  expect rides.first.reason == "expired"
+  expect missed.first.state == "ready"
+  expect emitted unserved 1 times
+}
+
+test "without a hurry it has two hours" {
+  run ask_for(ride: Ride { id: "R2", from: "station" }) as owner
+  later 1h
+  expect rides.first.state == "ready"
+  expect missed.len == 0
+}
+```
+
+An item that nobody has in hand at that moment is closed, `blocked`, with the reason `expired`. What follows `else` is said
+once: `notify owner "..."`, `emit unserved(ride)`, or both. One that a run or a person holds then is left to them.
+
+On the queue, `expires in 2h` is said of every item that says no time of its own. `to missed` puts what has expired in another
+queue of the same items, where a person or another workflow finds it. `mark rides r expires in 1h` gives an item more time.
+
+`due` is the other time: a day by which it should be done. Past its `due` an item is late, and still to be done; past its
+`expires` it is nobody's.
 
 ### Handing over, with terms: `hand`
 

@@ -43,6 +43,31 @@ fn passes(src: &str) {
     }
 }
 
+/// An input of the name `received` is what is read by it, and a program that
+/// only listens for signals has read nothing a stranger wrote.
+#[test]
+fn listening_alone_holds_a_program_to_nothing_more() {
+    let src = r#"
+use roles { owner }
+type Order { id: Text, to: Text }
+signal placed: Order
+tools desk { url: "http://127.0.0.1:1/mcp" use: [look, send] }
+workflow ship(received: Order) -> Text {
+  on signal placed as owner
+  call send(to: received.to) -> r: Text
+  return r
+}
+main() -> Text { return "x" }
+"#;
+    Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let one = src.replace("received: Order", "o: Order");
+    let of = |said: &str| one.replace("received.to", said);
+    Program::parse(&of("received.first?.id ?? \"\""))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    refused(&of("received.first?.subject ?? \"\""), "untrusted");
+    refused(&of("received(o)?.source ?? \"\""), "untrusted");
+}
+
 /// The failures of its first test.
 fn fails(src: &str) -> String {
     played(src)[0].1.clone()

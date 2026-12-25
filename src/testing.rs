@@ -1459,9 +1459,9 @@ fn given_kept(
 }
 
 /// What a queue knows of an item beside its fields, as `given queue` says it.
-const KNOWN_OF_AN_ITEM: [&str; 13] = [
-    "state", "priority", "due", "assignee", "stage", "next", "evidence", "reopened", "attempts",
-    "failed", "reason", "until", "handoff",
+const KNOWN_OF_AN_ITEM: [&str; 14] = [
+    "state", "priority", "due", "expires", "assignee", "stage", "next", "evidence", "reopened",
+    "attempts", "failed", "reason", "until", "handoff",
 ];
 
 /// The fields the items of a queue have of their own.
@@ -1562,6 +1562,20 @@ fn given_queue(
                 }
             }
         }
+        // Carried as the test begins, where it says no time of its own: for
+        // as long as its queue says.
+        let open = !matches!(
+            engine.get("state").and_then(Value::as_str),
+            Some("done" | "blocked")
+        );
+        let (long, to) = match &q.expires {
+            Some((long, to)) => (crate::expr::duration_ms(long), to.as_deref()),
+            None => (None, None),
+        };
+        let expires = match engine.get("expires") {
+            Some(at) => moment(at, "expires")?,
+            None => json!(long.filter(|_| open).map(|ms| now + ms.max(0) as u64)),
+        };
         let value = Value::Object(o);
         crate::expr::conform(&value, &q.ty, file)
             .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&q.ty)))?;
@@ -1623,6 +1637,7 @@ fn given_queue(
             "by": "a test", "created": now, "updated": now,
             "history": [{"at": now, "run": "a test", "event": if handoff.is_null() { event } else { "handed in" }, "reason": ""}],
             "priority": priority, "due": moment(engine.get("due").unwrap_or(&Value::Null), "due")?,
+            "expires": expires, "gone": {"to": to},
             "assignee": engine.get("assignee").cloned().unwrap_or(json!("")),
             "stage": engine.get("stage").cloned().unwrap_or(json!("")),
             "next": engine.get("next").cloned().unwrap_or(json!("")),

@@ -1363,6 +1363,15 @@ pub(crate) fn on_item(
     }
     match p.what.as_str() {
         "take" | "pass" | "begin" | "draft" => {
+            if crate::keep::expired(it, now) {
+                return Err(format!(
+                    "item `{id}` of `{queue}` was for nobody after {}: it has expired",
+                    it["expires"]
+                        .as_u64()
+                        .map(crate::keep::stamp)
+                        .unwrap_or_default()
+                ));
+            }
             let to = match p.what == "pass" {
                 true => p.to.trim(),
                 false => who,

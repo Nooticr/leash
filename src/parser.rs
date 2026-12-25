@@ -2137,7 +2137,7 @@ impl<'s> Parser<'s> {
         // them; `at most 3 taken`; `evidence Receipt`. In any order.
         let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
         let (mut tries, mut people, mut seen) = (None, vec![], vec![]);
-        let (mut at_once, mut release) = (false, None);
+        let (mut at_once, mut release, mut expires) = (false, None, None);
         loop {
             if self.is_kw("owned") && owner.is_none() {
                 self.bump();
@@ -2193,6 +2193,21 @@ impl<'s> Parser<'s> {
                 at_once = true;
             } else if release.is_none() && self.is_kw("release") {
                 release = Some(self.lapse()?);
+            } else if expires.is_none() && self.eat_kw("expires") {
+                let long = match (self.eat_kw("in"), self.peek().clone()) {
+                    (true, Tok::Dur(d)) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => d,
+                    _ => {
+                        return self.stop(&format!(
+                            "how long an item is for anybody, from when it is carried: `queue {name}: Item by id expires in 30m`"
+                        ))
+                    }
+                };
+                self.bump();
+                let to = match self.eat_kw("to") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                expires = Some((long, to));
             } else {
                 break;
             }
@@ -2220,6 +2235,7 @@ impl<'s> Parser<'s> {
             seen,
             at_once,
             release,
+            expires,
             line,
         });
         Ok(())
@@ -4038,8 +4054,8 @@ impl<'s> Parser<'s> {
                     true => "what `fails` says of an answer goes in the braces of its tool (`tool find(id: Text) -> Json? get \"/{id}\" { fails 404 as none }`): ",
                     false => "",
                 };
-                return Err(format!(
-                    "line {line}: {of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
+                return self.stop(&format!(
+                    "{of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -9866,10 +9882,29 @@ impl<'s> Parser<'s> {
                 } else if self.eat_kw("ready") {
                     let queue = self.ident()?;
                     self.expect_kw("as")?;
+                    let role = self.ident()?;
+                    let (mut ahead, mut skip) = (false, None);
+                    loop {
+                        if !ahead && self.eat_kw("ahead") {
+                            ahead = true;
+                        } else if skip.is_none() && self.eat_kw("skip") {
+                            let name = self.ident()?;
+                            self.expect_kw("when")?;
+                            let (e, src) = self.expr_src()?;
+                            skip = Some((name, e, src));
+                        } else if self.is_kw("where") {
+                            return self.stop(&format!(
+                                "`on ready {queue} as {role}` says which items it does not begin for: `on ready {queue} as {role} skip x when x.kind != \"letter\"`"
+                            ));
+                        } else {
+                            break;
+                        }
+                    }
                     b.ready_listens.push(ReadyListen {
                         queue,
-                        role: self.ident()?,
-                        ahead: self.eat_kw("ahead"),
+                        role,
+                        skip,
+                        ahead,
                         line,
                     });
                 } else if self.eat_kw("signal") {
@@ -13939,17 +13974,31 @@ impl<'s> Parser<'s> {
         if let Some(q) = &ready_of {
             {
                 if self.is_queue(q) {
-                    let limit = if self.eat_kw("limit") {
-                        Some(self.int()?)
-                    } else {
-                        None
-                    };
+                    // `where j.kind == "letter"`, `limit 20`, in any order.
+                    let (mut limit, mut fit) = (None, None);
+                    loop {
+                        if limit.is_none() && self.eat_kw("limit") {
+                            limit = Some(self.int()?);
+                        } else if fit.is_none() && self.eat_kw("where") {
+                            let (cond, src) = self.head(Self::expr_src)?;
+                            fit = Some(Fit {
+                                name: var.clone(),
+                                cond,
+                                src,
+                            });
+                        } else if self.is_kw("where") {
+                            return self.stop("one `where` says which items are taken: join its conditions with `&&`");
+                        } else {
+                            break;
+                        }
+                    }
                     let name = format!("{}\u{b7}ready{}", q, n);
                     take = Some(Step::Keep(Keep {
                         op: KeepOp::Take {
                             queue: q.clone(),
                             bind: name.clone(),
                             limit,
+                            fit,
                         },
                         line,
                         num: next_num(n),
@@ -14212,14 +14261,21 @@ impl<'s> Parser<'s> {
         if !self.is_kw("due") || w.due.is_some() {
             return Ok(false);
         }
+        w.due = Some(self.a_time("due")?);
+        Ok(true)
+    }
+
+    /// `due in 2d`, `due by friday`, `expires 2027-01-04`, the word not read
+    /// yet.
+    fn a_time(&mut self, word: &str) -> PResult<Due> {
         self.bump();
-        w.due = Some(if self.eat_kw("in") {
+        Ok(if self.eat_kw("in") {
             match self.peek().clone() {
                 Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => {
                     self.bump();
                     Due::In(d)
                 }
-                _ => return self.stop("`due in` takes a duration: `due in 2d`"),
+                _ => return self.stop(&format!("`{word} in` takes a duration: `{word} in 2d`")),
             }
         } else if self.is_kw("by") && !matches!(self.peek_n(1), Tok::Sym("." | "(" | "?")) {
             self.bump();
@@ -14232,8 +14288,7 @@ impl<'s> Parser<'s> {
             Due::At(Expr::Lit(serde_json::json!(date)))
         } else {
             Due::At(self.expr()?)
-        });
-        Ok(true)
+        })
     }
 
     /// A reason written after a step that keeps something: a text.
@@ -14257,6 +14312,14 @@ impl<'s> Parser<'s> {
                 Tok::Str(_) if reason && why.is_none() => why = Some(self.expr()?),
                 Tok::Ident(k) if !not_clause => match k.as_str() {
                     "priority" | "due" if self.pressing(&mut w)? => {}
+                    "expires" if w.expires.is_none() => {
+                        w.expires = Some(self.a_time("expires")?);
+                        // Its own `else`, on the line of the step still.
+                        let here = self.toks[self.pos].line == self.toks[self.pos - 1].line;
+                        if here && self.is_kw("else") {
+                            w.gone = Some(self.late(line)?);
+                        }
+                    }
                     "assign" if w.assign.is_none() => {
                         self.bump();
                         // `assign ops`: an agent's (or a person's) name, as
@@ -16084,6 +16147,10 @@ impl<'s> Parser<'s> {
                 self.expect_sym(")")?;
                 e = Expr::Call(Box::new(e), name, args);
             } else {
+                if crate::attributes::OF_THE_SENDER.contains(&name.as_str()) {
+                    let said = crate::attributes::READS_SAID.to_string();
+                    self.asked.borrow_mut().insert(said);
+                }
                 e = Expr::Field(Box::new(e), name);
             }
             if let Some(of) = whole {
@@ -16358,6 +16425,10 @@ impl<'s> Parser<'s> {
                 self.asked.borrow_mut().insert(name.clone());
             }
             return Ok(Expr::Struct(name, self.fields_written()?));
+        }
+        if name == crate::attributes::RECEIVED {
+            let all = crate::attributes::READS_ALL.to_string();
+            self.asked.borrow_mut().insert(all);
         }
         Ok(Expr::Var(name))
     }

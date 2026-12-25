@@ -807,6 +807,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for l in &w.body.listens {
             t.on_signal(l, &scopes);
         }
+        for l in &w.body.ready_listens {
+            t.on_ready(l, &scopes);
+        }
         for p in &w.params {
             if let Some(d) = &p.default {
                 t.member(d, &Some(p.ty.clone()), w.line);
@@ -2019,14 +2022,13 @@ impl<'a> Typer<'a> {
                 "`priority`, one of urgent, high, normal, low,",
             );
         }
-        if let Some(crate::ast::Due::At(e)) = &w.due {
+        for (word, at) in [("due", &w.due), ("expires", &w.expires)] {
+            let Some(crate::ast::Due::At(e)) = at else {
+                continue;
+            };
             let got = self.expr(e, scopes, &mut vec![], line);
-            self.fits(
-                &got,
-                &Type::Text,
-                line,
-                "`due`, a date or a moment written as a text,",
-            );
+            let what = format!("`{word}`, a date or a moment written as a text,");
+            self.fits(&got, &Type::Text, line, &what);
         }
     }
 
@@ -3879,1117 +3881,1146 @@ impl<'a> Typer<'a> {
                 // One of no name the program knows is said so elsewhere.
                 rule.map(|_| Type::Bool)
             }
-            Expr::Struct(name, items) => {
-                // `Page { items: [lead] }`: which `Page` it is, from what
-                // its fields are given.
-                let (holder, shown);
-                let (decl, name): (Option<&TypeDecl>, &String) = match self.f.type_decl(name) {
-                    Some(d) if !d.params.is_empty() => {
-                        let (mut found, mut clash) = (vec![], vec![]);
-                        for it in items {
-                            let StructItem::Field(fname, x) = it else {
-                                continue;
-                            };
-                            let Some((_, want)) = d.fields.iter().find(|(f, _)| f == fname) else {
-                                continue;
-                            };
-                            let said = self.errs.len();
-                            let got = self.expr(x, scopes, locals, line);
-                            self.errs.truncate(said);
-                            if let Some(g) = got {
-                                unify(want, &g, &d.params, &mut found, &mut clash);
-                            }
-                        }
-                        for (p, one, other) in clash {
-                            self.err(
-                                line,
-                                format!(
-                                    "{name} takes one type as `{p}`: it is given {} in one field and {} in another",
-                                    article(&one),
-                                    article(&other)
-                                ),
-                            );
-                        }
-                        let args: Vec<Type> = d
-                            .params
-                            .iter()
-                            .map(|p| {
-                                let t = found.iter().find(|(n, _)| n == p).map(|(_, t)| t.clone());
-                                t.unwrap_or_else(Type::hole)
-                            })
-                            .collect();
-                        shown = type_name(&applied(&d.name, args));
-                        holder = self.decl(&shown);
-                        (holder.as_deref(), &shown)
-                    }
-                    other => (other, name),
-                };
-                if let Some(d) = decl.filter(|d| !d.variants.is_empty()) {
-                    let shapes: Vec<&str> = d.variants.iter().map(|v| v.tag()).collect();
-                    self.err(
-                        line,
-                        format!(
-                            "`{name}` is an enum: a value of it is one of its shapes ({}), written `{}(...)`",
-                            shapes.join(", "),
-                            shapes.first().copied().unwrap_or("Shape")
-                        ),
-                    );
-                    return Some(Type::Named(name.clone()));
-                }
-                let mut given: Vec<String> = vec![];
-                let mut typed: Vec<(String, Ty)> = vec![];
-                let mut open = false;
-                for it in items {
-                    match it {
-                        StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
-                            Some(Type::Named(n)) if loose(&Type::Named(n.clone())) => {
-                                let fields = LOOSE
-                                    .with(|l| l.borrow().get(&n).cloned())
-                                    .unwrap_or_default();
-                                for (f, t) in fields {
-                                    typed.retain(|(g, _)| *g != f);
-                                    given.push(f.clone());
-                                    typed.push((f, Some(t)));
-                                }
-                            }
-                            Some(Type::Named(n)) => match self.decl(&n) {
-                                Some(src) => {
-                                    for (f, t) in &src.fields {
-                                        typed.retain(|(g, _)| g != f);
-                                        typed.push((f.clone(), Some(t.clone())));
-                                    }
-                                    // What a spread brings must fit where it
-                                    // lands, unless a field written out
-                                    // replaces it.
-                                    for (fname, got) in &src.fields {
-                                        let replaced = items.iter().any(
-                                            |i| matches!(i, StructItem::Field(f, _) if f == fname),
-                                        );
-                                        let want = decl.and_then(|d| {
-                                            d.fields.iter().find(|(f, _)| f == fname)
-                                        });
-                                        if let (false, Some((_, want))) = (replaced, want) {
-                                            self.lit = None;
-                                            self.fits(
-                                                &Some(got.clone()),
-                                                want,
-                                                line,
-                                                &format!(
-                                                    "`{fname}` of {name}, brought by `...{n}`,"
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    given.extend(src.fields.iter().map(|(f, _)| f.clone()))
-                                }
-                                None => open = true,
-                            },
-                            _ => open = true,
-                        },
-                        StructItem::Field(fname, x) => {
-                            let got = self.expr(x, scopes, locals, line);
-                            given.push(fname.clone());
-                            typed.retain(|(g, _)| g != fname);
-                            typed.push((fname.clone(), got.clone()));
-                            if let Some(d) = decl {
-                                match d.fields.iter().find(|(f, _)| f == fname) {
-                                    Some((_, want)) => {
-                                        self.member(x, &Some(want.clone()), line);
-                                        // A list no one type was found for
-                                        // (`["zzz", none]`): what is written
-                                        // out in it is held all the same.
-                                        if got.is_none() {
-                                            let own: Vec<(String, Ty)> = locals.clone();
-                                            self.written_in(x, want, scopes, &own, line);
-                                        }
-                                        self.fits(&got, want, line, &format!("`{fname}` of {name}"))
-                                    }
-                                    None => {
-                                        let known: Vec<&str> =
-                                            d.fields.iter().map(|(f, _)| f.as_str()).collect();
-                                        self.err(
-                                            line,
-                                            format!(
-                                                "{name} has no field `{fname}` (it has: {})",
-                                                known.join(", ")
-                                            ),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // `{ name: "x" }`: a record of no type the program declares,
-                // whose fields are known all the same.
-                if decl.is_none() && name.is_empty() && !open {
-                    let fields: Vec<(String, Type)> = typed
-                        .into_iter()
-                        .map(|(f, t)| (f, t.unwrap_or_else(Type::hole)))
-                        .collect();
-                    let key = format!(
-                        "{{{}}}",
-                        fields
-                            .iter()
-                            .map(|(f, t)| format!("{f}: {}", type_name(t)))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                    LOOSE.with(|l| l.borrow_mut().insert(key.clone(), fields));
-                    return Some(Type::Named(key));
-                }
-                let d = decl?;
-                if !open {
-                    // What may be none may be left out.
-                    let missing: Vec<&str> = d
-                        .fields
-                        .iter()
-                        .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
-                        .map(|(f, _)| f.as_str())
-                        .filter(|f| !given.iter().any(|g| g == f))
-                        .collect();
-                    if !missing.is_empty() {
-                        self.err(
-                            line,
-                            format!("this {name} is missing: {}", missing.join(", ")),
-                        );
-                    }
-                }
-                Some(Type::Named(name.clone()))
+            Expr::Struct(..) => self.typed_record(e, scopes, locals, line),
+            Expr::Binary(..) => self.typed_two(e, scopes, locals, line),
+            Expr::Call(..) => self.typed_method(e, scopes, locals, line),
+        }
+    }
+
+    /// A method of a value, `typed` for it.
+    #[inline(never)]
+    fn typed_method(
+        &mut self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let Expr::Call(o, method, args) = e else {
+            return None;
+        };
+        // `Map { "a": 1 }`, read as `[("a", 1)].to_map`: said of
+        // as the map it is written as.
+        if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice()) {
+            if pairs
+                .iter()
+                .all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2))
+            {
+                let at = &**o as *const Expr as usize;
+                return self.map_literal(at, pairs, scopes, locals, line);
             }
-            Expr::Binary(l, op, r) => {
-                let a = self.expr(l, scopes, locals, line);
-                // `note != none && note.len > 2`: the right side is only
-                // worked out when the left one let it be, and knows what
-                // the left one asked.
-                let before = locals.len();
-                if matches!(*op, "&&" | "||") {
-                    let there = self.known(l, *op == "&&", scopes, locals);
-                    locals.extend(there);
-                }
-                let b = self.expr(r, scopes, locals, line);
-                locals.truncate(before);
-                // `none` itself, where the program gave that name to nothing.
-                let named = locals.iter().any(|(l, _)| l == "none")
-                    || scopes.iter().any(|sc| sc.contains_key("none"));
-                let none_written =
-                    |x: &Expr| none_written(x) && !(named && matches!(x, Expr::Var(_)));
-                // `[first, ...others]`: the one put in is a list too.
-                if let ("++", Some(t)) = (*op, &b) {
-                    if !matches!(plain(t), Type::List(_)) && !t.is_hole() {
-                        let hint = match t {
-                            Type::Optional(i) if matches!(plain(i), Type::List(_)) => {
-                                ": say what stands for none, `...(xs ?? [])`"
-                            }
-                            _ => "",
-                        };
-                        self.err(
-                            line,
-                            format!(
-                                "`...` puts the items of a list among those written, and this is {}{hint}",
-                                article(t)
-                            ),
-                        );
-                        return a;
+        }
+        // One of a few texts has a text's methods; `.or` gives back
+        // one of the few when what stands in for it is one.
+        let whole = self.expr(o, scopes, locals, line);
+        if whole == Some(Type::Json) {
+            let at = e as *const Expr as usize;
+            if let Some(t) = self.json_call(at, method, args, scopes, locals, line) {
+                return t;
+            }
+        }
+        if let Some(Type::Map(value)) = &whole {
+            let at = e as *const Expr as usize;
+            if let Some(t) = self.map_call(at, value, method, args, scopes, locals, line) {
+                return t;
+            }
+        }
+        if let Some(Type::Optional(inner)) = &whole {
+            if let ("or", [Arg::Expr(x)]) = (method.as_str(), args.as_slice()) {
+                let other = self.expr(x, scopes, locals, line);
+                self.member(x, &Some((**inner).clone()), line);
+                self.fits(&other, inner, line, "what `.or` gives instead");
+                return Some((**inner).clone());
+            }
+            self.err(
+                line,
+                format!(
+                    "`.{method}(...)` is asked of {}, which may be none: ask it with `?.{method}(...)`, say what stands for none with `??`, or `match` it",
+                    article(&Type::Optional(inner.clone()))
+                ),
+            );
+            for a in args {
+                match a {
+                    Arg::Expr(x) => {
+                        self.expr(x, scopes, locals, line);
+                    }
+                    Arg::Lambda(p, body) => {
+                        locals.push((p.clone(), None));
+                        self.expr(body, scopes, locals, line);
+                        locals.pop();
                     }
                 }
-                match if *op == "++" { "+" } else { *op } {
-                    "??" => match &a {
-                        Some(t) if t.is_nothing() => b,
-                        Some(Type::Optional(inner)) => {
-                            self.member(r, &Some((**inner).clone()), line);
-                            match &b {
-                                Some(Type::Optional(_)) => {
-                                    let want = Type::Optional(inner.clone());
-                                    self.fits(&b, &want, line, "what stands for none, after `??`,");
-                                    a.clone()
-                                }
-                                _ => {
-                                    self.fits(&b, inner, line, "what stands for none, after `??`,");
-                                    Some((**inner).clone())
-                                }
-                            }
-                        }
-                        Some(t) => {
-                            self.never_none(
-                                    Some(l),
-                                    line,
-                                    format!(
-                                        "the left of `{}??` is {}, which is never none: `??` has nothing to stand in for",
-                                        as_written(l).map(|w| w + " ").unwrap_or_default(),
-                                        article(t)
-                                    ),
-                                );
-                            a.clone()
-                        }
-                        None => b,
-                    },
-                    "==" | "!=" if none_written(l) || none_written(r) => {
-                        let (other, asked) = if none_written(l) { (&b, r) } else { (&a, l) };
-                        if let Some(t) = other {
-                            if !matches!(t, Type::Optional(_)) {
-                                self.never_none(
-                                    Some(asked),
-                                    line,
-                                    format!(
-                                        "`{op} none` is asked of {}, which is never none: only a type written with `?` may be",
-                                        article(t)
-                                    ),
-                                );
-                            }
-                        }
-                        Some(Type::Bool)
-                    }
-                    "==" | "!="
-                        if matches!(&a, Some(Type::Optional(_)))
-                            || matches!(&b, Some(Type::Optional(_))) =>
-                    {
-                        let maybe = if matches!(&a, Some(Type::Optional(_))) {
-                            &a
-                        } else {
-                            &b
-                        };
+            }
+            return None;
+        }
+        if let (Some(t), "or", [Arg::Expr(x)]) = (&whole, method.as_str(), args.as_slice()) {
+            if choices_of(t).is_some() {
+                let other = self.expr(x, scopes, locals, line);
+                self.fits(&other, t, line, "what `.or` gives instead");
+                return whole;
+            }
+        }
+        let of = whole.map(|t| {
+            if choices_of(&t).is_some() {
+                Type::Text
+            } else {
+                t
+            }
+        });
+        match (method.as_str(), args.as_slice()) {
+            // A list made a map: its pairs, or each item under the
+            // key it gives.
+            ("to_map", []) => return self.pairs_to_map(&of, line),
+            ("to_map", [Arg::Lambda(p, body)]) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
                         self.err(
                             line,
                             format!(
-                                "`{op}` compares {}, which may be none: ask `{op} none`, or say what stands for none with `??`, before comparing it with a value",
-                                maybe.as_ref().map(article).unwrap_or_default()
-                            ),
-                        );
-                        Some(Type::Bool)
-                    }
-                    "&&" | "||" => {
-                        self.boolean(&a, line, &format!("the left of `{op}`"));
-                        self.boolean(&b, line, &format!("the right of `{op}`"));
-                        Some(Type::Bool)
-                    }
-                    "==" | "!=" => {
-                        // Compared with a text it can never be: a misspelt
-                        // choice would otherwise just be false, for ever.
-                        self.member(r, &a, line);
-                        self.member(l, &b, line);
-                        // `ks == ["bug", "zzz"]`: each text written out in a
-                        // list compared with a list of choices.
-                        if let Some(t) = &a {
-                            self.written_in(r, t, scopes, locals, line);
-                        }
-                        if let Some(t) = &b {
-                            self.written_in(l, t, scopes, locals, line);
-                        }
-                        if let (Some(x), Some(y)) = (&a, &b) {
-                            // Through lists too: a list of one is never a
-                            // list of the other.
-                            let (mut x, mut y) = (x, y);
-                            while let (Type::List(i), Type::List(j)) = (x, y) {
-                                (x, y) = (i, j);
-                            }
-                            if x != y && choices_of(x).is_some() && choices_of(y).is_some() {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`{op}` compares {} with {}: two different types, even where they share a word",
-                                        article(x),
-                                        article(y)
-                                    ),
-                                );
-                            }
-                        }
-                        // Two agents are the same when they are the same
-                        // agent, given the same things.
-                        if let (Some(x), Some(y)) = (&a, &b) {
-                            if !comparable(x, y) {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`{op}` compares {} with {}: they are never equal",
-                                        article(x),
-                                        article(y)
-                                    ),
-                                );
-                            }
-                        }
-                        Some(Type::Bool)
-                    }
-                    ">" | "<" | ">=" | "<=" | "+" | "-" | "*" | "/" | "%"
-                        if a == Some(Type::Money) || b == Some(Type::Money) =>
-                    {
-                        // Two currencies written out: known before any run.
-                        if let ("+" | "-" | ">" | "<" | ">=" | "<=", Expr::Lit(x), Expr::Lit(y)) =
-                            (*op, &**l, &**r)
-                        {
-                            if let Some(why) = crate::money::two_currencies(x, y) {
-                                self.err(line, why);
-                            }
-                        }
-                        self.money_op(op, &a, &b, line)
-                    }
-                    // One of them a number that need not be whole: worked
-                    // out in decimal, and so is what comes of it.
-                    ">" | "<" | ">=" | "<=" | "-" | "*" | "/" | "%"
-                        if a == Some(Type::Number) || b == Some(Type::Number) =>
-                    {
-                        self.fits(&a, &Type::Number, line, &format!("the left of `{op}`"));
-                        self.fits(&b, &Type::Number, line, &format!("the right of `{op}`"));
-                        if matches!(*op, ">" | "<" | ">=" | "<=") {
-                            return Some(Type::Bool);
-                        }
-                        self.settled.numbers.insert(e as *const Expr as usize);
-                        Some(Type::Number)
-                    }
-                    ">" | "<" | ">=" | "<=" if texts(&a) && texts(&b) => {
-                        self.err(
-                            line,
-                            format!("`{op}` puts numbers and amounts in order, not texts: of two days or two moments, `a.is_before(b)` says that `b` is later; texts are put in order by `xs.sort`"),
-                        );
-                        Some(Type::Bool)
-                    }
-                    ">" | "<" | ">=" | "<=" => {
-                        self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
-                        self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
-                        Some(Type::Bool)
-                    }
-                    "+" if matches!(&a, Some(Type::Optional(_)))
-                        || matches!(&b, Some(Type::Optional(_))) =>
-                    {
-                        let (maybe, side) = if matches!(&a, Some(Type::Optional(_))) {
-                            (&a, "left")
-                        } else {
-                            (&b, "right")
-                        };
-                        self.err(
-                            line,
-                            format!(
-                                "the {side} of `+` may be none (it is {}): say what stands for none with `??`, or `match` it",
-                                maybe.as_ref().map(article).unwrap_or_default()
+                                "`.to_map` goes through a list, and this is {}",
+                                article(other)
                             ),
                         );
                         None
                     }
-                    "+" => match (&a, &b) {
-                        (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
-                        (Some(x), Some(y)) if numeric(x) && numeric(y) => Some(Type::Number),
-                        // One of a few texts joined with any text: texts.
-                        (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
-                            if two_kinds_deep(x, y) {
-                                self.mixed.insert(
-                                    e as *const Expr as usize,
+                    None => None,
+                };
+                locals.push((p.clone(), item.clone()));
+                let k = self.expr(body, scopes, locals, line);
+                locals.pop();
+                self.fits(&k, &Type::Text, line, "the key `.to_map` gives an item");
+                return item.map(|t| Type::Map(Box::new(t)));
+            }
+            ("all" | "any", [Arg::Lambda(p, body)]) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}` goes through a list, and this is {}",
+                                article(other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                locals.push((p.clone(), item));
+                let cond = self.expr(body, scopes, locals, line);
+                locals.pop();
+                self.boolean(&cond, line, &format!("the condition of `.{method}`"));
+            }
+            ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
+                let needle = self.expr(x, scopes, locals, line);
+                match (&of, method.as_str()) {
+                    (
+                        Some(
+                            Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File,
+                        ),
+                        _,
+                    ) => self.fits(
+                        &needle,
+                        &Type::Text,
+                        line,
+                        &format!("what `.{method}` looks for"),
+                    ),
+                    (Some(Type::List(inner)), "contains") => {
+                        let inner = (**inner).clone();
+                        self.fits(&needle, &inner, line, "what `.contains` looks for");
+                    }
+                    (Some(other), _) => self.err(
+                        line,
+                        format!(
+                            "{} has no `.{method}(...)`{}",
+                            article(other),
+                            crate::members::hint(Some(other), method)
+                        ),
+                    ),
+                    (None, _) => {}
+                }
+            }
+            ("map" | "filter", [Arg::Lambda(p, body)]) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}` goes through a list, and this is {}",
+                                article(other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                locals.push((p.clone(), item.clone()));
+                let made = self.expr(body, scopes, locals, line);
+                locals.pop();
+                return if method == "map" {
+                    made.map(|t| Type::List(Box::new(t)))
+                } else {
+                    self.boolean(&made, line, "the condition of `.filter`");
+                    item.map(|t| Type::List(Box::new(t)))
+                };
+            }
+            (
+                "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
+                [Arg::Lambda(p, body)],
+            ) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}` goes through a list, and this is {}",
+                                article(other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                locals.push((p.clone(), item.clone()));
+                let made = self.expr(body, scopes, locals, line);
+                locals.pop();
+                let what = format!("what `.{method}` is given for each item");
+                return match method.as_str() {
+                    "find" | "position" => {
+                        self.boolean(&made, line, &format!("the condition of `.{method}`"));
+                        if method == "find" {
+                            item.map(|t| Type::Optional(Box::new(t)))
+                        } else {
+                            Some(Type::Optional(Box::new(Type::Int)))
+                        }
+                    }
+                    "sum_by" if made == Some(Type::Money) => {
+                        Some(Type::Optional(Box::new(Type::Money)))
+                    }
+                    "sum_by" if made == Some(Type::Number) => made,
+                    "sum_by" => {
+                        self.fits(&made, &Type::Int, line, &what);
+                        Some(Type::Int)
+                    }
+                    _ => {
+                        if let Some(k) = made.as_ref().map(plain) {
+                            if !matches!(k, Type::Int | Type::Number | Type::Text | Type::Money) {
+                                self.err(
+                                    line,
                                     format!(
-                                        "`+` joins a list of {} and a list of {}",
-                                        type_name(x),
-                                        type_name(y)
+                                        "{what} is {}: it compares numbers or texts",
+                                        article(k)
                                     ),
                                 );
                             }
-                            // Some of a few texts, and others written out
-                            // that are of them too: `steps + ["store"]`.
-                            let of_it = |t: &Type, e: &Expr| {
-                                let some = choices_of(t).zip(written(e));
-                                some.is_some_and(|(c, all)| all.iter().all(|s| c.contains(s)))
-                            };
-                            if **y == Type::Text && of_it(x, r) {
-                                a.clone()
-                            } else if **x == Type::Text && of_it(y, l) {
-                                b.clone()
-                            } else if x == y || y.is_hole() {
-                                a.clone()
-                            } else if x.is_hole() {
-                                b.clone()
-                            } else {
-                                Some(Type::List(Box::new(plain(x).clone())))
-                            }
                         }
-                        // `(previous(all) ?? []) + notes`: a list is added to
-                        // a list, and holds what the one known holds.
-                        (Some(Type::List(_)), None) => a.clone(),
-                        (None, Some(Type::List(_))) => b.clone(),
-                        // Texts joined; a number or anything else is written
-                        // into a text, not added to one.
-                        (
-                            Some(
-                                Type::Text
-                                | Type::Url
-                                | Type::Audio
-                                | Type::Image
-                                | Type::Video
-                                | Type::Document
-                                | Type::Model3D
-                                | Type::File,
-                            )
-                            | None,
-                            Some(
-                                Type::Text
-                                | Type::Url
-                                | Type::Audio
-                                | Type::Image
-                                | Type::Video
-                                | Type::Document
-                                | Type::Model3D
-                                | Type::File,
-                            )
-                            | None,
-                        ) if a.is_some() || b.is_some() => Some(Type::Text),
-                        (Some(x), Some(y))
-                            if matches!(
-                                plain(x),
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            ) || matches!(
-                                plain(y),
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            ) =>
-                        {
-                            if matches!(
-                                plain(x),
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            ) && matches!(
-                                plain(y),
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            ) {
-                                return Some(Type::Text);
-                            }
+                        if method == "sort_by" {
+                            item.map(|t| Type::List(Box::new(t)))
+                        } else {
+                            item.map(|t| Type::Optional(Box::new(t)))
+                        }
+                    }
+                };
+            }
+            (
+                "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while" | "unique_by"
+                | "partition",
+                [Arg::Lambda(p, body)],
+            ) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}` goes through a list, and this is {}",
+                                article(other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                locals.push((p.clone(), item.clone()));
+                let made = self.expr(body, scopes, locals, line);
+                locals.pop();
+                let list = |t: Type| Type::List(Box::new(t));
+                return match method.as_str() {
+                    "flat_map" => match made {
+                        Some(Type::List(inner)) => Some(list(*inner)),
+                        Some(other) => {
                             self.err(
                                 line,
                                 format!(
-                                    "`+` cannot add {} and {}: {}",
-                                    article(x),
-                                    article(y),
-                                    match (x, y) {
-                                        (Type::List(_), Type::Text) =>
-                                            "one more item is joined as a list, `items + [item]`",
-                                        (Type::Text, Type::List(_)) =>
-                                            "an item put first is joined as a list, `[item] + items`",
-                                        _ => "`+` joins two texts; write the other value into the text, `\"{a}{b}\"`",
-                                    }
+                                    "`.flat_map` makes a list of each item, and this makes {}",
+                                    article(&other)
                                 ),
                             );
                             None
                         }
-                        (Some(x), Some(y)) => {
-                            self.err(
-                                line,
-                                format!(
-                                    "`+` cannot add {} and {}{}",
-                                    article(x),
-                                    article(y),
-                                    match (x, y) {
-                                        (Type::List(of), y) if **of == *y =>
-                                            ": one more item is joined as a list, `items + [item]`",
-                                        _ => "",
-                                    }
-                                ),
-                            );
-                            None
-                        }
+                        None => None,
+                    },
+                    "filter_map" => match made {
+                        Some(Type::Optional(inner)) => Some(list(*inner)),
+                        Some(other) => Some(list(other)),
+                        None => None,
+                    },
+                    "group_by" => match (made, item) {
+                        (Some(k), Some(t)) => Some(list(Type::Tuple(vec![k, list(t)]))),
                         _ => None,
                     },
+                    "partition" => {
+                        self.boolean(&made, line, "the condition of `.partition`");
+                        item.map(|t| Type::Tuple(vec![list(t.clone()), list(t)]))
+                    }
+                    "unique_by" => item.map(list),
                     _ => {
-                        self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
-                        self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
-                        Some(Type::Int)
+                        self.boolean(&made, line, &format!("the condition of `.{method}`"));
+                        item.map(list)
+                    }
+                };
+            }
+            ("zip", [Arg::Expr(x)]) => {
+                let other = self.expr(x, scopes, locals, line);
+                return match (&of, &other) {
+                    (Some(Type::List(a)), Some(Type::List(b))) => {
+                        Some(Type::List(Box::new(Type::Tuple(vec![
+                            (**a).clone(),
+                            (**b).clone(),
+                        ]))))
+                    }
+                    (Some(Type::List(_)), Some(o)) | (Some(o), _) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.zip` puts two lists side by side, and this is {}",
+                                article(o)
+                            ),
+                        );
+                        None
+                    }
+                    _ => None,
+                };
+            }
+            ("count", [Arg::Lambda(p, body)]) => {
+                let item = match &of {
+                    Some(Type::List(inner)) => Some((**inner).clone()),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!(
+                                "`.count` goes through a list, and this is {}",
+                                article(other)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                locals.push((p.clone(), item));
+                let cond = self.expr(body, scopes, locals, line);
+                locals.pop();
+                self.boolean(&cond, line, "the condition of `.count`");
+                return Some(Type::Int);
+            }
+            ("or", [Arg::Expr(x)]) => {
+                let other = self.expr(x, scopes, locals, line);
+                if let Some(t) = &of {
+                    self.fits(&other, t, line, "what `.or` gives instead");
+                }
+                return of.or(other);
+            }
+            ("split", [Arg::Expr(x)]) => {
+                let sep = self.expr(x, scopes, locals, line);
+                self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
+                if let Some(other) = of.as_ref().filter(|t| {
+                    !matches!(
+                        t,
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    )
+                }) {
+                    self.err(
+                        line,
+                        format!("`.split` cuts a text, and this is {}", article(other)),
+                    );
+                }
+                return Some(Type::List(Box::new(Type::Text)));
+            }
+            ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
+                for (e, what) in [
+                    (x, "what `.replace` looks for"),
+                    (y, "what `.replace` puts"),
+                ] {
+                    let got = self.expr(e, scopes, locals, line);
+                    self.fits(&got, &Type::Text, line, what);
+                }
+                if let Some(other) = of.as_ref().filter(|t| {
+                    !matches!(
+                        t,
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    )
+                }) {
+                    self.err(
+                        line,
+                        format!("`.replace` works on a text, and this is {}", article(other)),
+                    );
+                }
+                return Some(Type::Text);
+            }
+            ("pieces", [Arg::Expr(x), again @ ..]) if again.len() < 2 => {
+                let n = self.expr(x, scopes, locals, line);
+                if let [Arg::Expr(again)] = again {
+                    let again = self.expr(again, scopes, locals, line);
+                    self.fits(
+                        &again,
+                        &Type::Int,
+                        line,
+                        "the number of words `.pieces` says again",
+                    );
+                }
+                self.fits(
+                    &n,
+                    &Type::Int,
+                    line,
+                    "the number of words given to `.pieces`",
+                );
+                self.fits(&of, &Type::Text, line, "what `.pieces` is asked of");
+                return Some(Type::List(Box::new(Type::Text)));
+            }
+            ("section", [Arg::Expr(x)]) => {
+                let title = self.expr(x, scopes, locals, line);
+                self.fits(&title, &Type::Text, line, "the heading given to `.section`");
+                self.fits(&of, &Type::Text, line, "what `.section` is asked of");
+                return Some(Type::Text);
+            }
+            ("first_words", [Arg::Expr(x)]) => {
+                let n = self.expr(x, scopes, locals, line);
+                self.fits(&n, &Type::Int, line, "the number given to `.first_words`");
+                self.fits(&of, &Type::Text, line, "what `.first_words` is asked of");
+                return Some(Type::Text);
+            }
+            ("take" | "skip", [Arg::Expr(x)]) => {
+                let n = self.expr(x, scopes, locals, line);
+                self.fits(
+                    &n,
+                    &Type::Int,
+                    line,
+                    &format!("the number given to `.{method}`"),
+                );
+                if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
+                    self.err(
+                        line,
+                        format!(
+                            "`.{method}` works on a list, and this is {}",
+                            article(other)
+                        ),
+                    );
+                }
+                return of;
+            }
+            ("join", [Arg::Expr(x)]) => {
+                let sep = self.expr(x, scopes, locals, line);
+                self.fits(
+                    &sep,
+                    &Type::Text,
+                    line,
+                    "what `.join` puts between the items",
+                );
+                if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
+                    self.err(
+                        line,
+                        format!(
+                            "`.join` goes through a list, and this is {}",
+                            article(other)
+                        ),
+                    );
+                }
+                return Some(Type::Text);
+            }
+            ("at", [Arg::Expr(x)]) => {
+                let n = self.expr(x, scopes, locals, line);
+                // `body.at("user")`: a field of what the text holds.
+                if matches!((&of, &n), (Some(Type::Text), Some(Type::Text))) {
+                    self.err(
+                        line,
+                        "`.at` takes an item of a list by its number: a field of a JSON text is read with `json_at(text, \"user.name\")`, and the whole of it by its type, `User.from_json(text)`".into(),
+                    );
+                    return None;
+                }
+                if matches!(of, Some(Type::List(_))) {
+                    self.fits(&n, &Type::Int, line, "the number given to `.at`");
+                }
+                return match of {
+                    Some(Type::List(inner)) => Some(*inner),
+                    Some(other) => {
+                        self.err(
+                            line,
+                            format!("`.at` takes from a list, and this is {}", article(&other)),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+            }
+            // `s.len()` is `s.len`: the language's methods that
+            // take nothing are written with brackets or without.
+            _ if args.is_empty()
+                && crate::members::FIELDS.contains(&method.as_str())
+                && !matches!(&of, Some(Type::Named(n))
+                    if self.decl(n).is_some_and(|d| d.fields.iter().any(|(f, _)| f == method))) =>
+            {
+                return self.field(&of, method, line);
+            }
+            _ => {
+                let given: Vec<Ty> = args
+                    .iter()
+                    .map(|a| match a {
+                        Arg::Expr(x) => self.expr(x, scopes, locals, line),
+                        Arg::Lambda(..) => None,
+                    })
+                    .collect();
+                // `.to_cents()`, `.is_digits()`, `.clamp(0, 10)`: the
+                // language's own members, as Rust has them.
+                if let Some(recv) = &of {
+                    if let Some(found) = crate::members::typed(method, plain(recv), args.len()) {
+                        return match found {
+                            Ok((params, gives)) => {
+                                self.mean(e, &of, method);
+                                for (i, (g, p)) in given.iter().zip(&params).enumerate() {
+                                    if i == 0
+                                        && crate::members::a_rate(method)
+                                        && *g == Some(Type::Text)
+                                    {
+                                        continue;
+                                    }
+                                    self.fits(
+                                        g,
+                                        p,
+                                        line,
+                                        &format!("value {} given to `.{method}`", i + 1),
+                                    );
+                                }
+                                Some(gives)
+                            }
+                            Err(m) => {
+                                self.err(line, m);
+                                None
+                            }
+                        };
+                    }
+                    // A method of a map, or one that goes through a
+                    // list, asked of a value that is neither: the run
+                    // would refuse it, so it is refused here. One the
+                    // program writes was looked for before this.
+                    let ours = self.f.methods(method).is_empty()
+                        && !self
+                            .f
+                            .traits
+                            .iter()
+                            .any(|t| t.methods.iter().any(|m| &m.name == method));
+                    if crate::members::known(method) || ours {
+                        self.err(
+                            line,
+                            format!(
+                                "{} has no `.{method}(...)`{}",
+                                article(recv),
+                                crate::members::hint(Some(recv), method)
+                            ),
+                        );
+                    }
+                }
+                // What it was given is still read.
+                for a in args {
+                    if let Arg::Lambda(p, body) = a {
+                        locals.push((p.clone(), None));
+                        self.expr(body, scopes, locals, line);
+                        locals.pop();
+                    }
+                }
+                return None;
+            }
+        }
+        Some(Type::Bool)
+    }
+
+    /// A record written out, `typed` for it: out of line, so that what is
+    /// written inside something else costs the stack no more than it needs.
+    #[inline(never)]
+    fn typed_record(
+        &mut self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let Expr::Struct(name, items) = e else {
+            return None;
+        };
+        // `Page { items: [lead] }`: which `Page` it is, from what
+        // its fields are given.
+        let (holder, shown);
+        let (decl, name): (Option<&TypeDecl>, &String) = match self.f.type_decl(name) {
+            Some(d) if !d.params.is_empty() => {
+                let (mut found, mut clash) = (vec![], vec![]);
+                for it in items {
+                    let StructItem::Field(fname, x) = it else {
+                        continue;
+                    };
+                    let Some((_, want)) = d.fields.iter().find(|(f, _)| f == fname) else {
+                        continue;
+                    };
+                    let said = self.errs.len();
+                    let got = self.expr(x, scopes, locals, line);
+                    self.errs.truncate(said);
+                    if let Some(g) = got {
+                        unify(want, &g, &d.params, &mut found, &mut clash);
+                    }
+                }
+                for (p, one, other) in clash {
+                    self.err(
+                        line,
+                        format!(
+                            "{name} takes one type as `{p}`: it is given {} in one field and {} in another",
+                            article(&one),
+                            article(&other)
+                        ),
+                    );
+                }
+                let args: Vec<Type> = d
+                    .params
+                    .iter()
+                    .map(|p| {
+                        let t = found.iter().find(|(n, _)| n == p).map(|(_, t)| t.clone());
+                        t.unwrap_or_else(Type::hole)
+                    })
+                    .collect();
+                shown = type_name(&applied(&d.name, args));
+                holder = self.decl(&shown);
+                (holder.as_deref(), &shown)
+            }
+            other => (other, name),
+        };
+        if let Some(d) = decl.filter(|d| !d.variants.is_empty()) {
+            let shapes: Vec<&str> = d.variants.iter().map(|v| v.tag()).collect();
+            self.err(
+                line,
+                format!(
+                    "`{name}` is an enum: a value of it is one of its shapes ({}), written `{}(...)`",
+                    shapes.join(", "),
+                    shapes.first().copied().unwrap_or("Shape")
+                ),
+            );
+            return Some(Type::Named(name.clone()));
+        }
+        let mut given: Vec<String> = vec![];
+        let mut typed: Vec<(String, Ty)> = vec![];
+        let mut open = false;
+        for it in items {
+            match it {
+                StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
+                    Some(Type::Named(n)) if loose(&Type::Named(n.clone())) => {
+                        let fields = LOOSE
+                            .with(|l| l.borrow().get(&n).cloned())
+                            .unwrap_or_default();
+                        for (f, t) in fields {
+                            typed.retain(|(g, _)| *g != f);
+                            given.push(f.clone());
+                            typed.push((f, Some(t)));
+                        }
+                    }
+                    Some(Type::Named(n)) => match self.decl(&n) {
+                        Some(src) => {
+                            for (f, t) in &src.fields {
+                                typed.retain(|(g, _)| g != f);
+                                typed.push((f.clone(), Some(t.clone())));
+                            }
+                            // What a spread brings must fit where it
+                            // lands, unless a field written out
+                            // replaces it.
+                            for (fname, got) in &src.fields {
+                                let replaced = items
+                                    .iter()
+                                    .any(|i| matches!(i, StructItem::Field(f, _) if f == fname));
+                                let want =
+                                    decl.and_then(|d| d.fields.iter().find(|(f, _)| f == fname));
+                                if let (false, Some((_, want))) = (replaced, want) {
+                                    self.lit = None;
+                                    self.fits(
+                                        &Some(got.clone()),
+                                        want,
+                                        line,
+                                        &format!("`{fname}` of {name}, brought by `...{n}`,"),
+                                    );
+                                }
+                            }
+                            given.extend(src.fields.iter().map(|(f, _)| f.clone()))
+                        }
+                        None => open = true,
+                    },
+                    _ => open = true,
+                },
+                StructItem::Field(fname, x) => {
+                    let got = self.expr(x, scopes, locals, line);
+                    given.push(fname.clone());
+                    typed.retain(|(g, _)| g != fname);
+                    typed.push((fname.clone(), got.clone()));
+                    if let Some(d) = decl {
+                        match d.fields.iter().find(|(f, _)| f == fname) {
+                            Some((_, want)) => {
+                                self.member(x, &Some(want.clone()), line);
+                                // A list no one type was found for
+                                // (`["zzz", none]`): what is written
+                                // out in it is held all the same.
+                                if got.is_none() {
+                                    let own: Vec<(String, Ty)> = locals.clone();
+                                    self.written_in(x, want, scopes, &own, line);
+                                }
+                                self.fits(&got, want, line, &format!("`{fname}` of {name}"))
+                            }
+                            None => {
+                                let known: Vec<&str> =
+                                    d.fields.iter().map(|(f, _)| f.as_str()).collect();
+                                self.err(
+                                    line,
+                                    format!(
+                                        "{name} has no field `{fname}` (it has: {})",
+                                        known.join(", ")
+                                    ),
+                                );
+                            }
+                        }
                     }
                 }
             }
-            Expr::Call(o, method, args) => {
-                // `Map { "a": 1 }`, read as `[("a", 1)].to_map`: said of
-                // as the map it is written as.
-                if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice())
+        }
+        // `{ name: "x" }`: a record of no type the program declares,
+        // whose fields are known all the same.
+        if decl.is_none() && name.is_empty() && !open {
+            let fields: Vec<(String, Type)> = typed
+                .into_iter()
+                .map(|(f, t)| (f, t.unwrap_or_else(Type::hole)))
+                .collect();
+            let key = format!(
+                "{{{}}}",
+                fields
+                    .iter()
+                    .map(|(f, t)| format!("{f}: {}", type_name(t)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            LOOSE.with(|l| l.borrow_mut().insert(key.clone(), fields));
+            return Some(Type::Named(key));
+        }
+        let d = decl?;
+        if !open {
+            // What may be none may be left out.
+            let missing: Vec<&str> = d
+                .fields
+                .iter()
+                .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                .map(|(f, _)| f.as_str())
+                .filter(|f| !given.iter().any(|g| g == f))
+                .collect();
+            if !missing.is_empty() {
+                self.err(
+                    line,
+                    format!("this {name} is missing: {}", missing.join(", ")),
+                );
+            }
+        }
+        Some(Type::Named(name.clone()))
+    }
+
+    /// Two values and what stands between them, `typed` for them.
+    #[inline(never)]
+    fn typed_two(
+        &mut self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let Expr::Binary(l, op, r) = e else {
+            return None;
+        };
+        let a = self.expr(l, scopes, locals, line);
+        // `note != none && note.len > 2`: the right side is only
+        // worked out when the left one let it be, and knows what
+        // the left one asked.
+        let before = locals.len();
+        if matches!(*op, "&&" | "||") {
+            let there = self.known(l, *op == "&&", scopes, locals);
+            locals.extend(there);
+        }
+        let b = self.expr(r, scopes, locals, line);
+        locals.truncate(before);
+        // `none` itself, where the program gave that name to nothing.
+        let named = locals.iter().any(|(l, _)| l == "none")
+            || scopes.iter().any(|sc| sc.contains_key("none"));
+        let none_written = |x: &Expr| none_written(x) && !(named && matches!(x, Expr::Var(_)));
+        // `[first, ...others]`: the one put in is a list too.
+        if let ("++", Some(t)) = (*op, &b) {
+            if !matches!(plain(t), Type::List(_)) && !t.is_hole() {
+                let hint = match t {
+                    Type::Optional(i) if matches!(plain(i), Type::List(_)) => {
+                        ": say what stands for none, `...(xs ?? [])`"
+                    }
+                    _ => "",
+                };
+                self.err(
+                    line,
+                    format!(
+                        "`...` puts the items of a list among those written, and this is {}{hint}",
+                        article(t)
+                    ),
+                );
+                return a;
+            }
+        }
+        match if *op == "++" { "+" } else { *op } {
+            "??" => match &a {
+                Some(t) if t.is_nothing() => b,
+                Some(Type::Optional(inner)) => {
+                    self.member(r, &Some((**inner).clone()), line);
+                    match &b {
+                        Some(Type::Optional(_)) => {
+                            let want = Type::Optional(inner.clone());
+                            self.fits(&b, &want, line, "what stands for none, after `??`,");
+                            a.clone()
+                        }
+                        _ => {
+                            self.fits(&b, inner, line, "what stands for none, after `??`,");
+                            Some((**inner).clone())
+                        }
+                    }
+                }
+                Some(t) => {
+                    self.never_none(
+                            Some(l),
+                            line,
+                            format!(
+                                "the left of `{}??` is {}, which is never none: `??` has nothing to stand in for",
+                                as_written(l).map(|w| w + " ").unwrap_or_default(),
+                                article(t)
+                            ),
+                        );
+                    a.clone()
+                }
+                None => b,
+            },
+            "==" | "!=" if none_written(l) || none_written(r) => {
+                let (other, asked) = if none_written(l) { (&b, r) } else { (&a, l) };
+                if let Some(t) = other {
+                    if !matches!(t, Type::Optional(_)) {
+                        self.never_none(
+                            Some(asked),
+                            line,
+                            format!(
+                                "`{op} none` is asked of {}, which is never none: only a type written with `?` may be",
+                                article(t)
+                            ),
+                        );
+                    }
+                }
+                Some(Type::Bool)
+            }
+            "==" | "!="
+                if matches!(&a, Some(Type::Optional(_)))
+                    || matches!(&b, Some(Type::Optional(_))) =>
+            {
+                let maybe = if matches!(&a, Some(Type::Optional(_))) {
+                    &a
+                } else {
+                    &b
+                };
+                self.err(
+                    line,
+                    format!(
+                        "`{op}` compares {}, which may be none: ask `{op} none`, or say what stands for none with `??`, before comparing it with a value",
+                        maybe.as_ref().map(article).unwrap_or_default()
+                    ),
+                );
+                Some(Type::Bool)
+            }
+            "&&" | "||" => {
+                self.boolean(&a, line, &format!("the left of `{op}`"));
+                self.boolean(&b, line, &format!("the right of `{op}`"));
+                Some(Type::Bool)
+            }
+            "==" | "!=" => {
+                // Compared with a text it can never be: a misspelt
+                // choice would otherwise just be false, for ever.
+                self.member(r, &a, line);
+                self.member(l, &b, line);
+                // `ks == ["bug", "zzz"]`: each text written out in a
+                // list compared with a list of choices.
+                if let Some(t) = &a {
+                    self.written_in(r, t, scopes, locals, line);
+                }
+                if let Some(t) = &b {
+                    self.written_in(l, t, scopes, locals, line);
+                }
+                if let (Some(x), Some(y)) = (&a, &b) {
+                    // Through lists too: a list of one is never a
+                    // list of the other.
+                    let (mut x, mut y) = (x, y);
+                    while let (Type::List(i), Type::List(j)) = (x, y) {
+                        (x, y) = (i, j);
+                    }
+                    if x != y && choices_of(x).is_some() && choices_of(y).is_some() {
+                        self.err(
+                            line,
+                            format!(
+                                "`{op}` compares {} with {}: two different types, even where they share a word",
+                                article(x),
+                                article(y)
+                            ),
+                        );
+                    }
+                }
+                // Two agents are the same when they are the same
+                // agent, given the same things.
+                if let (Some(x), Some(y)) = (&a, &b) {
+                    if !comparable(x, y) {
+                        self.err(
+                            line,
+                            format!(
+                                "`{op}` compares {} with {}: they are never equal",
+                                article(x),
+                                article(y)
+                            ),
+                        );
+                    }
+                }
+                Some(Type::Bool)
+            }
+            ">" | "<" | ">=" | "<=" | "+" | "-" | "*" | "/" | "%"
+                if a == Some(Type::Money) || b == Some(Type::Money) =>
+            {
+                // Two currencies written out: known before any run.
+                if let ("+" | "-" | ">" | "<" | ">=" | "<=", Expr::Lit(x), Expr::Lit(y)) =
+                    (*op, &**l, &**r)
                 {
-                    if pairs
-                        .iter()
-                        .all(|p| matches!(p, Expr::Tuple(x) if x.len() == 2))
-                    {
-                        let at = &**o as *const Expr as usize;
-                        return self.map_literal(at, pairs, scopes, locals, line);
+                    if let Some(why) = crate::money::two_currencies(x, y) {
+                        self.err(line, why);
                     }
                 }
-                // One of a few texts has a text's methods; `.or` gives back
-                // one of the few when what stands in for it is one.
-                let whole = self.expr(o, scopes, locals, line);
-                if whole == Some(Type::Json) {
-                    let at = e as *const Expr as usize;
-                    if let Some(t) = self.json_call(at, method, args, scopes, locals, line) {
-                        return t;
+                self.money_op(op, &a, &b, line)
+            }
+            // One of them a number that need not be whole: worked
+            // out in decimal, and so is what comes of it.
+            ">" | "<" | ">=" | "<=" | "-" | "*" | "/" | "%"
+                if a == Some(Type::Number) || b == Some(Type::Number) =>
+            {
+                self.fits(&a, &Type::Number, line, &format!("the left of `{op}`"));
+                self.fits(&b, &Type::Number, line, &format!("the right of `{op}`"));
+                if matches!(*op, ">" | "<" | ">=" | "<=") {
+                    return Some(Type::Bool);
+                }
+                self.settled.numbers.insert(e as *const Expr as usize);
+                Some(Type::Number)
+            }
+            ">" | "<" | ">=" | "<=" if texts(&a) && texts(&b) => {
+                self.err(
+                    line,
+                    format!("`{op}` puts numbers and amounts in order, not texts: of two days or two moments, `a.is_before(b)` says that `b` is later; texts are put in order by `xs.sort`"),
+                );
+                Some(Type::Bool)
+            }
+            ">" | "<" | ">=" | "<=" => {
+                self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
+                self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
+                Some(Type::Bool)
+            }
+            "+" if matches!(&a, Some(Type::Optional(_)))
+                || matches!(&b, Some(Type::Optional(_))) =>
+            {
+                let (maybe, side) = if matches!(&a, Some(Type::Optional(_))) {
+                    (&a, "left")
+                } else {
+                    (&b, "right")
+                };
+                self.err(
+                    line,
+                    format!(
+                        "the {side} of `+` may be none (it is {}): say what stands for none with `??`, or `match` it",
+                        maybe.as_ref().map(article).unwrap_or_default()
+                    ),
+                );
+                None
+            }
+            "+" => match (&a, &b) {
+                (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
+                (Some(x), Some(y)) if numeric(x) && numeric(y) => Some(Type::Number),
+                // One of a few texts joined with any text: texts.
+                (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
+                    if two_kinds_deep(x, y) {
+                        self.mixed.insert(
+                            e as *const Expr as usize,
+                            format!(
+                                "`+` joins a list of {} and a list of {}",
+                                type_name(x),
+                                type_name(y)
+                            ),
+                        );
+                    }
+                    // Some of a few texts, and others written out
+                    // that are of them too: `steps + ["store"]`.
+                    let of_it = |t: &Type, e: &Expr| {
+                        let some = choices_of(t).zip(written(e));
+                        some.is_some_and(|(c, all)| all.iter().all(|s| c.contains(s)))
+                    };
+                    if **y == Type::Text && of_it(x, r) {
+                        a.clone()
+                    } else if **x == Type::Text && of_it(y, l) {
+                        b.clone()
+                    } else if x == y || y.is_hole() {
+                        a.clone()
+                    } else if x.is_hole() {
+                        b.clone()
+                    } else {
+                        Some(Type::List(Box::new(plain(x).clone())))
                     }
                 }
-                if let Some(Type::Map(value)) = &whole {
-                    let at = e as *const Expr as usize;
-                    if let Some(t) = self.map_call(at, value, method, args, scopes, locals, line) {
-                        return t;
-                    }
-                }
-                if let Some(Type::Optional(inner)) = &whole {
-                    if let ("or", [Arg::Expr(x)]) = (method.as_str(), args.as_slice()) {
-                        let other = self.expr(x, scopes, locals, line);
-                        self.member(x, &Some((**inner).clone()), line);
-                        self.fits(&other, inner, line, "what `.or` gives instead");
-                        return Some((**inner).clone());
+                // `(previous(all) ?? []) + notes`: a list is added to
+                // a list, and holds what the one known holds.
+                (Some(Type::List(_)), None) => a.clone(),
+                (None, Some(Type::List(_))) => b.clone(),
+                // Texts joined; a number or anything else is written
+                // into a text, not added to one.
+                (
+                    Some(
+                        Type::Text
+                        | Type::Url
+                        | Type::Audio
+                        | Type::Image
+                        | Type::Video
+                        | Type::Document
+                        | Type::Model3D
+                        | Type::File,
+                    )
+                    | None,
+                    Some(
+                        Type::Text
+                        | Type::Url
+                        | Type::Audio
+                        | Type::Image
+                        | Type::Video
+                        | Type::Document
+                        | Type::Model3D
+                        | Type::File,
+                    )
+                    | None,
+                ) if a.is_some() || b.is_some() => Some(Type::Text),
+                (Some(x), Some(y))
+                    if matches!(
+                        plain(x),
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    ) || matches!(
+                        plain(y),
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    ) =>
+                {
+                    if matches!(
+                        plain(x),
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    ) && matches!(
+                        plain(y),
+                        Type::Text
+                            | Type::Url
+                            | Type::Audio
+                            | Type::Image
+                            | Type::Video
+                            | Type::Document
+                            | Type::Model3D
+                            | Type::File
+                    ) {
+                        return Some(Type::Text);
                     }
                     self.err(
                         line,
                         format!(
-                            "`.{method}(...)` is asked of {}, which may be none: ask it with `?.{method}(...)`, say what stands for none with `??`, or `match` it",
-                            article(&Type::Optional(inner.clone()))
+                            "`+` cannot add {} and {}: {}",
+                            article(x),
+                            article(y),
+                            match (x, y) {
+                                (Type::List(_), Type::Text) =>
+                                    "one more item is joined as a list, `items + [item]`",
+                                (Type::Text, Type::List(_)) =>
+                                    "an item put first is joined as a list, `[item] + items`",
+                                _ => "`+` joins two texts; write the other value into the text, `\"{a}{b}\"`",
+                            }
                         ),
                     );
-                    for a in args {
-                        match a {
-                            Arg::Expr(x) => {
-                                self.expr(x, scopes, locals, line);
-                            }
-                            Arg::Lambda(p, body) => {
-                                locals.push((p.clone(), None));
-                                self.expr(body, scopes, locals, line);
-                                locals.pop();
-                            }
-                        }
-                    }
-                    return None;
+                    None
                 }
-                if let (Some(t), "or", [Arg::Expr(x)]) = (&whole, method.as_str(), args.as_slice())
-                {
-                    if choices_of(t).is_some() {
-                        let other = self.expr(x, scopes, locals, line);
-                        self.fits(&other, t, line, "what `.or` gives instead");
-                        return whole;
-                    }
+                (Some(x), Some(y)) => {
+                    self.err(
+                        line,
+                        format!(
+                            "`+` cannot add {} and {}{}",
+                            article(x),
+                            article(y),
+                            match (x, y) {
+                                (Type::List(of), y) if **of == *y =>
+                                    ": one more item is joined as a list, `items + [item]`",
+                                _ => "",
+                            }
+                        ),
+                    );
+                    None
                 }
-                let of = whole.map(|t| {
-                    if choices_of(&t).is_some() {
-                        Type::Text
-                    } else {
-                        t
-                    }
-                });
-                match (method.as_str(), args.as_slice()) {
-                    // A list made a map: its pairs, or each item under the
-                    // key it gives.
-                    ("to_map", []) => return self.pairs_to_map(&of, line),
-                    ("to_map", [Arg::Lambda(p, body)]) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.to_map` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item.clone()));
-                        let k = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        self.fits(&k, &Type::Text, line, "the key `.to_map` gives an item");
-                        return item.map(|t| Type::Map(Box::new(t)));
-                    }
-                    ("all" | "any", [Arg::Lambda(p, body)]) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.{method}` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item));
-                        let cond = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        self.boolean(&cond, line, &format!("the condition of `.{method}`"));
-                    }
-                    ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
-                        let needle = self.expr(x, scopes, locals, line);
-                        match (&of, method.as_str()) {
-                            (
-                                Some(
-                                    Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File,
-                                ),
-                                _,
-                            ) => self.fits(
-                                &needle,
-                                &Type::Text,
-                                line,
-                                &format!("what `.{method}` looks for"),
-                            ),
-                            (Some(Type::List(inner)), "contains") => {
-                                let inner = (**inner).clone();
-                                self.fits(&needle, &inner, line, "what `.contains` looks for");
-                            }
-                            (Some(other), _) => self.err(
-                                line,
-                                format!(
-                                    "{} has no `.{method}(...)`{}",
-                                    article(other),
-                                    crate::members::hint(Some(other), method)
-                                ),
-                            ),
-                            (None, _) => {}
-                        }
-                    }
-                    ("map" | "filter", [Arg::Lambda(p, body)]) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.{method}` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item.clone()));
-                        let made = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        return if method == "map" {
-                            made.map(|t| Type::List(Box::new(t)))
-                        } else {
-                            self.boolean(&made, line, "the condition of `.filter`");
-                            item.map(|t| Type::List(Box::new(t)))
-                        };
-                    }
-                    (
-                        "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
-                        [Arg::Lambda(p, body)],
-                    ) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.{method}` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item.clone()));
-                        let made = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        let what = format!("what `.{method}` is given for each item");
-                        return match method.as_str() {
-                            "find" | "position" => {
-                                self.boolean(&made, line, &format!("the condition of `.{method}`"));
-                                if method == "find" {
-                                    item.map(|t| Type::Optional(Box::new(t)))
-                                } else {
-                                    Some(Type::Optional(Box::new(Type::Int)))
-                                }
-                            }
-                            "sum_by" if made == Some(Type::Money) => {
-                                Some(Type::Optional(Box::new(Type::Money)))
-                            }
-                            "sum_by" if made == Some(Type::Number) => made,
-                            "sum_by" => {
-                                self.fits(&made, &Type::Int, line, &what);
-                                Some(Type::Int)
-                            }
-                            _ => {
-                                if let Some(k) = made.as_ref().map(plain) {
-                                    if !matches!(
-                                        k,
-                                        Type::Int | Type::Number | Type::Text | Type::Money
-                                    ) {
-                                        self.err(
-                                            line,
-                                            format!(
-                                                "{what} is {}: it compares numbers or texts",
-                                                article(k)
-                                            ),
-                                        );
-                                    }
-                                }
-                                if method == "sort_by" {
-                                    item.map(|t| Type::List(Box::new(t)))
-                                } else {
-                                    item.map(|t| Type::Optional(Box::new(t)))
-                                }
-                            }
-                        };
-                    }
-                    (
-                        "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while"
-                        | "unique_by" | "partition",
-                        [Arg::Lambda(p, body)],
-                    ) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.{method}` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item.clone()));
-                        let made = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        let list = |t: Type| Type::List(Box::new(t));
-                        return match method.as_str() {
-                            "flat_map" => match made {
-                                Some(Type::List(inner)) => Some(list(*inner)),
-                                Some(other) => {
-                                    self.err(line, format!("`.flat_map` makes a list of each item, and this makes {}", article(&other)));
-                                    None
-                                }
-                                None => None,
-                            },
-                            "filter_map" => match made {
-                                Some(Type::Optional(inner)) => Some(list(*inner)),
-                                Some(other) => Some(list(other)),
-                                None => None,
-                            },
-                            "group_by" => match (made, item) {
-                                (Some(k), Some(t)) => Some(list(Type::Tuple(vec![k, list(t)]))),
-                                _ => None,
-                            },
-                            "partition" => {
-                                self.boolean(&made, line, "the condition of `.partition`");
-                                item.map(|t| Type::Tuple(vec![list(t.clone()), list(t)]))
-                            }
-                            "unique_by" => item.map(list),
-                            _ => {
-                                self.boolean(&made, line, &format!("the condition of `.{method}`"));
-                                item.map(list)
-                            }
-                        };
-                    }
-                    ("zip", [Arg::Expr(x)]) => {
-                        let other = self.expr(x, scopes, locals, line);
-                        return match (&of, &other) {
-                            (Some(Type::List(a)), Some(Type::List(b))) => {
-                                Some(Type::List(Box::new(Type::Tuple(vec![
-                                    (**a).clone(),
-                                    (**b).clone(),
-                                ]))))
-                            }
-                            (Some(Type::List(_)), Some(o)) | (Some(o), _) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.zip` puts two lists side by side, and this is {}",
-                                        article(o)
-                                    ),
-                                );
-                                None
-                            }
-                            _ => None,
-                        };
-                    }
-                    ("count", [Arg::Lambda(p, body)]) => {
-                        let item = match &of {
-                            Some(Type::List(inner)) => Some((**inner).clone()),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.count` goes through a list, and this is {}",
-                                        article(other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                        locals.push((p.clone(), item));
-                        let cond = self.expr(body, scopes, locals, line);
-                        locals.pop();
-                        self.boolean(&cond, line, "the condition of `.count`");
-                        return Some(Type::Int);
-                    }
-                    ("or", [Arg::Expr(x)]) => {
-                        let other = self.expr(x, scopes, locals, line);
-                        if let Some(t) = &of {
-                            self.fits(&other, t, line, "what `.or` gives instead");
-                        }
-                        return of.or(other);
-                    }
-                    ("split", [Arg::Expr(x)]) => {
-                        let sep = self.expr(x, scopes, locals, line);
-                        self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
-                        if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(
-                                t,
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            )
-                        }) {
-                            self.err(
-                                line,
-                                format!("`.split` cuts a text, and this is {}", article(other)),
-                            );
-                        }
-                        return Some(Type::List(Box::new(Type::Text)));
-                    }
-                    ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
-                        for (e, what) in [
-                            (x, "what `.replace` looks for"),
-                            (y, "what `.replace` puts"),
-                        ] {
-                            let got = self.expr(e, scopes, locals, line);
-                            self.fits(&got, &Type::Text, line, what);
-                        }
-                        if let Some(other) = of.as_ref().filter(|t| {
-                            !matches!(
-                                t,
-                                Type::Text
-                                    | Type::Url
-                                    | Type::Audio
-                                    | Type::Image
-                                    | Type::Video
-                                    | Type::Document
-                                    | Type::Model3D
-                                    | Type::File
-                            )
-                        }) {
-                            self.err(
-                                line,
-                                format!(
-                                    "`.replace` works on a text, and this is {}",
-                                    article(other)
-                                ),
-                            );
-                        }
-                        return Some(Type::Text);
-                    }
-                    ("pieces", [Arg::Expr(x), again @ ..]) if again.len() < 2 => {
-                        let n = self.expr(x, scopes, locals, line);
-                        if let [Arg::Expr(again)] = again {
-                            let again = self.expr(again, scopes, locals, line);
-                            self.fits(
-                                &again,
-                                &Type::Int,
-                                line,
-                                "the number of words `.pieces` says again",
-                            );
-                        }
-                        self.fits(
-                            &n,
-                            &Type::Int,
-                            line,
-                            "the number of words given to `.pieces`",
-                        );
-                        self.fits(&of, &Type::Text, line, "what `.pieces` is asked of");
-                        return Some(Type::List(Box::new(Type::Text)));
-                    }
-                    ("section", [Arg::Expr(x)]) => {
-                        let title = self.expr(x, scopes, locals, line);
-                        self.fits(&title, &Type::Text, line, "the heading given to `.section`");
-                        self.fits(&of, &Type::Text, line, "what `.section` is asked of");
-                        return Some(Type::Text);
-                    }
-                    ("first_words", [Arg::Expr(x)]) => {
-                        let n = self.expr(x, scopes, locals, line);
-                        self.fits(&n, &Type::Int, line, "the number given to `.first_words`");
-                        self.fits(&of, &Type::Text, line, "what `.first_words` is asked of");
-                        return Some(Type::Text);
-                    }
-                    ("take" | "skip", [Arg::Expr(x)]) => {
-                        let n = self.expr(x, scopes, locals, line);
-                        self.fits(
-                            &n,
-                            &Type::Int,
-                            line,
-                            &format!("the number given to `.{method}`"),
-                        );
-                        if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
-                            self.err(
-                                line,
-                                format!(
-                                    "`.{method}` works on a list, and this is {}",
-                                    article(other)
-                                ),
-                            );
-                        }
-                        return of;
-                    }
-                    ("join", [Arg::Expr(x)]) => {
-                        let sep = self.expr(x, scopes, locals, line);
-                        self.fits(
-                            &sep,
-                            &Type::Text,
-                            line,
-                            "what `.join` puts between the items",
-                        );
-                        if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
-                            self.err(
-                                line,
-                                format!(
-                                    "`.join` goes through a list, and this is {}",
-                                    article(other)
-                                ),
-                            );
-                        }
-                        return Some(Type::Text);
-                    }
-                    ("at", [Arg::Expr(x)]) => {
-                        let n = self.expr(x, scopes, locals, line);
-                        // `body.at("user")`: a field of what the text holds.
-                        if matches!((&of, &n), (Some(Type::Text), Some(Type::Text))) {
-                            self.err(
-                                line,
-                                "`.at` takes an item of a list by its number: a field of a JSON text is read with `json_at(text, \"user.name\")`, and the whole of it by its type, `User.from_json(text)`".into(),
-                            );
-                            return None;
-                        }
-                        if matches!(of, Some(Type::List(_))) {
-                            self.fits(&n, &Type::Int, line, "the number given to `.at`");
-                        }
-                        return match of {
-                            Some(Type::List(inner)) => Some(*inner),
-                            Some(other) => {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "`.at` takes from a list, and this is {}",
-                                        article(&other)
-                                    ),
-                                );
-                                None
-                            }
-                            None => None,
-                        };
-                    }
-                    // `s.len()` is `s.len`: the language's methods that
-                    // take nothing are written with brackets or without.
-                    _ if args.is_empty()
-                        && crate::members::FIELDS.contains(&method.as_str())
-                        && !matches!(&of, Some(Type::Named(n))
-                            if self.decl(n).is_some_and(|d| d.fields.iter().any(|(f, _)| f == method))) =>
-                    {
-                        return self.field(&of, method, line);
-                    }
-                    _ => {
-                        let given: Vec<Ty> = args
-                            .iter()
-                            .map(|a| match a {
-                                Arg::Expr(x) => self.expr(x, scopes, locals, line),
-                                Arg::Lambda(..) => None,
-                            })
-                            .collect();
-                        // `.to_cents()`, `.is_digits()`, `.clamp(0, 10)`: the
-                        // language's own members, as Rust has them.
-                        if let Some(recv) = &of {
-                            if let Some(found) =
-                                crate::members::typed(method, plain(recv), args.len())
-                            {
-                                return match found {
-                                    Ok((params, gives)) => {
-                                        self.mean(e, &of, method);
-                                        for (i, (g, p)) in given.iter().zip(&params).enumerate() {
-                                            if i == 0
-                                                && crate::members::a_rate(method)
-                                                && *g == Some(Type::Text)
-                                            {
-                                                continue;
-                                            }
-                                            self.fits(
-                                                g,
-                                                p,
-                                                line,
-                                                &format!("value {} given to `.{method}`", i + 1),
-                                            );
-                                        }
-                                        Some(gives)
-                                    }
-                                    Err(m) => {
-                                        self.err(line, m);
-                                        None
-                                    }
-                                };
-                            }
-                            // A method of a map, or one that goes through a
-                            // list, asked of a value that is neither: the run
-                            // would refuse it, so it is refused here. One the
-                            // program writes was looked for before this.
-                            let ours = self.f.methods(method).is_empty()
-                                && !self
-                                    .f
-                                    .traits
-                                    .iter()
-                                    .any(|t| t.methods.iter().any(|m| &m.name == method));
-                            if crate::members::known(method) || ours {
-                                self.err(
-                                    line,
-                                    format!(
-                                        "{} has no `.{method}(...)`{}",
-                                        article(recv),
-                                        crate::members::hint(Some(recv), method)
-                                    ),
-                                );
-                            }
-                        }
-                        // What it was given is still read.
-                        for a in args {
-                            if let Arg::Lambda(p, body) = a {
-                                locals.push((p.clone(), None));
-                                self.expr(body, scopes, locals, line);
-                                locals.pop();
-                            }
-                        }
-                        return None;
-                    }
-                }
-                Some(Type::Bool)
+                _ => None,
+            },
+            _ => {
+                self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
+                self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
+                Some(Type::Int)
             }
         }
     }
@@ -5836,6 +5867,18 @@ impl<'a> Typer<'a> {
             let got = self.expr(cond, &inner, &mut vec![], l.line);
             self.boolean(&got, l.line, &format!("`{word} {bound} when {src}`"));
         }
+    }
+
+    /// The items it begins no run for: `on ready jobs as clerk skip j when`.
+    fn on_ready(&mut self, l: &crate::ast::ReadyListen, scopes: &Scopes) {
+        let (Some((bound, cond, src)), Some(q)) = (&l.skip, self.f.queue(&l.queue)) else {
+            return;
+        };
+        let mut inner = scopes.clone();
+        let item = Some(Type::Named(q.item_type()));
+        inner.push(HashMap::from([(bound.clone(), item)]));
+        let got = self.expr(cond, &inner, &mut vec![], l.line);
+        self.boolean(&got, l.line, &format!("`skip {bound} when {src}`"));
     }
 
     fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
@@ -7788,9 +7831,20 @@ impl<'a> Typer<'a> {
                         );
                     }
                     KeepOp::Take {
-                        queue, bind: name, ..
+                        queue,
+                        bind: name,
+                        fit,
+                        ..
                     } => {
                         if let Some(q) = self.f.queue(queue) {
+                            if let Some(f) = fit {
+                                let item = Some(Type::Named(q.item_type()));
+                                scopes.push(HashMap::from([(f.name.clone(), item)]));
+                                let got = self.expr(&f.cond, scopes, &mut vec![], k.line);
+                                scopes.pop();
+                                let what = format!("`{queue}.ready where {}`", f.src);
+                                self.fits(&got, &Type::Bool, k.line, &what);
+                            }
                             bind(
                                 scopes,
                                 name,

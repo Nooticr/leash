@@ -479,18 +479,24 @@ module.exports = grammar({
     ),
 
     // `for c in claims and each signal claim where c.case == id parallel 5 { ... }`
-    for_more: $ => seq(
+    for_more: $ => prec.right(seq(
       'and',
       'each',
       'signal',
       field('signal', $._name),
       optional(seq('where', field('condition', $._expression))),
       optional(seq('until', field('until', choice('once', $._expression)))),
-    ),
+    )),
 
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,
-    // `for x in xs parallel 3 { ... }`
-    _for_modifier: $ => choice($.identifier, $.integer, $.duration),
+    // `for x in xs parallel 3 { ... }`,
+    // `for j in jobs.ready limit 5 where j.size > 2 { ... }`
+    _for_modifier: $ => choice(
+      $.identifier,
+      $.integer,
+      $.duration,
+      seq('where', field('condition', $._expression)),
+    ),
 
     match_expression: $ => seq(
       'match',

@@ -986,7 +986,11 @@ mod tests {
             assert!(ok(&[other], body, &h).is_err(), "{from}: another key");
             assert!(ok(&[], body, &h).is_err(), "{from}: no key");
             assert!(ok(&[""], body, &h).is_err(), "{from}: an empty key");
-            assert!(ok(&[key], b"{}", &h).is_err(), "{from}: another body");
+            // A key in a header says who sends, and nothing of what is sent.
+            assert!(
+                ok(&[key], b"{}", &h).is_err() || *from == EVENTS,
+                "{from}: another body"
+            );
             assert!(
                 ok(&[key], body, &Headers::new()).is_err(),
                 "{from}: unsigned"

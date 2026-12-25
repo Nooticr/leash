@@ -2461,10 +2461,14 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "queue.taken" => format!(
-            "{}: took {}, {} waiting",
+            "{}: took {}, {} waiting{}",
             s(&d["queue"]),
             d["items"].as_array().map(|i| i.len()).unwrap_or(0),
-            d["waiting"]
+            d["waiting"],
+            match d["others"].as_u64() {
+                Some(n) => format!(", {n} not asked for"),
+                None => String::new(),
+            }
         ),
         "queue.aside" => format!(
             "{} {}: set aside after {} failed run(s) ({})",

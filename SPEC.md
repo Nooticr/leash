@@ -9602,6 +9602,7 @@ number): the same store is the same item, whichever run finds it.
 | `defer fixes item for 1d` | carries it, ready this long after the step |
 | `defer fixes item until connected(item.store)` | carries it, ready when the rule holds; asked of the item each time a run looks for what is ready |
 | `for f in fixes.ready { … }` | takes what is ready, oldest first (`limit N`: at most N), and loops over it |
+| `for f in fixes.ready where f.problem == "feed" { … }` | takes those of what is ready for which the condition holds; the others are not touched |
 | `close fixes f done` / `close fixes f blocked "why"` | ends the item; a blocked item says why; `anyway` at the end of the line: though a person has it in hand |
 | `release fixes f`, `pass fixes f to "ana"`, `restart fixes f` | moves an item that a person has in hand ([Work given to people](#work-given-to-people)) |
 
@@ -9628,6 +9629,14 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   lines of history (`added`, `deferred`, `taken`, `released`, `done`,
   `blocked`, `reopened`, `failed`, `set aside`: when, which run, why), which `leash carried` shows.
   `f` can be given back to `defer`, `add` and `close` as it is.
+- *Only some of them.* `where` after `.ready` (before or after `limit`) is a
+  condition on an item, by the name the loop gives it: the fields of its type,
+  what the queue knows of it (`f.attempts`, `f.priority`), and what the run has
+  at hand. An item for which it does not hold is not taken: it keeps its place,
+  its attempts and its state, for this run or another, and the line
+  `queue.taken` says how many there were (`others`). `limit` counts what is
+  taken. The condition calls no tool, and one that fails (a division by zero)
+  fails the step.
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
   is held by the run; one the run does not close is let go as the run ends
@@ -9718,6 +9727,7 @@ close fixes f done "repaired" evidence receipt
 | `priority urgent\|high\|normal\|low` (or a `Priority` value) | how pressing it is; `normal` if never said | `f.priority` |
 | `due 2026-12-20`, `due "2026-12-20T09:00:00Z"`, `due in 2d`, then `else emit late(f)` | when it should be done, a date or a moment; the signal is said once if it is still open then | `f.due` (a moment as text, `""` for none), `f.overdue` |
 | `assign "ana"`, `assign ops` | who is responsible, when it is not the owner: a text, or as a word the name of an agent or a role. It is written on the item, and keeps nobody from taking it | `f.assignee`, `f.responsible` (the assignee, else the queue's owner) |
+| `expires in 30m`, `expires 2026-12-20`, then `else notify owner "..." emit gone(f)` | until when it is for anybody (*Until when*, below) | `f.expires` (a moment as text, `""` for none) |
 | `stage "waiting for approval"` | where it stands beyond its state, in words | `f.stage` |
 | `next "ask finance"` | the next action | `f.next` |
 | `evidence e` | added to what shows it was done: a text, or a value of the queue's `evidence` type | `f.evidence` (a list) |
@@ -9739,8 +9749,22 @@ words to the next run, so untrusted text in it is refused as in a field.
   `s.overdue`, `leash carried` (`OVERDUE since ...`, and `leash carried
   <program> <queue> overdue` lists them), the count of each queue in
   `leash carried` and `GET /carried`.
+- *Until when.* An item that `expires` and that nobody has in hand at that
+  moment, ready or deferred, is closed: `blocked`, its reason `expired`, a line
+  `expired` of its history. No run and no person takes it from then on, and it
+  begins no run. The `else` written after it is said once, to the people of a
+  role, as a signal, or both. One that a run or a person holds then is left to
+  them; let go of, it is closed. `mark q f expires in 2h` gives it another
+  time, and its own `else` with it. Found again once closed, it is opened again
+  with the time said then. `queue jobs: Job by id expires in 30m` says it of
+  every item that says nothing else, from when it is carried; `expires in 30m
+  to dead` also puts what has expired in another queue of the same items, ready
+  there, with its priority and the reason ``expired in `jobs` ``. That queue
+  says no `expires` of its own. `leash serve` closes an item at its moment,
+  `leash tick` when asked, a run before it takes work, and in a test `later`
+  does.
 - *Where it stands.* `q.status(key)` answers all of it too: `s.priority`,
-  `s.due`, `s.overdue`, `s.assignee`, `s.responsible`, `s.stage`,
+  `s.due`, `s.overdue`, `s.expires`, `s.assignee`, `s.responsible`, `s.stage`,
   `s.next`, `s.reopened`, and where a handoff stands (below).
 
 **Handing work over, with a time to take it and a time to finish it.**
@@ -9818,7 +9842,10 @@ it (`work ready in fixes`, in `leash team`). With `ahead` after the role
 (`on ready questions as owner ahead`), somebody waits for what is in the
 queue: its runs are not refused by a window of the tenant's quota shorter than
 a day, and go before the tenant's other runs that wait for a place (*Quotas
-and fairness*, below).
+and fairness*, below). `skip q when q.kind != "refund"`, last on the line,
+is asked of each ready item, by the name it is given there: one for which it
+holds begins no run, and stays ready for whoever takes it. It reads the item
+alone, and calls no tool.
 
 **Something changed.** A run may begin on whatever else outlives a run:
 

@@ -260,7 +260,7 @@ fn a_signal_says_how_long_it_is_kept() {
     let short = PALLETS.replace("kept 30d", "kept 1h");
     let p = Program::parse(&short).unwrap();
     assert!(p.test().iter().all(|r| !r.failures.is_empty()));
-    refused(&PALLETS.replace("kept 30d", "kept 1m"), "kept");
+    refused(&PALLETS.replace("kept 30d", "kept 4000d"), "kept");
 }
 
 // ---- `use context` with types

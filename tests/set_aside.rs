@@ -303,7 +303,8 @@ fn what_the_failed_runs_did_does_not_end_their_hold() {
     let (out, ev) = d.run(&["a"], 0);
     assert!(failed(&out));
     let id = ev[0]["data"]["id"].as_str().unwrap().to_string();
-    let at = |runs: &[String]| leash::keep::ready_changed(&d.board(), "jobs", now(), runs);
+    let at =
+        |runs: &[String]| leash::keep::ready_changed(&d.board(), "jobs", now(), runs, &|_| true);
     assert!(at(&[]) > 0);
     assert_eq!(at(&[id]), 0);
 }

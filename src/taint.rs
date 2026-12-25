@@ -261,7 +261,11 @@ pub fn used(f: &File) -> bool {
     f.workflows
         .iter()
         .any(|w| w.params.iter().any(|p| p.untrusted))
-        || f.types.iter().any(|t| !t.untrusted.is_empty())
+        || f.types.iter().any(|t| {
+            // The language's own, of what comes with a signal: where it is read.
+            let made = t.line == 0 && t.name == crate::ast::RECEIVED;
+            !t.untrusted.is_empty() && (!made || crate::attributes::from_senders(f))
+        })
         || f.tools
             .iter()
             .flat_map(|e| e.apis.iter().chain(&e.contracts))
@@ -681,7 +685,11 @@ impl<'f> Taint<'f> {
                     t: one.t,
                     ty: one.ty.map(|t| Type::List(Box::new(t))),
                 };
-                self.vars.insert("received".to_string(), all);
+                // An input of that name is what is read by it.
+                let own = crate::attributes::RECEIVED;
+                if !w.params.iter().any(|p| p.name == own) {
+                    self.vars.insert(own.to_string(), all);
+                }
             }
             // What a run kept for the next one: untrusted when it says so,
             // since a value that was written by someone outside does not

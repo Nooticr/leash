@@ -848,3 +848,63 @@ main() {
         (identifier)
         (string
           (string_content))))))
+
+===================================
+some of what a queue holds
+===================================
+
+main() {
+  for j in jobs.ready where j.size > 2 limit 5 {
+    close jobs j done
+  }
+  for j in jobs.ready limit 5 where j.size > 2 {
+    close jobs j done
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (identifier)
+          (integer)
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (identifier)
+          (integer)
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier))))))))

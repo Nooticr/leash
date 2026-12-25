@@ -595,6 +595,9 @@ pub fn shown(v: &Value) -> String {
         };
         marks.push_str(&format!(", {late} {d}"));
     }
+    if let Some(d) = v["expires"].as_str().filter(|d| !d.is_empty()) {
+        marks.push_str(&format!(", for nobody after {d}"));
+    }
     if v["kind"] != "question" {
         let state = match v["in_hand"]["who"].as_str() {
             Some(who) => format!("in the hands of {who}"),

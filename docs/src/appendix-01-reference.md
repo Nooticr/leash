@@ -5460,7 +5460,7 @@ alone in a `let` of a workflow. It is for a run that goes on for years, to know 
 add <queue> <item> [replacing] ["<reason>"]
 defer <queue> <item> [replacing] until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
 defer <queue> <item> [replacing] for <duration> ["<reason>"]
-for <item> in <queue>.ready [limit <N>] { ... }
+for <item> in <queue>.ready [where <condition>] [limit <N>] { ... }
 close <queue> <item> done ["<reason>"]
 close <queue> <item> blocked "<why>"
 close ... anyway
@@ -5475,6 +5475,7 @@ close ... anyway
 | `defer q item for 1d` | ready this long after the step |
 | `defer q item until connected(item.store)` | ready when the rule holds, asked each time a run looks |
 | `for f in q.ready limit 20 { … }` | takes what is ready (the urgent first, then the first due, then the oldest), and loops over it |
+| `for f in q.ready where f.kind == "letter" { … }` | takes those for which the condition holds; the others [keep their place](ch12-03-notes.md#only-some-of-them-where) |
 | `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
 | `close q f done "why" anyway` | though a person has it in hand; without `anyway` the step fails |
 
@@ -5589,9 +5590,10 @@ test "the managers have it now" {
 ```leash,fragment
 add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
     [else emit <signal>(<value>)] [then emit <signal>(<value>)]
+    [expires <date> | expires in <duration> [else [notify <role> "<message>"] [emit <signal>(<value>)]]]
     [assign <agent | role | "<name>">] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
 close <queue> <item> done ["<reason>"] [evidence <value>] [...]
-mark <queue> <item> [priority ...] [due ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
+mark <queue> <item> [priority ...] [due ...] [expires ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
 hand [<queue>] <item> to <queue> [within <duration>] [done within <duration>]
     [else [notify <role> "<message>"] [emit <signal>(<value>)]]
 refuse <queue> <item> "<why>"
@@ -5607,6 +5609,7 @@ hands. The clauses go on the same line as the step, in any order.
 | `due in 2d`, `due "2026-12-20"` | the date it is due; past it, the item is `overdue` |
 | `due in 2d else emit late(f)` | said once, if it is still open when it is due |
 | `then emit mended(f)` | said once it is closed, by a run or by a person |
+| `expires in 30m else emit gone(f)` | nobody takes it after that: still in nobody's hands, it is closed `blocked`, its reason `expired`, and the `else` said [once](ch12-03-notes.md#until-when-expires) |
 | `assign ops`, `stage "…"`, `next "…"` | who is to do it (written on it, and held to by nobody: an agent, a role, or a name as a text), where it is, what is to be done next |
 | `evidence "…"` | what proves it; added to the item's list |
 | `comment "…"` | a line in the item's history |
@@ -5615,7 +5618,7 @@ hands. The clauses go on the same line as the step, in any order.
 | `refuse r f "why"` | the receiver says no: blocked in `r`, and open again where it came from, `reopened` |
 | `q.figures()` | a `CarriedFigures`: `open`, `ready` (by priority: `ready_urgent`, `ready_high`, `ready_normal`, `ready_low`), `taken`, `done`, `blocked`, `overdue`, `reopened`, `escalated`, `handed_in`, `take_minutes`, `close_minutes`, `accept_minutes` |
 
-A taken item reads `f.priority`, `f.due`, `f.assignee`, `f.stage`, `f.next`,
+A taken item reads `f.priority`, `f.due`, `f.expires`, `f.assignee`, `f.stage`, `f.next`,
 `f.evidence`, `f.reopened` and `f.overdue`; `q.status(key)` adds
 `responsible`, `handed_by`, `accepted`, `accept_by`, `done_by`, `escalated`
 and `refused`. Each is a line of the journal (`queue.marked`,
@@ -7236,6 +7239,7 @@ workflow weekly() -> Text {
 ```leash,fragment
 queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [for <role>, ...] [seen by <role>, ...]
     [at most <N> taken] [at most <N> attempts] [evidence <type>] [begin at once]
+    [expires in <duration> [to <queue>]]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -7253,7 +7257,8 @@ ready again (five minutes, then four times longer each time, six hours at
 most) and comes after those that have not failed; after three failed runs, or
 the `at most 5 attempts` the queue says, it is set aside until `leash carried
 <program> <queue> ready ID`. `evidence Photo`: what `evidence` says on the
-items is a `Photo`, not a text. `leash carried <program>` shows them, and the
+items is a `Photo`, not a text. `expires in 2h to missed`: how long an item that says no time of its own is for anybody, and
+the queue it goes to then ([Until when](ch12-03-notes.md#until-when-expires)). `leash carried <program>` shows them, and the
 owner; see [Work items](#work-items-mark-hand-refuse).
 
 **Example.**
@@ -7786,7 +7791,7 @@ workflow welcome(plan: Plan) -> Text {
 ### on ready
 
 ```leash,fragment
-on ready <queue> as <role> [ahead]
+on ready <queue> as <role> [ahead] [skip <item> when <condition>]
 ```
 
 **Meaning.** In a workflow whose inputs all have defaults: a run of it begins,
@@ -7795,7 +7800,7 @@ that came, or made ready from outside). `leash serve` looks every second, and at
 the moment an item put off is due, and begins one unless a run it began that way is still going. `ahead`
 says that somebody waits for what is in the queue: the runs go before the
 tenant's other waiting runs, and a window of its quota shorter than a day does
-not refuse them.
+not refuse them. `skip j when j.kind != "letter"`: such an item begins no run.
 
 **Example.**
 

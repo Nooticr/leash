@@ -137,6 +137,7 @@ fn status_types() -> Vec<TypeDecl> {
         ("priority".into(), Type::Named(crate::ast::PRIORITY.into())),
         ("due".into(), Type::Text),
         ("overdue".into(), Type::Bool),
+        ("expires".into(), Type::Text),
         ("assignee".into(), Type::Text),
         ("responsible".into(), Type::Text),
         ("stage".into(), Type::Text),
@@ -225,6 +226,7 @@ pub fn engine_types(q: &QueueDecl) -> Vec<(&'static str, crate::ast::Type)> {
         ("priority", Type::Named(crate::ast::PRIORITY.into())),
         ("due", Type::Text),
         ("overdue", Type::Bool),
+        ("expires", Type::Text),
         ("assignee", Type::Text),
         ("responsible", Type::Text),
         ("stage", Type::Text),
@@ -678,8 +680,24 @@ impl Op {
                 all
             }
             Op::Escalate | Op::Terms => {
-                let lapses = |it: &Value| it["person"]["lasts"].is_u64();
-                such(&|_, it| it["handoff"].is_object() || it["late"].is_object() || lapses(it))
+                let lapses = |it: &Value| {
+                    it["person"]["lasts"].is_u64() || it["expires"].is_u64() && !closed(it)
+                };
+                let mut all = such(&|_, it| {
+                    it["handoff"].is_object() || it["late"].is_object() || lapses(it)
+                });
+                // The queue that takes what has expired in another.
+                for q in doc["queues"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|q| q.values())
+                {
+                    for (id, it) in q["items"].as_object().into_iter().flatten() {
+                        let to = it["gone"]["to"].as_str().filter(|_| !closed(it));
+                        all.extend(to.into_iter().flat_map(|to| item(to, id)));
+                    }
+                }
+                all
             }
             Op::Unsaid => such(&|_, it| it["unsaid"].is_array()),
             Op::Said { queue, id, .. } => item(queue, id),
@@ -811,12 +829,13 @@ pub(crate) fn log(item: &mut Value, now: u64, run: &str, event: &str, reason: &s
 
 /// What the queue adds to an item, beside its own fields: how many times it
 /// was taken and why last, and what it is as work.
-pub const ENGINE_FIELDS: [&str; 11] = [
+pub const ENGINE_FIELDS: [&str; 12] = [
     "attempts",
     "reason",
     "priority",
     "due",
     "overdue",
+    "expires",
     "assignee",
     "responsible",
     "stage",
@@ -845,6 +864,13 @@ pub fn stamp(ms: u64) -> String {
         .unwrap_or_default()
 }
 
+/// Whether an item nobody holds is past the moment it was for anybody: it is
+/// closed at the next look, and taken by nobody before.
+pub(crate) fn expired(item: &Value, now: u64) -> bool {
+    let free = matches!(item["state"].as_str(), Some("ready" | "deferred"));
+    free && item["expires"].as_u64().is_some_and(|at| at <= now)
+}
+
 /// Whether an open item is past its due moment.
 pub fn overdue(item: &Value, now: u64) -> bool {
     !closed(item) && item["due"].as_u64().is_some_and(|d| d <= now)
@@ -870,6 +896,10 @@ pub fn view_as(item: &Value, now: u64, owner: &str, own: &[String]) -> Value {
                 json!(item["due"].as_u64().map(stamp).unwrap_or_default()),
             ),
             ("overdue", json!(overdue(item, now))),
+            (
+                "expires",
+                json!(item["expires"].as_u64().map(stamp).unwrap_or_default()),
+            ),
             (
                 "responsible",
                 json!(if assignee.is_empty() {
@@ -980,7 +1010,16 @@ fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
 /// added, the rest replaced.
 pub(crate) fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
     let Some(w) = work.as_object() else { return };
-    for k in ["priority", "due", "assignee", "stage", "next"] {
+    // What its queue says of every item, where the step says nothing and none
+    // stands on it.
+    let of_queue = w.get("lasts").and_then(Value::as_u64);
+    if let Some(ms) = of_queue.filter(|_| item["expires"].is_null() && !w.contains_key("expires")) {
+        item["expires"] = json!(now.saturating_add(ms));
+    }
+    if let Some(gone) = w.get("gone") {
+        item["gone"] = gone.clone();
+    }
+    for k in ["priority", "due", "expires", "assignee", "stage", "next"] {
         if let Some(v) = w.get(k) {
             item[k] = v.clone();
         }
@@ -1152,6 +1191,7 @@ fn settle(m: &mut Map<String, Value>, now: u64) {
             reopened(it);
             "reopened"
         } else {
+            said_anew(it);
             "replaced"
         };
         log(it, now, &run, what, reason);
@@ -1159,12 +1199,23 @@ fn settle(m: &mut Map<String, Value>, now: u64) {
     }
 }
 
+/// What is said now takes the place of what was: so does until when it is for
+/// anybody.
+fn said_anew(it: &mut Value) {
+    let o = it.as_object_mut().unwrap();
+    o.remove("expires");
+    o.remove("gone");
+}
+
 /// A closed item is a new piece of work: its attempts start from none, and
 /// what the last handoff said of it is over.
 fn reopened(it: &mut Value) {
     it["attempts"] = json!(0);
     it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
-    it.as_object_mut().unwrap().remove("handoff");
+    let o = it.as_object_mut().unwrap();
+    for of_before in ["handoff", "expires", "gone"] {
+        o.remove(of_before);
+    }
 }
 
 fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
@@ -1304,10 +1355,11 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
                 // What it is as work goes with it, where nothing else is said.
                 for k in [
-                    "priority", "due", "late", "stage", "next", "evidence", "then",
+                    "priority", "due", "late", "expires", "stage", "next", "evidence", "then",
                 ] {
                     let said = match k {
                         "late" => work.get("late").is_some() || work.get("due").is_some(),
+                        "expires" => work.get("expires").is_some() || work.get("lasts").is_some(),
                         "evidence" => false,
                         k => work.get(k).is_some(),
                     };
@@ -1445,7 +1497,8 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     continue;
                 };
                 let st = it["state"].as_str().unwrap_or("");
-                if !(st == "ready" || st == "deferred") || it["until"] != *until {
+                if !(st == "ready" || st == "deferred") || it["until"] != *until || expired(it, now)
+                {
                     continue;
                 }
                 it["state"] = json!("taken");
@@ -1468,8 +1521,8 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
         Op::Status { queue, id } => Ok(match items(m, queue).get(id) {
             None => {
                 let mut v = json!({"state": "none", "by": "", "reason": "", "attempts": 0,
-                    "priority": "normal", "due": "", "overdue": false, "assignee": "", "stage": "",
-                    "next": "", "reopened": 0, "aside": false});
+                    "priority": "normal", "due": "", "overdue": false, "expires": "", "assignee": "",
+                    "stage": "", "next": "", "reopened": 0, "aside": false});
                 merge(&mut v, handoff_status(&Value::Null));
                 v
             }
@@ -1479,11 +1532,17 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     "priority": it["priority"].as_str().unwrap_or("normal"),
                     "due": it["due"].as_u64().map(stamp).unwrap_or_default(),
                     "overdue": overdue(it, now),
+                    "expires": it["expires"].as_u64().map(stamp).unwrap_or_default(),
                     "assignee": it["assignee"].as_str().unwrap_or(""),
                     "stage": it["stage"].as_str().unwrap_or(""),
                     "next": it["next"].as_str().unwrap_or(""),
                     "reopened": it["reopened"].as_u64().unwrap_or(0), "aside": is_aside(it)});
                 merge(&mut v, handoff_status(it));
+                // Nobody has looked since.
+                if expired(it, now) {
+                    v["state"] = json!("blocked");
+                    v["reason"] = json!(EXPIRED);
+                }
                 v
             }
         }),
@@ -1841,6 +1900,7 @@ fn put(
                         }
                         it["by"] = json!(by);
                         it["put_by"] = json!(by);
+                        said_anew(it);
                         log(it, now, run, "replaced", reason);
                         set_work(it, work, now, run);
                         return Ok(
@@ -1893,12 +1953,19 @@ fn put(
     }
 }
 
+/// Why an item that was for nobody any more is closed.
+const EXPIRED: &str = "expired";
+
 /// The times that stand on an item and have not been said to have passed: to
 /// be taken by, and to be done by.
 fn terms(it: &Value) -> Vec<(&'static str, u64)> {
     if closed(it) {
         return vec![];
     }
+    // The moment it is for nobody any more, whoever would have taken it.
+    let free = matches!(it["state"].as_str(), Some("ready" | "deferred"));
+    let gone = it["expires"].as_u64().filter(|_| free);
+    let gone = gone.map(|at| ("expired", at));
     // Its own time, where something is to happen once it has passed.
     let stands = it["late"].is_object() && it["late"]["said"] != true;
     let due = it["due"].as_u64().filter(|_| stands);
@@ -1911,7 +1978,7 @@ fn terms(it: &Value) -> Vec<(&'static str, u64)> {
         let since = p["at"].as_u64().unwrap_or(0);
         ("release", since.saturating_add(ms).saturating_add(still))
     });
-    let due = due.into_iter().chain(until);
+    let due = gone.into_iter().chain(due).chain(until);
     let h = &it["handoff"];
     if !h.is_object() || h["refused"].is_object() {
         return due.collect();
@@ -1953,9 +2020,9 @@ fn unsaid(m: &Map<String, Value>) -> Vec<Value> {
                 let mut s = s.clone();
                 s["queue"] = json!(q);
                 s["item"] = it["id"].clone();
-                s["by"] = match s["due"].is_null() {
-                    true => it["by"].clone(),
-                    false => put_by(it).clone(),
+                s["by"] = match s["late"].as_str() {
+                    Some("due" | "expired") => put_by(it).clone(),
+                    _ => it["by"].clone(),
                 };
                 out.push(s);
             }
@@ -1974,12 +2041,43 @@ fn next_term(m: &Map<String, Value>) -> Option<u64> {
 /// escalates once, on the item's history, and the item becomes urgent.
 fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
     let mut out = vec![];
+    let mut on: Vec<(String, String, Value)> = vec![];
     let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
     for q in queues {
         for it in items(m, &q).values_mut() {
             let mut late = terms(it);
             late.retain(|(_, at)| *at <= now);
+            // It is for nobody any more: nothing else of it is late.
+            if late.iter().any(|(what, _)| *what == "expired") {
+                late.retain(|(what, _)| *what == "expired");
+            }
             for (what, at) in late {
+                if what == "expired" {
+                    let gone = it["gone"].clone();
+                    if gone["signal"].is_object() {
+                        say_later(it, &q, what, at, &gone["signal"]);
+                    }
+                    let to = gone["to"].as_str();
+                    if let Some(to) = to {
+                        on.push((q.clone(), to.to_string(), it.clone()));
+                    }
+                    forgiven(it);
+                    it["state"] = json!("blocked");
+                    it["until"] = Value::Null;
+                    log(it, now, "the engine", what, EXPIRED);
+                    let by = put_by(it).clone();
+                    now_closed(it, &q, now);
+                    let mut e = json!({"queue": q, "id": it["id"], "late": what, "notify": gone["notify"].as_str().unwrap_or(""),
+                        "message": gone["message"].as_str().unwrap_or(""), "by": by, "at": now});
+                    if gone["signal"].is_object() {
+                        e["signal"] = gone["signal"]["name"].clone();
+                    }
+                    if let Some(to) = to {
+                        e["to"] = json!(to);
+                    }
+                    out.push(e);
+                    continue;
+                }
                 if what == "release" {
                     let holder = it["taken_by"].clone();
                     if it["person"]["fresh"] == true {
@@ -2041,6 +2139,25 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
                 out.push(e);
             }
         }
+    }
+    // What has expired goes on where its queue says, with how pressing it was.
+    for (from, to, it) in on {
+        let id = it["id"].as_str().unwrap_or("");
+        let why = format!("expired in `{from}`");
+        let work = json!({"priority": it["priority"]});
+        let _ = put(
+            m,
+            &to,
+            id,
+            &it["value"],
+            &Value::Null,
+            &why,
+            "the engine",
+            put_by(&it).as_str().unwrap_or(""),
+            &work,
+            true,
+            now,
+        );
     }
     out
 }
@@ -2554,6 +2671,33 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 ),
             ));
         }
+        if let Some((_, Some(to))) = &q.expires {
+            let takes = f.queue(to);
+            if takes.is_some_and(|t| t.expires.is_some() && t.name != q.name) {
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}`: what `expires` goes to `{to}`, and there it would expire again: what is in the last of them stays until somebody takes it",
+                        q.name
+                    ),
+                ));
+            }
+            if to == &q.name || takes.is_none_or(|t| t.ty != q.ty || t.by != q.by) {
+                let hint = match takes {
+                    None => crate::check::near(to, f.queues.iter().map(|q| q.name.as_str())),
+                    Some(_) => String::new(),
+                };
+                out.push((
+                    q.line,
+                    format!(
+                        "queue `{}`: what `expires` goes to another queue of the same items (`queue {to}: {} by {}`){hint}",
+                        q.name,
+                        crate::expr::type_name(&q.ty),
+                        q.by
+                    ),
+                ));
+            }
+        }
         if let Some(owner) = &q.owner {
             if f.agent(owner).is_none() {
                 out.push((
@@ -2812,8 +2956,27 @@ pub fn escalation_line(e: &Value) -> String {
             e["message"].as_str().unwrap_or("")
         );
     }
+    let told = match e["notify"].as_str().filter(|n| !n.is_empty()) {
+        Some(n) => format!("; {n} told: {}", e["message"].as_str().unwrap_or("")),
+        None => String::new(),
+    };
+    let said = match e["signal"].as_str() {
+        Some(s) => format!("; signal `{s}` said"),
+        None => String::new(),
+    };
+    if e["late"] == EXPIRED {
+        return format!(
+            "expired: `{}` of `{}`, taken by nobody in time{}{told}{said}",
+            e["id"].as_str().unwrap_or(""),
+            e["queue"].as_str().unwrap_or(""),
+            match e["to"].as_str() {
+                Some(to) => format!("; it is in `{to}` now"),
+                None => String::new(),
+            }
+        );
+    }
     format!(
-        "escalated: `{}` of `{}`, {} by {}, {}{}{}",
+        "escalated: `{}` of `{}`, {} by {}, {}{told}{said}",
         e["id"].as_str().unwrap_or(""),
         e["queue"].as_str().unwrap_or(""),
         match e["late"] == "due" {
@@ -2826,14 +2989,6 @@ pub fn escalation_line(e: &Value) -> String {
         } else {
             "not done in time"
         },
-        match e["notify"].as_str().filter(|n| !n.is_empty()) {
-            Some(n) => format!("; {n} told: {}", e["message"].as_str().unwrap_or("")),
-            None => String::new(),
-        },
-        match e["signal"].as_str() {
-            Some(s) => format!("; signal `{s}` said"),
-            None => String::new(),
-        }
     )
 }
 
@@ -2901,6 +3056,7 @@ pub fn ready_changed(
     queue: &str,
     now: u64,
     failed_runs: &[String],
+    begins: &dyn Fn(&Value) -> bool,
 ) -> u64 {
     let Ok(items) = crate::board::kept(
         board,
@@ -2917,7 +3073,7 @@ pub fn ready_changed(
         .into_iter()
         .flatten()
         .filter(|i| match i["state"].as_str() {
-            Some("ready" | "deferred") => due(&i["until"], now).unwrap_or(false),
+            Some("ready" | "deferred") => due(&i["until"], now).unwrap_or(false) && begins(i),
             _ => false,
         })
         .map(|i| {
@@ -2951,6 +3107,26 @@ fn let_go(item: &Value) -> u64 {
     item["let_go"]
         .as_u64()
         .unwrap_or_else(|| item["attempts"].as_u64().unwrap_or(0))
+}
+
+/// Whether this listener begins a run for an item that is ready: not where it
+/// skips it, nor where nobody is to take it any more. A condition that fails
+/// lets it begin: the run says why.
+pub fn begins_for(file: &File, l: &crate::ast::ReadyListen, item: &Value, now: u64) -> bool {
+    if expired(item, now) {
+        return false;
+    }
+    let (Some((name, cond, _)), Some(q)) = (&l.skip, file.queue(&l.queue)) else {
+        return true;
+    };
+    let seen = seen_as(file, q, item, now);
+    crate::testing::eval_in(file, cond, &json!({ name: seen })) != Ok(json!(true))
+}
+
+/// What a run is given of an item of this queue.
+pub(crate) fn seen_as(file: &File, q: &QueueDecl, item: &Value, now: u64) -> Value {
+    let own = crate::testing::own_fields(file, q);
+    view_as(item, now, q.owner.as_deref().unwrap_or(""), &own)
 }
 
 /// The workflows that begin when work is ready: each with the role it
@@ -2998,7 +3174,9 @@ pub(crate) fn ready_and_next(
                 .flatten()
                 .any(|i| match i["state"].as_str() {
                     Some("ready" | "deferred") => {
-                        let_go(i) < 3 && due(&i["until"], now).unwrap_or(false)
+                        let_go(i) < 3
+                            && due(&i["until"], now).unwrap_or(false)
+                            && begins_for(file, l, i, now)
                     }
                     _ => false,
                 });

@@ -2168,6 +2168,13 @@ impl<'a> Checker<'a> {
             }
         }
         for w in &self.f.workflows {
+            for l in &w.body.ready_listens {
+                let Some((name, cond, src)) = &l.skip else {
+                    continue;
+                };
+                let what = format!("`on ready {} skip {name} when {src}`", l.queue);
+                self.of_an_item(&l.queue, name, cond, &mut vec![], &what, l.line);
+            }
             let mut inner = vec![];
             nested(&w.body.steps, &mut inner);
             for l in inner {
@@ -7631,7 +7638,15 @@ impl<'a> Checker<'a> {
                                 self.bind(scopes, b, k.line);
                             }
                         }
-                        KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
+                        KeepOp::Take {
+                            queue, bind, fit, ..
+                        } => {
+                            if let Some(f) = fit {
+                                let what = format!("`{queue}.ready where {}`", f.src);
+                                self.of_an_item(queue, &f.name, &f.cond, scopes, &what, k.line);
+                            }
+                            self.bind(scopes, bind, k.line)
+                        }
                         KeepOp::Recall { read, bind } => {
                             self.recalled(read, scopes);
                             self.bind(scopes, bind, k.line);
@@ -8659,6 +8674,49 @@ impl<'a> Checker<'a> {
         self.bind(scopes, &t.out_name, t.line);
     }
 
+    /// Which items of a queue are meant, asked of each: from what it says and
+    /// what the run has at hand.
+    fn of_an_item(
+        &mut self,
+        queue: &str,
+        name: &str,
+        cond: &Expr,
+        scopes: &mut Scopes,
+        what: &str,
+        line: usize,
+    ) {
+        if crate::expr::has_check(cond) {
+            self.err(line, format!("{what} calls a tool: which items are meant is read from the items alone, and each keeps its place until it is taken. Ask the tool in the loop, and give back what is not for now with `defer`"));
+            return;
+        }
+        scopes.push(HashSet::from([name.to_string()]));
+        let said = self.errs.len();
+        self.names(cond, scopes, &mut vec![], line);
+        scopes.pop();
+        let q = self.f.queue(queue);
+        let of = q.map(|q| crate::expr::type_name(&q.ty));
+        self.fields_unnamed(said, of, |n| {
+            format!(
+                "{what}: `{n}` is a field of the item, and is read by its name here: `{name}.{n}`"
+            )
+        });
+    }
+
+    /// A field written without the name of what holds it, in a condition on
+    /// that: what has been said of it since is said better.
+    fn fields_unnamed(&mut self, said: usize, of: Option<String>, say: impl Fn(&str) -> String) {
+        let fields = of.and_then(|t| self.f.type_decl(&t)).map(|d| &d.fields);
+        for (n, _) in fields.into_iter().flatten() {
+            let unmade = format!("`{n}` is read before anything produces it");
+            for e in &mut self.errs[said..] {
+                if let Some(at) = e.find(&unmade) {
+                    e.truncate(at);
+                    e.push_str(&say(n));
+                }
+            }
+        }
+    }
+
     /// The key of what is read, and which of the subjects are meant.
     fn recalled(&mut self, r: &KeptRef, scopes: &mut Scopes) {
         self.names(&r.key, scopes, &mut vec![], r.line);
@@ -8678,16 +8736,10 @@ impl<'a> Checker<'a> {
             .f
             .memory(&r.name)
             .map(|m| crate::expr::type_name(&m.ty));
-        let fields = of.and_then(|t| self.f.type_decl(&t)).map(|d| &d.fields);
-        for (n, _) in fields.into_iter().flatten() {
-            let unmade = format!("`{n}` is read before anything produces it");
-            for e in &mut self.errs[said..] {
-                if let Some(at) = e.find(&unmade) {
-                    e.truncate(at);
-                    e.push_str(&format!("`{} where {src}`: `{n}` is a field of what is remembered, and is read by the memory's name: `{}.{n}`", r.name, r.name));
-                }
-            }
-        }
+        let name = &r.name;
+        self.fields_unnamed(said, of, |n| {
+            format!("`{name} where {src}`: `{n}` is a field of what is remembered, and is read by the memory's name: `{name}.{n}`")
+        });
     }
 
     /// What the task offers under a condition: a tool it does not also ask
