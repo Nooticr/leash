@@ -1,0 +1,9 @@
+[
+  {"name": "dora", "roles": ["director", "closer"]},
+  {"name": "sam",  "roles": ["loans", "closer"]},
+  {"name": "abe",  "roles": ["accountant", "closer"]},
+  {"name": "cy",   "roles": ["clerk"]},
+  {"name": "sue",  "roles": ["senior"]},
+  {"name": "jo",   "roles": ["auditor"]},
+  {"name": "kit",  "roles": ["auditor"]}
+]

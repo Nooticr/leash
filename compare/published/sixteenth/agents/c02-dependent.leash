@@ -1,0 +1,40 @@
+// C2: never two credit checks for one customer at the same time. Customers do not wait for one another.
+use roles { desk, owner }
+
+lock checking(customer: Text)
+api bureau { url: BUREAU_URL  timeout: 30s  tool check(customer: Text) -> Int once post "/check/{customer}" "Runs a credit check." }
+
+workflow credit_check(customer: Text) -> Int {
+  access { run: [desk, owner] }
+  holds checking(customer) within 10m                      // whoever comes second is woken when the first lets go
+  call check(customer: customer) -> score: Int
+  return score
+}
+// the variant in which the second does not wait, but says so
+workflow check_or_not(customer: Text) -> Text {
+  access { run: [desk, owner] }
+  said = hold checking(customer) within 0s {
+    call check(customer: customer) -> score: Int
+    yield "score {score}"
+  } else { yield "another check of {customer} is running" }
+  return said
+}
+
+test "the second waits for the first, another customer does not" {
+  given checking("ana") held for 5m
+  run credit_check(customer: "ana") as desk
+  tool check returns 700
+  later 6m
+  expect event lock.waiting
+  expect result == 700
+  run credit_check(customer: "bo") as desk
+  tool check returns 650
+  expect result == 650
+  expect !event lock.waiting
+}
+test "or it says that one is running" {
+  given checking("ana") held
+  run check_or_not(customer: "ana") as desk
+  expect result.contains("is running")
+  expect !called check
+}

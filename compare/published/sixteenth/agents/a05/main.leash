@@ -1,0 +1,85 @@
+// A5: a coding agent beside an editor: context in, a plan, edits, tests, until they pass; every revision kept in git.
+use roles { dev, owner }
+use tools { run_shell, read_lines, grep, find_files, edit_file, write_file }
+
+sandbox { root: "work"  timeout: 1m }
+tools repo { allow: [git]  root: "work"  timeout: 20s }
+
+agent architect { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "No plan"  abort } }
+agent coder from architect { model: "claude-sonnet-5-6"  max_turns: 40 }
+
+/// What the editor knows as the person asks.
+type Ide {
+  file: Text,            /// the file that is open
+  line: Int,             /// where the cursor stands
+  selected: Text,        /// the code marked
+  symbols: List<Text>,   /// the names the file defines
+  errors: List<Text>,    /// what the last build or test said
+  others: List<Text>     /// what other agents found
+}
+
+type Risk = "low" | "high"
+type Plan { steps: List<Text>, files: List<Text>, risk: Risk }
+type Change { diff: Text, tests: Text, revision: Text, summary: Text }
+
+workflow change(project: Text, asks: Text, ide: Ide, tests: Text = "python3 -m unittest -q 2>&1") -> Change {
+  expose "/change" as dev { key: IDE_KEY  wait: 30s  mcp: yes  describe: "Changes the code of a project, and runs its tests" }
+  access { run: [dev, owner]  decide: [dev, owner] }
+  one per project
+  let here = "work/{project}"
+
+  // first think
+  task plan -> p: Plan {
+    by: architect
+    goal:  "Plan this change, touching as little as needed: {asks}\nThe cursor is at line {ide.line} of {ide.file}, on:\n{ide.selected}"
+    reads: [ide]
+    tools: [read_lines(folder: here), grep(folder: here), find_files(folder: here)]
+    ensure p.steps.len >= 1 && p.steps.len <= 8
+    ensure p.files.len >= 1  else "name the files to touch"
+  }
+  if p.risk == "high" { ask dev -> ok: Approval { label: "Go on with this plan?"  show: p } }
+
+  // then act, until the tests pass
+  task code -> summary: Text {
+    by: coder
+    goal:  "Carry out this plan for: {asks}\n{p.steps.join("\n")}\nRun the tests with: {tests}"
+    reads: [ide]
+    tools: [read_lines(folder: here), grep(folder: here), edit_file(folder: here), write_file(folder: here), run_shell(folder: here)]
+    ensure check run_shell(script: "{tests}; echo exit=$?", folder: here).contains("exit=0")  else "the tests do not pass"
+    ensure summary.words >= 3 && summary.words <= 60
+    on fail { retry 3  notify dev "{asks}: the tests still fail"  abort }
+  }
+
+  call git(args: ["-C", project, "add", "-A"]) -> staged: Text
+  call git(args: ["-C", project, "diff", "--cached"]) -> diff: Text
+  call git(args: ["-C", project, "commit", "-m", summary]) -> made: Text
+  call git(args: ["-C", project, "rev-parse", "--short", "HEAD"]) -> rev: Text
+  return Change { diff: diff, tests: "passed", revision: rev.trim, summary: summary }
+}
+
+test "a plan, an edit, tests that fail, another edit, a revision" {
+  run change(project: "shop", asks: "Add logging to total", ide: Ide { file: "shop.py", line: 2, selected: "return a+b", symbols: ["total"], errors: [], others: ["review: no print"] }) as dev
+  task plan calls read_lines(path: "shop.py") returns { steps: ["import logging", "log in total"], files: ["shop.py"], risk: "low" }
+  tool read_lines returns "1 def total(a, b):\n2     return a+b"
+  task code calls edit_file(path: "shop.py", old_text: "return a+b", new_text: "log(a); return a+b") returns "Logs the sum in total."
+    then calls edit_file(path: "shop.py", old_text: "log(a)", new_text: "logging.info(a)") returns "Logs the sum in total."
+  tool edit_file returns "ok"
+  tool run_shell returns "NameError: log\nexit=1" then returns "OK\nexit=0"
+  tool git when args.contains("diff") returns "+ logging.info(a)"
+  tool git when args.contains("rev-parse") returns "abc123\n"
+  tool git returns ""
+  expect told plan "review: no print"
+  expect told plan "return a+b"
+  expect told code "the tests do not pass"
+  expect called edit_file 2 times
+  expect result.revision == "abc123"
+}
+
+test "a risky plan waits for the person, who says no" {
+  run change(project: "shop", asks: "Rewrite it all", ide: Ide { file: "shop.py", line: 1, selected: "", symbols: [], errors: [], others: [] }) as dev
+  task plan returns { steps: ["rewrite"], files: ["shop.py"], risk: "high" }
+  answer ok with reject
+  expect failed
+  expect !called edit_file
+}

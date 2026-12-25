@@ -1,0 +1,18 @@
+// Pattern 15, Random Allocation: Judge case goes to a magistrate by chance.
+use roles { court, magistrate }
+
+workflow judge_case(id: Text, bench: List<Text>) -> Text {
+  access { run: [court] }
+  let who = random(bench)
+  ask magistrate(who) -> verdict: Text { label: "Judge the case"  show: id  begin at once }
+  return "{verdict} by {work(verdict).who}"
+}
+
+test "whoever is drawn, and nobody else" {
+  given who = "max"
+  run judge_case(id: "C-1", bench: ["lea", "max", "ned"]) as court
+  answer verdict with provide "guilty" as magistrate who lea refused "max"
+  answer verdict with provide "not guilty" as magistrate who max
+  expect result == "not guilty by max"
+  expect event random.drawn
+}

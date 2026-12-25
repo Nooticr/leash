@@ -1,0 +1,23 @@
+// Pattern 19, Distribution on Enablement: Delivery Round is given out as it can begin, and not before.
+use roles { shop, paperboy }
+
+workflow round(street: Text) -> Text {
+  access { run: [shop] }
+  ask shop -> printed: Bool { label: "Are the papers in?" }
+  ask paperboy -> delivered: Text { label: "Do the round"  show: street }
+  return "{delivered} by {work(delivered).who}"
+}
+
+test "it is there once the papers are, at once" {
+  run round(street: "Elm") as shop who sid
+  expect waiting
+  expect event ask.waiting 1 times
+}
+
+test "and then a paperboy takes it" {
+  run round(street: "Elm") as shop who sid
+  answer printed with provide true as shop who sid
+  answer delivered with provide "42 papers" as paperboy who tim
+  expect result == "42 papers by tim"
+  expect event ask.waiting 2 times
+}

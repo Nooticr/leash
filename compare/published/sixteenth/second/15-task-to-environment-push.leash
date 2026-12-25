@@ -1,0 +1,45 @@
+// Data 15: Calculate Mileage passes the mileage to the Corporate Logbook.
+use roles { owner }
+type Trip { car: Text, stops: List<Number> }
+type Entry { car: Text, km: Number }
+api logbook {
+  url: "http://127.0.0.1:21601"
+  tool record(car: Text, km: Number, trip: Trip) -> Text acts post "/logbook" "Writes the mileage in the corporate logbook."
+}
+agent planner { provider: http  url: "http://127.0.0.1:21602"  on fail { notify owner "no mileage"  abort } }
+
+// The program's own step ...
+workflow calculate_mileage(trip: Trip) -> Number {
+  let km = trip.stops.sum()
+  call record(car: trip.car, km: km, trip: trip) -> done: Text {
+    on fail transient { retry 3 backoff 1s }
+    on fail { notify owner "the logbook has no entry for {trip.car}"  abort }
+  }
+  return km
+}
+// ... and a task of an agent that itself passes it on.
+workflow by_agent(trip: Trip) -> Number {
+  task calculate -> km: Number {
+    by: planner
+    reads: [trip]
+    goal: "Add up the stops and write the sum in the logbook."
+    tools: [record(car: trip.car, trip: trip)]
+    requires: [record]
+    ensure km == trip.stops.sum()
+  }
+  return km
+}
+
+test "the mileage goes to the logbook" {
+  run calculate_mileage(trip: { car: "B-7", stops: [12, 8.5] }) as owner
+  tool record fails "503 busy" then returns "ok"
+  expect result == 20.5
+  expect called record(car: "B-7", km: 20.5)
+  expect event tool.called 2 times
+}
+test "the task does it" {
+  run by_agent(trip: { car: "B-7", stops: [12, 8.5] }) as owner
+  task calculate calls record(km: 20.5) returns 20.5
+  tool record returns "ok"
+  expect called record(car: "B-7", km: 20.5)
+}

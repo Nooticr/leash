@@ -1,0 +1,47 @@
+// Pattern 10, Organisational Distribution: Review Audit goes to a Partner; Authorise Expenditure to the Manager of
+// whoever did Claim Expenditure.
+use roles { mechanic, manager, partner }
+
+type Staff { name: Text, role: Text, can: List<Text>, years: Int, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+workflow expenditure(what: Text) -> Text {
+  access { run: [mechanic, manager] }
+  ask mechanic -> claimed: Int { label: "Claim the expenditure"  show: what }
+  let boss = above(work(claimed).who).first ?? "manager"
+  ask manager(boss) -> authorised: Approval { label: "Authorise the expenditure"  show: claimed }
+  ask partner -> reviewed: Approval { label: "Review the audit" }
+  return "{work(claimed).who} {work(authorised).who} {work(reviewed).who}"
+}
+
+// somebody below a named person, however far
+workflow errand(of: Text) -> Text {
+  access { run: [partner] }
+  let team = under(of).filter(n => staff.any(p => p.name == n && p.role == "mechanic"))
+  ask mechanic(team) -> done: Text { label: "Run an errand" }
+  return work(done).who
+}
+
+test "the manager of who claimed" {
+  run expenditure(what: "paint") as mechanic who fred
+  answer claimed with provide 40 as mechanic who hana
+  answer authorised with approve as manager who mo refused "nia"
+  answer authorised with approve as manager who nia
+  answer reviewed with approve as manager who nia refused "partner"
+  answer reviewed with approve as partner who zoe
+  expect result == "hana nia zoe"
+}
+
+test "those below Mo" {
+  run errand(of: "mo") as partner who zoe
+  answer done with provide "ok" as mechanic who hana refused
+  answer done with provide "ok" as mechanic who gil
+  expect result == "gil"
+}
+
+test "those below Zoe, two levels down" {
+  run errand(of: "zoe") as partner who zoe
+  answer done with provide "ok" as mechanic who hana
+  expect result == "hana"
+}

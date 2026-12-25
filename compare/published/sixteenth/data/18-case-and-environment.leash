@@ -1,0 +1,113 @@
+// Pattern 18, Task to Environment (pull): "the Assess Quality task may receive requests for current data
+// from the Quality Audit web service handler."
+// 19, Case to Environment (push): "At its conclusion, each case passes its results to the Corporate Audit
+// database", and at any other moment: once a condition on its data holds, and every so often.
+// 20, Environment to Case (pull): "At any time cases of the Process Suspect process may request additional
+// data from the Police Records System."
+// 21, Environment to Case (push): "each case of the Evaluate Fitness workflow may receive additional fitness
+// measurements data from the Biometry system."
+// 22, Case to Environment (pull): "Each case of the Handle Visa process must respond to data requests from the
+// Immigration Department." Tried for real: see RATINGS.md.
+use roles { owner, clerk, immigration }
+
+api world {
+  url: "http://127.0.0.1:21110"
+  tool audit(case_id: Text, balance: Int) -> Text once post "/audit/{case_id}" "Keeps a balance for good."
+  tool records(suspect: Text) -> List<Text> get "/records/{suspect}" "What the police has on a suspect."
+}
+
+handlers corporate { url: "http://127.0.0.1:21110/hooks"  use: [archive, passed_on] }
+
+lock book(case_id: Text)
+notes books per run { balance: Int = 0, entries: Int = 0 }
+
+// 19. The entries are the tasks. Beside them the case itself: when its balance passes 1000 (by data), and at its
+// end, whatever the end (by state). Neither is a step of the entries.
+workflow reconcile(case_id: Text, entries: Int = 3) -> Int {
+  on finalize { call archive }
+  parallel entering {
+    for i in range(1, entries) {
+      ask clerk -> cents: Int { label: "The next entry?"  show: i }
+      note books.balance += cents
+      note books.entries += 1
+    }
+  } and telling while entering {
+    wait until books.balance > 1000 timeout 30d -> _over
+    call audit(case_id: case_id, balance: books.balance) -> _said: Text
+  } and now_and_then while entering {
+    repeat until false {
+      wait 1m
+      // under a lock: a branch reads the case's data as it stood when the branch began, and here as it stands
+      so_far = hold book(case_id) shared { yield books.balance }
+      call audit(case_id: "{case_id}-every-minute", balance: so_far) -> _kept: Text
+    }
+  }
+  return books.balance
+}
+
+// 20. A look at the records while the case is with a person, again and again.
+notes file per run { known: List<Text> = [] }
+workflow process_suspect(suspect: Text) -> Text {
+  parallel interview {
+    ask clerk -> remark: Text { label: "What did they say?"  show: suspect }
+    call records(suspect: suspect) -> last: List<Text>            // and at a point of the case's own
+    note file.known = last anyway
+  } and looking while interview {
+    follow records(suspect: suspect) -> r: List<Text> every 1m for 30d until r.len > 5 { note file.known = r anyway }
+  }
+  return "{suspect}: {remark}; {file.known.join(", ")}"
+}
+
+// 21 and 22.
+type Measure { person: Text, name: Text, value: Int }
+signal measured: Measure
+notes fitness per run { measures: Map<Text, Int> = {} }
+workflow evaluate_fitness(person: Text, age: Int = 30) -> Text {
+  shows Text
+  parallel seeing {
+    show "begun for {person}"
+    ask clerk -> verdict: Text { label: "Fit?"  show: { who: person } }
+  } and taking_in while seeing {
+    repeat until false {
+      wait for signal measured where m.person == person -> m
+      note fitness.measures = fitness.measures.with(m.name, m.value)
+      show "{fitness.measures.len} measures"
+    }
+  }
+  return "{person}: {verdict} {fitness.measures}"
+}
+
+test "the balance goes to the audit once it passes a thousand, in the middle of the entries" {
+  run reconcile(case_id: "C1") as owner
+  answer cents with provide 600 as clerk
+  answer cents with provide 600 as clerk
+  answer cents with provide 50 as clerk
+  tool audit returns "kept"
+  expect called audit(case_id: "C1", balance: 1200) 1 times
+  expect event handler.called in reconcile
+  expect result == 1250
+}
+
+test "it says nothing of a small one but at its end" {
+  run reconcile(case_id: "C1", entries: 1) as owner
+  answer cents with provide 600 as clerk
+  expect !called audit
+  expect result == 600
+}
+
+test "the records are asked for while the suspect speaks, and once after" {
+  run process_suspect(suspect: "S-1") as owner
+  answer remark with provide "nothing" as clerk
+  tool records returns ["speeding"] then returns ["speeding", "parking"]
+  expect called records 2 times
+  expect result == "S-1: nothing; speeding, parking"
+}
+
+test "measures for this person come in while the case waits" {
+  run evaluate_fitness(person: "Ana") as owner
+  signal measured({ person: "Ana", name: "pulse", value: 61 })
+  signal measured({ person: "Bo", name: "pulse", value: 90 })
+  signal measured({ person: "Ana", name: "weight", value: 58 })
+  answer verdict with provide "fit" as clerk
+  expect result == "Ana: fit {\"pulse\":61,\"weight\":58}"
+}

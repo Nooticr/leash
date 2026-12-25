@@ -5485,7 +5485,9 @@ impl<'a> Checker<'a> {
                 Some((name, hint)) => format!("{name} is not defined here{hint}"),
                 None => m.to_string(),
             };
-            self.err(line, format!("test \"{}\": {m}", t.name));
+            let m = format!("test \"{}\": {m}", t.name);
+            crate::about::note(&format!("line {line}: {m}"), e);
+            self.err(line, m);
         }
     }
 
@@ -7101,7 +7103,10 @@ impl<'a> Checker<'a> {
                                 c.tool
                             )
                         } else {
-                            let hint = near(&c.tool, self.tools.iter().copied());
+                            let hint = match crate::builtin::names().contains(&own) {
+                                true => format!(": the engine brings it, `use tools {{ {own} }}`"),
+                                false => near(&c.tool, self.tools.iter().copied()),
+                            };
                             format!("`call {}`: tool is not imported{hint}", c.tool)
                         };
                         self.err(c.line, said);
@@ -7658,13 +7663,34 @@ impl<'a> Checker<'a> {
                     self.parts(parts, scopes, line);
                 }
             }
-            Ensure::Expr(e, _, words) => {
+            Ensure::Expr(e, src, words) => {
                 self.in_ensure = true;
                 self.names(e, scopes, &mut vec![], line);
                 self.in_ensure = false;
-                if let Some(parts) = words {
-                    self.parts(parts, scopes, line);
+                let Some(parts) = words else { return };
+                // `else "the tests pass: {answered}"`: what the `check` said.
+                let its = crate::types::ANSWERED;
+                let mut read = vec![];
+                crate::expr::parts_read(parts, &mut vec![], &mut read);
+                if !read.iter().any(|n| n == its) || scopes.iter().any(|s| s.contains(its)) {
+                    return self.parts(parts, scopes, line);
                 }
+                let made = crate::expr::checks_in(e).len();
+                if made != 1 {
+                    let why = match made {
+                        0 => "and it asks none",
+                        _ => "and it asks several: write an `ensure` for each",
+                    };
+                    self.err(
+                        line,
+                        format!(
+                            "`ensure {src}` says `{its}`, which is what the tool of its `check` answered, {why}"
+                        ),
+                    );
+                }
+                let mut here = scopes.clone();
+                here.push(HashSet::from([its.to_string()]));
+                self.parts(parts, &here, line);
             }
             Ensure::Judge(parts, _, by, words) => {
                 self.parts(parts, scopes, line);
@@ -9131,7 +9157,12 @@ impl<'a> Checker<'a> {
                     );
                 }
                 if !self.tools.contains(tool.as_str()) {
-                    self.err(line, format!("`check {tool}`: tool is not imported"));
+                    let hint = match crate::builtin::names().contains(&tool.as_str()) {
+                        true => format!(": the engine brings it, `use tools {{ {tool} }}`"),
+                        false => near(tool, self.tools.iter().copied()),
+                    };
+                    let m = format!("`check {tool}`: tool is not imported{hint}");
+                    self.err(line, m);
                 }
                 // Held to the tool's contract, like a `call`.
                 if let Some(t) = self.f.contract(tool) {

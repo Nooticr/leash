@@ -1,0 +1,8 @@
+[
+  {"name": "fred", "role": "mechanic", "can": ["Bentley", "brakes"], "years": 12, "under": "mo"},
+  {"name": "gil",  "role": "mechanic", "can": ["brakes"], "years": 3, "under": "mo"},
+  {"name": "hana", "role": "mechanic", "can": ["Bentley", "airframe"], "years": 11, "under": "nia"},
+  {"name": "mo",   "role": "manager",  "can": [], "years": 20, "under": "zoe"},
+  {"name": "nia",  "role": "manager",  "can": [], "years": 8, "under": "zoe"},
+  {"name": "zoe",  "role": "partner",  "can": [], "years": 30, "under": null}
+]

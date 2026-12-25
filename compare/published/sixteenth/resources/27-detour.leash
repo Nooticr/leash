@@ -1,0 +1,168 @@
+// 27 Delegation, 28 Escalation, 29 Deallocation, 30 Stateful Reallocation,
+// 31 Stateless Reallocation, 32 Suspension/Resumption, 33 Skip.
+use roles { office, accountant, cfo, secretary, curator }
+
+type Plan { chapter: Text, pages: Int }
+
+workflow earnings(quarter: Text) -> Text {
+  access { run: [office]  pass: [holder, cfo] }
+  ask accountant -> reviewed: Text {
+    label: "Review the earnings"
+    show: quarter
+    pass to cfo after 3d
+  }
+  return "{reviewed}, by {work(reviewed).who} as {work(reviewed).role}"
+}
+
+test "27: before leaving, ana passes on what she has not begun" {
+  run earnings(quarter: "Q3") as office
+  answer reviewed with claim as accountant who ana
+  answer reviewed with pass "bo" as accountant who ana
+  answer reviewed with provide "x" as accountant who ana refused "bo"
+  answer reviewed with begin as accountant who bo
+  answer reviewed with provide "fine" as accountant who bo
+  expect result == "fine, by bo as accountant"
+}
+
+test "28: offered, and nobody took it: it goes to the CFO and leaves the accountants" {
+  run earnings(quarter: "Q3") as office
+  later 3d
+  answer reviewed with provide "x" as accountant who ana refused
+  answer reviewed with provide "late but fine" as cfo who zoe
+  expect event ask.moved
+  expect result == "late but fine, by zoe as cfo"
+}
+
+test "28: allocated" {
+  run earnings(quarter: "Q3") as office
+  answer reviewed with claim as accountant who ana
+  later 3d
+  answer reviewed with provide "x" as accountant who ana refused
+  answer reviewed with provide "fine" as cfo who zoe
+  expect result == "fine, by zoe as cfo"
+}
+
+test "28: begun" {
+  run earnings(quarter: "Q3") as office
+  answer reviewed with begin as accountant who ana
+  answer reviewed with draft "half" as accountant who ana
+  later 3d
+  answer reviewed with provide "x" as accountant who ana refused
+  answer reviewed with provide "fine" as cfo who zoe
+  expect result == "fine, by zoe as cfo"
+}
+
+test "28: by hand, by one whom the program lets, out of the hands of one who has begun" {
+  run earnings(quarter: "Q3") as office
+  answer reviewed with begin as accountant who ana
+  answer reviewed with pass "bo" as cfo who zoe
+  answer reviewed with provide "x" as accountant who ana refused "bo"
+  answer reviewed with provide "fine" as accountant who bo
+  expect result == "fine, by bo as accountant"
+}
+
+test "28: by hand, of one that nobody has taken yet" {
+  run earnings(quarter: "Q3") as office
+  answer reviewed with pass "bo" as cfo who zoe
+  answer reviewed with provide "x" as accountant who ana refused "bo"
+  answer reviewed with provide "fine" as accountant who bo
+  expect result == "fine, by bo as accountant"
+}
+
+workflow investigate(id: Text) -> Text {
+  access { run: [office] }
+  ask accountant -> found: Text { label: "Conduct the first investigation"  show: id }
+  return "{found}, by {work(found).who}"
+}
+
+test "29: taken, and given back" {
+  run investigate(id: "I-1") as office
+  answer found with claim as accountant who ana
+  answer found with release as accountant who ana
+  answer found with claim as accountant who bo
+  answer found with provide "nothing" as accountant who bo
+  expect result == "nothing, by bo"
+}
+
+test "29: begun, and given back" {
+  run investigate(id: "I-1") as office
+  answer found with begin as accountant who ana
+  answer found with provide "x" as accountant who bo refused "ana"
+  answer found with release as accountant who ana
+  answer found with provide "nothing" as accountant who bo
+  expect result == "nothing, by bo"
+}
+
+workflow audit(society: Text) -> Text {
+  access { run: [office] }
+  ask accountant -> plan: Plan { label: "Write the audit plan"  show: society }
+  return "{plan.chapter} {plan.pages}, by {work(plan).who}"
+}
+
+test "30: begun, half written, and passed on with what is written" {
+  run audit(society: "S") as office
+  answer plan with begin as accountant who ana
+  answer plan with draft Plan { chapter: "cash", pages: 2 } as accountant who ana
+  answer plan with note "the vault is still to be counted" as accountant who ana
+  answer plan with pass "bo" as accountant who ana
+  answer plan with draft Plan { chapter: "cash", pages: 9 } as accountant who bo
+  answer plan with provide Plan { chapter: "cash", pages: 9 } as accountant who bo
+  expect result == "cash 9, by bo"
+}
+
+test "31: begun, and passed on with nothing" {
+  run audit(society: "S") as office
+  answer plan with begin as accountant who ana
+  answer plan with draft Plan { chapter: "cash", pages: 2 } as accountant who ana
+  answer plan with pass "bo" fresh as accountant who ana
+  answer plan with begin as accountant who bo
+  answer plan with provide Plan { chapter: "gold", pages: 1 } as accountant who bo
+  expect result == "gold 1, by bo"
+}
+
+workflow meeting(day: Text) -> Text {
+  access { run: [office] }
+  ask secretary -> room: Text {
+    label: "Prepare the board meeting"
+    show: day
+    suspend up to 30d
+    timeout 5d then abort
+  }
+  return "{room}, by {work(room).who}"
+}
+
+test "32: laid aside while the board is reconstituted; hers all the while; taken up again" {
+  run meeting(day: "Monday") as office
+  answer room with begin as secretary who ana
+  answer room with draft "the blue" as secretary who ana
+  later 4d
+  answer room with suspend as secretary who ana
+  later 20d
+  answer room with claim as secretary who bo refused "ana"
+  answer room with resume as secretary who ana
+  answer room with provide "the blue room" as secretary who ana
+  expect result == "the blue room, by ana"
+}
+
+test "32: without that, the five days pass" {
+  run meeting(day: "Monday") as office
+  answer room with begin as secretary who ana
+  later 24d
+  expect failed
+}
+
+workflow pitch(day: Text) -> Text {
+  access { run: [office] }
+  ask curator -> rolled: Text? { label: "Roll the pitch"  show: day }
+  ask curator -> chalked: Bool? { label: "Chalk the lines"  show: day }
+  return "rolled: {rolled ?? "skipped"}, chalked: {chalked ?? false}"
+}
+
+test "33: the curator has it, and skips it; the next begins" {
+  run pitch(day: "Monday") as office
+  answer rolled with claim as curator who ana
+  answer rolled with reject "it rained" as curator who ana
+  answer chalked with provide true as curator who ana
+  expect event ask.rejected 0 times
+  expect result == "rolled: skipped, chalked: true"
+}

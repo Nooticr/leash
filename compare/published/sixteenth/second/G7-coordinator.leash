@@ -1,0 +1,80 @@
+// G7: a coordinator takes a customer's request apart and gives each part to the agent that is expert in it.
+use roles { owner, customer }
+type Order { id: Text, state: Text }
+api shop {
+  url: "http://127.0.0.1:21601"
+  tool find_order(id: Text) -> Order reads get "/orders/{id}" "Finds an order in the database."
+  tool take_back(id: Text) -> Text once by id post "/returns" "Sends a return label."
+  tool refund(id: Text, cents: Int) -> Text once by id post "/refunds" "Pays money back."
+}
+policy { approve tool_call shop.refund by owner }
+
+agent coordinator { provider: http  url: "http://127.0.0.1:21602/turn"  system: "You take a request apart and hand each part to the right desk."  on fail { retry 1  notify owner "nobody was found for a request"  abort } }
+agent status  from coordinator { system: "You know where orders are." }
+agent returns from coordinator { system: "You handle returns." }
+agent refunds from coordinator { system: "You settle refunds."         }
+
+/// What a request is made of
+enum Part {
+  /// where an order is
+  Status(order: Text)
+  /// a product that comes back
+  Return(order: Text, why: Text)
+  /// money back
+  Refund(order: Text, cents: Int)
+  /// anything else
+  Other(ask: Text)
+}
+
+workflow desk(part: Part) -> Text {
+  match part {
+    Status(o)    => { task look   -> a: Text { by: status   goal: "Where is order {o}?"  tools: [find_order]  requires: [find_order]  ensure a.words <= 40 }  return a }
+    Return(o, w) => { task label  -> b: Text { by: returns  goal: "Order {o} comes back: {w}"  tools: [find_order, take_back(id: o)]  requires: [take_back]  ensure b.words <= 40 }  return b }
+    Refund(o, c) => { task settle -> d: Text { by: refunds  goal: "Refund {c} cents of order {o}"  tools: [find_order, refund(id: o, cents: c)]  requires: [refund]  ensure d.words <= 40 }  return d }
+    Other(q)     => { ask owner -> e: Text { label: "No desk for this"  show: q }  return e }
+  }
+}
+
+main(request: Text) -> Text {
+  agent: coordinator
+  task plan -> parts: List<Part> {
+    goal: "Take this request apart, one part for each thing asked: {request}"
+    ensure parts.len >= 1 && parts.len <= 5
+  }
+  done = for p in parts parallel 3 isolated as lost { run desk(p) -> said  yield said }
+  task tell -> reply: Text { goal: "One reply to the customer out of {done}. Not done: {lost}"  ensure reply.words <= 80 }
+  return reply
+}
+
+test "one request, two things: each goes to its own expert, and both come back in one reply" {
+  run main(request: "Where is A-7? And A-3 is broken, take it back.") as owner
+  task plan returns [Status("A-7"), Return("A-3", "broken")]
+  task look calls find_order(id: "A-7") returns "A-7 is on its way."
+  task label calls take_back() returns "A label for A-3 is sent."
+  tool find_order returns { id: "A-7", state: "shipped" }
+  tool take_back returns "ok"
+  task tell returns "A-7 is on its way, and a label for A-3 is sent."
+  expect asked status in look
+  expect asked returns in label
+  expect !asked refunds
+  expect called take_back(id: "A-3")
+  expect told tell "A label for A-3 is sent."
+}
+test "the refund needs the owner, and one desk that fails does not stop the other" {
+  run main(request: "Money back for A-1, and where is A-7?") as owner
+  task plan returns [Refund("A-1", 4500), Status("A-7")]
+  task settle calls refund() returns "Could not refund."
+  answer settle with reject "not yet" as owner
+  task look calls find_order(id: "A-7") returns "A-7 is on its way."
+  tool find_order returns { id: "A-7", state: "shipped" }
+  task tell returns "A-7 is on its way. The refund could not be made."
+  expect !called refund
+  expect result.contains("could not")
+}
+test "what no desk does goes to a person" {
+  run main(request: "Do you sponsor clubs?") as owner
+  task plan returns [Other("Do you sponsor clubs?")]
+  answer e with provide "Not this year." as owner
+  task tell returns "Not this year."
+  expect result == "Not this year."
+}

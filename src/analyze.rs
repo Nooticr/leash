@@ -254,7 +254,7 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     // Each name the message quotes in turn, the first one first: the name
     // at fault comes before a suggestion (`did you mean ...`).
     for q in message.split('`').skip(1).step_by(2) {
-        let one = format!("`{q}`");
+        let one = alone(q, message);
         for (i, l) in lines.iter().enumerate().take(end).skip(line) {
             if let Some((c, e)) = quoted(l, &one) {
                 return (i + 1, c, e);
@@ -263,6 +263,19 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     }
     let (c, e) = span(first, message);
     (line, c, e)
+}
+
+/// What is said of a name that nobody declared.
+const UNKNOWN: &str = " is not defined here";
+
+/// The message as if it quoted this name alone.
+fn alone(q: &str, message: &str) -> String {
+    let of = if message.contains(UNKNOWN) {
+        UNKNOWN
+    } else {
+        ""
+    };
+    format!("`{q}`{of}")
 }
 
 /// The first name the message quotes that stands between these bytes of
@@ -281,7 +294,7 @@ fn in_stretch(all: &str, (from, to): (usize, usize), message: &str) -> (usize, u
     for q in message.split('`').skip(1).step_by(2) {
         for (i, (at, row)) in rows.iter().enumerate() {
             let within = from.saturating_sub(*at)..(to - at).min(row.len());
-            if let Some((c, e)) = quoted_within(row, &format!("`{q}`"), within) {
+            if let Some((c, e)) = quoted_within(row, &alone(q, message), within) {
                 return (first + i, c, e);
             }
         }
@@ -319,6 +332,8 @@ fn quoted_within(
     within: std::ops::Range<usize>,
 ) -> Option<(usize, usize)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
+    // `Cell { x: x }`: the name that nobody declared is the second.
+    let read = message.contains(UNKNOWN);
     let mut quoted = message.split('`').skip(1).step_by(2);
     let found = quoted.find_map(|q| {
         // `.push(...)` stands for a call the line writes with its values.
@@ -328,7 +343,9 @@ fn quoted_within(
             text.match_indices(t).find_map(|(at, _)| {
                 let before = text[..at].chars().next_back();
                 let after = text[at + t.len()..].chars().next();
-                let whole = within.start <= at
+                let field = text[at + t.len()..].starts_with(':');
+                let whole = !(read && field)
+                    && within.start <= at
                     && at + t.len() <= within.end
                     && !(t.starts_with(word) && before.is_some_and(word))
                     && !(t.ends_with(word) && after.is_some_and(word));
@@ -718,6 +735,7 @@ fn read(path: &str) -> Report {
     crate::desks::apply(&mut file);
     let mut broke = false;
     if linked.is_empty() {
+        crate::about::begin();
         let rules = crate::check::check(&file);
         let sound = rules.is_empty();
         found.extend(rules.into_iter().map(|e| ("rules", e)));

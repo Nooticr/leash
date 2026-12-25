@@ -1,0 +1,140 @@
+// M6: an incident nobody has a plan for. A manager builds a ledger of tasks with what the specialists find, has the team approve it before
+// anything is changed, follows it, changes it as things turn out, notices when it stalls, and stops when the site is well or people are needed.
+use roles { sre, owner }
+
+agent base { provider: http  url: MODEL_URL  max_turns: 6
+  on fail { retry 1  notify sre "An incident agent stopped"  abort } }
+agent manager        from base { system: "You lead the response to an incident. You keep the ledger: goals, tasks, who does them, how they stand." }
+agent diagnostics    from base { can: ["reads logs and metrics"]           system: "You find causes." }
+agent infrastructure from base { can: ["knows and changes the machines"]   system: "You know the state of the systems." }
+agent rollback       from base { can: ["takes a release back"]             system: "You take releases back." }
+agent communication  from base { can: ["tells people"]                     system: "You write to stakeholders." }
+
+policy { limit turns 80 }
+
+type Who = "diagnostics" | "infrastructure" | "rollback" | "communication"
+type Status = "open" | "done" | "failed" | "dropped"
+type Item { id: Int, who: Who, what: Text, changes: Bool, status: Status, came_of_it: Text }
+type Plan { goals: List<Text>, items: List<Item>, why: Text }
+enum Next {
+  Do(id: Int)             /// have this open task of the ledger done now
+  Replan(plan: Plan)      /// the ledger as it should be now: tasks added, dropped, in another order
+  Solved(summary: Text)   /// the site is well again
+  Escalate(why: Text)     /// people must take over
+}
+
+notes ledger per run {
+  goals: List<Text> = []
+  items: List<Item> = []
+  trail: List<Text> = []        // every plan there was, and what came of each step
+  stalls: Int = 0
+}
+
+api ops { url: SHOP_URL
+  tool read_logs(q: Text) -> Text reads get "/logs" "Searches the logs."
+  tool state() -> Text get "/state" "What runs where."
+  tool restart(service: Text) -> Text acts post "/restart/{service}" "Restarts a service."
+  tool roll_back(service: Text) -> Text acts post "/rollback/{service}" "The release before."
+  tool tell_people(text: Text) -> Text acts post "/status" "Writes on the status page."
+  tool healthy() -> Bool get "/healthy" "Whether the site answers."
+}
+
+workflow work_on(who: Who, what: Text) -> Text {
+  match who {
+    "diagnostics"    => { task find -> said: Text { by: diagnostics  goal: "{what}"  reads: [ledger]  tools: [read_logs]  ensure said.words >= 1 }  return said }
+    "infrastructure" => { task fix  -> said: Text { by: infrastructure  goal: "{what}"  reads: [ledger]  tools: [state, restart]  ensure said.words >= 1 }  return said }
+    "rollback"       => { task undo -> said: Text { by: rollback  goal: "{what}"  reads: [ledger]  tools: [roll_back]  ensure said.words >= 1 }  return said }
+    "communication"  => { task tell_them -> said: Text { by: communication  goal: "{what}"  reads: [ledger]  tools: [tell_people]  ensure said.words >= 1 }  return said }
+  }
+}
+
+main(incident: Text) -> Text {
+  access { run: [owner, sre]  decide: [sre] }
+  end = repeat until over || round == 30 untold {
+    let approved = previous(approved_now) ?? []
+    task lead -> next: Next {
+      by: manager
+      goal: "The incident: {incident}\nSay what happens next. Consult before you change anything. A failed or idle step counts as a stall; there were {ledger.stalls}."
+      reads: [ledger]
+      without: [Do when ledger.items.is_empty]
+      ensure match next {
+        Do(id) => ledger.items.any(i => i.id == id && i.status == "open")
+        Replan(plan) => plan.items.map(i => i.id).unique.len == plan.items.len && plan.items != ledger.items
+        _ => true } else "an open task of the ledger, or a plan that differs from the one there is"
+    }
+    call healthy() -> well: Bool
+    step = match next {
+      Do(id) => {
+        let item = ledger.items.find(i => i.id == id) ?? Item { id: id, who: "diagnostics", what: "", changes: false, status: "open", came_of_it: "" }
+        ok = if item.changes && !approved.contains(item.what) {
+          ask sre -> yes: Bool { label: "The plan changes the running system. Go on?"  show: { plan: ledger.items, now: item } }
+          yield yes
+        } else { yield true }
+        said = if ok { run work_on(item.who, item.what) -> got { on fail { skip } }   yield got ?? "" } else { yield "" }
+        let status: Status = if !ok { "dropped" } else if said == "" { "failed" } else { "done" }
+        note ledger.items = ledger.items.map(i => if i.id == id { Item { ...i, status: status, came_of_it: said } } else { i })
+        note ledger.trail += "{round}: {item.who}: {item.what}: {status} {said}"
+        if status != "done" { note ledger.stalls += 1 }
+        yield Step { over: false, say: "", approved: if ok && item.changes { [item.what] } else { [] } }
+      }
+      Replan(plan) => {
+        note ledger.goals = plan.goals
+        note ledger.items = plan.items
+        note ledger.trail += "{round}: plan: {plan.items.map(i => "{i.who}: {i.what}").join("; ")} ({plan.why})"
+        yield Step { over: false, say: "", approved: [] }
+      }
+      Solved(summary) => {
+        if !well { note ledger.stalls += 1 }
+        yield Step { over: well, say: summary, approved: [] }
+      }
+      Escalate(why) => { yield Step { over: true, say: "to people: {why}", approved: [] } }
+    }
+    let approved_now = approved + step.approved
+    let stuck = ledger.stalls >= 3
+    if stuck { notify sre "The response to `{incident}` has stalled: {ledger.trail.join(" | ")}" }
+    let over = step.over || stuck
+    yield if stuck { "stalled, over to people" } else { step.say }
+  }
+  return end
+}
+type Step { over: Bool, say: Text, approved: List<Text> }
+
+fn it(id: Int, who: Who, what: Text, changes: Bool, status: Status, came: Text) -> Item = Item { id: id, who: who, what: what, changes: changes, status: status, came_of_it: came }
+
+test "the plan is built, approved where it changes something, and turned round by what is found" {
+  run main(incident: "shop down") as sre
+  tool healthy returns true
+  tool read_logs returns "too many connections to db-1"
+  tool restart returns "db-1 up"
+  tool tell_people returns "posted"
+  task lead when round == 1 returns Replan(Plan { goals: ["shop back"], why: "first look", items: [it(1, "diagnostics", "read the logs", false, "open", ""), it(2, "rollback", "take release 12 back", true, "open", "")] })
+  task lead when round == 2 returns Do(1)
+  task lead when round == 3 returns Replan(Plan { goals: ["shop back", "db cause"], why: "it is the database, not the release", items: [it(1, "diagnostics", "read the logs", false, "done", "db"), it(3, "communication", "tell the customers", true, "open", ""), it(4, "infrastructure", "restart db-1", true, "open", "")] })
+  task lead when round == 4 returns Do(3)
+  task lead when round == 5 returns Do(4)
+  task lead when round == 6 returns Solved("db-1 was out of connections")
+  task find calls read_logs(q: "error") then returns "db-1 refuses connections"
+  task tell_them calls tell_people(text: "We are on it") then returns "told"
+  task fix calls restart(service: "db-1") then returns "restarted"
+  answer yes with provide true as sre
+  answer yes with provide true as sre
+  expect result == "db-1 was out of connections"
+  expect !called roll_back
+  expect called tell_people then restart
+  expect told lead "db-1 refuses connections"
+  expect ledger.trail.len == 5
+}
+
+test "a no drops the step, and three stalls hand it to people" {
+  run main(incident: "shop down") as sre
+  tool healthy returns false
+  task lead when round == 1 returns Replan(Plan { goals: ["shop back"], why: "x", items: [it(1, "rollback", "take release 12 back", true, "open", ""), it(2, "infrastructure", "look", false, "open", "")] })
+  task lead when round == 2 returns Do(1)
+  task lead when round == 3 returns Do(2)
+  task lead when round == 4 returns Solved("fine now")
+  task fix fails "503"
+  answer yes with provide false as sre
+  expect result == "stalled, over to people"
+  expect !called roll_back
+  expect notified sre "has stalled"
+}

@@ -1,0 +1,107 @@
+// M2: one ticker to specialists side by side, each on its own; one of them has two agents under it. Then vote, weights and a summary.
+use roles { owner, manager }
+
+agent base { provider: http  url: MODEL_URL  max_turns: 6
+  on fail { retry 1  notify owner "An analysis is missing"  abort } }
+agent initiator   from base { system: "You decide which analyses a stock needs, and write the recommendation." }
+agent fundamental from base { system: "You judge the intrinsic value." }
+agent financials  from base { system: "You read financial statements." }
+agent competitive from base { system: "You compare a company with its rivals." }
+agent technical   from base { model: "charts-ft-2"  system: "You read price patterns." }
+agent sentiment   from base { system: "You gauge what is said of a company." }
+agent esg         from base { system: "You judge sustainability." }
+
+knowledge esg_reports { from: "kb/esg/*.md"  index: bm25 }
+
+api market { url: SHOP_URL
+  tool prices(ticker: Text) -> Text get "/prices/{ticker}" "The last 90 closes."
+  tool news(ticker: Text) -> Text untrusted get "/news/{ticker}" "News of a company."
+  tool posts(ticker: Text) -> Text untrusted get "/posts/{ticker}" "What is posted of it."
+  tool statements(ticker: Text) -> Text get "/statements/{ticker}" "Its reported figures."
+  tool store_view(ticker: Text, kind: Text, score: Int) -> Text once post "/views" "Keeps one analysis."
+}
+
+type Kind = "fundamental" | "technical" | "sentiment" | "esg"     // the analysts there are
+type Call = "buy" | "hold" | "sell"
+type View { call: Call, score: Int, why: Text }
+type Named { kind: Kind, view: View }
+
+workflow fundamentals(ticker: Text) -> View {
+  parallel {
+    task figures -> a: Text { by: financials  goal: "What do the figures of {ticker} say?"  tools: [statements]  ensure a.words >= 1 }
+    task rivals  -> b: Text { by: competitive goal: "How does {ticker} stand against its rivals?"  ensure b.words >= 1 }
+  }
+  task value -> v: View { by: fundamental  goal: "Judge the value of {ticker}, 0 to 100."  reads: [a, b]  ensure v.score >= 0 && v.score <= 100 }
+  return v
+}
+workflow analyse(kind: Kind, ticker: Text) -> View {
+  match kind {
+    "fundamental" => { run fundamentals(ticker) -> v  return v }
+    "technical" => { task chart -> v: View { by: technical  goal: "Judge the chart of {ticker}, 0 to 100."  tools: [prices]  ensure v.score >= 0 && v.score <= 100 }  return v }
+    "sentiment" => { task mood -> v: View { by: sentiment  goal: "Judge what is said of {ticker}, 0 to 100."  tools: [news, posts]  ensure v.score >= 0 && v.score <= 100 }  return v }
+    "esg" => { task sustain -> v: View { by: esg  goal: "Judge the sustainability of {ticker}, 0 to 100."  knows: [esg_reports top 2]  ensure v.score >= 0 && v.score <= 100 }  return v }
+  }
+}
+fn weight(k: Kind) -> Int = match k { "fundamental" => 4  "technical" => 2  "sentiment" => 1  "esg" => 3 }
+fn votes(views: List<Named>, c: Call) -> Int = views.filter(n => n.view.call == c).len
+fn majority(views: List<Named>) -> Call = if votes(views, "buy") * 2 > views.len { "buy" } else if votes(views, "sell") * 2 > views.len { "sell" } else { "hold" }
+
+type Advice { call: Call, score: Int, summary: Text, missing: List<Kind> }
+
+main(ticker: Text, all: Bool = true) -> Advice {
+  let everyone: List<Kind> = ["fundamental", "technical", "sentiment", "esg"]
+  chosen = if all { yield everyone } else {
+    task choose -> some: List<Kind> { by: initiator  goal: "Which analyses does {ticker} need?"  ensure some.len >= 1 && some.unique.len == some.len }
+    yield some
+  }
+  views = for kind in chosen parallel 4 isolated as lost {
+    run analyse(kind, ticker) -> v
+    call store_view(ticker: ticker, kind: kind, score: v.score.vouch("a number, 0 to 100"))
+    yield Named { kind: kind, view: v }
+  }
+  ensure views.len >= 1 else "no analysis came back"
+  let total = views.map(n => weight(n.kind)).sum
+  let score = views.map(n => n.view.score * weight(n.kind)).sum / total
+  let call_ = majority(views)
+  task summarise -> summary: Text {
+    by: initiator
+    goal: "Explain the recommendation `{call_}` for {ticker} from these analyses; say where they disagree."
+    reads: [views, score]
+    ensure summary.words >= 1
+  }
+  return Advice { call: call_, score: score, summary: summary, missing: chosen.filter(k => !views.any(n => n.kind == k)) }
+}
+
+test "all four, one with two under it: vote, weights, summary" {
+  run main(ticker: "ACME") as manager
+  tool store_view returns "kept"
+  tool statements returns "up"
+  task figures returns "Solid."
+  task rivals returns "Ahead."
+  task value returns View { call: "buy", score: 80, why: "cheap" }
+  task chart returns View { call: "buy", score: 60, why: "up" }
+  task mood returns View { call: "sell", score: 20, why: "angry" }
+  task sustain returns View { call: "buy", score: 50, why: "solar" }
+  task summarise returns "Buy; the mood is bad."
+  expect result.call == "buy"
+  expect result.score == 61
+  expect result.missing.is_empty
+  expect told value "Solid."
+  expect !told mood "Solid."
+  expect told summarise "angry"
+  expect called store_view 4 times
+}
+
+test "only those the request needs, and one that fails does not take the others with it" {
+  run main(ticker: "ACME", all: false) as manager
+  tool store_view returns "kept"
+  task choose returns ["technical", "esg"]
+  task chart fails "the chart service is gone"
+  task sustain returns View { call: "hold", score: 50, why: "strikes" }
+  task summarise returns "Hold."
+  expect done
+  expect !asked sentiment
+  expect !asked fundamental
+  expect result.missing == ["technical"]
+  expect result.call == "hold"
+}

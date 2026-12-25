@@ -347,6 +347,7 @@ module.exports = grammar({
       $.self,
       $.integer,
       $.decimal,
+      $.amount,
       $.duration,
       $.percentage,
       $.boolean,
@@ -608,6 +609,9 @@ module.exports = grammar({
     integer: _ => /\d+/,
 
     decimal: _ => /\d+\.\d+/,
+
+    // `18.50 EUR`, `1500 JPY`: an amount and its currency
+    amount: _ => /\d+(\.\d+)? +[A-Z][A-Z][A-Z]/,
 
     // `90%`, in an eval's `at least 90%` or a `sample 10%`
     percentage: _ => /\d+%/,

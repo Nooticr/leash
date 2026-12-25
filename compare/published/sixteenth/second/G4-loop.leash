@@ -1,0 +1,54 @@
+// G4: writer, fact checker and critic, one after the other, again and again until the critic is content or five rounds are over;
+// the exit is looked at in the middle too.
+use roles { owner }
+type Verdict { score: Int, why: Text }
+agent base { provider: http  url: "http://127.0.0.1:21602/turn"  on fail { retry 1  notify owner "the loop stands still"  abort } }
+agent writer from base { system: "You write." }
+agent checker from base { system: "You check facts." }
+agent critic from base { system: "You are strict." }
+
+policy { limit turns 40 }
+
+workflow piece(about: Text, rounds: Int = 5, enough: Int = 8) -> Text {
+  last = repeat until good || round == rounds {
+    task write -> text: Text {
+      by: writer
+      goal: "Write three sentences about {about}. Better than before: {previous(text) ?? "(none)"}. The critic said: {previous(verdict)?.why ?? "(nothing yet)"}"
+      ensure text.words <= 80
+    }
+    task check -> wrong: List<Text> { by: checker  goal: "What is false in: {text}"  ensure wrong.len <= 10 }
+    if wrong.contains("cannot be saved") { yield (text, round, "given up")  break }          // out in the middle of the sequence
+    task judge_it -> verdict: Verdict { by: critic  goal: "Score 0 to 10: {text}. Known to be false: {wrong}"  ensure verdict.score >= 0 && verdict.score <= 10 }
+    let good = verdict.score >= enough && wrong.is_empty
+    yield (text, round, if good { "good" } else { "rounds over" })
+  }
+  let (text, n, how) = last
+  return "{how} after {n}: {text}"
+}
+
+test "refined until the critic is content" {
+  run piece(about: "tea") as owner
+  task write when round == 1 returns "Tea is blue."
+  task check when round == 1 returns ["blue"]
+  task judge_it when round == 1 returns { score: 9, why: "good, but false" }
+  task write when round == 2 returns "Tea is brown."
+  task check when round == 2 returns []
+  task judge_it when round == 2 returns { score: 8, why: "fine" }
+  expect told write "good, but false"
+  expect result == "good after 2: Tea is brown."
+}
+test "never good: it ends after five rounds, with what it has" {
+  run piece(about: "tea") as owner
+  task write returns "Tea."
+  task check returns []
+  task judge_it returns { score: 3, why: "dull" }
+  expect asked critic in judge_it 5 times
+  expect result == "rounds over after 5: Tea."
+}
+test "out in the middle: the critic is not asked any more" {
+  run piece(about: "tea") as owner
+  task write returns "Tea."
+  task check returns ["cannot be saved"]
+  expect !asked critic
+  expect result == "given up after 1: Tea."
+}

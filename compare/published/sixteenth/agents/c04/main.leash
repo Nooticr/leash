@@ -1,0 +1,60 @@
+// C4: legal advice whenever a customer asks, many times a month; invoices once a month, for all of it. Two processes that share only the hours.
+use roles { customer, lawyer, clock, owner }
+zone "Europe/Berlin"
+
+type Advice { id: Text, customer: Text, day: Text, minutes: Int, about: Text, invoice: Text? }
+memory advice: Advice by id { keep 3650d }
+type Bill { number: Text, customer: Text, minutes: Int, cents: Int, items: List<Text> }
+type Given { text: Text, minutes: Int }
+api office { url: OFFICE_URL  tool send_invoice(number: Text, bill: Bill) -> Text once by number post "/invoices" body bill "Sends an invoice." }
+
+workflow provide_advice(question: Text, who: Text) -> Text {
+  route post "/ask" as customer { key: CUSTOMER_KEY }
+  access { run: [customer]  decide: [lawyer] }
+  let id = uuid()
+  ask lawyer -> given: Given { label: "Somebody asks for advice"  show: question  ensure given.minutes > 0 else "say how long it took" }
+  remember advice(id) { customer: who, day: today, minutes: given.minutes, about: question }
+  return given.text
+}
+
+workflow monthly_invoicing(month: Text? = none, per_hour: Int = 24000) -> List<Bill> {
+  schedule cron "0 6 1 * *" as clock late 3d
+  access { run: [clock, owner]  decide: [owner] }
+  let of = month ?? today.add_days(-1).slice(1, 7)                                      // on the first, the month before
+  recall advice where advice.day.starts_with(of) && advice.invoice == none top 10000 -> open
+  bills = for c in open.map(a => a.customer).unique() parallel 5 isolated as failed {
+    let mine = open.filter(a => a.customer == c)
+    let min = mine.sum_by(a => a.minutes)
+    let bill = Bill { number: "{of}-{c}", customer: c, minutes: min, cents: min * per_hour / 60, items: mine.map(a => "{a.day} {a.about} ({a.minutes} min)") }
+    call send_invoice(number: bill.number, bill: bill) -> _s: Text
+    for a in mine { remember advice(a.id) { invoice: bill.number } }
+    yield bill
+  }
+  if !failed.is_empty { notify owner "{failed.len} invoices of {of} did not go out" }
+  return bills
+}
+
+test "advice is kept, with its time" {
+  clock "2027-02-03T10:00:00Z"
+  run provide_advice(question: "May my landlord do this?", who: "ana") as customer
+  answer given with provide { text: "No.", minutes: 30 } as lawyer
+  expect result == "No."
+  expect advice.first.minutes == 30
+  expect advice.first.day == "2027-02-03"
+}
+test "one invoice a customer for the month before; what was billed or is of this month stays out" {
+  clock "2027-03-01T05:00:00Z"
+  given advice("1") = Advice { id: "1", customer: "ana", day: "2027-02-03", minutes: 30, about: "rent" }
+  given advice("2") = Advice { id: "2", customer: "ana", day: "2027-02-20", minutes: 15, about: "rent again" }
+  given advice("3") = Advice { id: "3", customer: "bo", day: "2027-02-20", minutes: 60, about: "a will" }
+  given advice("4") = Advice { id: "4", customer: "bo", day: "2027-03-01", minutes: 60, about: "a will" }
+  given advice("5") = Advice { id: "5", customer: "cy", day: "2027-02-10", minutes: 60, about: "x", invoice: "2027-02-cy" }
+  run monthly_invoicing() as clock
+  tool send_invoice when number.contains("ana") returns "ok"
+  tool send_invoice when number.contains("bo") fails "422 no address"
+  expect result.map(b => b.cents) == [18000]
+  expect result.first.items.len == 2
+  expect advice.filter(a => (a.invoice ?? "") == "2027-02-ana").len == 2
+  expect advice.filter(a => a.invoice == none).len == 2
+  expect notified owner "1 invoices of 2027-02"
+}

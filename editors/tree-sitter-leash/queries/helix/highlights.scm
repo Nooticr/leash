@@ -37,6 +37,7 @@
 (negative_integer) @constant.numeric.integer
 (percentage) @constant.numeric.integer
 (decimal) @constant.numeric.float
+(amount) @constant.numeric.float
 (duration) @constant.numeric.integer
 (boolean) @constant.builtin.boolean
 (none) @constant.builtin

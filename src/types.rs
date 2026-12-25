@@ -7,6 +7,9 @@
 /// In a task's checks: what its tools answered in this attempt and the ones before.
 pub const WORKED_OUT: &str = "worked_out";
 
+/// In the words of an `ensure check ... else "..."`: what the tool answered.
+pub const ANSWERED: &str = "answered";
+
 use crate::ast::*;
 use crate::expr::type_name;
 use std::collections::{HashMap, HashSet};
@@ -440,7 +443,6 @@ pub fn check(f: &File) -> Vec<String> {
 /// `fn` each method call is a call of, and the `fn`s written out for the
 /// types they are used with. `next` is the last number a call was given.
 pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
-    crate::about::begin();
     MADE.with(|m| *m.borrow_mut() = f.applied.clone());
     CHOICES.with(|c| {
         *c.borrow_mut() = f
@@ -5766,16 +5768,29 @@ impl<'a> Typer<'a> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
-            Ensure::Expr(e, src, _) => {
+            Ensure::Expr(e, src, words) => {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`ensure {src}`"));
+                let Some(words) = words else { return };
+                let own = scopes.iter().any(|s| s.contains_key(ANSWERED));
+                match (crate::expr::checks_in(e).as_slice(), own) {
+                    ([tool], false) => {
+                        let mut here = scopes.clone();
+                        let of = self.f.contract(tool).and_then(|c| c.output.clone());
+                        here.push(HashMap::from([(ANSWERED.to_string(), of)]));
+                        self.parts(words, &here, line);
+                    }
+                    _ => self.parts(words, scopes, line),
+                }
             }
-            Ensure::Should(e, src, _) => {
+            Ensure::Should(e, src, words) => {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`should {src}`"));
+                self.parts(words.as_deref().unwrap_or(&[]), scopes, line);
             }
-            Ensure::Judge(parts, _, by, _) => {
+            Ensure::Judge(parts, _, by, words) => {
                 self.parts(parts, scopes, line);
+                self.parts(words.as_deref().unwrap_or(&[]), scopes, line);
                 let judges = by.iter().flat_map(|b| &b.agents).filter(|r| !r.handed);
                 let judges = judges.map(|r| r.name.clone());
                 self.settled.agents_named.extend(judges);
@@ -5958,24 +5973,16 @@ impl<'a> Typer<'a> {
     /// sent recordings and has nobody to write them down (`hears:`), a
     /// video to one sent neither pictures nor what is said.
     fn files_read(&mut self, t: &Task, scopes: &Scopes) {
-        fn file_kind(t: &Type) -> Option<Type> {
-            match t {
-                Type::Image
-                | Type::Audio
-                | Type::Video
-                | Type::Document
-                | Type::Model3D
-                | Type::File => Some(t.clone()),
-                Type::List(inner) | Type::Optional(inner) => file_kind(inner),
-                _ => None,
-            }
-        }
         let mut names = vec![];
         let mut kinds = vec![];
         for n in &t.reads {
-            if let Some(k) = Self::lookup(scopes, &[], n).as_ref().and_then(file_kind) {
-                names.push(n.clone());
-                kinds.push((n.clone(), k));
+            let Some(ty) = Self::lookup(scopes, &[], n) else {
+                continue;
+            };
+            let files = crate::sent::files_of(n, &ty, self.f);
+            if !files.is_empty() {
+                names.push((n.clone(), ty));
+                kinds.extend(files);
             }
         }
         if names.is_empty() {
@@ -6016,7 +6023,13 @@ impl<'a> Typer<'a> {
                 )),
                 _ => None,
             };
-            if let Some(why) = why {
+            if let Some(mut why) = why {
+                // In a record, the task may do with the rest of it.
+                if let Some((of, _)) = n.split_once('.') {
+                    why.push_str(&format!(
+                        ". Or name what else of `{of}` it needs above the task, and leave `{of}` out of its `reads`"
+                    ));
+                }
                 self.err(t.line, format!("task `{}` reads {why}", t.name));
             }
         }

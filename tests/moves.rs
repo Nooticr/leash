@@ -475,3 +475,43 @@ fn a_run_that_stopped_there_moves_it_once() {
     assert_eq!(list("ben", "clerk"), Value::Null, "no longer the clerks'");
     assert_eq!(list("max", "manager")["claimed"], Value::Null);
 }
+
+#[test]
+fn time_opens_what_was_one_persons_and_a_pass_says_who_has_it() {
+    let d = folder(
+        "time",
+        r#"use roles { owner, clerk }
+
+workflow alone(id: Text) -> Text {
+  ask clerk("ana") -> x: Text { label: "?"  show: id  release after 2h  begin at once }
+  return "{x} by {work(x).who}"
+}
+
+workflow several(id: Text) -> Text {
+  ask clerk("ana", "cy") -> x: Text { label: "?"  show: id }
+  return "{x} by {work(x).who}"
+}
+
+test "anybody of the role, once ana let it lie" {
+  run alone(id: "1") as owner
+  answer x with provide "a" as clerk who ben refused "ana"
+  later 3h
+  answer x with provide "b" as clerk who ben
+  expect result == "b by ben"
+}
+
+test "it says who has it, and no longer whom it was put to" {
+  run several(id: "1") as owner
+  answer x with claim as clerk who ana
+  answer x with pass "cy" as clerk who ana
+  answer x with provide "a" as clerk who ana refused "cy has this question in hand"
+  answer x with provide "c" as clerk who cy
+  expect result == "c by cy"
+}
+"#,
+    );
+    for whole in [true, false] {
+        let o = leash(&d, whole, &["test", "."]);
+        assert!(o.status.success(), "{}", said(&o));
+    }
+}

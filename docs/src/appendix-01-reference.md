@@ -199,6 +199,7 @@ What to notice:
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
 | `require` | a condition on a tool call's arguments, on the inputs of a workflow, before a task; inside a gate | [require](#require), [of a workflow](#require-of-a-workflow), [of a task](#require-of-a-task), [gate](#gate) |
+| `release`, `pass`, `restart` | the program moves a question that is open, or an item somebody has in hand | [release, pass, restart](#release-pass-restart) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
 | `rubric` | named criteria, each judged on its own: `ensure judge by expert rubric brand_voice` | [rubric](#rubric) |
@@ -230,6 +231,7 @@ What to notice:
 | `uuid()` | an id nobody else has, the same when the run is played again | [uuid()](#uuid) |
 | `in_turn(list)` | the one of a list whose turn it is, over all the runs | [in_turn()](#in_turn) |
 | `least_busy(list)` | the one of a list of people who has the least open | [least_busy()](#least_busy) |
+| `present(list)` | those of a list of people who are not away | [present()](#present) |
 | `worked(list)` | what each of these people has open and has done | [worked()](#worked) |
 | `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
@@ -2248,7 +2250,7 @@ task <name> -> <out>: <Type> { reads: [<a file>, <a list of files>]  tools: [<a 
 
 **Meaning.** A value `reads:` names whose type is a file (`Image`, `Audio`,
 `Video`, `Document`, `Model3D`, `File`, or a list of them) is shown to the
-task's model with its first message; a file a tool answers (a picture an MCP
+task's model with its first message, and so is each file inside a record it names (`claim.photo` of `reads: [claim]`); a file a tool answers (a picture an MCP
 server sends, the body of an `api` call that is a file, a path a tool or an
 offered workflow hands back) is kept under `out/files/` and shown with the
 tool's answer. What goes as the file itself is what the provider takes:
@@ -3850,7 +3852,9 @@ fails the workflow.
   judge; a picture for an agent of the `anthropic` or `openai` provider whose
   policy masks and denies nothing to its model, and refused with any other.
 - `else "…"` says the check in plain words. The agent is told it, and it is
-  the reason when the check fails. Small models follow these words best.
+  the reason when the check fails. Small models follow these words best. In the words of an `ensure check`,
+  `{answered}` is what the tool answered, of the type its contract gives (`{answered.why}`), or why it failed: say it, and the agent reads it as if it
+  had called the tool ([What the tool of a check said](ch06-02-ensure.md#what-the-tool-of-a-check-said-answered)). It is refused where the `ensure` asks no tool, or several.
 
 Comparing a field that does not exist is an error, not "not equal".
 
@@ -4322,8 +4326,8 @@ ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ..
   [teaches: <task>]
   [priority <urgent | high | normal | low>]  [due [by] <date> | due in <duration>]
   [else <role> after <duration, a minute or more>]
-  [pass to <role>[(<person>, ...)] after <duration>] ...
-  [release after <duration>]  [suspend up to <duration>]  [begin at once]
+  [pass to <role>[(<person>, ...)] [fresh] after <duration>] ...
+  [release [fresh] after <duration>]  [suspend up to <duration>]  [begin at once]
   [timeout <duration> then <notify ... | abort | skip>]
   [early: yes]
 }
@@ -4354,7 +4358,7 @@ the task `describe`, which must `learn` from a [lessons](#lessons) store.
   who <person>`. While one person has it, no other answers it, but those it is shared with. `leash worklist` and `GET /worklist` list what waits for a
   person, by `priority` and `due`; `leash next` and `POST /worklist/next` hand out the first.
 - `pass to manager("mia") after 1d` makes it theirs and nobody else's; several are in the order of time. `release after 2h` counts from when it was
-  taken. `suspend up to 5d` lets whoever has it stop its time (`suspend`, `resume`), for so long in all: `else`, `pass to` and `timeout` wait too.
+  taken. With `fresh` before the `after`, the draft goes too. The program moves it itself with [`release`, `pass` and `restart`](#release-pass-restart). `suspend up to 5d` lets whoever has it stop its time (`suspend`, `resume`), for so long in all: `else`, `pass to` and `timeout` wait too.
   With no clock at all, it is laid aside for as long as they like.
 - `begin at once`: whoever has it has begun it. One for a single person is in their hands as it is put. `then` beside an answer brings
   [the next piece](ch11-08-people.md#one-piece-after-another), and `fresh` beside `pass`, `release` or `begin` drops the draft.
@@ -5194,6 +5198,39 @@ workflow check(id: Text, team: List<Text>) -> Text {
 
 [SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
 
+### present()
+
+```leash,fragment
+let <name> = present(<List>)
+```
+
+**Meaning.** Those of a list of people who are there: nobody has said that they are away ([Somebody is away](ch11-08-people.md#somebody-is-away)). The list is
+of names, or of records with a `name`, and what it gives is a list of the same, in the same order. It may be empty. `least_busy`, `in_turn` and `random` leave out
+whoever is away by themselves, as long as anybody is there. A step of its own, on the journal (`present.read`). In a test, `away ana` says who is not there.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+workflow check(id: Text, team: List<Text>) -> Text {
+  let here = present(team)
+  if here.is_empty { return "nobody is in today" }
+  ask clerk(here) -> fine: Bool { label: "In order?"  show: id }
+  return "{work(fine).who}: {fine}"
+}
+
+test "ana is ill" {
+  away ana
+  run check(id: "C-1", team: ["ana", "ben"]) as owner
+  answer fine with provide true as clerk who ana refused "ben"
+  answer fine with provide true as clerk who ben
+  expect result == "ben: true"
+}
+```
+
+[SPEC §8, Work given to people](https://github.com/nooticr/leash/blob/main/SPEC.md#work-given-to-people)
+
 ### worked()
 
 ```leash,fragment
@@ -5343,6 +5380,7 @@ defer <queue> <item> [replacing] for <duration> ["<reason>"]
 for <item> in <queue>.ready [limit <N>] { ... }
 close <queue> <item> done ["<reason>"]
 close <queue> <item> blocked "<why>"
+close ... anyway
 ```
 
 **Meaning.** Steps on a [queue](#queue) of work carried between runs.
@@ -5355,6 +5393,7 @@ close <queue> <item> blocked "<why>"
 | `defer q item until connected(item.store)` | ready when the rule holds, asked each time a run looks |
 | `for f in q.ready limit 20 { … }` | takes what is ready (the urgent first, then the first due, then the oldest), and loops over it |
 | `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
+| `close q f done "why" anyway` | though a person has it in hand; without `anyway` the step fails |
 
 An item found again while open is the same item, and stays as it was first carried; with
 `replacing`, it takes the new value, reason and time ([The last
@@ -5412,6 +5451,55 @@ workflow desk(scan: List<Fix> = []) -> Text {
 ```
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### release, pass, restart
+
+```leash,fragment
+release <question | queue item> [fresh] ["<why>"] [-> <moved>]
+pass <question | queue item> to <"<person>" | role | role(<person>, ...)> [fresh] ["<why>"] [-> <moved>]
+restart <question | queue item> ["<why>"] [-> <moved>]
+```
+
+**Meaning.** The program moves work that somebody has in hand, or that is put to them: a question of the same workflow, by the name it
+gives, or an item of a [queue](#queue) `for` people. `release` gives it back to all it is for; one that was put to a single person goes to all of their role.
+`pass … to "bo"` puts it in Bo's hands; `pass … to manager` makes it the managers', and nobody else's. `restart` leaves it with whoever has it, and they
+begin from nothing. `fresh` drops the draft. The text is a note for whoever has it next. `moved` is a `Bool`: `false` where there was nothing to move.
+
+- A question is found while it is open. The step stands in another way of its `race`, in another branch of its `parallel`, or ahead of a question
+  that is `early: yes`; elsewhere the compiler refuses it. In a loop it is the question of the same round.
+- A person is one of a role it is asked of, and no `not` leaves them out: else the step fails. A name that untrusted text gives is refused.
+- An item that a run has in hand is not moved. `close q f done anyway` closes one that a person has.
+
+**Example.**
+
+```leash
+use roles { owner, clerk, manager }
+
+signal lawyer: Text
+
+workflow refund(order: Text) -> Text {
+  race {
+    ask clerk -> word: Text { label: "What do they say?"  show: order }
+    return "{word}, says {work(word).who}"
+  } or {
+    wait for signal lawyer where s == order -> s
+    pass word to manager fresh "a lawyer wrote"
+    wait for signal lawyer where t == order -> t
+    return "it is in court"
+  }
+}
+
+test "the managers have it now" {
+  run refund(order: "A-1") as owner
+  answer word with claim as clerk who ana
+  signal lawyer("A-1")
+  answer word with provide "we pay" as manager who mia
+  expect result == "we pay, says mia"
+}
+```
+
+[SPEC §8, Work given to people](https://github.com/nooticr/leash/blob/main/SPEC.md#work-given-to-people),
+[What the program does to it](ch11-08-people.md#what-the-program-does-to-it)
 
 ### Work items: mark, hand, refuse
 
@@ -5961,8 +6049,11 @@ its parent's access, never widen it. A workflow that runs another cannot be
 started by a role the other does not allow. `answer finalise: [director]` says who may answer the question `finalise`, whoever it is put to: the others it is for
 see it, take it and prepare it, and are refused when they answer ([Who may answer](ch11-08-people.md#who-may-answer-answer-finalise)).
 
-The rest is said where it differs. `cancel`, `pause`, `tell` and `fork`: who may stop a run, hold it up, speak to its agents and
-begin again from a point of it, instead of those who may run it. `pass`: who hands a question on, instead of whoever has it (`holder`, in that list, is them).
+No `watch` is no secret: whoever the server lets in may then look at a run in any role, with its questions and whom they are put to. Say
+`watch` for one that is not everybody's to read: it is for the roles named, and for those who may run it or decide in it.
+
+The rest is said where it differs. `cancel`, `pause` and `fork`: who may stop a run, hold it up and
+begin again from a point of it, instead of those who may run it or decide in it. `tell`: who may speak to its agents, instead of those who decide (or, where nobody is said to, who may run it). `pass`: who hands a question on, instead of whoever has it (`holder`, in that list, is them).
 `release`: who takes it out of somebody's hands, instead of the others it is for. `suspend`: who may stop and restart the time of any question, whether it says `suspend up to` or not.
 `offered` and `taken`: who sees, on their [worklist](ch11-08-people.md#who-sees-it-and-who-may-meddle), the questions nobody has taken, and those in
 somebody's hands, beside those they are for.
@@ -7835,6 +7926,7 @@ never asked for.
 | `take \| release <queue> "<key>" as <role> who <name>` | a person takes that item of a queue `for` them, or gives it back |
 | `pass <queue> "<key>" to "<name>" as …`, `note <queue> "<key>" "<words>" as …` | they pass it on, or write a line on it |
 | `close <queue> "<key>" done \| blocked ["<why>"] [evidence <value>] as …` | they close it, and what `then emit` says is said |
+| `away <name> [until "<date>" \| for <duration>] [cover <name>] [fresh] [as <role> who <name>]`, `back <name>` | somebody is not there, from this line on; and is there again ([Somebody is away](ch11-08-people.md#somebody-is-away)) |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
 | `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |

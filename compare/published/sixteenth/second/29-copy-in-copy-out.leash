@@ -1,0 +1,54 @@
+// Data 29: Review Witness Statements copies the statements in as it begins and what it changed back as it ends.
+use roles { owner, detective }
+type Statements { case_id: Text, said: List<Text>, reviewed: Bool }
+memory statements: Statements by case_id { keep 365d }
+
+agent reviewer { provider: http  url: "http://127.0.0.1:21602"  on fail { notify owner "not reviewed"  abort } }
+
+api archive {
+  url: "http://127.0.0.1:21601"
+  tool load(case_id: Text) -> Statements reads get "/statements/{case_id}" "The statements."
+  tool store(case_id: Text, said: List<Text>, reviewed: Bool) -> Text acts put "/statements/{case_id}" "Puts them back."
+}
+
+// (a) what the language has: a task of an agent, and a memory of the program
+workflow review(case_id: Text) -> Text {
+  task review_witness_statements -> r: List<Text> {
+    by:        reviewer
+    goal:      "Correct the statements: {statements.said}"
+    reads:     [statements(case_id)]                                  // copied in as the task begins
+    remembers: statements(case_id) { said: r, reviewed: true }        // copied back as it ends well
+    ensure r.len == statements.said.len
+  }
+  return "{r.len} reviewed"
+}
+
+// (b) an outside source, or a person: the program writes both copies itself
+workflow review_outside(case_id: Text) -> Text {
+  call load(case_id: case_id) -> mine: Statements
+  ask detective -> said: List<Text> { label: "Correct these"  show: mine.said }
+  call store(case_id: case_id, said: said, reviewed: true) -> kept: Text { on fail { notify owner "not kept"  abort } }
+  return kept
+}
+
+test "in at the start, back at the end" {
+  given statements("K1") = Statements { case_id: "K1", said: ["he ran", "it raind"], reviewed: false }
+  run review(case_id: "K1") as owner
+  task review_witness_statements when statements.said == ["he ran", "it raind"] returns ["he ran", "it rained"]
+  expect statements.first.said == ["he ran", "it rained"]
+  expect statements.first.reviewed
+}
+test "nothing comes back from a review that failed" {
+  given statements("K1") = Statements { case_id: "K1", said: ["he ran", "it raind"], reviewed: false }
+  run review(case_id: "K1") as owner
+  task review_witness_statements returns ["one"]
+  expect failed
+  expect statements.first.said == ["he ran", "it raind"]
+}
+test "outside: by the program's own two steps" {
+  run review_outside(case_id: "K1") as owner
+  tool load returns { case_id: "K1", said: ["it raind"], reviewed: false }
+  tool store returns "ok"
+  answer said with provide ["it rained"] as detective
+  expect called store(said: ["it rained"])
+}

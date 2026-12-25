@@ -4,6 +4,10 @@
     "named": true,
     "subtypes": [
       {
+        "type": "amount",
+        "named": true
+      },
+      {
         "type": "binary_expression",
         "named": true
       },
@@ -560,6 +564,10 @@
         "required": true,
         "types": [
           {
+            "type": "amount",
+            "named": true
+          },
+          {
             "type": "block",
             "named": true
           },
@@ -904,6 +912,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "amount",
+            "named": true
+          },
           {
             "type": "block",
             "named": true
@@ -2516,6 +2528,10 @@
   {
     "type": "agent",
     "named": false
+  },
+  {
+    "type": "amount",
+    "named": true
   },
   {
     "type": "and",

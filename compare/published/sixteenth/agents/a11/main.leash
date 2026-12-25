@@ -1,0 +1,90 @@
+// A11: peers that work something out together. Nobody leads: each hears every message, and decides for itself whether to
+// open a subtask, bid for one, give it to a peer, hand in a result, question, challenge or agree. A supervisor reads the end.
+use roles { person, owner }
+
+agent peer_base { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A peer fell silent"  abort } }
+agent scout  from peer_base { system: "You are a researcher. You find facts and never judge them."  can: ["facts"] }
+agent critic from peer_base { model: "claude-sonnet-5-6"  system: "You are a critic. You look for what is wrong."  can: ["judgement"] }
+agent writer from peer_base { model: "claude-opus-5-6"  system: "You write what the others agree on."  can: ["words"] }
+agent chair  { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "No answer was summed up"  abort } }
+
+api library { url: LIBRARY_URL  tool find(q: Text) -> Text untrusted get "/find" "Looks something up." }
+
+type Kind = "open" | "bid" | "award" | "result" | "ask" | "challenge" | "agree" | "pass"
+type Says { case: Text, from: Text, to: Text, kind: Kind, about: Text, text: Text untrusted, fit: Int }
+signal said: Says
+signal finished: Text
+
+type Act { kind: Kind, to: Text, about: Text, text: Text, fit: Int }
+
+/// One peer: it hears, thinks with its own model, speaks, until everybody agrees or the time is over.
+workflow peer(case: Text, me: Agent, goal: Text, peers: Int, silence: Int = 120) -> Int {
+  access { run: [person, owner]  decide: [owner] }
+  rounds = repeat up to 40 until ended || round == 40 untold {
+    wait for signal said where m.case == case && m.from != me.name timeout silence * 1s -> m
+    let talk = (previous(all) ?? []) + (if m == none { [] } else { [m] })
+    let heard = talk.filter(t => t.from != me.name)
+    let agreed = heard.reverse.unique_by(t => t.from).filter(t => t.kind == "agree").len
+    let mine = talk.filter(t => t.from == me.name)
+    let ended = m == none || (agreed == peers - 1 && (mine.last?.kind ?? "pass") == "agree")
+    spoken = if ended || (m?.kind ?? "pass") == "pass" { yield [] } else {
+      let awarded = heard.filter(t => t.kind == "award" && t.to == me.name).map(t => t.about)
+      let opened = talk.filter(t => t.kind == "open").map(t => t.about)
+      task act -> a: Act {
+        by:    me
+        goal:  "Goal of the group: {goal}\nYou are {me.name}. Say one thing, or pass. To give a subtask away, award it to the best bid."
+        reads: [talk]
+        tools: [find when me.can.contains("facts")]   // a role keeps to its own
+        ensure a.kind != "result" || awarded.contains(a.about)  else "you may only do what was awarded to you"
+        ensure a.kind != "bid" || opened.contains(a.about)      else "nobody opened that"
+        ensure a.kind != "award" || heard.any(t => t.kind == "bid" && t.about == a.about && t.from == a.to)  else "award it to somebody who bid"
+        ensure a.text.words <= 80
+      }
+      let s = Says { case: case, from: me.name, to: a.to, kind: a.kind, about: a.about, text: a.text, fit: a.fit }
+      emit said(s)
+      yield [s]
+    }
+    let all = talk + spoken
+    yield round
+  }
+  return rounds
+}
+
+workflow solve(goal: Text, silence: Int = 120) -> Text {
+  access { run: [person, owner]  decide: [owner] }
+  let case = uuid()
+  let team = [scout, critic, writer]
+  for a in team { spawn peer(case: case, me: a, goal: goal, peers: team.len, silence: silence) -> _p }
+  emit said(Says { case: case, from: "chair", to: "all", kind: "ask", about: "", text: goal, fit: 0 })
+  // the chair only listens
+  minutes_of = repeat up to 100 until over untold {
+    wait for signal said where s.case == case timeout silence * 1s -> s
+    let all = (previous(all) ?? []) + (if s == none { [] } else { [s] })
+    let last = all.reverse.unique_by(t => t.from).filter(t => t.kind == "agree").len
+    let over = s == none || last == team.len
+    yield all
+  }
+  let spoken_words = minutes_of.map(s => "{s.from} ({s.kind}): {s.text}").join("\n")
+  task close -> answer: Text {
+    by:    chair
+    goal:  "Sum up what the group worked out on: {goal}"
+    reads: [minutes_of]
+    ensure answer.words >= 5 && answer.words <= 150
+    ensure judge by critic "the answer keeps to what the results in the talk say" with [spoken_words]
+  }
+  return answer
+}
+
+test "a subtask is opened, bid for, awarded, done and agreed: no one leads" {
+  run peer(case: "c", me: writer, goal: "Is the bridge safe?", peers: 3) as person
+  run peer(case: "c", me: critic, goal: "Is the bridge safe?", peers: 3) as person
+  run peer(case: "c", me: scout, goal: "Is the bridge safe?", peers: 3) as person
+  signal said(Says { case: "c", from: "chair", to: "all", kind: "ask", about: "", text: "Is the bridge safe?", fit: 0 })
+  task act when me.name == "writer" && !talk.any(t => t.kind == "open") returns { kind: "open", to: "all", about: "age", text: "How old is it?", fit: 0 }
+  task act when me.name == "scout" && !talk.any(t => t.kind == "open") returns { kind: "result", to: "all", about: "age", text: "Old", fit: 0 }
+    then returns { kind: "pass", to: "all", about: "", text: "", fit: 0 }
+  task act returns { kind: "agree", to: "all", about: "", text: "Fine.", fit: 0 }
+  expect told act "you may only do what was awarded to you"
+}

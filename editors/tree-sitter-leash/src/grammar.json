@@ -1918,6 +1918,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "amount"
+        },
+        {
+          "type": "SYMBOL",
           "name": "duration"
         },
         {
@@ -3701,6 +3705,10 @@
     "decimal": {
       "type": "PATTERN",
       "value": "\\d+\\.\\d+"
+    },
+    "amount": {
+      "type": "PATTERN",
+      "value": "\\d+(\\.\\d+)? +[A-Z][A-Z][A-Z]"
     },
     "percentage": {
       "type": "PATTERN",

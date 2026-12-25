@@ -41,6 +41,7 @@
 (negative_integer) @number
 (percentage) @number
 (decimal) @number.float
+(amount) @number.float
 (duration) @number
 (boolean) @boolean
 (none) @constant

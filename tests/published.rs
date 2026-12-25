@@ -107,15 +107,31 @@ fn the_third_raters_programs_still_pass() {
     rated("fifteenth", 115, 374);
 }
 
+/// The sixteenth's: who works, what is known and what goes wrong once more, and for the first
+/// time the patterns that Google, Microsoft and Amazon publish for agents, and Camunda's processes.
+#[test]
+fn the_fourth_raters_programs_still_pass() {
+    rated("sixteenth", 133, 398);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
-    for file in ["control", "data", "resources", "exceptions", "second"]
+    let parts = [
+        "control",
+        "data",
+        "resources",
+        "exceptions",
+        "agents",
+        "second",
+    ];
+    for part in parts
         .iter()
         .filter(|part| std::path::Path::new(&format!("compare/published/{round}/{part}")).is_dir())
         .map(|part| format!("{round}/{part}"))
     {
-        for file in folders(&file) {
-            if !file.ends_with(".leash") {
+        for file in folders(&part) {
+            let whole = std::path::Path::new(&file).join("main.leash").is_file();
+            if !file.ends_with(".leash") && !whole {
                 continue;
             }
             programs += 1;

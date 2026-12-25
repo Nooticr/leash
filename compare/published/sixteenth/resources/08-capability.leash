@@ -1,0 +1,36 @@
+// Pattern 8, Capability-Based Distribution: Airframe Examination goes to an Engineer with an aeronautics degree,
+// an Airbus accreditation and more than 10 years with Airbus; the one with the most of them, where one is wanted.
+use roles { planner, engineer }
+
+type Engineer { name: Text, role: Text, degrees: List<Text>, accredited: List<Text>, years: Map<Text, Int> }
+import "engineers.json" as crew: List<Engineer>
+people: crew
+
+fn able(all: List<Engineer>, make: Text, years: Int) -> List<Engineer> {
+  all.filter(e => e.degrees.contains("aeronautics") && e.accredited.contains(make) && (e.years.get(make) ?? 0) > years)
+}
+
+workflow airframe(tail: Text, make: Text) -> Text {
+  access { run: [planner] }
+  let fit = able(crew, make, 10)
+  if fit.is_empty { return "nobody may examine a {make}" }
+  ask engineer(fit.map(e => e.name)) -> seen: Text { label: "Examine the airframe"  show: tail }
+  let best = fit.sort_by(e => 0 - (e.years.get(make) ?? 0)).map(e => e.name).first() ?? "engineer"
+  ask engineer(best) -> signed: Bool { label: "Sign it off"  show: seen }
+  return "{work(seen).who} {work(signed).who}"
+}
+
+test "those who can, and then the best of them" {
+  run airframe(tail: "D-AIAA", make: "Airbus") as planner
+  answer seen with provide "ok" as engineer who cas refused
+  answer seen with provide "ok" as engineer who dov refused
+  answer seen with provide "ok" as engineer who ben
+  answer signed with provide true as engineer who ben refused "ada"
+  answer signed with provide true as engineer who ada
+  expect result == "ben ada"
+}
+
+test "nobody can" {
+  run airframe(tail: "N-1", make: "Boeing") as planner
+  expect result == "nobody may examine a Boeing"
+}

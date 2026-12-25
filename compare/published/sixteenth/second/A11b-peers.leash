@@ -1,0 +1,56 @@
+// A11, with no loop over the peers: each lives in a branch of its own, reads its post, and writes to whom it likes.
+use roles { owner }
+agent base { provider: http  url: "http://127.0.0.1:21602/turn"  on fail { retry 1  notify owner "a peer is silent"  abort } }
+agent planner    from base { model: "plan-1"  system: "You plan." }
+agent researcher from base { model: "find-1"  system: "You find facts." }
+agent critic     from base { model: "doubt-1"  system: "You doubt." }
+
+type Post { case_id: Text, from: Text, to: Agent, text: Text }
+signal post: Post
+type Letter { to: Agent, text: Text }
+type Turn { letters: List<Letter>, final: Text? }
+notes talk per run { log: List<Text> = []  final: Text = "" }
+
+workflow peer(me: Agent, goal: Text, case_id: Text) -> Int {
+  n = repeat until over || round == 12 {
+    race {
+      wait for signal post where p.case_id == case_id && p.to == me -> p
+      task think -> t: Turn {
+        by: me
+        goal: "All of you want: {goal}. {p.from} writes to you: {p.text}. So far: {talk.log}. To whom do you write what? If the goal is met, say the final answer."
+        ensure t.letters.len <= 3
+        ensure t.letters.all(l => l.to != me) else "not to yourself"
+        ensure t.letters.len > 0 || t.final != none else "write to somebody, or say the final answer"
+      }
+      for l in t.letters {
+        note talk.log += "{me} to {l.to}: {l.text}"
+        emit post(Post { case_id: case_id, from: me.name, to: l.to, text: l.text })
+      }
+      if t.final != none { note talk.final = t.final }
+    } or { wait until talk.final != "" } or { wait 30m  note talk.log += "{me}: nothing for half an hour" }
+    let over = talk.final != "" || talk.log.len > 40
+    yield round
+  }
+  return n
+}
+
+main(goal: Text) -> Text {
+  let id = uuid()
+  parallel {
+    emit post(Post { case_id: id, from: "the user", to: planner, text: goal })
+    run peer(planner, goal, id) -> a
+    run peer(researcher, goal, id) -> b
+    run peer(critic, goal, id) -> c
+  }
+  if talk.final == "" { fail "they came to nothing: {talk.log.len} letters" }
+  return talk.final
+}
+
+test "the planner asks both, the researcher asks the critic, the critic ends it" {
+  run main(goal: "Is tea older than coffee?") as owner
+  task think when me == planner && p.from == "the user" returns { letters: [{ to: researcher, text: "Dates?" }], final: none }
+  task think when me == researcher && p.from == "planner" returns { letters: [{ to: critic, text: "200 BC and 1450. True?" }], final: none }
+  task think when me == critic returns { letters: [], final: "Tea is older." }
+  expect told think "planner writes to you: Dates?"
+  expect result == "Tea is older."
+}

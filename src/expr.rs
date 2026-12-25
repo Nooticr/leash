@@ -504,6 +504,16 @@ pub fn parts_read(parts: &[Part], bound: &mut Vec<String>, out: &mut Vec<String>
     }
 }
 
+/// The tools that `check ...` calls in the expression, each time it does.
+pub fn checks_in(e: &Expr) -> Vec<&str> {
+    let own = match e {
+        Expr::Check(tool, _) => Some(tool.as_str()),
+        _ => None,
+    };
+    let within = e.inner().into_iter().flat_map(|(x, _)| checks_in(x));
+    own.into_iter().chain(within).collect()
+}
+
 /// Does the expression call a tool (`check ...`)?
 pub fn has_check(e: &Expr) -> bool {
     match e {
@@ -2993,6 +3003,39 @@ pub fn templates(e: &Expr, out: &mut Vec<(String, Expr)>) {
 /// separators JSON leaves as they are) is a space.
 pub fn one_line(text: &str) -> String {
     text.replace(['\n', '\r', '\u{2028}', '\u{2029}', '\u{85}'], " ")
+}
+
+/// What begins each line of a quoted text: none stands at the start of a line
+/// among what is said around it.
+const QUOTED: &str = "\n    | ";
+
+/// A text of several lines, quoted within a reason: the lines of what a tool
+/// said. The middle of a long one is left out, its end being what says most
+/// (`3 failed`).
+pub fn quoted(text: &str) -> String {
+    const FIRST: usize = 3_000;
+    const LAST: usize = 9_000;
+    let text = text.trim_end();
+    let size = text.chars().count();
+    let text = match size > FIRST + LAST + 100 {
+        true => {
+            let first: String = text.chars().take(FIRST).collect();
+            let last: String = text.chars().skip(size - LAST).collect();
+            let out = size - FIRST - LAST;
+            format!("{first}\n[... {out} characters left out ...]\n{last}")
+        }
+        false => text.to_string(),
+    };
+    match text.contains('\n') {
+        true => text.lines().map(|l| format!("{QUOTED}{l}")).collect(),
+        false => text,
+    }
+}
+
+/// A reason on one line, but for what it quotes (`quoted`).
+pub fn reason_lines(why: &str) -> String {
+    let parts: Vec<String> = why.split(QUOTED).map(one_line).collect();
+    parts.join(QUOTED)
 }
 
 /// What blank lines set apart in a text, each without the space around it.

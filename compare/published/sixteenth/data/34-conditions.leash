@@ -1,0 +1,148 @@
+// 34, Task Precondition, Data Existence: "Only execute the Run Backup task when tape_loaded_flag exists."
+// 35, Task Precondition, Data Value: "Execute the Rocket Initiation task when countdown is 2."
+// 36, Task Postcondition, Data Existence: "Do not complete the Rocket Initiation task until ignition data is
+// available." 37, Task Postcondition, Data Value: "Execute the Fill Rocket task until rocket-volume is 100%."
+use roles { owner, operator }
+
+agent robot { provider: anthropic  model: "claude-haiku-5-5" }
+
+notes site per run { tape_loaded: Text? = none  countdown: Int = 5 }
+
+// 34, passed over when the element is not there; waited for; or refused, with why.
+workflow backup_or_not(tape: Text?) -> Text {
+  agent: robot
+  task run_backup -> report: Text? {
+    require tape.exists else skip
+    goal: "Back up to the tape {tape}"
+    ensure report.exists && report.words <= 10
+  }
+  return report ?? "no backup"
+}
+workflow backup_when_loaded() -> Text {
+  agent: robot
+  parallel {
+    ask operator -> tape: Text { label: "Which tape is loaded?" }
+    note site.tape_loaded = tape
+  } and {
+    task run_backup -> report: Text {
+      require site.tape_loaded.exists else wait timeout 2d
+      goal: "Back up to the tape {site.tape_loaded ?? "?"}"
+      ensure report.words <= 10
+    }
+  }
+  return report
+}
+
+// 35, a value: the task waits for it, or for a person's task the workflow around says it.
+workflow launch() -> Text {
+  agent: robot
+  parallel counting {
+    ask operator -> now_at: Int { label: "The countdown is at?" }
+    note site.countdown = now_at
+  } and firing {
+    task rocket_initiation -> ignition: Text {
+      require site.countdown <= 2 else wait timeout 1h
+      goal: "Initiate the rocket"
+      ensure ignition.words <= 5
+    }
+  }
+  return "{ignition} at {site.countdown}"
+}
+workflow sign(cents: Int) -> Text {
+  require cents > 0 && cents <= 100000 else "an amount up to 1000 EUR"
+  ask owner -> ok: Bool { label: "Sign?"  show: { cents: cents } }
+  return "{ok}"
+}
+
+// 36 and 37, for an agent's task (`ensure`: it goes on until the result holds), for a person's, and for a task of the
+// program's own steps (`repeat ... until`).
+type Ignition { at: Text?, thrust: Int }
+workflow initiate() -> Text {
+  agent: robot
+  task rocket_initiation -> data: Ignition {
+    goal: "Initiate, and hand in the ignition data"
+    ensure data.at.exists else "no ignition time yet"
+    on fail { retry 3  notify owner "no ignition"  abort }
+  }
+  return data.at ?? "?"
+}
+api tank { url: "https://tank.example"  tool pump() -> Int post "/pump" "Pumps a while; gives how full it is." }
+workflow fill() -> Int {
+  volume = repeat up to 5 until percent >= 100 {       // the fifth in vain: it fails
+    call pump() -> percent: Int
+    yield percent
+  }
+  return volume
+}
+workflow confirm() -> Int {
+  ask operator -> volume: Int { label: "How full, in percent?"  ensure volume == 100 else "not before it is full" }
+  return volume
+}
+
+test "34: no tape, no backup, and nothing is asked of the agent" {
+  run backup_or_not(tape: none) as owner
+  expect !told run_backup "Back up"
+  expect result == "no backup"
+}
+test "34: a tape, a backup" {
+  run backup_or_not(tape: "T7") as owner
+  task run_backup returns "Done."
+  expect result == "Done."
+}
+test "34: the backup waits until the element is there" {
+  run backup_when_loaded() as owner
+  expect waiting
+}
+test "34: and begins when it is" {
+  run backup_when_loaded() as owner
+  answer tape with provide "T9" as operator
+  task run_backup when site.tape_loaded == "T9" returns "Done."
+  expect told run_backup "Back up to the tape T9"
+  expect result == "Done."
+}
+test "35: the rocket is not initiated before the countdown is at 2" {
+  run launch() as owner
+  answer now_at with provide 3 as operator
+  expect site.countdown == 3
+  expect waiting
+}
+test "35: and is, at 2" {
+  run launch() as owner
+  answer now_at with provide 2 as operator
+  task rocket_initiation when site.countdown == 2 returns "Lit."
+  expect result == "Lit. at 2"
+}
+test "35: a workflow is not begun with a value that does not do" {
+  run sign(cents: 0) as owner
+  expect refused "an amount up to 1000 EUR"
+}
+test "36: it goes on until the data is there" {
+  run initiate() as owner
+  task rocket_initiation returns { at: none, thrust: 0 } then returns { at: none, thrust: 3 } then returns { at: "T+1", thrust: 9 }
+  expect event ensure.failed in rocket_initiation 2 times
+  expect told rocket_initiation "no ignition time yet"
+  expect result == "T+1"
+}
+test "36: and does not complete without it" {
+  run initiate() as owner
+  task rocket_initiation returns { at: none, thrust: 0 }
+  expect failed "no ignition time yet"
+}
+test "37: filled until it is full" {
+  run fill() as owner
+  tool pump returns 30 then returns 80 then returns 100
+  expect called pump 3 times
+  expect result == 100
+}
+test "37: and never complete with less" {
+  run fill() as owner
+  tool pump returns 30
+  expect failed
+  expect called pump 5 times
+}
+test "37: a person's task does not end with another value" {
+  run confirm() as owner
+  answer volume with provide 80 as operator
+  answer volume with provide 100 as operator
+  expect result == 100
+}

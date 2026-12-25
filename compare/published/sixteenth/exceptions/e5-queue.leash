@@ -1,0 +1,45 @@
+// The same ways of handling, for an item of a queue that people work: what a program can do with one that is in a person's hands.
+use roles { shop, clerk, manager }
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store for clerk
+queue urgent: Fix by store for manager
+signal late: Fix
+
+workflow broken(f: Fix) -> Text {
+  add fixes f "reported" due in 1d else emit late(f)
+  return "carried"
+}
+workflow force(f: Fix, how: Text) -> Text {
+  if how == "blocked" { close fixes f blocked "too late" }
+  if how == "done" { close fixes f done "never mind" }
+  if how == "replace" { add fixes f replacing "again" priority urgent }
+  if how == "hand" { hand fixes f to urgent }
+  let s = fixes.status(f.store)
+  return "{s.state} by {s.by}"
+}
+test "force-fail while offered" {
+  run broken(f: { store: "n", problem: "door" }) as shop
+  run force(f: { store: "n", problem: "door" }, how: "blocked") as shop
+  take fixes "n" as clerk who ana refused
+  expect fixes.first.state == "blocked"
+}
+test "force-complete while in ana's hands: refused, the run that tries fails" {
+  run broken(f: { store: "n", problem: "door" }) as shop
+  take fixes "n" as clerk who ana
+  run force(f: { store: "n", problem: "door" }, how: "done") as shop
+  expect failed "held by ana"
+  expect fixes.first.state == "taken"
+}
+test "to others while in ana's hands: refused too" {
+  run broken(f: { store: "n", problem: "door" }) as shop
+  begin fixes "n" as clerk who ana
+  run force(f: { store: "n", problem: "door" }, how: "hand") as shop
+  expect failed "held by ana"
+  expect fixes.first.state == "taken"
+}
+test "replacing while in ana's hands: she keeps it" {
+  run broken(f: { store: "n", problem: "door" }) as shop
+  take fixes "n" as clerk who ana
+  run force(f: { store: "n", problem: "roof" }, how: "replace") as shop
+  expect result == "taken by ana"
+}

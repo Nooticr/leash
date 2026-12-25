@@ -1,0 +1,29 @@
+// Data 21: a running case of Evaluate Fitness takes further measurements from the Biometry system, whenever they come.
+use roles { owner, trainer, biometry }
+type Measured { person: Text, what: Text, value: Number }
+signal measured: Measured
+
+notes fitness per run { seen: List<Text> = [] }
+
+main(person: Text) -> Text {
+  parallel work {
+    ask trainer -> plan: Text { label: "The training plan"  show: person }
+    ask trainer -> verdict: Text { label: "Fit?"  show: fitness }
+  } and hear while work {
+    repeat until false {
+      wait for signal measured where m.person == person timeout 365d -> m
+      if m != none { note fitness.seen += "{m.what} {m.value}" }
+    }
+  }
+  return "{verdict}: {fitness.seen.join(", ")}"
+}
+
+test "measurements reach the case while it is worked on, and only its own" {
+  run main(person: "Ana") as owner
+  signal measured({ person: "Ana", what: "pulse", value: 61 })
+  signal measured({ person: "Bo", what: "pulse", value: 99 })
+  answer plan with provide "run" as trainer
+  signal measured({ person: "Ana", what: "weight", value: 70.5 })
+  answer verdict with provide "fit" as trainer
+  expect result == "fit: pulse 61, weight 70.5"
+}

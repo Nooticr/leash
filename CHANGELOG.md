@@ -30,7 +30,7 @@ What stopped the others, and what else a program may meet:
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
   made is a `404`: make it with `PUT /tenants/{id}`. A program with several workflows and no `main` asks which to begin.
-- *In what a model is sent.* A judge reads its agent's own `system`; a retried task is told what it already did; an answer that is only words, or too long, is
+- *In what a model is sent.* A file inside a record that a task reads is shown, where its name alone was; a judge reads its agent's own `system`; a retried task is told what it already did; an answer that is only words, or too long, is
   asked for in other words. Play your `eval`s again before you change a version that people rely on.
 
 ### What is new
@@ -101,8 +101,18 @@ task has tried it again after ten minutes ([Kinds of failure](docs/src/ch10-02-k
 - `access { answer finalise: [director] }` says who may answer one question, apart from whom it is put to: a clerk takes it and prepares it, a director answers.
 - `worked(team, of: "claim.paid", within: 90d)` counts one step, and the last ninety days. `failed` is what was declined, or closed as `blocked`. The list may be of agents, counted by their tasks.
 
+**What a check's tool said can be told to the agent.** `ensure check run_shell(script: script).trim == "2000" else "it prints the sum. It printed: {answered}"`: an agent held
+to a command was told that it had failed, and not what it printed. `answered` is what the tool answered, or why it failed, and is told only where the program says it: it may not be the agent's to read.
+An untrusted tool's is refused for an agent that can act ([What the tool of a check said](docs/src/ch06-02-ensure.md#what-the-tool-of-a-check-said-answered)).
+
+**A file inside a record is shown to the model.** `reads: [claim]`, where `claim.photo` is an `Image`, gave the model the name of the file and not the picture, and said nothing of it. **2.8.0 has this**: an agent that
+judged such a photo did not see it. Every file of a record, a list of records or a map is shown now, each once. That costs the tokens of the pictures; a record with a recording is refused for a model that takes none, with what to do.
+
 **Smaller things.**
 
+- Editors read `18.50 EUR` as one amount, in a condition and between parentheses too.
+- The reason of a failed `ensure` in a workflow, where its `else` words read untrusted text, is untrusted too.
+- A mistake in a test is shown on its own line, and not where the test begins. A tool the engine brings and the program does not import is said to be one: `use tools { run_shell }`.
 - `once by bill.number` names a field of a record the tool takes.
 - A judge may be shown what the task looked up, `with [handbook]`, and any value: a list of records passed `leash check` and failed every time.
 - `expect emitted closed("till 3")` is for a signal that is a text, and `expect !begun other` sees a workflow that was played by `run`.
@@ -216,6 +226,11 @@ no later step of theirs begins.
   and `suspend up to 5d` lets whoever has it stop its clock.
 - **Half an answer is kept with it** (`draft`), whoever has it says they are at it (`begin`), and somebody may help (`share`). The items of a queue have the same hands.
 - **It may be answered before its turn**: `early: yes`.
+- **The program moves it**: `release word`, `pass word to "bo"`, `pass word to manager("mia") fresh "a lawyer wrote"` and `restart word` are steps, beside a question that is open or on an item of a
+  queue. `-> moved` says whether there was anything to move. `close fixes f done anyway` ends an item that somebody has in hand. By time, `release fresh after 2h` drops the draft too, on a question and on a queue,
+  and one that was put to a single person is then for all of their role.
+- **Somebody is away**: `leash away . ana --until 2027-01-08 --cover bo` (`POST /worklist/away`) hands on what Ana has in hand, in every run and queue, and what is put to her until she is back. `least_busy`, `in_turn` and
+  `random` leave out whoever is away, and `present(team)` is who is there. In a test, `away ana for 3d cover bo`.
 - **The list is in the order of what presses**: a question says `priority high  due in 2d`, as an item does. `leash worklist` takes `--sort`, `--state`, `--queue`, `--workflow`, `--run` and `--limit`,
   and `leash next` (`POST /worklist/next`) hands out the first.
 - **Who may meddle is said apart**: `access { cancel: [manager]  pause: …  tell: …  fork: …  pass: …  offered: …  taken: … }`, and `queue fixes: … seen by manager`.
@@ -281,6 +296,10 @@ run it came from, which went on: an order had two. The new run takes the old one
 
 **Forgetting somebody over HTTP forgets them.** `GET` and `DELETE /memory/customer/ana%40shop.com` looked for a subject called `ana%40shop.com`, found none and answered 200: what was remembered of `ana@shop.com`
 stayed. A name in such an address is read as it is meant, in `/once/…` too.
+
+**What the sixteenth readers met.** Six more rated what the initiative lists for data, resources and exceptions, and for the first time the patterns that Google Cloud, Microsoft and AWS publish for agents, and the processes
+of Camunda: 149 of these 161 with direct support, 12 with partial support, none with none ([their words and programs](compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents)).
+What they missed is above: agents that hand a task on or talk, an agent whose service is down, somebody who is away, work that begins anew. So are the faults they found.
 
 **What the fifteenth readers met.** Five more rated the same 152 patterns, from the book and the compiler alone. Mended since:
 - **Two branches of one run that write the same note no longer lose what one of them wrote.** `note desk.free = desk.free - 1` in both kept the second only. The second is refused, as when another

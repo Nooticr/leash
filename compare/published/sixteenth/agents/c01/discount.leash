@@ -1,0 +1,8 @@
+// C1, the business rule: the first line of the decision table (discounts.json) that fits. The process knows nothing of it.
+type Customer = "private" | "business" | "key account"
+type Rule { customer: Customer?, from: Int, percent: Int }
+
+import "discounts.json" as table: List<Rule>
+fn discount(rules: List<Rule>, sum: Int, customer: Customer) -> Int {
+  rules.find(r => (r.customer == none || r.customer == customer) && sum >= r.from)?.percent ?? 0
+}

@@ -1,0 +1,84 @@
+// A2: an agent that picks its tools, calls them, chains what they answer, and says the result in words.
+use roles { app, owner }
+use tools { calc }
+
+agent assistant {
+  provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 2  notify owner "A question was not answered"  abort }
+}
+
+type Loan { cents: Int, months: Int, yearly_percent: Number }
+
+api rates {
+  url: "https://rates.example"  key: RATES_KEY
+  tool fx_rate(
+    of: Text,   /// the currency to change, three letters
+    into: Text  /// the currency wanted, three letters
+  ) -> Number get "/fx/{of}/{into}" "Today's exchange rate."
+}
+
+/// The monthly payment of a loan, in cents, with interest but no fees.
+workflow monthly_payment(loan: Loan) -> Int {
+  let whole = loan.cents.to_number * (1.0 + loan.yearly_percent * loan.months / 1200)
+  return (whole / loan.months).round
+}
+
+tools registry {                 // the tools of the house, on an MCP server: whatever it lists today
+  url: HOUSE_MCP_URL
+  use: all
+  reads: [customer_of, branches]
+}
+
+policy {                         // whatever tool acts, a person sees the call; one that reads goes alone
+  rule actions for every action { ask owner otherwise, timeout 1h }
+}
+
+session chat by who { window 8 turns  calls }
+
+workflow talk(who: Text, says: Text untrusted) -> Text {
+  agent: assistant
+  task reply -> r: Text {
+    history:   chat
+    goal:      "{says}"
+    reads:     [chat(who)]
+    remembers: chat(who) { user: says, assistant: r }
+    tools:     [fx_rate, monthly_payment, registry.*]
+    ensure r.words >= 4 && r.words <= 80
+  }
+  return r
+}
+
+test "the tools are picked by the question, chained, and the numbers of the answer come from them" {
+  given chat("ana") = [{ user: "Hello", assistant: "Good morning, how can I help?" }]
+  run talk(who: "ana", says: "What would 1000 dollars cost me a month over a year at 6 percent, in euros?") as app
+  task reply
+    calls fx_rate(of: "USD", into: "EUR")
+    calls monthly_payment(loan: { cents: 92000, months: 12, yearly_percent: 6.0 })
+    returns "About 81.27 euros a month for twelve months."
+  tool fx_rate returns 0.92
+  expect called fx_rate(of: "USD", into: "EUR")
+  expect event workflow.done in monthly_payment
+  expect told reply "how can I help?"
+  expect result.contains("81.27")
+}
+
+test "a tool the registry lists today is used, and one that acts waits for a person" {
+  run talk(who: "bo", says: "Book me a visit at the nearest branch") as app
+  task reply
+    calls branches()
+    calls book(branch: "Mitte")
+    returns "You have a visit at the Mitte branch."
+  tool branches returns "Mitte, Nord"
+  tool book returns "booked"
+  answer reply with approve as owner
+  expect called branches then book
+}
+
+test "a no: the tool is not called" {
+  run talk(who: "bo", says: "Book me a visit") as app
+  task reply calls book(branch: "Mitte") returns "You have a visit at the Mitte branch."
+  tool book returns "booked"
+  answer reply with reject as owner
+  expect failed
+  expect !called book
+}

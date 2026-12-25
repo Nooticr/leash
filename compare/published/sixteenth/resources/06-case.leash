@@ -1,0 +1,57 @@
+// Pattern 6, Case Handling: all the tasks of Prepare defence go to one Legal Advisor, chosen as the case begins.
+use roles { clerk, advisor }
+
+workflow defence(client: Text, team: List<Text>) -> Text {
+  access { run: [clerk] }
+  person: advisor(mine)
+  let mine = least_busy(team)
+  ask advisor -> facts: Text { label: "Interview the client"  show: client }
+  ask advisor -> law: Text { label: "Find the precedents"  show: facts }
+  run plead(facts: facts) -> plea
+  return "{work(facts).who} {work(law).who} {plea}"
+}
+
+workflow plead(facts: Text) -> Text {
+  access { run: [clerk] }
+  ask advisor -> plea: Text { label: "Write the plea"  show: facts }
+  return work(plea).who
+}
+
+// or: whoever takes the first task has the case
+workflow whoever(client: Text) -> Text {
+  access { run: [clerk] }
+  person: advisor(work(facts).who)
+  ask advisor("advisor") -> facts: Text { label: "Interview the client"  show: client }
+  ask advisor -> law: Text { label: "Find the precedents"  show: facts }
+  return "{work(facts).who} {work(law).who}"
+}
+
+test "one advisor has them all" {
+  run defence(client: "Roe", team: ["kay", "lou"]) as clerk who cy
+  answer facts with provide "f" as advisor who lou refused "kay"
+  answer facts with provide "f" as advisor who kay
+  answer law with provide "l" as advisor who lou refused "kay"
+  answer law with provide "l" as advisor who kay
+  answer plea with provide "p" as advisor who lou refused "kay"
+  answer plea with provide "p" as advisor who kay
+  expect result == "kay kay kay"
+}
+
+test "and the next case is another's" {
+  run defence(client: "Roe", team: ["kay", "lou"]) as clerk who cy
+  expect waiting
+  run defence(client: "Doe", team: ["kay", "lou"]) as clerk who cy
+  answer facts with provide "f" as advisor who kay refused "lou"
+  answer facts with provide "f" as advisor who lou
+  answer law with provide "l" as advisor who lou
+  answer plea with provide "p" as advisor who lou
+  expect result == "lou lou lou"
+}
+
+test "the first to take it keeps the case" {
+  run whoever(client: "Roe") as clerk who cy
+  answer facts with provide "f" as advisor who lou
+  answer law with provide "l" as advisor who kay refused "lou"
+  answer law with provide "l" as advisor who lou
+  expect result == "lou lou"
+}

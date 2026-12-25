@@ -1,0 +1,132 @@
+// A10: an observer: takes in logs, metrics and events from several sources, sets them in order, looks for what is out of
+// line across traces and windows of time, and alerts, reports, or has something mended. It keeps what it saw and decided.
+use roles { probe, oncall, owner }
+
+agent analyst { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify oncall "The observer could not read a window"  abort } }
+
+type Source = "log" | "metric" | "event"
+type Raw { source: Source, service: Text, text: Text untrusted, trace: Text?, actor: Text?, ms: Int? }
+type Event { id: Text, source: Source?, service: Text, text: Text untrusted, trace: Text, actor: Text, ms: Int, error: Bool, at: Text, release: Text }
+signal seen: Event
+memory events: Event by id { keep 30d }
+
+type Kind = "normal" | "trend" | "anomaly" | "incident"
+type Finding { kind: Kind, services: List<Text>, traces: List<Text>, says: Text, cause: Text }
+type Decision { id: Text, at: Text, kind: Kind?, says: Text untrusted, did: Text }
+memory decisions: Decision by id { keep 400d }
+
+notes board { last: Text untrusted = "nothing yet"  errors: Int = 0  incidents: Int = 0 }
+signal incident: Text                                       // other agents and people may listen
+queue tickets: Decision by id for oncall
+
+api metrics { url: METRICS_URL  tool recent() -> List<Raw> get "/recent" "Metrics of the last minute." }
+api ops { url: OPS_URL
+  tool release_of(service: Text) -> Text get "/release/{service}" "Which release runs."
+  tool restart(service: Text) -> Text once post "/restart/{service}" "Restarts a service." }
+policy { approve tool_call ops.restart by oncall timeout 30m }
+
+/// Logs and events are pushed here.
+workflow push(batch: List<Raw>) -> Int {
+  route post "/telemetry" as probe { key: PROBE_KEY  body: batch  limit: 6000 per minute }
+  for r in batch { run enrich(r: r) -> _id }
+  return batch.len
+}
+/// Metrics are fetched.
+workflow poll() -> Int {
+  schedule every 1m as probe
+  call recent() -> batch: List<Raw>
+  for r in batch { run enrich(r: r) -> _id }
+  return batch.len
+}
+
+workflow enrich(r: Raw) -> Text {
+  let id = uuid()
+  let at = now()
+  call release_of(service: r.service) -> release: Text
+  let e = Event { id: id, source: r.source, service: r.service, text: r.text, trace: r.trace ?? "none", actor: r.actor ?? "unknown",
+    ms: r.ms ?? 0, error: r.text.lower.contains_any(["error", "timeout", "denied"]), at: at, release: release }
+  remember events(id) { source: e.source, service: e.service, text: e.text, trace: e.trace, actor: e.actor, ms: e.ms, error: e.error, at: e.at, release: e.release }
+  emit seen(e)
+  return id
+}
+
+workflow observe(window: List<Event>) -> Kind {
+  on signal seen as probe gather 30s at most 30 per hour skip e when !e.error && e.ms < 800 urgent e when e.text.lower.contains("denied")
+  access { run: [probe, owner]  decide: [oncall, owner] }
+  agent: analyst
+  let traces = window.map(e => e.trace).unique().filter(t => t != "none")
+  recall events where traces.contains(events.trace) top 100 -> along                    // the same traces, in other services
+  let earlier = window.first?.at ?? "2000-01-01T00:00:00Z"
+  recall events where events.error && events.at.is_before(earlier) top 200 -> before             // the windows before
+  recall decisions top 5 -> known
+  let id = uuid()
+  let at = now()
+  task read -> f: Finding {
+    goal:  "What does this window show? Compare it with the errors before it, and follow each trace through the services."
+    reads: [window, along, before, known]
+    ensure f.kind == "normal" || f.services.len >= 1                       else "name the services"
+    ensure f.services.all(s => (window + along).any(e => e.service == s))  else "only services that were seen"
+    ensure f.traces.all(t => traces.contains(t))
+    ensure f.says.words <= 80 && f.cause.words <= 40
+  }
+  note board.last = f.says anyway
+  note board.errors += window.filter(e => e.error).len
+  did = if f.kind == "incident" {
+    note board.incidents += 1
+    let service = window.map(e => e.service).find(s => f.services.contains(s)) ?? "none"
+    emit incident(service)
+    notify oncall "Incident: {f.says}"
+    add tickets Decision { id: id, at: at, kind: f.kind, says: f.says, did: "restart asked" } "an incident to look at"
+    call restart(service: service) -> r: Text
+    yield "restarted {service}: {r}"
+  } else if f.kind == "anomaly" { notify oncall "Out of line: {f.says}"  yield "alerted" } else { yield "noted" }
+  remember decisions(id) { at: at, kind: f.kind, says: f.says, did: did }
+  return f.kind
+}
+
+workflow dashboard() -> Text {
+  route get "/dashboard" as probe { open: yes  reply: html }
+  return "<h1>{board.errors} errors, {board.incidents} incidents</h1><p>{board.last.escape_html}</p>"
+}
+
+workflow weekly() -> Text {
+  schedule cron "0 7 * * 1" as owner
+  agent: analyst
+  recall decisions top 200 -> all
+  task report -> r: Text { goal: "The trends of the week, for people."  reads: [all]  ensure r.words >= 5 && r.words <= 300 }
+  notify owner "{r}"
+  return r
+}
+
+test "pushed lines are enriched and kept; one that was denied is urgent" {
+  run push(batch: [{ source: "log", service: "till", text: "login denied for root", trace: "t-1" }, { source: "event", service: "till", text: "ok" }]) as probe
+  tool release_of returns "v7"
+  expect result == 2
+  expect emitted seen 2 times
+  expect events.filter(e => e.release == "v7" && e.error).len == 1
+}
+
+test "one trace is followed through two services, an incident is raised, a person lets the restart go" {
+  given events("e-0") = Event { id: "e-0", source: "log", service: "bank", text: "timeout", trace: "t-1", actor: "u", ms: 900, error: true, at: "2026-01-01T09:00:00Z", release: "v3" }
+  run observe(window: [Event { id: "e-1", source: "log", service: "till", text: "error paying", trace: "t-1", actor: "u", ms: 30, error: true, at: "2026-01-01T10:00:00Z", release: "v7" }]) as probe
+  task read returns { kind: "incident", services: ["mail"], traces: ["t-1"], says: "Paying fails.", cause: "The bank is slow." }
+    then returns { kind: "incident", services: ["till", "bank"], traces: ["t-1"], says: "Paying fails.", cause: "The bank is slow." }
+  tool restart returns "ok"
+  answer r with approve as oncall
+  expect told read "\"service\": \"bank\""
+  expect told read "only services that were seen"
+  expect result == "incident"
+  expect emitted incident
+  expect notified oncall "Paying fails"
+  expect decisions.first.did.contains("restarted till")
+  expect board.incidents == 1
+}
+
+test "a normal window touches nothing" {
+  run observe(window: [Event { id: "e-1", source: "metric", service: "till", text: "slow", trace: "none", actor: "u", ms: 900, error: false, at: "2026-01-01T10:00:00Z", release: "v7" }]) as probe
+  task read returns { kind: "normal", services: [], traces: [], says: "One slow call.", cause: "" }
+  expect !called restart
+  expect !notified oncall
+  expect decisions.first.did == "noted"
+}

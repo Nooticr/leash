@@ -1,0 +1,64 @@
+// Pattern 9, History-Based Distribution: Finalise heart bypass goes to the surgeon who has done the most of them;
+// and the least recent, and the quickest.
+use roles { ward, surgeon }
+
+workflow bypass(patient: Text, team: List<Text>) -> Text {
+  access { run: [ward] }
+  let past = worked(team)
+  let most = past.sort_by(p => 0 - (p.steps.get("bypass.finalised") ?? 0)).map(p => p.who).first() ?? "surgeon"
+  ask surgeon(most) -> finalised: Text { label: "Finalise the heart bypass"  show: patient }
+  return work(finalised).who
+}
+
+workflow anyone(patient: Text, team: List<Text>) -> Text {
+  access { run: [ward] }
+  let past = worked(team)
+  let rested = past.sort_by(p => p.last ?? "").map(p => p.who).first() ?? "surgeon"
+  ask surgeon(rested) -> seen: Text { label: "See the patient"  show: patient }
+  return work(seen).who
+}
+
+test "the most practised, over the runs before" {
+  run bypass(patient: "P-1", team: ["ria", "sol"]) as ward
+  answer finalised with pass "sol" as surgeon who ria
+  answer finalised with provide "ok" as surgeon who sol
+  expect result == "sol"
+  run bypass(patient: "P-2", team: ["ria", "sol"]) as ward
+  answer finalised with provide "ok" as surgeon who ria refused "sol"
+  answer finalised with provide "ok" as surgeon who sol
+  expect result == "sol"
+  run anyone(patient: "P-3", team: ["sol", "ria"]) as ward
+  answer seen with provide "ok" as surgeon who sol refused "ria"
+  answer seen with provide "ok" as surgeon who ria
+  expect result == "ria"
+}
+
+test "the first of the list, with no history" {
+  run bypass(patient: "P-1", team: ["ria", "sol"]) as ward
+  answer finalised with provide "ok" as surgeon who ria
+  expect result == "ria"
+}
+
+// "successfully completed the most": `worked` counts a declined question as done, so the program keeps the successes itself
+notes heart { good: Map<Text, Int> = Map {} }
+
+workflow careful(patient: Text, team: List<Text>) -> Text {
+  access { run: [ward] }
+  let who = team.sort_by(n => 0 - (heart.good.get(n) ?? 0)).first() ?? "surgeon"
+  ask surgeon(who) -> alive: Bool { label: "Finalise the heart bypass: did it go well?"  show: patient }
+  if alive { note heart.good = heart.good.with(who, (heart.good.get(who) ?? 0) + 1) }
+  return "{who}: {alive}"
+}
+
+test "one that went wrong counts for nothing" {
+  run careful(patient: "P-1", team: ["ria", "sol"]) as ward
+  answer alive with provide false as surgeon who ria
+  expect result == "ria: false"
+  run careful(patient: "P-2", team: ["sol", "ria"]) as ward
+  answer alive with provide true as surgeon who sol
+  expect result == "sol: true"
+  run careful(patient: "P-3", team: ["ria", "sol"]) as ward
+  answer alive with provide true as surgeon who ria refused "sol"
+  answer alive with provide true as surgeon who sol
+  expect result == "sol: true"
+}

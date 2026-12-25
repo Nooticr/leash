@@ -1,0 +1,27 @@
+// Pattern 11, Automatic Execution: End of Day runs with no person and no agent.
+use roles { owner, clerk }
+
+api ledger {
+  url: "https://ledger.example"
+  tool totals(day: Text) -> Int reads get "/totals/{day}" "The day's total, in cents."
+}
+notes books { closed: List<Text> = [] }
+
+fn vat(cents: Int) -> Int { cents * 19 / 100 }
+
+workflow end_of_day() -> Text {
+  access { run: [owner] }
+  schedule cron "30 23 * * *" as owner
+  call totals(day: "today") -> cents: Int
+  let tax = vat(cents)
+  note books.closed += "{cents}"
+  return "{cents} and {tax}"
+}
+
+test "nobody is asked" {
+  run end_of_day() as owner
+  tool totals returns 1000
+  expect result == "1000 and 190"
+  expect !event ask.waiting
+  expect books.closed == ["1000"]
+}

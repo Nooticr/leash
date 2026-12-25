@@ -1,0 +1,51 @@
+// A16: one model writes, another one marks it; the marks come back as a list of what to mend; until good, or no longer better.
+use roles { editor, owner }
+
+agent writer { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "No text"  abort } }
+agent marker { provider: openai  model: "mistral-large"  url: "https://api.mistral.example/v1"  key: MISTRAL_KEY  on fail { retry 1  notify owner "No marks"  abort } }
+
+type Marks { correct: Int, tone: Int, clear: Int, mend: List<Text> }
+type Try { text: Text, marks: Marks, mean: Int }
+
+workflow write(brief: Text, good: Int = 8, at_least_better: Int = 1) -> Try {
+  access { run: [editor, owner]  decide: [owner] }
+  best = repeat up to 5 until now_try.mean >= good || (before != none && now_try.mean - before.mean < at_least_better) || round == 5 untold {
+    let before = previous(now_try)
+    task draft -> text: Text {
+      by:   writer
+      goal: "{brief}\n{if before == none { "" } else { "Your last text:\n{before.text}\nMend this, and nothing else:\n- {before.marks.mend.join("\n- ")}" }}"
+      ensure text.words >= 5 && text.words <= 120
+    }
+    task mark -> m: Marks {
+      by:    marker
+      goal:  "Mark this text for the brief \"{brief}\" from 0 to 10: is it correct, is the tone right, is it clear? Say what to mend.\n{text}"
+      ensure [m.correct, m.tone, m.clear].all(x => x >= 0 && x <= 10)
+      ensure m.correct + m.tone + m.clear >= 29 || m.mend.len >= 1  else "say what to mend"
+    }
+    let now_try = Try { text: text, marks: m, mean: (m.correct + m.tone + m.clear) / 3 }
+    let kept = if before != none && before.mean > now_try.mean { before } else { now_try }   // a worse one is not kept
+    yield kept
+  }
+  return best
+}
+
+test "marked by another model, mended until good" {
+  run write(brief: "Two sentences on tides") as editor
+  task draft when round == 1 returns "Tides are made by cheese."
+  task mark when round == 1 returns { correct: 1, tone: 8, clear: 8, mend: [] } then returns { correct: 1, tone: 8, clear: 8, mend: ["the moon, not cheese"] }
+  task draft when round == 2 returns "Tides are made by the moon."
+  task mark when round == 2 returns { correct: 9, tone: 8, clear: 9, mend: ["name the sun"] }
+  expect told draft "the moon, not cheese"
+  expect told draft "Tides are made by cheese."
+  expect result.mean == 8
+}
+
+test "no longer better: it stops, and the better one is kept" {
+  run write(brief: "Two sentences on tides") as editor
+  task draft when round == 1 returns "Tides come twice a day."
+  task draft when round == 2 returns "Tides, tides, tides, all day."
+  task mark when round == 1 returns { correct: 7, tone: 6, clear: 7, mend: ["say why"] }
+  task mark when round == 2 returns { correct: 5, tone: 5, clear: 5, mend: ["say why"] }
+  expect result.text == "Tides come twice a day."
+  expect event repeat.round 2 times
+}

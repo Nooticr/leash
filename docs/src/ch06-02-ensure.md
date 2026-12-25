@@ -25,7 +25,8 @@ ensure judge ... [else "<words>"]
 - **`judge`** asks a model whether the result meets a criterion. It is the
   subject of the [next section](ch06-03-judges.md).
 - `else "..."` is the check in plain words. The agent is told those words with
-  the check, and they are the reason given when the check fails.
+  the check, and they are the reason given when the check fails. After a `check`, `{answered}` in them is
+  what the tool said ([What the tool of a check said](#what-the-tool-of-a-check-said-answered)).
 
 ## A task held by its checks
 
@@ -249,6 +250,71 @@ part is cut here.) Three things to notice:
 
 A judge's reason, a house rule's refusal and a person's "no" are added to
 the next attempt the same way.
+
+## What the tool of a check said: `answered`
+
+An agent that writes code is held to its tests, and the tests are a command:
+
+```leash,fragment
+ensure check run_shell(script: patch).contains("0 failed") else "the tests pass"
+```
+
+When this fails, the agent is told "the tests pass", and not which one did not. What the command printed is on
+the journal, and is not passed on by itself: a tool may answer what is not the agent's to read. To pass it on, say
+`{answered}` in the `else` words.
+
+*Listing 6-25: a script held to what it prints (main.leash)*
+
+```leash
+use roles { owner }
+use tools { run_shell }
+
+agent coder {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  on fail { retry 3  notify owner "The script does not work yet"  abort }
+}
+
+workflow adder(numbers: List<Int>) -> Text {
+  agent: coder
+  task write -> script: Text {
+    goal: "A bash script that prints the sum of these numbers, and nothing else: {numbers}"
+    ensure check run_shell(script: script).trim == "{numbers.sum}"
+           else "it prints the sum. It printed: {answered}"
+  }
+  return script
+}
+
+test "the second script is written from what the first one printed" {
+  run adder(numbers: [1250, 750]) as owner
+  task write returns "echo 1250 + 750" then returns "echo $((1250 + 750))"
+  tool run_shell when script == "echo 1250 + 750" returns "1250 + 750"
+  tool run_shell returns "2000"
+  expect result == "echo $((1250 + 750))"
+  expect told write "It printed: 1250 + 750"
+}
+```
+
+What the second attempt is sent, from `leash explain`:
+
+```text
+adder/write  (agent coder, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: check run_shell(script: script).trim == "{numbers.sum}" ("{numbers.sum}" is "2000"): it prints the sum. It printed: 1250 + 750
+    | The result must get past all of these at once.
+  the test has the agent answer
+    | submit({"script":"echo $((1250 + 750))"})
+```
+
+- `answered` has the type the tool's contract gives its answer: of a tool `lint(text: Text) -> Verdict`, `{answered.why}` is the
+  field. Where the tool failed (a script that ended with an error), it is the reason, with what was printed.
+- An answer of several lines is quoted line by line, behind a `|`, so that none of them reads as one of your own. Of one longer than 12,000
+  characters the middle is left out: the end is where a test run says how many failed.
+- It stands for one tool. An `ensure` that asks two cannot say it: write an `ensure` for each.
+- The agent reads it as if it had called the tool itself. If the tool is [`untrusted`](ch08-02-untrusted.md), an agent that can act is refused by the
+  compiler, as it is with that tool in its `tools`.
+- In a workflow's own `ensure`, which no agent reads, it goes into the reason the run failed.
 
 ## `should`: better so, and not refused for it
 

@@ -1,0 +1,28 @@
+use roles { sales, owner }
+import "discount.leash"
+
+type Line { item: Text, cents: Int, count: Int }
+type Bill { order: Text, sum: Int, percent: Int, to_pay: Int }
+api books { url: BOOKS_URL  tool post_bill(bill: Bill) -> Text once post "/bills" body bill "Books a bill." }
+
+workflow create_bill(order: Text, customer: Customer, lines: List<Line>) -> Bill {
+  access { run: [sales, owner] }
+  let sum = lines.sum_by(l => l.cents * l.count)
+  let percent = discount(rules: table, sum: sum, customer: customer)           // step one: compute the discount
+  let bill = Bill { order: order, sum: sum, percent: percent, to_pay: sum - sum * percent / 100 }
+  call post_bill(bill: bill) -> _id: Text                        // step two: create the bill
+  return bill
+}
+test "the table" {
+  run create_bill(order: "o1", customer: "business", lines: [{ item: "a", cents: 10000, count: 10 }]) as sales
+  tool post_bill returns "b1"
+  expect result == Bill { order: "o1", sum: 100000, percent: 10, to_pay: 90000 }
+}
+test "of two lines that fit, the first" {
+  run compute_only(customer: "business", sum: 99999) as sales   expect result == 5
+  run compute_only(customer: "business", sum: 19999) as sales   expect result == 0
+  run compute_only(customer: "business", sum: 60000) as sales   expect result == 5
+  run compute_only(customer: "private", sum: 60000) as sales    expect result == 3
+  run compute_only(customer: "key account", sum: 1) as sales    expect result == 15
+}
+workflow compute_only(customer: Customer, sum: Int) -> Int { return discount(rules: table, sum: sum, customer: customer) }

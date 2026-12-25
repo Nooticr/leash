@@ -1,0 +1,28 @@
+// Pattern 7, Retain Familiar: Prepare Match Report goes to whoever did Umpire Match.
+use roles { club, referee }
+
+workflow match_day(teams: Text) -> Text {
+  access { run: [club] }
+  ask referee -> score: Text { label: "Umpire the match"  show: teams }
+  ask referee(work(score).who) -> report: Text { label: "Prepare the match report"  show: score }
+  return "{work(score).who} / {work(report).who}"
+}
+
+test "the one who umpired writes it" {
+  run match_day(teams: "A-B") as club
+  answer score with claim as referee who ray
+  answer score with provide "2-1" as referee who ray
+  answer report with provide "r" as referee who una refused "ray"
+  answer report with provide "r" as referee who ray
+  expect result == "ray / ray"
+}
+
+test "who took it over counts, not who had it first" {
+  run match_day(teams: "A-B") as club
+  answer score with claim as referee who ray
+  answer score with pass "una" as referee who ray
+  answer score with provide "2-1" as referee who una
+  answer report with provide "r" as referee who ray refused "una"
+  answer report with provide "r" as referee who una
+  expect result == "una / una"
+}

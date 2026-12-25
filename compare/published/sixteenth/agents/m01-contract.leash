@@ -1,0 +1,105 @@
+// M1: four agents one after another, each on what the one before made, with a model, a knowledge and tools of its own,
+// and one state of the document that all of them see.
+use roles { owner, lawyer }
+
+agent base { provider: http  url: MODEL_URL  max_turns: 8
+  on fail { retry 1  notify owner "The contract for this client is not written"  abort } }
+agent chooser    from base { system: "You choose the firm's template that fits." }
+agent customiser from base { model: "firm-clauses-ft-7"  system: "You adapt clauses to what was negotiated, and touch nothing else." }
+agent compliance from base { system: "You hold a contract against the law." }
+agent risk       from base { system: "You rate what a contract exposes the client to." }
+
+knowledge templates { from: "kb/templates/*.md"  index: bm25 }
+knowledge law       { from: "kb/law/*.md"        index: bm25 }
+knowledge liability { from: "kb/liability/*.md"  index: bm25 }
+
+type Request { kind: Text, country: Text, client: Text, payment_days: Int, cap: Text }
+type Finding { clause: Text, source: Text, fix: Text }
+type Level = "low" | "medium" | "high"
+type Checked { text: Text, findings: List<Finding> }
+type Rated { level: Level, advice: List<Text> }
+
+// The state of the document, for every stage.
+notes document per run {
+  template: Text = ""
+  text:     Text = ""
+  history:  List<Text> = []
+}
+
+api library { url: SHOP_URL
+  tool find_cases(q: Text) -> Text reads get "/cases" "Search the firm's research."
+  tool load_template(id: Text) -> Text get "/templates/{id}" "The full text of a template."
+  tool save_draft(client: Text, text: Text, level: Text) -> Text once by client post "/drafts" "Files a draft."
+}
+
+main(r: Request) -> Rated {
+  task choose -> id: Text {
+    by: chooser
+    goal: "Choose the template for a {r.kind} in {r.country}. Answer its id."
+    knows: [templates top 2 about "{r.kind} {r.country}"]
+    tools: [find_cases]
+    ensure templates.contains(id) else "one of the templates you were shown"
+  }
+  call load_template(id: id) -> base_text: Text
+  note document.template = id
+  note document.text = base_text
+  note document.history += "template {id}"
+
+  task customise -> text: Text {
+    by: customiser
+    goal: "Adapt this contract: payment in {r.payment_days} days, liability {r.cap}, for {r.client}."
+    reads: [document]
+    ensure text.contains(r.client) else "names the client"
+  }
+  note document.text = text
+  note document.history += "clauses adapted"
+
+  task comply -> checked: Checked {
+    by: compliance
+    goal: "Hold this contract against the law and mend what breaks it."
+    reads: [document]
+    knows: [law top 2 about "payment days liability"]
+    ensure checked.findings.all(f => law.contains(f.source)) else "each finding cites the law it was given"
+  }
+  note document.text = checked.text
+  note document.history += "{checked.findings.len} finding(s) mended"
+
+  task assess -> rated: Rated {
+    by: risk
+    goal: "Rate the liability and the disputes clause of the whole contract, and advise."
+    reads: [document]
+    knows: [liability top 2 about "cap disputes"]
+    tools: [save_draft(client: r.client, text: document.text)]
+    requires: [save_draft]
+    ensure rated.advice.len >= 1
+  }
+  return rated
+}
+
+test "each stage has the whole of the one before, its own knowledge and the state of the document" {
+  run main(r: Request { kind: "services agreement", country: "France", client: "Nord", payment_days: 90, cap: "one month of fees" }) as owner
+  task choose returns "services.md#services-agreement-france"
+  tool load_template returns "SERVICES. Payment. Liability."
+  tool save_draft returns "D-1"
+  task customise returns "SERVICES for Nord. Payment in 90 days. Liability: one month of fees."
+  task comply returns Checked { text: "SERVICES for Nord. Payment in 60 days. Liability: one month of fees.", findings: [Finding { clause: "payment", source: "france.md#payment-terms", fix: "60 days" }] }
+  task assess calls save_draft(level: "high") then returns Rated { level: "high", advice: ["cap at twelve months"] }
+  expect done
+  expect told customise "SERVICES. Payment. Liability."
+  expect told comply "Payment in 90 days"
+  expect told comply "at most 60 days"
+  expect !told customise "at most 60 days"
+  expect told assess "Payment in 60 days"
+  expect told assess "1 finding(s) mended"
+  expect called save_draft(text: "SERVICES for Nord. Payment in 60 days. Liability: one month of fees.", client: "Nord")
+}
+
+test "a law it was not shown stops the pipeline before the risk is rated" {
+  run main(r: Request { kind: "services agreement", country: "France", client: "Nord", payment_days: 90, cap: "x" }) as owner
+  task choose returns "services.md#services-agreement-france"
+  tool load_template returns "SERVICES."
+  task customise returns "SERVICES for Nord."
+  task comply returns Checked { text: "x", findings: [Finding { clause: "payment", source: "france.md#invented", fix: "60 days" }] }
+  expect failed
+  expect !called save_draft
+}

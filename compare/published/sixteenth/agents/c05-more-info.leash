@@ -1,0 +1,41 @@
+// C5: a person does a task in the portal; if more is needed then, it is asked of another person, or of a service.
+use roles { customer, clerk, broker, owner }
+type Car { plate: Text, km: Int }
+type Extra { first_owner: Bool, damage: Text }
+type Found { built: Int, power: Int }
+api registry { url: REGISTRY_URL  tool vehicle(plate: Text) -> Found? get "/vehicles/{plate}" "What the registry knows of a car." }
+type Claim { car: Car, found: Found?, extra: Extra? }
+
+workflow insure() -> Claim {
+  access { run: [customer, clerk]  decide: [customer, clerk, broker] }
+  ask customer -> car: Car { label: "Your car"  ensure car.km >= 0 else "kilometres are not below nothing" }
+  // from a technical service
+  call vehicle(plate: car.plate) -> found: Found? { on fail { retry 1  skip } }
+  // from another person, and only when it is needed
+  extra = if found == none || car.km > 200000 {
+    ask broker -> e: Extra { label: "Please ask the customer about this car"  show: car  ensure e.damage.words <= 100  timeout 2d then notify owner "A car waits for its broker" }
+    yield e
+  } else { yield none }
+  return Claim { car: car, found: found, extra: extra }
+}
+test "enough: nobody else is asked" {
+  run insure() as customer
+  answer car with provide { plate: "B-1", km: 1000 } as customer
+  tool vehicle returns { built: 2020, power: 90 }
+  expect result.extra == none
+}
+test "the registry knows it not: the broker is asked" {
+  run insure() as customer
+  answer car with provide { plate: "B-1", km: 1000 } as customer
+  tool vehicle returns none
+  answer e with provide { first_owner: true, damage: "a scratch" } as customer refused
+  answer e with provide { first_owner: true, damage: "a scratch" } as broker
+  expect result.extra.damage == "a scratch"
+}
+test "the registry is down, and the broker slow" {
+  run insure() as customer
+  answer car with provide { plate: "B-1", km: 1000 } as customer
+  tool vehicle fails "503 down"
+  later 49h
+  expect notified owner "waits for its broker"
+}

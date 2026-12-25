@@ -190,8 +190,9 @@ The rules are few, and each exists so that a run is reproducible:
   journal, on the line that says the lock was taken. So the place to decide on a note
   that others write is inside a lock.
 - **After a branch, what it wrote.** The steps after a `parallel`, a `for … parallel` or
-  a `race` read what their branches wrote to a note. Side by side, each branch reads its own, and
-  two that write the same note with `=` are two writers, as two runs are below.
+  a `race` read what their branches wrote to a note. Side by side, each branch reads what stood
+  when it began and what it wrote itself, not what the others write meanwhile: to go on when one of them has written,
+  [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until) or a `hold` reads the note anew. Two that write the same note with `=` are two writers, as two runs are below.
 - **For as long as the run lives.** A run that waits a week goes on with the notes it began with. What it is to
   decide on by then is read under a `hold`, or waited for with [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until);
   a [memory](ch12-01-memory.md) and the team's [figures](ch11-04-figures.md) are read as they are when the step comes.
@@ -317,6 +318,7 @@ it is still open is not added twice, and keeps its history.
 | `for f in fixes.ready limit 20 { … }` | takes what is ready, at most 20, and loops over it: the [urgent](#work-items-priority-due-next-evidence) first, then the first due, then the oldest |
 | `close fixes f done` | ends the item |
 | `close fixes f blocked "why"` | ends it, saying why it could not be done |
+| `close fixes f done anyway` | ends it though a [person](ch11-08-people.md#a-queue-that-people-work) has it in hand; without `anyway` the step fails |
 
 `add` and `defer` may end with a reason, a text, as here. Inside the loop, `f`
 has the fields of `Fix` plus two the queue keeps: `f.attempts`, how many

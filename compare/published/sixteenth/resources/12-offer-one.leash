@@ -1,0 +1,41 @@
+// Pattern 12, Offer to a single resource: Prepare defence is offered to one barrister, who need not take it.
+use roles { clerk, barrister }
+
+workflow defend(client: Text, first: Text) -> Text {
+  access { run: [clerk] }
+  ask barrister(first) -> plea: Text { label: "Prepare the defence"  show: client  pass to barrister after 2d }
+  return "{plea} by {work(plea).who}"
+}
+
+test "turned down: another does it" {
+  run defend(client: "Roe", first: "kay") as clerk
+  answer plea with claim as barrister who lou refused "kay"
+  answer plea with release as barrister who kay
+  answer plea with claim as barrister who lou
+  answer plea with provide "p" as barrister who lou
+  expect result == "p by lou"
+}
+
+test "sent on to somebody" {
+  run defend(client: "Roe", first: "kay") as clerk
+  answer plea with pass "max" as barrister who kay
+  answer plea with provide "p" as barrister who lou refused
+  answer plea with provide "p" as barrister who max
+  expect result == "p by max"
+}
+
+test "ignored: after two days it is anyone's" {
+  run defend(client: "Roe", first: "kay") as clerk
+  later 1d
+  answer plea with provide "p" as barrister who lou refused "kay"
+  later 1d
+  answer plea with provide "p" as barrister who lou
+  expect result == "p by lou"
+}
+
+test "taken up" {
+  run defend(client: "Roe", first: "kay") as clerk
+  answer plea with claim as barrister who kay
+  answer plea with provide "p" as barrister who kay
+  expect result == "p by kay"
+}

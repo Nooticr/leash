@@ -1,0 +1,90 @@
+// C8: a pizza is ordered. Not there in 30 minutes: step one, complain. Another while: step two, cancel. It may come at any time.
+use roles { guest, shop, owner }
+type Came { order: Text }
+signal pizza_received: Came
+api pizzeria { url: PIZZA_URL
+  tool order_pizza(kind: Text) -> Text once post "/orders" "Orders a pizza, and gives the number."
+  tool complain(id: Text) -> Text once by id post "/orders/{id}/complaints" "Asks where it is."
+  tool cancel_it(id: Text) -> Text once by id post "/orders/{id}/cancel" "Cancels the order." }
+
+type End = "eaten" | "eaten late" | "cancelled"
+
+workflow hungry(kind: Text) -> End {
+  access { run: [guest]  }
+  call order_pizza(kind: kind) -> id: Text
+  wait for signal pizza_received where p.order == id timeout 30m -> p
+  if p != none { return "eaten" }
+  call complain(id: id) -> _c: Text
+  notify guest "They have been asked where it is"
+  wait for signal pizza_received where late.order == id timeout 20m -> late
+  if late != none { return "eaten late" }
+  call cancel_it(id: id) -> _x: Text
+  return "cancelled"
+}
+
+// the same with one wait, and timers beside it that do not end it
+workflow hungry_too(kind: Text) -> End {
+  access { run: [guest] }
+  call order_pizza(kind: kind) -> id: Text
+  how = race {
+    wait for signal pizza_received where p.order == id -> p
+    let e: End = "eaten"
+    yield e
+  } or {
+    wait 30m
+    call complain(id: id) -> _c: Text
+    wait 20m
+    call cancel_it(id: id) -> _x: Text
+    let e: End = "cancelled"
+    yield e
+  }
+  return how
+}
+
+test "in time" {
+  run hungry(kind: "margherita") as guest
+  tool order_pizza returns "p1"
+  later 29m
+  signal pizza_received(Came { order: "p2" })
+  expect waiting
+  signal pizza_received(Came { order: "p1" })
+  expect result == "eaten"
+  expect !called complain
+}
+test "step one, and then it comes" {
+  run hungry(kind: "margherita") as guest
+  tool order_pizza returns "p1"
+  tool complain returns "sorry"
+  later 31m
+  signal pizza_received(Came { order: "p1" })
+  expect result == "eaten late"
+  expect !called cancel_it
+}
+test "step one, step two" {
+  run hungry(kind: "margherita") as guest
+  tool order_pizza returns "p1"
+  tool complain returns "sorry"
+  tool cancel_it returns "ok"
+  later 31m
+  later 19m
+  expect result == "cancelled"
+  expect called complain then cancel_it
+}
+test "one wait, timers beside it: it comes between the steps" {
+  run hungry_too(kind: "margherita") as guest
+  tool order_pizza returns "p1"
+  tool complain returns "sorry"
+  later 31m
+  signal pizza_received(Came { order: "p1" })
+  expect result == "eaten"
+  expect called complain
+  expect !called cancel_it
+}
+test "one wait, both steps" {
+  run hungry_too(kind: "margherita") as guest
+  tool order_pizza returns "p1"
+  tool complain returns "sorry"
+  tool cancel_it returns "ok"
+  later 51m
+  expect result == "cancelled"
+}

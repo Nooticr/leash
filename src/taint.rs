@@ -1160,6 +1160,36 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// The words of a check on `e`. `answered` in them is what the tool of a
+    /// `check` said: it is read as if whoever reads them had called it.
+    fn reads_words(&mut self, e: &Expr, words: Option<&[Part]>, t: &mut T) {
+        let Some(words) = words else { return };
+        let its = crate::types::ANSWERED;
+        let own = self.vars.contains_key(its);
+        if let (Some(tool), false) = (crate::expr::checks_in(e).first(), own) {
+            let v = self.answered(tool);
+            self.vars.insert(its.to_string(), v);
+        }
+        self.reads(words, t);
+        if !own {
+            self.vars.remove(its);
+        }
+    }
+
+    /// What a tool answered, for an agent to read.
+    fn answered(&self, tool: &str) -> V {
+        let info = self.info(tool);
+        let t = match info.typed {
+            0 => self.answer(&info),
+            typed => {
+                let from = format!("the answer of `{}`", info.full);
+                T::of(from).with(info.kinds | typed, info.spot)
+            }
+        };
+        let ty = self.f.contract(&info.full).and_then(|c| c.output.clone());
+        V { t, ty }
+    }
+
     /// A person says yes to each call of the tool. Where it is a rule that
     /// asks, the line is kept: the engine marks those calls.
     fn approved(&mut self, full: &str, line: usize) -> bool {
@@ -2148,7 +2178,15 @@ impl<'f> Taint<'f> {
                     self.reads(parts, &mut t);
                     self.may_fail_with(&t);
                 }
-                Step::Ensure(..) | Step::Say(_) | Step::Wait(_) | Step::Post(_) => {}
+                // What it says when it does not hold is why the run failed.
+                Step::Ensure(en, ..) => {
+                    let mut t = T::default();
+                    if let Ensure::Expr(e, _, words) = en {
+                        self.reads_words(e, words.as_deref(), &mut t);
+                    }
+                    self.may_fail_with(&t);
+                }
+                Step::Say(_) | Step::Wait(_) | Step::Post(_) => {}
             }
         }
     }
@@ -2508,9 +2546,7 @@ impl<'f> Taint<'f> {
                     crate::expr::parts_read(parts, &mut bound, &mut named);
                 }
                 Ensure::Expr(e, _, words) | Ensure::Should(e, _, words) => {
-                    if let Some(words) = words {
-                        self.reads(words, &mut read);
-                    }
+                    self.reads_words(e, words.as_deref(), &mut read);
                     crate::expr::reads(e, &mut bound, &mut named);
                 }
             }

@@ -155,7 +155,8 @@ A question may be left lying. What happens then is written in it:
 |---|---|
 | `else manager after 1d` | the managers are asked too, and the clerks still are |
 | `pass to manager("mia") after 1d` | it is Mia's now, and nobody else's, in whoever's hands it was. Several may follow one another, each later than the one before |
-| `release after 2h` | whoever took it and has not answered two hours after has it no more: it is anyone's again |
+| `release after 2h` | whoever took it and has not answered two hours after has it no more: it is anyone's again, and one that was put to a single person is anybody's of their role |
+| `release fresh after 2h`, `pass to manager fresh after 1d` | the same, and the draft of whoever had it is gone: the next one begins from nothing |
 | `timeout 4d then abort` | nobody is to answer it any more, and the run stops |
 | `timeout 4d then skip` | nobody is to answer it any more, and the run goes on with `none`. For a question that gives a `T?` |
 | `suspend up to 5d` | whoever has it may let its time stand still while they wait for something, for five days in all. A question with none of these lines has no clock, and may be laid aside for as long as they like |
@@ -214,6 +215,66 @@ ok    Ana waits for the customer, and the clock with her  (9 events)
 
 All of them count from when the question was put, `release` from when it was taken. Whoever a `not` rules out stays ruled
 out when it is passed on.
+
+## What the program does to it
+
+The customer sends a photo while Ana is writing. A lawyer writes. The program learns of it, and moves the question itself:
+
+*Listing 11-54: news comes in while somebody is at it (main.leash)*
+
+```leash
+use roles { owner, clerk, manager }
+
+type News { order: Text, what: Text }
+signal news: News
+
+workflow refund(order: Text) -> Text {
+  race {
+    ask clerk -> word: Text { label: "What does the customer say?"  show: order }
+    return "{word}, says {work(word).who}"
+  } or {
+    repeat up to 50 until n.what == "withdrawn" {
+      wait for signal news where n.order == order -> n
+      if n.what == "photo" { restart word "there is a photo now" }
+      if n.what == "lawyer" { pass word to manager fresh "a lawyer wrote" }
+    }
+    return "withdrawn"
+  }
+}
+
+test "Ana begins again" {
+  run refund(order: "A-1") as owner
+  answer word with claim as clerk who ana
+  answer word with draft "it was bro" as clerk who ana
+  signal news(News { order: "A-1", what: "photo" })
+  answer word with provide "x" as clerk who bo refused "ana has this question in hand"
+  answer word with provide "it is a scratch" as clerk who ana
+  expect result == "it is a scratch, says ana"
+}
+
+test "it is for a manager now" {
+  run refund(order: "A-1") as owner
+  answer word with claim as clerk who ana
+  signal news(News { order: "A-1", what: "lawyer" })
+  answer word with provide "x" as clerk who ana refused "manager"
+  answer word with provide "we pay" as manager who mia
+  expect result == "we pay, says mia"
+}
+```
+
+| Step | What it does |
+|---|---|
+| `release word` | nobody has it in hand any more, and anyone it is for may take it. One that was put to a single person goes to all of their role |
+| `pass word to "bo"` | it is in Bo's hands. Bo is of a role it is asked of, and a `not` does not leave Bo out: else the step fails |
+| `pass word to manager`, `pass word to manager("mia")` | it is the managers' now, or Mia's, and nobody else's |
+| `restart word` | whoever has it keeps it and begins from nothing: their draft is gone, and their time counts anew |
+
+Behind each may stand `fresh` (the draft is dropped; `restart` always does that), a text that says why, which whoever has it next reads
+with the question, and `-> moved`: whether there was anything to move. Nobody had it, or it was answered a moment before: `moved` is `false`, and the run goes on.
+
+The question has to be open while the step is played. So the step stands beside it: in another way of its `race`, as here, in another
+branch of a `parallel`, or ahead of a question that is put `early: yes`. The compiler refuses one that would never find it open.
+What a person may do with a question is in `access`; what the program does is written in it, and `access` does not come into it.
 
 ## Before its turn
 
@@ -305,15 +366,18 @@ test "Ana has the second as she has answered the first" {
 }
 ```
 
-A question for one person is in their hands from the moment it is put, and one for several from the moment somebody takes it. Either way it has begun.
+With `begin at once` a question for one person is in their hands from the moment it is put, and one for several from the moment somebody takes it. Either way it has begun. Without it, nobody has a question in hand
+until somebody takes it.
 
 ## Who sees it, and who may meddle
 
-`access` says who may begin a workflow (`run`) and look at its runs (`watch`). The rest may be said apart, each a list of roles:
+`access` says who may begin a workflow (`run`) and look at its runs (`watch`). Where no `watch` is said, a run may be looked at in any role
+(`leash status --as guest`, `GET /runs/{id}?as=guest`), with its open questions, though a guest's worklist does not show them. The rest may be said apart, each a list of roles:
 
 | Line of `access` | Who | Not said |
 |---|---|---|
-| `cancel`, `pause`, `tell`, `fork` | may stop a run, hold it up, speak to its agents, begin again from a point of it | whoever may run it |
+| `cancel`, `pause`, `fork` | may stop a run, hold it up, begin again from a point of it | whoever may run it or decide in it |
+| `tell` | may speak to its agents | whoever may decide in it; where nobody is said to, whoever may run it |
 | `pass` | may hand a question on to another person | who has it |
 | `offered` | sees the questions nobody has taken, though they are not theirs to answer | whom each is for |
 | `taken` | sees those in somebody's hands, and whose | who has it |
@@ -321,7 +385,8 @@ A question for one person is in their hands from the moment it is put, and one f
 | `suspend` | may stop the time of any question, for as long as they like, and let it go on (`resume`) | who has it: as long as `suspend up to` says where the question has a clock |
 
 `holder` in the list of `pass` is whoever has the question in hand: `pass: [holder, manager]` leaves it to them and to any manager, `pass: [manager]` to
-managers alone. Whoever has it may give it back themselves, whatever `release` says. A clock that a manager stopped so stands still until a manager lets it go on.
+managers alone. Whoever has it may give it back themselves, whatever `release` says. A clock that a manager stopped stands still, and the question is not answered, until a manager lets it go on. Where `suspend` is said, a question
+without a clock is laid aside by those roles alone; with `suspend up to 5d`, by whoever has it too.
 
 ```leash,fragment
 queue fixes: Fix by store for clerk seen by manager
@@ -432,6 +497,54 @@ One case, one person, is a line too: `person: clerk(handler)`, in a workflow, ma
 handler's, unless the question names somebody. The workflows it plays with `run` ask the same person, unless they have a `person: clerk(...)`
 of their own; `ask clerk("clerk")` is for any clerk all the same.
 
+## Somebody is away
+
+Ana is ill. What she had in hand would lie there until she is back, and what is for her alone would be put to nobody.
+Say so once, and the work goes on:
+
+```bash
+$ leash away . ana --until 2027-01-08 --cover bo --as clerk --who ana
+ana is away until 2027-01-08 00:00:00Z
+  runs/expense-7.jsonl expense/filed: to bo
+  fixes north: to bo
+$ leash away .
+ana is away until 2027-01-08 00:00:00Z, bo stands in
+$ leash back . ana
+ana is back
+```
+
+- What they have in hand goes to whoever stands in, with the draft and the notes. With nobody named (no `--cover`), or where that person is not of the role or is left out by a `not`, it is
+  given back to all it is for. `--fresh yes` drops the drafts.
+- A question that is put to them alone from now on goes the same way as it is put. So does one a colleague would `pass` to them: that is refused, and says who stands in.
+- `least_busy`, `in_turn` and `random` over a list of people do not choose whoever is away, as long as anybody else is on it. `present(team)` gives the ones who are there:
+  `let who = present(team).first ?? "mo"`.
+- It ends by itself on the day (`--until`, or `--for 3d`), or with `leash back`. What was handed on stays where it went.
+- Anybody may say it of themselves, and so may whoever they answer to (`under`). A command with no `--as` is the operator's, and says it of anyone. Where `access` keeps `pass` to some, what somebody else hands on
+  is given back instead, and what cannot be moved at all is listed with the reason.
+
+A server has `POST /worklist/away` with `{"name": "ana", "until": "2027-01-08", "cover": "bo", "as": "clerk", "who": "ana"}`, `GET /worklist/away` and `POST /worklist/back`.
+In a test it is a line between the others:
+
+*Listing 11-55: Bo stands in for Ana (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+workflow claim(id: Text) -> Text {
+  ask clerk("ana") -> seen: Text { label: "What is broken?"  show: id }
+  ask clerk("ana") -> paid: Approval { label: "Pay it?"  show: seen }
+  return "seen by {work(seen).who}, paid by {work(paid).who}"
+}
+
+test "she falls ill between the two" {
+  run claim(id: "C-1") as owner
+  answer seen with provide "a tile" as clerk who ana
+  away ana for 3d cover bo
+  answer paid with approve as clerk who bo
+  expect result == "seen by ana, paid by bo"
+}
+```
+
 ## A queue that people work
 
 A question holds up a run. Work that is not a step of one run, a door to mend, a customer to call back, is an item of a
@@ -494,7 +607,10 @@ ok    passed on, and it cannot be done  (9 events)
   puts them on their worklist. `at most 2 taken` counts what people hold as well as what runs hold.
 - What is laid aside (`suspend`) is still theirs and is not counted, so that they can take another while they wait for the hinge. `resume` is
   refused as long as they have as many as they may.
-- `begin at once`, after `for clerk`, has whoever takes an item begin it.
+- `begin at once`, after `for clerk`, has whoever takes an item begin it. `release after 2h` there gives an item back that somebody has had in hand for so long; what they laid aside waits. `release fresh after 2h` drops their
+  draft too.
+- The program moves an item as it moves a question: `release fixes f "the store called"`, `pass fixes f to "bo"`, `pass fixes f to manager` (any of them may take it), `restart fixes f`, with `fresh` and `-> moved`
+  behind them. It closes one that somebody has in hand only where it says so, `close fixes f done "it was the wrong door" anyway`. What a run has in hand is not moved.
 - `else emit overdue(f)` says the signal once, if the item is still open when it is due: a workflow that listens begins, and a run
   that waits for it goes on.
 - `then emit mended(f)` says it once the item is closed, whoever closes it, a person or a run. So the run that asked for
@@ -527,6 +643,8 @@ close it: its step fails and says who has it now, instead of writing over what t
 - `ask clerk(name)` is for one person, `ask clerk(not first.who, not starter)` for anyone but these; `work(x).who` says who answered.
 - `claim`, `pass`, `release`, `draft`, `share` and `note` say in whose hands an open question is, and what was found out meanwhile.
 - `release after`, `pass to ... after` and `suspend up to` say what time does to it; `early: yes` lets it be answered before its turn.
+- `release word`, `pass word to manager` and `restart word` are steps: the program moves a question that is open beside them, or an item of a queue.
+- `leash away . ana --cover bo` hands on what somebody has, and what would be put to them; `present(team)` is who is there.
 - `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue, the most pressing first, or by the fields of the work; `leash next` hands out the first.
 - `then` with an answer brings the next piece, and `begin at once` has work begin as somebody has it.
 - `access` says apart who may stop a run, pass its questions on and see them; `queue ... seen by` who sees its items.

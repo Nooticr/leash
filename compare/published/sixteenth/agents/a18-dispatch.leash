@@ -1,0 +1,99 @@
+// A18: events dispatched by their attributes, each processor holding its own rule; and free words dispatched by their meaning.
+use roles { app, customer, clerk, owner }
+
+agent router  { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "Not routed"  abort } }
+agent lawyer  from router { model: "claude-opus-5-6"  can: ["legal reasoning"] }
+agent tech    from router { model: "claude-sonnet-5-6"  can: ["technical questions"] }
+agent planner from router { can: ["scheduling"] }
+
+type Event { type: Text, priority: Text, source: Text, order: Text, note: Text untrusted }
+signal happened: Event
+
+workflow high_priority(e: Event) -> Text {
+  on signal happened as app skip x when x.type != "orderCreated" || x.priority != "high"
+  notify clerk "{e.order} first"
+  return "A {e.order}"
+}
+workflow standard(e: Event) -> Text {
+  on signal happened as app skip x when x.type != "orderCreated" || x.priority == "high"
+  return "B {e.order}"
+}
+workflow update(e: Event) -> Text {
+  on signal happened as app skip x when x.type != "orderUpdated"
+  return "C {e.order}"
+}
+workflow nobody_knows(e: Event) -> Text {                      // a fallback: what no rule takes is not lost
+  on signal happened as app skip x when ["orderCreated", "orderUpdated"].contains(x.type)
+  notify owner "No rule for {e.type} from {e.source}"
+  return "unknown"
+}
+workflow took(e: Event) -> Text { route post "/events" as app { key: APP_KEY  body: e }  emit happened(e)  return "taken" }
+
+// by meaning
+import "prompts/contract.md" as contract_review(terms: Text)
+api documents { url: DOCS_URL  tool parse(doc: Text) -> Text untrusted get "/parse/{doc}" "Parses a document into clauses." }
+type Way = "contract prompt" | "legal agent" | "document tool" | "specialist"
+type Route { ways: List<Way>, sure: Int, asks: Text }
+
+workflow help(says: Text, doc: Text? = none) -> Text {
+  access { run: [customer, owner]  decide: [clerk, owner] }
+  agent: router
+  task classify -> r: Route {
+    goal: "Which of these does this need, one or more? contract prompt: a review of terms; legal agent: a question of law; document tool: a file to take apart; specialist: anything else.\n{says}"
+    ensure r.ways.len >= 1 && r.sure >= 0 && r.sure <= 100
+    ensure doc != none || !r.ways.contains("document tool")  else "there is no document"
+    ensure r.asks.words <= 40
+  }
+  if r.sure < 50 { ask clerk -> said: Text { label: "Nobody could place this"  show: says }  return said }
+  let terms = if r.ways.contains("document tool") {
+    call parse(doc: doc ?? "") -> t: Text
+    yield t
+  } else { yield says }
+  parts = for w in r.ways.unique().filter(w => w != "document tool") parallel 3 {
+    one = match w {
+      "contract prompt" => { task review -> a: Text { goal: contract_review(terms: terms)  ensure a.words >= 3 && a.words <= 200 }  yield a }
+      "legal agent"     => { task advise -> b: Text { by: lawyer  goal: "{r.asks}\n{terms}"  ensure b.words >= 3 && b.words <= 200 }  yield b }
+      "document tool"   => { yield "" }
+      "specialist"      => {
+        task pick -> who: Agent { goal: "Who should do this? {says}"  ensure who != router  else "somebody else than you" }
+        task special -> c: Text { by: who  goal: "{says}"  ensure c.words >= 3 && c.words <= 200 }
+        yield "{who.name}: {c}"
+      }
+    }
+    yield one
+  }
+  return parts.join("\n")
+}
+
+test "a high one goes to the high processor alone" {
+  run took(e: Event { type: "orderCreated", priority: "high", source: "web", order: "o-1", note: "" }) as app
+  expect begun high_priority
+  expect !begun standard
+  expect !begun update
+  expect !begun nobody_knows
+}
+test "what no rule knows is told" {
+  run took(e: Event { type: "orderLost", priority: "high", source: "web", order: "o-1", note: "" }) as app
+  expect begun nobody_knows
+  expect !begun high_priority
+}
+test "review my contract: tool, prompt and lawyer together" {
+  run help(says: "Can you help me review my contract terms?", doc: "c-7") as customer
+  task classify returns { ways: ["document tool", "contract prompt", "legal agent"], sure: 90, asks: "Are these terms fair" }
+  tool parse returns "Clause 1: no way out."
+  task review returns "Clause one is harsh."
+  task advise returns "It may not hold in court."
+  expect told review "Clause 1: no way out."
+  expect result == "Clause one is harsh.\nIt may not hold in court."
+}
+test "another question finds its specialist; nobody sure: a person" {
+  run help(says: "My router blinks red") as customer
+  task classify returns { ways: ["document tool"], sure: 80, asks: "x" } then returns { ways: ["specialist"], sure: 80, asks: "a red light" }
+  task pick returns router then returns tech
+  task special returns "Restart it, please."
+  expect result == "tech: Restart it, please."
+  run help(says: "??") as customer
+  task classify returns { ways: ["specialist"], sure: 5, asks: "x" }
+  answer said with provide "Please call us." as clerk
+  expect result == "Please call us."
+}

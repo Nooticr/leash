@@ -1131,3 +1131,23 @@ fn a_schedule_at_a_shift_is_not_said_to_have_no_moment() {
         "no shift `night` is declared",
     );
 }
+
+/// A mistake in a test is shown on the line it is on, not where the test or
+/// its run begins, though the same word stands earlier as a name of a field.
+#[test]
+fn a_mistake_in_a_test_points_at_its_own_line() {
+    let main = r#"use roles { owner }
+type Pair { x: Int, y: Int }
+main(p: Pair) -> Int {
+  return p.x + p.y
+}
+test "adds" {
+  run main(p: Pair { x: 1, y: 2 }) as owner
+  expect result == 3
+  run main(p: Pair { x: 1, y: x }) as owner
+  expect result == 2
+}
+"#;
+    let all = said(&program("test-line", main));
+    has(&all, " 9:31 test \"adds\": `x` is not defined here");
+}

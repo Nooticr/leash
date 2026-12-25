@@ -1,15 +1,16 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In fifteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In sixteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 261 in which fourteen others wrote the patterns of a published catalogue.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 394 in which twenty others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the catalogue's 152 patterns, the last to rate them found 128 with direct support, 24 with partial support and none with none.
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 138 with direct support and 14 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+publish, readers found 47 with direct support and 5 with partial support. None is without any.
 
 ## The first and the second round
 
@@ -444,6 +445,53 @@ and help from anybody of the people (43): all in [Work given to people](../../do
 [Locks](../../docs/src/ch12-04-locks.md). Control is as it was, and so are data 29 and RBK. The faults are mended, but for one the book tells of: a run may hear a signal
 said in the instant before it was asked for. Five tests in four of the programs said that something was refused, or showed a
 fault, and say what happens now, each with a line that tells so. What the readers wrote to show what the compiler refuses, or a fault alone, is not here.
+
+### The sixteenth: the patterns that others publish for agents
+
+The initiative's list is from before there were agents of this kind. Three makers of clouds have since published what they hold a system of agents to need, and Camunda a set of whole processes to
+model: [Google Cloud](https://cloud.google.com/architecture/choose-design-pattern-agentic-ai-system) (11 patterns), [Microsoft](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns)
+(5 ways to put agents together, and 7 things that all of them need), [AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/agentic-ai-patterns/introduction.html) (21) and
+[Camunda](https://camunda.com/bpmn/examples/) (8). Two readers wrote these 52 in Leash, and three others rated the data, the resources and the exceptions once more. Control was not rated again: nothing in it had changed.
+
+These pages have no criterion of their own, so one was written before anybody began. The reader first notes all that the page asks for: who takes part, what passes between them, what decides who comes next, when it ends, and
+each safeguard it names. `+` is for all of it, written directly and seen at work in a test; `+/-` where a part is missing, or is made by code of the program's own that stands in for what the page takes for granted; `-` where the
+heart of it cannot be written. What no language gives, a browser or a speech engine, counts by whether a program can work with one as the page says.
+
+| | Rated | `+` | `+/-` | `-` | `+` in the fifteenth |
+|---|---|---|---|---|---|
+| Data | 40 | 38 | 2 | 0 | 36 |
+| Resources | 43 | 41 | 2 | 0 | 33 |
+| Exceptions | 26 | 23 | 3 | 0 | 23 |
+| **All of the initiative's but control** | **109** | **102** | **7** | **0** | **92** |
+| Google Cloud | 11 | 10 | 1 | 0 | |
+| Microsoft | 12 | 9 | 3 | 0 | |
+| AWS | 21 | 20 | 1 | 0 | |
+| Camunda | 8 | 8 | 0 | 0 | |
+| **All that is published for agents, and the processes** | **52** | **47** | **5** | **0** | |
+
+**A second reader gave the same rating to all 40** that had been drawn for them before anybody began, 27 of the 109 and 13 of the 52. Among those 40 are 3 of the 12 that were partly met.
+
+Their words are in [`data`](sixteenth/data/RATINGS.md), resources [1 to 22](sixteenth/resources/RATINGS-1-22.md) and
+[23 to 43, with the exceptions](sixteenth/resources/RATINGS-23-43.md), [Google and Microsoft](sixteenth/agents/RATINGS-GOOGLE-MICROSOFT.md),
+[AWS and Camunda](sixteenth/agents/RATINGS-AWS-CAMUNDA.md), and the [second reading](sixteenth/second/RATINGS.md), beside 133 programs.
+
+What they found partly met, and why:
+
+- **Agents that hand a task on, and agents that talk** (Google's swarm, Microsoft's group chat and handoff). It could be written, and was: with a loop of the program's own that carried who comes next, and a list
+  to which it added each line. No agent handed over by itself, no conversation was shared, and tools and knowledge belonged to a task and not to an agent.
+- **A circuit breaker for an agent** (Microsoft, reliability). An agent whose service was down was asked again by every run.
+- **Speech** (AWS). A recording is heard once it is whole, and an answer is spoken sentence by sentence. Sound does not come and go while it is made.
+- **Data.** Nothing holds a case to its folders (6); a program's own tools are not what a task copies in and out (29).
+- **Resources.** Who may do a piece of work was said only in the question that hands it out (4); of what a person had done before, only how often (9).
+- **Exceptions.** A person who falls ill with work in hand (*Resource Unavailability*), beginning a piece of a person's work again (SRS), going back to a named point (RBK).
+
+What they called closest among those with `+`: AWS's collaboration of agents, written with shared notes and no talk; its saga, where an earlier step is done again by a loop; and Camunda's *reassigning user tasks*, where the
+question was put anew and what the first person had begun was lost.
+
+**Since:** [`handoffs`, `speakers`](../../docs/src/ch08-05-together.md) and tools and knowledge of an agent's own; [`rest: 10m after 5 failures`](../../docs/src/ch10-02-kinds.md); `access { answer … }`, and `worked` for one step,
+within a time, with what was declined (4, 9); somebody `away` with a cover, work that begins anew after a time, and a program that passes an open question on with what was begun
+([Work given to people](../../docs/src/ch11-08-people.md)). Speech, 6, 29 and RBK are as they were. Nobody has rated any of this again. The faults they found are mended; the worst was a judge whose address is in a variable: what
+runs had read and given went to its maker's address instead. One reader found it by its own trial runs, which sent words of its own making, with a key that is none, towards a provider's address before it saw it.
 
 ## What it was worth
 

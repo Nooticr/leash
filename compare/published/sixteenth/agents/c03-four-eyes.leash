@@ -1,0 +1,66 @@
+// C3: a payment goes out after two yeses of two different people, neither of them the one who asks.
+use roles { clerk, approver, owner }
+
+type Decision = "approve" | "refuse"
+type Payment { to: Text, cents: Int, why: Text }
+type Pair { first: Text, second: Text }
+api bank { url: BANK_URL  tool transfer(p: Payment) -> Text once post "/transfers" body p "Sends money." }
+api directory { url: LDAP_GATEWAY  tool approvers(of: Text, cents: Int) -> Pair get "/approvers/{of}" "Who may approve for a person, from the company directory." }
+
+workflow request(p: Payment) -> Text {
+  access { run: [clerk]  decide: [approver, owner] }
+  ask approver(not starter) -> one: Decision { label: "First approval: pay this?"  show: p  timeout 2d then notify owner "A payment waits for its first approval" }
+  if one == "refuse" { return "refused by {work(one).who}" }
+  ask approver(not starter, not work(one).who) -> two: Decision { label: "Second approval: pay this?"  show: p  timeout 2d then notify owner "A payment waits for its second approval" }
+  if two == "refuse" { return "refused by {work(two).who}" }
+  call transfer(p: p) -> id: Text
+  return "paid {id}, approved by {work(one).who} and {work(two).who}"
+}
+
+// both asked at once, found in the directory
+workflow request_by_directory(p: Payment, of: Text) -> Text {
+  access { run: [clerk]  decide: [approver, owner] }
+  call approvers(of: of, cents: p.cents) -> pair: Pair
+  if pair.first == pair.second { fail "the directory names one person twice" }
+  parallel {
+    ask approver(pair.first) -> a: Decision { label: "Pay this?"  show: p }
+  } and {
+    ask approver(pair.second) -> b: Decision { label: "Pay this, too?"  show: p }
+  }
+  if a == "refuse" || b == "refuse" { return "refused" }
+  call transfer(p: p) -> id: Text
+  return "paid {id}"
+}
+
+test "two people, and neither is the starter" {
+  run request(p: Payment { to: "ACME", cents: 900000, why: "steel" }) as clerk who ana
+  answer one with provide "approve" as approver who ana refused
+  answer one with provide "approve" as approver who bo
+  answer two with provide "approve" as approver who bo refused
+  answer two with provide "approve" as approver who cy
+  tool transfer returns "t-1"
+  expect result == "paid t-1, approved by bo and cy"
+}
+test "one yes is not enough" {
+  run request(p: Payment { to: "ACME", cents: 900000, why: "steel" }) as clerk who ana
+  answer one with provide "approve" as approver who bo
+  later 3d
+  expect !called transfer
+  expect notified owner "second approval"
+}
+test "a no ends it" {
+  run request(p: Payment { to: "ACME", cents: 900000, why: "steel" }) as clerk who ana
+  answer one with provide "approve" as approver who bo
+  answer two with provide "refuse" as approver who cy
+  expect !called transfer
+  expect result == "refused by cy"
+}
+test "whom the directory names, both at once, and nobody else" {
+  run request_by_directory(p: Payment { to: "ACME", cents: 900000, why: "steel" }, of: "ana") as clerk who ana
+  tool approvers returns { first: "dee", second: "eli" }
+  answer b with provide "approve" as approver who dee refused
+  answer b with provide "approve" as approver who eli
+  answer a with provide "approve" as approver who dee
+  tool transfer returns "t-2"
+  expect result == "paid t-2"
+}

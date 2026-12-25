@@ -1,0 +1,90 @@
+// G8: a root agent splits a goal and gives each part to a subagent, who does it or splits it again, down to workers who do it.
+use roles { owner }
+
+agent base {
+  provider:  http
+  url:       MODEL_URL
+  max_turns: 6
+  on fail { retry 1  notify owner "Part of the research was left"  abort }
+}
+agent lead       from base { can: ["planning"]   system: "You lead a research project." }
+agent researcher from base { can: ["gathering information"]  system: "You find facts." }
+agent analyst    from base { can: ["analysing findings"]     system: "You read findings and say what they mean." }
+agent writer     from base { can: ["writing reports"]        system: "You write reports." }
+
+api web { url: SHOP_URL
+  tool search(q: Text) -> Text reads get "/search" "Search the web."
+}
+
+type Part { goal: Text, who: Agent }
+enum Move {
+  Did(result: Text)              /// the goal is small enough: the result itself
+  Split(parts: List<Part>)       /// too large: the parts, in order; each is given what the ones before found
+}
+
+// One node of the tree, whoever it is. `left` is how many levels may still be below it.
+workflow solve(goal: Text, who: Agent, known: List<Text> = [], left: Int = 3) -> Text {
+  agent: who
+  depth: 5
+  task decide -> move: Move {
+    goal:    "{goal}\n\nDo it yourself if one sitting is enough, or split it in parts for those who are good at each."
+    reads:   [known]
+    tools:   [search]
+    without: [Split when left == 0]
+    ensure match move { Split(parts) => parts.len >= 2 && parts.len <= 5  Did(result) => result.words >= 2 } else "two to five parts, or a result"
+  }
+  match move {
+    Did(result) => { return result }
+    Split(parts) => {
+      found = for p in parts {
+        let before = previous(sofar) ?? []
+        run solve(goal: p.goal, who: p.who, known: known + before, left: left - 1) -> one
+        let sofar = before + [one]
+        yield one
+      }
+      task put_together -> whole: Text {
+        goal:  "Put these results together into one answer to: {goal}"
+        reads: [found]
+        ensure whole.words >= 2
+      }
+      return whole
+    }
+  }
+}
+
+main(question: Text) -> Text {
+  run solve(goal: question, who: lead) -> report
+  return report
+}
+
+test "three levels: the lead splits, the researcher splits again, workers do it" {
+  run main(question: "Is a shop in Lyon worth it?") as owner
+  tool search returns "Rents rose 4%."
+  task decide when goal.starts_with("Is a shop") returns Split(parts: [
+      Part { goal: "Gather facts on Lyon", who: researcher },
+      Part { goal: "Analyse them", who: analyst },
+      Part { goal: "Write the report", who: writer }])
+  task decide when goal.starts_with("Gather") returns Split(parts: [
+      Part { goal: "Find rents", who: researcher }, Part { goal: "Find footfall", who: researcher }])
+  task decide when goal == "Find rents" calls search(q: "rents Lyon") then returns Did(result: "Rents rose 4%.")
+  task decide when goal == "Find footfall" returns Did(result: "Footfall is flat.")
+  task put_together when goal.starts_with("Gather") returns "Rents up, footfall flat."
+  task decide when goal.starts_with("Analyse") returns Did(result: "Margins would be thin.")
+  task decide when goal.starts_with("Write") returns Did(result: "A cautious report.")
+  task put_together when goal.starts_with("Is a shop") returns "Not this year."
+  expect done
+  expect result == "Not this year."
+  expect asked lead in decide
+  expect asked analyst in decide
+  expect asked writer in decide
+  expect told decide "Rents up, footfall flat."
+  expect told put_together "Margins would be thin."
+}
+
+test "at the bottom nobody may split again" {
+  run solve(goal: "Find rents", who: researcher, left: 0) as owner
+  task decide returns Split(parts: [Part { goal: "a", who: researcher }, Part { goal: "b", who: researcher }])
+    then returns Did(result: "Rents rose 4%.")
+  expect done
+  expect told decide "may not be `Split`"
+}

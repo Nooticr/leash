@@ -1,0 +1,36 @@
+// Pattern 3, Deferred Distribution: the field next_resource of the case holds who does Assess Damage.
+use roles { mechanic, manager, partner }
+type Staff { name: Text, role: Text, can: List<Text>, years: Int, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+type Case { id: Text, next_resource: Text }
+
+workflow damage(c: Case) -> Text {
+  access { run: [manager] }
+  ask mechanic(c.next_resource) -> first: Text { label: "Who goes on?"  show: c.id }
+  // the answer changes who is next: the data decides, while the case runs
+  ask mechanic(first) -> assessed: Text { label: "Assess the damage"  show: c.id }
+  return "{assessed} by {work(assessed).who}"
+}
+
+test "a person named by the data, changed as it runs" {
+  run damage(c: Case { id: "D-1", next_resource: "gil" }) as manager who mo
+  answer first with provide "x" as mechanic who fred refused "gil"
+  answer first with provide "hana" as mechanic who gil
+  answer assessed with provide "dent" as mechanic who gil refused "hana"
+  answer assessed with provide "dent" as mechanic who hana
+  expect result == "dent by hana"
+}
+
+test "the data holds the role: anyone of it" {
+  run damage(c: Case { id: "D-2", next_resource: "mechanic" }) as manager who mo
+  answer first with provide "mechanic" as mechanic who fred
+  answer assessed with provide "scratch" as mechanic who gil
+  expect result == "scratch by gil"
+}
+
+test "the data names nobody" {
+  run damage(c: Case { id: "D-3", next_resource: "frde" }) as manager who mo
+  expect failed
+}

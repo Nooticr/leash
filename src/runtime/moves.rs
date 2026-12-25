@@ -74,7 +74,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Once for the step, wherever this process stops.
             let key = key_of(&[&id, a]);
             let did = |k: &&str| self.journal.recorded(&of("addr"), k, key).is_some();
-            if MOVED.iter().any(|k| did(&k)) {
+            if MOVED.iter().any(did) {
                 moved.push(id);
                 continue;
             }

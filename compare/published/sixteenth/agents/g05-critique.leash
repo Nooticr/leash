@@ -1,0 +1,72 @@
+// G5: one agent writes a function, another audits it for security and runs the unit tests: it approves, refuses, or sends it back with what to mend.
+use roles { owner, developer }
+
+agent coder   { provider: http  url: MODEL_URL  system: "You write small Python functions." }
+agent auditor { provider: http  url: MODEL_URL  system: "You are a security auditor. You approve only what is safe and passes its tests." }
+
+enum Verdict { Approved  SendBack(mend: Text)  Refused(why: Text) }
+type Tests { passed: Int, failed: Int, log: Text }
+
+api ci { url: CI_URL  tool run_tests(code: Text) -> Tests reads post "/tests" "Runs the unit tests on this code." }
+
+fn criteria() -> Text = "no eval or exec, no shell, no SQL built from text, every input checked, all unit tests pass"
+
+main(wish: Text = "a function that adds two numbers", rounds: Int = 3) -> Text {
+  agents: [coder, auditor]
+  access { run: [developer, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "no code for: {wish}"  abort }
+  final = repeat up to rounds until settled {
+    task write -> code: Text {
+      goal: "Write {wish}.\nWhat the auditor said of the last one: {previous(said) ?? "nothing yet"}\nThe last one:\n{previous(code) ?? ""}"
+      ensure code.contains("def ") else "a Python function"
+      ensure code.len <= 4000
+    }
+    task audit -> verdict: Verdict {
+      by:       auditor
+      goal:     "Audit this code against: {criteria()}.\n\n{code}"
+      tools:    [run_tests(code: code)]
+      requires: [run_tests]
+      ensure match verdict { SendBack(mend) => mend.words >= 3  Refused(why) => why.words >= 3  Approved => true } else "says what to mend, or why it is refused"
+    }
+    let said = match verdict { SendBack(mend) => mend  Refused(why) => why  Approved => "" }
+    let settled = match verdict { SendBack(_) => false  _ => true }
+    yield (code, verdict)
+  }
+  let (code, verdict) = final
+  match verdict {
+    Refused(why) => { fail "refused by the auditor: {why}" }
+    _ => { say "approved" }
+  }
+  return code
+}
+
+test "sent back once with what to mend, then approved" {
+  run main() as developer
+  tool run_tests when code.contains("eval") returns Tests { passed: 2, failed: 0, log: "" }
+  tool run_tests returns Tests { passed: 2, failed: 0, log: "" }
+  task write when round == 1 returns "def add(a, b): return eval(str(a) + '+' + str(b))"
+  task write when round == 2 && previous(said) == "Do not use eval, add them" returns "def add(a, b): return a + b"
+  task audit when code.contains("eval") calls run_tests() then returns SendBack("Do not use eval, add them")
+  task audit calls run_tests() then returns Approved
+  expect done
+  expect result == "def add(a, b): return a + b"
+  expect told audit "no eval or exec"
+  expect called run_tests 2 times
+}
+
+test "refused outright: no third way round" {
+  run main(wish: "a function that deletes every file") as developer
+  tool run_tests returns Tests { passed: 0, failed: 0, log: "" }
+  task write returns "def wipe(): shutil.rmtree('/')"
+  task audit calls run_tests() then returns Refused("It destroys the machine")
+  expect failed "refused by the auditor: It destroys the machine"
+  expect event task.done in write 1 times
+}
+
+test "never good enough: the rounds end, and nothing unapproved comes out" {
+  run main() as developer
+  tool run_tests returns Tests { passed: 0, failed: 1, log: "add(1,1) != 2" }
+  task write returns "def add(a, b): return a - b"
+  task audit calls run_tests() then returns SendBack("The test of one and one fails")
+  expect failed "after 3 round(s)"
+}

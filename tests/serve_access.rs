@@ -219,8 +219,10 @@ fn segment(pat: &str, id: &str) -> Option<String> {
 /// Every (method, path) the arms of a `match (method, segments)` hold: `_`
 /// and a name for the method are a GET and a POST.
 fn arms(body: &str, id: &str) -> Vec<(String, String)> {
-    let re = regex::Regex::new(r#"\(\s*("[A-Z]+"|_|m)\s*,\s*((?:\[[^\]]*\]\s*\|?\s*)+),?\s*\)"#)
-        .unwrap();
+    let re = regex::Regex::new(
+        r#"\(\s*("[A-Z]+"(?:\s*\|\s*"[A-Z]+")*|_|m)\s*,\s*((?:\[[^\]]*\]\s*\|?\s*)+),?\s*\)"#,
+    )
+    .unwrap();
     let slice = regex::Regex::new(r#"\[([^\]]*)\]"#).unwrap();
     // Every `(<method>, [` of the body is an arm this reads, or the test
     // stops: a route written in a shape it does not know is not passed over.
@@ -246,7 +248,10 @@ fn arms(body: &str, id: &str) -> Vec<(String, String)> {
     for c in re.captures_iter(body) {
         let methods: Vec<String> = match &c[1] {
             "_" | "m" => vec!["GET".into(), "POST".into()],
-            m => vec![m.trim_matches('"').to_string()],
+            m => m
+                .split('|')
+                .map(|m| m.trim().trim_matches('"').to_string())
+                .collect(),
         };
         for sl in slice.captures_iter(&c[2]) {
             // Split at the commas between elements, not inside `( | )`.

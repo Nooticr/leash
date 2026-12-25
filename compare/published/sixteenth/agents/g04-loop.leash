@@ -1,0 +1,65 @@
+// G4: a fixed sequence of agents (writer, fact checker, critic) goes round until the text meets the standard, or three rounds have gone.
+use roles { owner }
+
+agent writer  { provider: http  url: MODEL_URL  system: "You write product texts." }
+agent checker { provider: http  url: MODEL_URL  system: "You check facts against the sheet." }
+agent critic  { provider: http  url: MODEL_URL  system: "You are an editor. You score a text from 0 to 10 and say what to mend." }
+
+type Review { score: Int, mend: Text }
+type Made   { text: Text, score: Int, rounds: Int, ok: Bool }
+
+main(sheet: Text = "Lamp, brass, 40 cm", most: Int = 3) -> Made {
+  agents: [writer, checker, critic]
+  on fail { retry 1  notify owner "no text for {sheet}"  abort }
+  made = repeat until review.score >= 8 || round == most {
+    task write -> draft: Text {
+      goal: "A text for this product: {sheet}.\nThe last one: {previous(draft) ?? "none"}.\nWhat to mend: {previous(review)?.mend ?? "nothing yet"}"
+      ensure draft.words <= 60
+    }
+    task facts -> wrong: List<Text> {
+      by: checker
+      goal: "What in this text is not on the sheet?\nSheet: {sheet}\nText: {draft}"
+      ensure wrong.len <= 10
+    }
+    // The end may be decided anywhere in the round: a text that sells something we do not have is not worth a review.
+    if wrong.contains("recalled product") { fail "{sheet} is recalled: no text is made" }
+    task judge_text -> review: Review {
+      by: critic
+      goal: "Score this text: {draft}\nWrong in it: {wrong.join(", ")}"
+      ensure review.score >= 0 && review.score <= 10
+    }
+    yield Made { text: draft, score: review.score, rounds: round, ok: review.score >= 8 }
+  }
+  if !made.ok { notify owner "{sheet}: the best of {made.rounds} rounds has {made.score} of 10" }
+  return made
+}
+
+test "the second round meets the standard" {
+  run main() as owner
+  task write when round == 1 returns "A brass lamp of 50 cm."
+  task write when round == 2 && (previous(review)?.mend ?? "") == "the height" returns "A brass lamp, 40 cm tall."
+  task facts when round == 1 returns ["50 cm"]
+  task facts returns []
+  task judge_text when round == 1 returns Review { score: 4, mend: "the height" }
+  task judge_text returns Review { score: 9, mend: "" }
+  expect result == Made { text: "A brass lamp, 40 cm tall.", score: 9, rounds: 2, ok: true }
+  expect !notified owner
+}
+
+test "never good enough: three rounds, and somebody hears" {
+  run main() as owner
+  task write returns "Lamp."
+  task facts returns []
+  task judge_text returns Review { score: 3, mend: "write more" }
+  expect result.rounds == 3
+  expect event task.done in write 3 times
+  expect notified owner "3 of 10"
+}
+
+test "the end in the middle of a round" {
+  run main() as owner
+  task write returns "A brass lamp."
+  task facts returns ["recalled product"]
+  expect failed "is recalled"
+  expect !asked critic
+}

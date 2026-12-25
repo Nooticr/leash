@@ -431,6 +431,11 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     }
 }
 
+/// Whether an open question is put to one person alone.
+pub fn to_one(d: &Value) -> bool {
+    the_one(d).is_some()
+}
+
 /// The single person an open question is put to, and as what.
 fn the_one(d: &Value) -> Option<(&str, &str)> {
     let one = |v: &'_ Value| v.as_array().is_some_and(|a| a.len() == 1);
@@ -604,8 +609,9 @@ fn has_it(ask: &Value, me: &Person) -> bool {
 pub fn may_answer(ask: &Value, me: &Person) -> Result<(), String> {
     let held = &ask["claimed"];
     let backup = ask["backup"].as_str();
-    // Handed on to them by whoever had it: `not` holds all the same.
-    let passed = held["from"].is_string() && one_name(held["who"].as_str().unwrap_or(""), me.who);
+    // Handed on: the names it was put to say no more whose it is, but whom
+    // a `not` leaves out stays left out.
+    let passed = held["from"].is_string();
     let people = &ask["context"]["people"];
     let asked = is_helper(held, me);
     match passed || asked {

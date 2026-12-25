@@ -3444,7 +3444,7 @@ main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D)
 - **What is shown.** A value `reads:` names whose type is a file (`Image`,
   `Audio`, `Video`, `Document`, `Model3D`, `File`, a list of them, or one that
   may be none) is shown with the task's first message, besides its path among
-  the values it reads. A text that names a picture is shown as one, as it
+  the values it reads. So is every file inside a record, a list of records or a map it names, each once however often it is named. A text that names a picture is shown as one, as it
   always was. A file is read from where the engine was started or from the
   program's folder; one that is not there fails the attempt and says so.
 - **Which files.** A path is a text, and whoever wrote the text says which file
@@ -4671,6 +4671,14 @@ should leads.len <= 20                                         // asked for once
 `judge` is the weakest: a task cannot rest on it alone, and it exists only
 inside a task. `check` is a tool call like any other: gates apply to it and the
 call is written to the journal. It belongs only in an `ensure`.
+
+**What the tool of a check said.** `ensure check run_shell(script: patch).contains("0 failed") else "the tests pass. They
+said: {answered}"`: in the `else` words of an `ensure` that asks one tool, `answered` is what the tool answered, of the type its
+contract gives (`Text` where it gives none), or the reason where it failed. Unsaid, the agent is not told it: a tool may answer what is not the
+agent's to read. Before there is a result it reads `…`. A text of several lines is quoted line by line, each behind `| `; of one longer than 12,000 characters
+the first 3,000 and the last 9,000 are kept. For the rules on text from outside, the task then reads the answer as if its agent had been offered the tool: that of an `untrusted` tool is
+refused where the agent can act. In a step's `ensure` it goes into the reason (`ensure.failed`, `said`), and the tool is not asked again when the run goes on; that reason
+is untrusted where the words read what is. An `ensure` that asks no tool, or several, cannot say it; a value of the program named `answered` keeps its name.
 
 **Who judges.** `ensure judge "…"` asks the agent that did the task. `ensure
 judge by expert "…"` asks `expert` instead: any agent of the program, written
@@ -7599,7 +7607,11 @@ access {
 }
 ```
 
-`access` may say apart who may `cancel`, `pause`, `tell` and `fork` a run (else, whoever may run the workflow), who may `pass` a question on to
+Where `watch` is not said, a run may be looked at in any role, with its open questions and whom each is put to, though their worklist does not show
+them. Where it is, it is for the roles it names and for those who may `run` it or `decide` in it.
+
+`access` may say apart who may `cancel`, `pause` and `fork` a run (else, whoever may run the workflow or decide in it), who may `tell` it something (else, whoever may decide; where nobody is said
+to, whoever may run it), who may answer one question (`answer finalise: [director]`: whoever else it is put to sees it, takes it and prepares it, and is refused when they answer), who may `pass` a question on to
 another person (else, whoever has it in hand: `holder` in the list is them), who may `release` it from somebody's hands (else, the others it is for; whoever has it
 always may), who may `suspend` its time and let it go on for as long as they like (else, whoever has it, where the question says `suspend up to`), and who sees, on their worklist, the questions that are `offered` to others and those `taken` by others (else, nobody).
 
@@ -8553,9 +8565,23 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   for whoever has it next; `share` lets another person note, draft and answer it too. `pass`, `release` and `begin` may be `fresh`: the draft is dropped, and nobody has begun it. While somebody has it, nobody else answers it, but those it is shared with. These are
   lines of the journal (`ask.claimed`, `ask.begun`, `ask.passed`, `ask.released`, `ask.noted`, `ask.drafted`, `ask.shared`), end nothing and stop no clock.
 - *What time does.* `else R after D` puts it to another role as well (`ask.escalated`). `pass to R(names) after D` makes it theirs and nobody else's, in whoever's hands it was
-  (`ask.moved`); there may be several, each later than the one before. `release after D` gives it back to all it is for, so long after it was taken (`ask.released`, with `after`).
+  (`ask.moved`); there may be several, each later than the one before. `release after D` gives it back to all it is for, so long after it was taken (`ask.released`, with `after`; one that was put to a single person
+  goes to all of their role: `open`). `pass to R fresh after D` and `release fresh after D` drop the draft as well.
   All but the last count from when it was put. `suspend up to D` lets whoever has it stop that time (`suspend`, `resume`: `ask.suspended`, `ask.resumed`), for no longer than `D`
   in all, whether they resume it or not; `timeout` waits too. A question with none of these lines may be laid aside with no limit. A server acts at the moment; so does `leash run`, and `leash tick`, when it is played next.
+- *What the program does.* Three steps move work that people have, or could take: `release Q`, `pass Q to P`, `restart Q`. `Q` is the name a question of the same workflow gives, or a queue `for` people and an item
+  of it (`release fixes f`). `release` puts it in nobody's hands, for all it is for; one that was put to a single person is for all of their role from then on. `pass Q to <a text>` puts it in the hands of that person, who
+  is of a role it is asked of and whom no `not` leaves out, else the step fails; `pass Q to R` and `pass Q to R(names)` make it that role's, or theirs, and nobody else's (of an item: for whoever of `R` takes it; `R` is one of the roles of the
+  queue). `restart Q` leaves it with whoever has it, to begin from nothing: no draft, and the time of `release after` counted anew. Behind them, on the line: `fresh` (the draft is dropped), a text that says why (a note on the
+  question by `the program`, a line in the history of the item), and `-> moved`, a `Bool`: false where nobody had it and there was nothing to move, or where it is answered or closed. That is no failure.
+  A question is found while it is open: it stands beside the step (another way of the same `race`, another branch of the same `parallel`), in the same round of the loops both are in, or is `early: yes`; the compiler refuses
+  a step that would find none. A text from outside does not choose who it goes to. `access` says what people may do, and holds for no step. The question's events are those of a person (`ask.released`, `ask.passed`,
+  `ask.moved`, `ask.begun`) with `step: true`, and the step is a line `work.moved`. An item that a run has in hand is not moved: the step fails. `close q f done anyway` closes one that a person has in hand.
+- *Somebody is away.* `leash away <program> NAME [--until DATE | --for D] [--cover NAME] [--fresh yes]` (`POST /worklist/away`) says that one of the people is not there, until then, or until `leash back` (`POST /worklist/back`). What
+  they have in hand, in every run and queue, is passed to the cover, or given back where there is none, where it is not of the role or a `not` leaves it out; a question for them alone is opened to their role then. The same is done with what is put to
+  them alone while they are away, and a `pass` to them is refused. A cover who is away too has their own cover asked. `least_busy`, `in_turn` and `random` over names, or records with a `name`, choose among those who are there, where anybody is;
+  `let here = present(list)` is the part of the list that is there (`present.read`). It may be said by the person, by whoever they answer to (`under`), and by the operator (no `as`). `access { pass }` and `access { release }` hold for who says it: what they may not
+  move stays, and is listed with the reason (`left`). In a test: `away ana [until "<date>" | for <duration>] [cover bo] [fresh] [as R who N]`, `back ana`.
 - *Before its turn.* A question with `early: yes` is put as its workflow begins, before the first step, and may be answered from then on; the step takes the answer when the run
   comes to it. Its `context` has `early: true`. The compiler refuses one that reads what a step or a note gives, that has a `timeout`, `else`, `pass to`, `release` or `suspend`, or that
   stands in a block (`if`, `for`, `parallel`...). Where the workflow ends without coming to it, it is withdrawn. The run that comes to one still open says so (`ask.reached`): it is early no more.
@@ -8569,13 +8595,13 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   and in those it plays by `run`, however deep, but where one of them has a `person: R(...)` of its own. It is worked out where the `run` stands. `ask R("R")` is for anyone of the role all the same. It does not go with a `spawn`, nor
   with a workflow that an agent plays as a tool.
 - *Begun at once.* `begin at once`, in a question, or after the `for` of a queue: whoever takes the work, or has it passed to them, has begun it. A question for one person
-  is in their hands, and begun, as it is put; so is one that `pass to R(name) after D` gives to one person.
+  is in their hands, and begun, as it is put; so is one that `pass to R(name) after D` gives to one person. Without it, nobody has a question in hand until somebody takes it.
 - *An answer given twice.* The same answer from the same person is answered as the first was (`"again": true`). From another it is a `409`: the
   one on record is somebody else's.
 - *A queue people work.* `for <roles>` lets people of those roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft`, `suspend`, `resume` and `close` its items, each under a name. `seen by <roles>`: these see them too, and no other role does. The limit
   `at most N taken` counts theirs too, but for what they laid aside (`suspend`): it is still theirs, and `resume` is refused while they have as many as they may. `evidence` given by hand is held to the queue's type. An item is in one pair of hands, a run's or a person's.
-  What a person took is not a run's to close, mark, hand on or refuse, and neither is what was taken away from it (released while it held it):
-  its step fails, and says who has it. An operator closes what a run holds only once it is released.
+  What a person took is not a run's to close (but with `anyway`), mark, hand on or refuse, and neither is what was taken away from it (released while it held it):
+  its step fails, and says who has it. An operator closes what a run holds only once it is released. `release [fresh] after D`, behind the `for`, gives an item back so long after somebody took it, the time it was laid aside left out.
 - *Said once.* `due … else emit s(v)`, `hand … else [notify …] [emit s(v)]` and `then emit s(v)` say a signal once: when the item is due and open, when the
   terms it was handed over with have passed, when it is closed, by whoever. The value is worked out where the item is put, and kept with it. A server
   (or `leash tick`) says it, as any signal is said: it begins listeners, and wakes runs that wait.
@@ -8595,6 +8621,7 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
 | an item | `leash carried <program> <queue> take\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume\|close … --as ROLE --who NAME [--fresh yes] [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume\|close` `{"as", "who", "to"?, "note"?, "value"?, "fresh"?, "then"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
 | what waits | `leash worklist <program>` | `GET /worklist` | |
 | the next | `leash next <program> --as ROLE --who NAME` | `POST /worklist/next` `{"as", "who", "begin"?}` | |
+| who is away | `leash away <program> [NAME …]`, `leash back <program> NAME` | `GET /worklist/away`, `POST /worklist/away` `{"name", "until"?, "for"?, "cover"?, "fresh"?, "as"?, "who"?}`, `POST /worklist/back` `{"name", "as"?, "who"?}` | `away ana cover bo`, `back ana` |
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -9307,7 +9334,8 @@ number): the same store is the same item, whichever run finds it.
 | `defer fixes item for 1d` | carries it, ready this long after the step |
 | `defer fixes item until connected(item.store)` | carries it, ready when the rule holds; asked of the item each time a run looks for what is ready |
 | `for f in fixes.ready { … }` | takes what is ready, oldest first (`limit N`: at most N), and loops over it |
-| `close fixes f done` / `close fixes f blocked "why"` | ends the item; a blocked item says why |
+| `close fixes f done` / `close fixes f blocked "why"` | ends the item; a blocked item says why; `anyway` at the end of the line: though a person has it in hand |
+| `release fixes f`, `pass fixes f to "ana"`, `restart fixes f` | moves an item that a person has in hand ([Work given to people](#work-given-to-people)) |
 
 Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 "the store is asleep"`.

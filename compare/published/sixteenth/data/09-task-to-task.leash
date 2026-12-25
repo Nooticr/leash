@@ -1,0 +1,116 @@
+// Pattern 9, Task to Task: "The Determine Fuel Consumption task requires the coordinates determined by the
+// Identify Shortest Route task before it can proceed." Neither task knows the other: `main` joins them.
+// Also 10 and 11 (block task to its sub-workflow and back), 27 and 28 (by value, in and out),
+// 32 and 33 (a transformation on the way in, and on the way out).
+use roles { owner, driver, hr }
+
+agent planner { provider: anthropic  model: "claude-haiku-5-5" }
+
+type Point { x: Int, y: Int }
+type Route { stops: List<Point>, remark: Text }
+
+task identify_shortest_route(to: Text) -> route: Route {
+  goal: "The shortest route to {to}, as points"
+  ensure route.stops.len >= 2 else "a start and an end"
+}
+
+workflow determine_fuel(points: List<Point>) -> Int {
+  let km = points.map(p => p.x + p.y).sum
+  return km * 7 / 100
+}
+
+main(to: Text = "Lyon") -> Text {
+  agent: planner
+  run identify_shortest_route(to) -> route
+  say "leaving for {to}"                                   // passed over: the data does not go through here
+  run determine_fuel(points: route.stops) -> litres        // `stops` there, `points` here
+  return "{litres} l"
+}
+
+test "the fuel goes by the points the route gave" {
+  run main() as owner
+  task identify_shortest_route returns Route { stops: [{ x: 100, y: 0 }, { x: 100, y: 300 }], remark: "dull" }
+  expect result == "35 l"
+}
+
+// 10: "Customer claims data is passed to the Calculate Likely Tax Return block task"; of a whole claim the
+// block is given two things. 11: "passes the coordinates ... and flight plan back": and no more than those.
+type Claim { customer: Text, income: Int, health: Text, paid: Int }
+
+workflow likely_return(income: Int, paid: Int) -> (Int, Text) {
+  let owed = income / 5                                    // stays in the block
+  ask driver -> kms: Int { label: "How many km to work?"  show: { income: income, paid: paid } }
+  let back = paid - owed + kms / 10
+  return (back, "by the rules of {income}")
+}
+
+workflow block_task(claim: Claim) -> Text {
+  run likely_return(income: claim.income, paid: claim.paid) -> given_back
+  let (back, why) = given_back
+  return "{claim.customer} gets {back}, {why}"
+}
+
+test "the block has the two values it was given, and hands two back" {
+  run block_task(claim: Claim { customer: "Ana", income: 40000, health: "private", paid: 9000 }) as owner
+  answer kms when income == 40000 && paid == 9000 with provide 250 as driver
+  expect result == "Ana gets 1025, by the rules of 40000"
+}
+
+// 27: "receives values for the required role and salary"; 28: "passes the successful applicant name to the
+// next task". A value: what is done to it there changes nothing here.
+workflow pick(role: Text, salary: Int, names: List<Text>) -> Text {
+  let sorted = names.sort
+  ask hr -> chosen: Text { label: "Who?"  show: { role: role, salary: salary, names: sorted } }
+  return chosen
+}
+
+workflow hire(wanted: Text, pay: Int, applicants: List<Text>) -> Text {
+  run pick(role: wanted, salary: pay, names: applicants) -> winner
+  run welcome(person: winner) -> letter
+  return "{letter} ({applicants.join(",")})"
+}
+
+workflow welcome(person: Text) -> Text { return "Dear {person}" }
+
+test "values go in under one name and come out under another, and the caller's own are as they were" {
+  run hire(wanted: "clerk", pay: 3000, applicants: ["Cy", "Ana"]) as owner
+  answer chosen when role == "clerk" && salary == 3000 with provide "Ana" as hr
+  expect result == "Dear Ana (Cy,Ana)"
+}
+
+// 32: "Prior to passing the transform voltage data element to the project_demand() function, convert it to
+// standard ISO measures." 33: "Summarise the spatial telemetry data returned by the Satellite Download task
+// before passing to subsequent activities."
+fn volts(kv: Number) -> Int { (kv * 1000).round }
+type Summary { points: Int, highest: Int }
+fn summary_of(raw: List<Int>) -> Summary { Summary { points: raw.len, highest: raw.max ?? 0 } }
+
+api satellite { url: "https://sat.example"  tool telemetry(pass: Int) -> List<Int> get "/pass/{pass}" "Raw heights." }
+
+workflow project_demand(voltage: Int) -> Text { return "demand at {voltage} V" }
+
+workflow satellite_download(pass: Int) -> Summary {
+  call telemetry(pass: pass) -> raw: List<Int>
+  return summary_of(raw)                                    // out goes the summary, never `raw`
+}
+
+workflow transformed(kv: Number) -> Text {
+  run project_demand(volts(kv)) -> demand
+  run satellite_download(3) -> seen
+  task caption -> line: Text {                              // an agent's task: `goal` takes any expression ...
+    by: planner
+    goal: "A caption for {seen.points} heights of {seen.highest.to_text} m at most"
+    fix: line.trim
+    fix: line.first_words(4)                                // ... and `fix` is played on what it hands in
+    ensure line.words <= 4
+  }
+  return "{demand}; {seen}; {line}"
+}
+
+test "turned into volts on the way in, summed up on the way out" {
+  run transformed(kv: 12.5) as owner
+  tool telemetry returns [310, 4807, 12]
+  task caption returns "  Up to the highest summit of all "
+  expect told caption "3 heights of 4807 m"
+  expect result == "demand at 12500 V; {\"points\":3,\"highest\":4807}; Up to the highest"
+}

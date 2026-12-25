@@ -1,0 +1,41 @@
+// M10: a model for each job, tokens counted for each agent and each run, and what one agent hands the next made small.
+use roles { owner }
+agent small { provider: http  url: "http://127.0.0.1:21602/turn"  model: "small-1"  price { input: "0.10" output: "0.40" currency: USD }  context: 8000  on fail { retry 1  notify owner "stopped"  abort } }
+agent big from small { model: "big-1"  price { input: "3.00" output: "15.00" currency: USD }  context: 100000 }
+
+policy { limit tokens 50000  limit money "0.50" USD  limit money "20.00" USD per day }
+type Kind = "easy" | "hard"
+api shop { url: "http://127.0.0.1:21601"  tool page(n: Int) -> Text reads get "/pages/{n}" "One page of the report." }
+
+main(question: Text) -> Text {
+  task sort -> kind: Kind { by: small  goal: "Easy or hard? {question}"  unchecked: ok }
+  let who = if kind == "hard" { big } else { small }
+  task dig -> found: Text { by: who  goal: "Find what answers: {question}"  tools: [page]  ensure found.words <= 400 }
+  // what the next one gets: not the log, but its substance, made by the cheap model
+  task squeeze -> brief: Text { by: small  goal: "In at most forty words, what matters for {question} in: {work(dig).log}"  ensure brief.words <= 40 }
+  task write -> reply: Text { by: big  goal: "Answer {question} from {brief}"  ensure reply.words <= 100 }
+  let spent = work(dig).tokens_in + work(dig).tokens_out
+  if spent > 20000 { notify owner "digging took {spent} tokens" }
+  return reply
+}
+test "the hard one goes to the big model, and the last one is sent the short form only" {
+  run main(question: "why?") as owner
+  task sort returns "hard"
+  task dig calls page(n: 1) returns "Because of the very long story on page one."
+  tool page returns "A VERY LONG PAGE"
+  task squeeze returns "A story."
+  task write returns "It is a story."
+  expect asked big in dig
+  expect asked small in squeeze
+  expect told squeeze "VERY LONG PAGE"
+  expect !told write "VERY LONG PAGE"
+  expect told write "A story."
+}
+test "the easy one stays with the small" {
+  run main(question: "why?") as owner
+  task sort returns "easy"
+  task dig returns "So."
+  task squeeze returns "So."
+  task write returns "So."
+  expect asked small in dig
+}

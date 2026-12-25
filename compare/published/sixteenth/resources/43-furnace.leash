@@ -1,0 +1,36 @@
+// 43 Additional Resources, for an agent at work: it asks for more while its task is under way,
+// a durable one is a lock with room for so many, a consumable one a note that runs out.
+use roles { owner, supplier }
+
+agent operator { provider: local  model: hub::text::qwen3_4b }
+notes store { gas: Int = 1 }
+lock furnace
+
+/// Asks for more propane.
+workflow propane(bottles: Int) -> Text {
+  ask supplier -> sent: Int { label: "How many bottles can you send?"  show: bottles }
+  note store.gas += sent
+  return "{sent} on the way"
+}
+
+workflow alloy(batch: Text) -> Text {
+  access { run: [owner] }
+  on fail { notify owner "no alloy"  abort }
+  hold furnace {
+    task prepare -> said: Text {
+      by: operator
+      goal: "Prepare alloy {batch}. There are {store.gas} bottles of propane; four are needed."
+      tools: [propane]
+      ensure said.words >= 2
+    }
+  }
+  return said
+}
+
+test "43: the agent asks for more gas in the middle of its task" {
+  run alloy(batch: "B-1") as owner
+  task prepare calls propane(bottles: 3) then returns "Alloy ready."
+  answer sent with provide 3 as supplier who sam
+  expect store.gas == 4
+  expect result == "Alloy ready."
+}

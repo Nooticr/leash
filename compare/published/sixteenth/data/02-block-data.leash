@@ -1,0 +1,37 @@
+// Pattern 2, Block Data: "All components of the subprocess which define the Assess Investment Risk
+// block task can utilise the security details data element."
+use roles { owner, analyst }
+
+agent rater { provider: anthropic  model: "claude-haiku-5-5" }
+
+type Security { name: Text, price: Int, debt: Int }
+type Grade = "low" | "medium" | "high"
+
+workflow assess_investment_risk(security: Security) -> Text {     // M: given to the block
+  agent: rater
+  let ratio = security.debt * 100 / security.price               // N: declared in the block itself
+
+  task grade -> g: Grade {                                        // X, an agent's
+    goal: "Grade the risk of {security.name} at {security.price}, debt ratio {ratio}%"
+    unchecked: ok
+  }
+  ask analyst -> remark: Text { label: "Your remark?"  show: { of: security.name, ratio: ratio } }   // Y, a person's
+
+  workflow deeper() -> depth: Int {                               // Z, a block again: a cascade
+    let depth = ratio + security.price
+  }
+  return "{security.name}: {g}, {remark}, {depth}"
+}
+
+main(s: Security = Security { name: "NORD", price: 200, debt: 50 }) -> Text {
+  run assess_investment_risk(s) -> risk
+  return risk
+}
+
+test "each part of the block has what the block was given and what it declared" {
+  run main() as owner
+  task grade returns "medium"
+  answer remark with provide "fine" as analyst
+  expect told grade "NORD at 200, debt ratio 25%"
+  expect result == "NORD: medium, fine, 225"
+}

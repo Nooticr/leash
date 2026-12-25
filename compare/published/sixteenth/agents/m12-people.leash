@@ -1,0 +1,92 @@
+// M12: people in an orchestration of agents. One who watches and may say a word (optional), one who must review the letter
+// and either lets it through or sends it back (mandatory), one who takes over when the agents cannot, one asked about large refunds only.
+use roles { owner, clerk, observer, reviewer, expert }
+agent base { provider: http  url: MODEL_URL  on fail { retry 1  notify owner "stopped"  abort } }
+agent legal  from base { system: "You know the law." }
+agent money  from base { system: "You know the accounts." }
+agent writer from base { system: "You write letters." }
+agent desk   from base { system: "You settle claims."  on fail { retry 1  ask expert "The desk cannot settle this" { retry | provide | abort } } }
+
+enum Review { Fine  Change(what: Text)  Stop(why: Text) }
+api shop { url: SHOP_URL
+  tool find_claim(id: Text) -> Text reads get "/claims" "What the claim says."
+  tool refund(id: Text, cents: Int) -> Text once by id post "/refunds" "Pays a refund, in cents."
+}
+policy { rule refunds for shop.refund { auto when cents <= 5000  ask owner when cents <= 100000  never otherwise } }
+
+main(id: Text, claim: Text) -> Text {
+  access { run: [clerk, owner]  decide: [observer, reviewer, expert, owner]  watch: [observer] }
+  // a chat of agents, with one who looks on: the word is optional, and the chat goes on after ten minutes without it
+  said = repeat until round == 2 untold {
+    let thread = previous(all) ?? []
+    let who = if round == 1 { legal } else { money }
+    task speak -> line: Text { by: who  goal: "Your view of the claim, in a sentence."  reads: [claim, thread]  ensure line.words >= 1 }
+    let all = thread + [line]
+    yield all
+  }
+  word = race {
+    ask observer -> it: Text? { label: "Anything to add?"  show: said }
+    yield it ?? "nothing to add"
+  } or {
+    wait 10m
+    yield "nothing to add"
+  }
+  // the claim is settled with tools: only a large refund waits for the owner
+  task settle -> done: Text { by: desk  goal: "Settle claim {id}."  reads: [claim, said, word]  tools: [find_claim, refund]  requires: [refund]  ensure done.contains(id) }
+  // maker and checker, the checker a person: a yes goes on, a change loops back, a stop ends it
+  sent = repeat up to 3 until ok {
+    let asked = previous(asks) ?? []
+    let before = previous(letter)
+    task write -> letter: Text { by: writer  goal: "The letter to the customer."  reads: [done, before, asked]  ensure letter.words >= 2 }
+    ask reviewer -> review: Review { label: "May this letter go?"  show: letter }
+    let ok = review == Fine
+    let asks = match review { Fine => asked, Change(what) => asked + [what], Stop(why) => asked }
+    match review { Fine => { }  Change(what) => { }  Stop(why) => { fail "the reviewer stopped it: {why}" } }
+    yield letter
+  }
+  return sent
+}
+
+test "nobody watches, a small refund asks nobody, and the letter goes round once" {
+  run main(id: "C-1", claim: "a cup broke") as clerk
+  task speak returns "Pay it."
+  later 11m
+  task settle calls refund(id: "C-1", cents: 900) then returns "C-1 settled"
+  tool refund returns "paid"
+  task write when round == 1 returns "Dear customer"
+  task write when round == 2 returns "Dear customer, sorry"
+  answer review with provide Review::Change("say sorry")
+  answer review with provide Review::Fine
+  expect result == "Dear customer, sorry"
+  expect told write "say sorry"
+  expect called refund 1 times
+  expect told settle "nothing to add"
+}
+test "the one who watches says a word, and a large refund waits for the owner" {
+  run main(id: "C-2", claim: "a vase broke") as clerk
+  task speak returns "Pay it."
+  answer it with provide "it was already cracked"
+  task settle calls refund(id: "C-2", cents: 90000) then returns "C-2 settled"
+  expect told settle "already cracked"
+  expect waiting
+  expect !called refund
+}
+test "the owner says no to it: nothing is paid" {
+  run main(id: "C-2", claim: "a vase broke") as clerk
+  task speak returns "Pay it."
+  later 11m
+  task settle calls refund(id: "C-2", cents: 90000) then returns "C-2 settled"
+  answer settle with reject
+  expect !called refund
+}
+test "the desk cannot, and the expert settles it" {
+  run main(id: "C-3", claim: "odd") as clerk
+  task speak returns "Hm."
+  later 11m
+  task settle fails "no idea"
+  answer settle with provide "C-3 settled by hand"
+  task write returns "Dear customer"
+  answer review with provide Review::Stop("not this one")
+  expect failed
+  expect told write "settled by hand"
+}

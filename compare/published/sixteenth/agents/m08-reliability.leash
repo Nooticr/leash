@@ -1,0 +1,109 @@
+// M8: agents that fail, hang, answer nonsense or are down, and what the others make of it.
+use roles { owner }
+
+agent base { provider: http  url: MODEL_URL  timeout: 20s  quiet: 10s  tries: 1
+  on fail transient { retry 2 backoff 1s jitter }
+  on fail { retry 1  notify owner "{failure_reason}"  abort } }
+agent backup from base { url: BACKUP_URL  system: "You stand in for whoever does not answer." }          // another service altogether
+agent legal  from base { system: "You read contracts."
+  on fail transient { retry 2 backoff 1s }
+  on fail { retry 1  escalate to backup  notify owner "legal: {failure_reason}"  abort } }
+agent market from base { system: "You read markets." }
+agent writer from base { system: "You write the advice." }
+agent sceptic from base { system: "You judge whether an answer is about the question." }
+
+type Level = "low" | "medium" | "high"
+type View { text: Text, sure: Level }
+type Lack { who: Text, why: Text }
+
+// A breaker by hand: three failures in a row, and the market agent is left alone for five minutes, by every run.
+notes market_health { fails: Int = 0  open_until: Text = "" }
+lock breaker
+lock model at most 2                  // the endpoint they share takes two at a time
+
+workflow ask_market(q: Text) -> View {
+  let at = now()
+  if market_health.open_until != "" && at.is_before(market_health.open_until) { fail "market is left alone until {market_health.open_until}" }
+  hold model {
+    task look -> v: View? { by: market  goal: "{q}"  within: 15s
+      ensure (v?.text ?? "").words >= 2
+      on fail transient { retry 1 backoff 1s  skip }
+      on fail { skip } }
+  }
+  hold breaker {
+    if v == none {
+      note market_health.fails += 1
+      if market_health.fails >= 3 { note market_health.open_until = at.add_minutes(5)  notify owner "market is left alone for five minutes" }
+    } else if market_health.fails > 0 { note market_health.fails = 0  note market_health.open_until = "" }
+  }
+  if v == none { fail "market did not answer: {work(look).failed ?? ""}" }
+  return v
+}
+workflow ask_legal(q: Text) -> View {
+  hold model {
+    task read -> v: View { by: legal  goal: "{q}"
+      ensure v.text.words >= 2
+      ensure v.sure != "low" else "look again until you are sure enough, or say what is missing in the text"
+      ensure judge by sceptic "The answer is about the question that was asked" }
+  }
+  return v
+}
+
+main(q: Text) -> Text {
+  parts = for who in ["legal", "market"] parallel 2 isolated as lost {
+    v = if who == "legal" { run ask_legal(q) -> a  yield a } else { run ask_market(q) -> a  yield a }
+    yield View { ...v, text: "{who}: {v.text}" }
+  }
+  let missing = lost
+  ensure parts.len >= 1 else "nobody answered: {missing.join("; ")}"
+  task advise -> advice: Text { by: writer
+    goal: "Advise on: {q}. Say plainly what could not be looked at."
+    reads: [parts, missing]
+    ensure advice.words >= 2 }
+  return advice
+}
+
+test "a passing outage is tried again, a dead agent is stood in for" {
+  run main(q: "Buy it?") as owner
+  task read fails "503 down" then fails "503 down" then fails "503 down" then returns View { text: "the lease is sound", sure: "high" }
+  judge read returns true
+  task look fails "529 overloaded" then returns View { text: "prices go up", sure: "high" }
+  task advise returns "Buy it."
+  later 10m
+  expect done
+  expect asked legal in read 3 times
+  expect asked backup in read 1 times
+}
+test "one that is gone is missing from the advice, and said to be" {
+  run main(q: "Buy it?") as owner
+  task read returns View { text: "the lease is sound", sure: "high" }
+  judge read returns true
+  task look fails "404 no such model"
+  task advise returns "Buy it; the market was not looked at."
+  expect done
+  expect told advise "market did not answer"
+}
+test "unsure and beside the point does not pass" {
+  run ask_legal(q: "Buy it?") as owner
+  task read returns View { text: "I like pears", sure: "high" } then returns View { text: "hm hm", sure: "low" }
+  judge read returns false "it is about pears"
+  expect failed
+  expect told read "it is about pears"
+  expect notified owner "sure enough"
+}
+test "after three failures nobody asks the market agent any more, whichever run it is" {
+  given market_health.fails = 2
+  clock "2026-12-15T10:00:00Z"
+  run ask_market(q: "a") as owner
+  task look fails "404 no such model"
+  expect failed
+  expect notified owner "left alone"
+  run ask_market(q: "b") as owner
+  expect failed "left alone until"
+  expect !asked market
+  run ask_market(q: "c") as owner
+  clock "2026-12-15T10:06:00Z"
+  task look returns View { text: "prices go up", sure: "high" }
+  expect done
+  expect market_health.fails == 0
+}

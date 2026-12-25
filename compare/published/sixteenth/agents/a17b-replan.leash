@@ -1,0 +1,84 @@
+// A17, second half: thoughts as steps of a saga. Interpret, plan, execute, and go back as far as the flaw reaches:
+// another way for the step, a new plan, or a new reading of the question.
+use roles { person, owner }
+
+agent thinker { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "It could not be thought through"  abort } }
+agent judge_of from thinker { model: "claude-opus-5-6" }
+
+api facts { url: FACTS_URL
+  tool search(q: Text) -> List<Text> untrusted get "/search" "Finds passages."
+  tool table(name: Text) -> Text untrusted get "/tables/{name}" "Reads a table." }
+
+type Reading { hypothesis: Text, wants: Text }
+type Plan { steps: List<Text> }
+type Back = "none" | "step" | "plan" | "reading"
+type Verdict { back: Back, why: Text }
+type State { reading: Reading?, plan: Plan?, got: List<Text>, back: Back, whys: List<Text> }
+session thoughts by id { window 20 turns  keep 7d }
+
+workflow think_through(question: Text) -> Text {
+  access { run: [person, owner]  decide: [owner] }
+  agent: thinker
+  let id = uuid()
+  last = repeat up to 6 until now_state.back == "none" untold {
+    let s = previous(now_state) ?? State { reading: none, plan: none, got: [], back: "reading", whys: [] }
+    reading = if s.back == "reading" {
+      task interpret -> r: Reading {
+        goal: "What does this ask, and what do you suppose the answer is? {question}\nTried before and found wrong: {s.whys}"
+        ensure r.hypothesis.words >= 2 && r.hypothesis.words <= 40
+        ensure s.reading == none || r.hypothesis != s.reading.hypothesis  else "another hypothesis than before"
+      }
+      yield r
+    } else { yield s.reading }
+    plan = if s.back == "reading" || s.back == "plan" {
+      task plan_it -> p: Plan {
+        goal:  "Plan at most four steps that test: {reading?.hypothesis ?? ""}. Found wrong before: {s.whys}"
+        ensure p.steps.len >= 1 && p.steps.len <= 4
+        ensure s.plan == none || p.steps != s.plan.steps  else "another plan than before"
+      }
+      yield p
+    } else { yield s.plan }
+    got = for step in plan?.steps ?? [] isolated as lost {
+      task execute -> g: Text {
+        goal:  "{step}\n{if s.back == "step" { "Do it another way than last time: {s.whys.last() ?? ""}" } else { "" }}"
+        reads: [thoughts(id)]
+        tools: [search, table]
+        ensure g.words >= 1 && g.words <= 80
+      }
+      yield g
+    }
+    remember thoughts(id) { user: "{plan?.steps ?? []}", assistant: "{got}" }
+    task weigh -> v: Verdict {
+      by:   judge_of
+      goal: "Question: {question}\nHypothesis: {reading?.hypothesis ?? ""}\nFound: {got}\nFailed: {lost.map((_i, w) => w)}\nIs it settled (none), or must a step be done otherwise, the plan be made anew, or the question be read anew?"
+      ensure v.back == "none" || v.why.words >= 2  else "say why"
+    }
+    let now_state = State { reading: reading, plan: plan, got: got, back: v.back, whys: s.whys + (if v.back == "none" { [] } else { [v.why] }) }
+    yield now_state
+  }
+  task respond -> answer: Text {
+    goal: "Answer \"{question}\" from {last.got}"
+    ensure answer.words >= 3 && answer.words <= 100
+  }
+  return answer
+}
+
+test "a tool fails: replanned; then the hypothesis itself falls" {
+  run think_through(question: "Why did sales drop in May?") as person
+  task interpret when s.whys.is_empty returns { hypothesis: "Prices went up", wants: "a cause" }
+  task interpret when s.whys.len == 2 returns { hypothesis: "Prices went up", wants: "a cause" } then returns { hypothesis: "The site was down", wants: "a cause" }
+  task plan_it when s.whys.is_empty returns { steps: ["read the price table"] }
+  task plan_it when s.whys.len == 1 returns { steps: ["search for price changes"] }
+  task plan_it when s.whys.len == 2 returns { steps: ["search for outages"] }
+  task execute when step.contains("table") fails "529 overloaded"
+  task execute when step.contains("price changes") returns "Prices did not move."
+  task execute when step.contains("outages") returns "Down for nine days in May."
+  task weigh when s.whys.is_empty returns { back: "plan", why: "the table cannot be read" }
+  task weigh when s.whys.len == 1 returns { back: "reading", why: "prices did not move" }
+  task weigh when s.whys.len == 2 returns { back: "none", why: "" }
+  task respond returns "The site was down for nine days."
+  expect told interpret "another hypothesis than before"
+  expect told plan_it "the table cannot be read"
+  expect event repeat.round 3 times
+  expect result.contains("nine days")
+}

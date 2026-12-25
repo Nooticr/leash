@@ -1,0 +1,35 @@
+// M10: each agent on the model its work needs; what each and each run uses is counted, and stops the run when it is too much;
+// what one hands to the next is cut to what the next needs.
+use roles { owner }
+agent sorter   { provider: http  url: MODEL_URL  model: "tiny-1"   price { input: "0.1"  output: "0.4"  currency: USD }  on fail { retry 1  notify owner "sort"  abort } }
+agent reader   { provider: http  url: MODEL_URL  model: "small-2"  price { input: "1.0"  output: "5.0"  currency: USD }  on fail { retry 1  notify owner "read"  abort } }
+agent thinker  { provider: http  url: MODEL_URL  model: "large-9"  price { input: "5.0"  output: "25.0" currency: USD }  on fail { retry 1  notify owner "think"  abort } }
+
+type Kind = "contract" | "invoice" | "letter"
+policy {
+  limit money "0.05" USD
+  limit money "10.00" USD per day
+}
+policy for thinker { limit turns 2 per hour }
+
+main(file: Text) -> Text {
+  task sort_it -> kind: Kind { by: sorter  goal: "What is this? {file}"  unchecked: ok }
+  if kind == "letter" { return "nothing to weigh" }                      // the dear one is not asked for these
+  task extract -> facts: List<Text> { by: reader  goal: "The facts of this {kind}, at most five, ten words each: {file}"
+    ensure facts.len <= 5 && facts.all(f => f.words <= 10) else "shorter" }
+  task weigh -> advice: Text { by: thinker  goal: "What should we do?"  reads: [facts]  ensure advice.words <= 60 }
+  say "{work(sort_it).tokens_in + work(extract).tokens_in} tokens read by the small ones, {work(weigh).tokens_in} by the large one"
+  return advice
+}
+test "the large model reads the facts and not the file, and not at all for a letter" {
+  run main(file: "CONTRACT ... page after page") as owner
+  task sort_it returns "contract"
+  task extract returns ["90 days to pay"]
+  task weigh returns "Ask for 60 days."
+  expect asked thinker 1 times
+  expect told weigh "90 days to pay"
+  expect !told weigh "page after page"
+  run main(file: "Dear all") as owner
+  task sort_it returns "letter"
+  expect !asked thinker
+}

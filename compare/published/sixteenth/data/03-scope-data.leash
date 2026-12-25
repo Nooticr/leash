@@ -1,0 +1,48 @@
+// Pattern 3, Scope Data: "The initial tax estimate variable is only used within the Gather Return Data,
+// Examine Similar Claims and Prepare Initial Return tasks in the Prepare Tax Return process."
+use roles { owner, clerk }
+
+api claims {
+  url: "https://claims.example/api"
+  tool similar(to: Int) -> Int get "/similar/{to}" "What similar claims came to."
+}
+
+main(name: Text = "Ana", income: Int = 40000) -> Text {
+  say "opened for {name}"                                   // outside the scope
+
+  // The scope: three tasks of the same case, grouped with their data and their own handler.
+  workflow initial() -> draft: Text {
+    on error { notify owner "no initial return for {name}" }
+    let estimate = income / 5                               // the scope's element
+    ask clerk -> gathered: Int { label: "What did they pay already?"  show: estimate }
+    call similar(to: estimate) -> alike: Int
+    let draft = "{name} owes {estimate - gathered}, others {alike}"
+  }
+
+  // The same with a branch: `estimate` is declared a second time, in another scope, and is another element.
+  let checked = if income > 30000 {
+    let estimate = income / 4
+    say "a second look at {estimate}"
+    yield estimate
+  } else { yield 0 }
+
+  ask owner -> ok: Approval { label: "Send it?"  show: draft }
+  return "{draft} / {checked}"
+}
+
+test "the estimate is there for the three tasks of the scope" {
+  run main() as owner
+  answer gathered with provide 3000 as clerk
+  tool similar when to == 8000 returns 7700
+  answer ok with approve
+  expect said "a second look at 10000"
+  expect result == "Ana owes 5000, others 7700 / 10000"
+}
+
+test "and the scope has a handler of its own" {
+  run main() as owner
+  answer gathered with provide 3000 as clerk
+  tool similar fails "404 none"
+  expect failed
+  expect notified owner "no initial return for Ana"
+}

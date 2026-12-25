@@ -212,3 +212,51 @@ main {
         (binary_expression
           (type_identifier)
           (type_identifier))))))
+
+============================================================
+an amount of money, in a condition and between parentheses
+============================================================
+
+fn fee(sum: Money) -> Int {
+  match sum {
+    "new" => if sum < 100 EUR { 0 } else { 3 }
+    "old" if sum < (12.50 EUR) => 2
+  }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (clause
+        (match_expression
+          (identifier)
+          (match_block
+            (match_arm
+              (string
+                (string_content))
+              (if_expression
+                (binary_expression
+                  (identifier)
+                  (amount))
+                (block
+                  (clause
+                    (integer)))
+                (block
+                  (clause
+                    (integer)))))
+            (match_arm
+              (string
+                (string_content))
+              (binary_expression
+                (identifier)
+                (parenthesized_expression
+                  (amount)))
+              (integer))))))))

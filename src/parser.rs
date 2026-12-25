@@ -14570,8 +14570,10 @@ impl<'s> Parser<'s> {
             early: false,
             line,
         };
-        while !back {
-            if a.until.is_none() && self.eat_kw("until") {
+        loop {
+            if back {
+                break;
+            } else if a.until.is_none() && self.eat_kw("until") {
                 a.until = Some(self.string()?);
             } else if a.long.is_none() && self.eat_kw("for") {
                 match self.bump() {

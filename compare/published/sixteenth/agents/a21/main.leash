@@ -1,0 +1,130 @@
+// A21: a control loop driven by events: build, check, mend, build again, until good, out of tries or out of time. And the same for a text.
+use roles { pipeline, dev, owner }
+
+agent mender { provider: anthropic  model: "claude-sonnet-5-6"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "No patch"  abort } }
+agent writer from mender {}
+agent critic from mender { model: "claude-opus-5-6"  system: "You are strict." }
+agent refiner from mender { system: "You mend texts, and touch only what was criticised." }
+
+type Build { id: Text, commit: Text, round: Int, since: Text }
+type Trouble { build: Build, kind: Text, log: Text untrusted }
+signal build_complete: Build
+signal validation_failed: Trouble
+
+type Checked { ok: Bool, kind: Text, log: Text }
+api ci { url: CI_URL
+  tool validate(build: Text) -> Checked reads untrusted post "/validate" "Runs the tests, the security scan and the policy check of a build."
+  tool patch(commit: Text, diff: Text) -> Text post "/patch" "Applies a patch, and gives the new commit."
+  tool rollback(commit: Text) -> Text once by commit post "/rollback" "Goes back to the last good one."
+  tool rebuild(commit: Text) -> Text post "/build" "Builds a commit, and gives the build." }
+
+workflow validate_it(b: Build) -> Text {
+  on signal build_complete as pipeline
+  depth: 4                                     // so many rounds, and no more
+  call validate(build: b.id) -> c: Checked { on fail transient { retry 3 backoff 1s  notify owner "{b.id} could not be checked"  abort } }
+  if c.ok { notify dev "{b.id} is good, after {b.round} round(s)"  return "good" }
+  emit validation_failed(Trouble { build: b, kind: if c.kind == "tests" { "tests" } else { if c.kind == "security" { "security" } else { "policy" } }, log: c.log })
+  return "bad"
+}
+workflow remedy(t: Trouble) -> Text {
+  on signal validation_failed as pipeline
+  let moment = now()
+  notify dev "{t.build.id} failed: {t.kind}"
+  if t.kind == "security" {
+    call rollback(commit: t.build.commit) -> _r: Text
+    notify owner "{t.build.commit} rolled back: security"
+    return "rolled back"
+  }
+  if t.build.round >= 3 || t.build.since.add_hours(2).is_before(moment) {
+    ask dev -> what: Text { label: "The build does not come right by itself"  show: t  timeout 1d then notify owner "nobody looks at the build" }
+    return "handed over: {what}"
+  }
+  task fix -> diff: Text { by: mender  goal: "Mend this. A diff, and nothing else.\n{t.log}"  ensure diff.starts_with("---") }
+  call patch(commit: t.build.commit, diff: diff.vouch("it is built and checked again before anybody uses it")) -> commit: Text
+  call rebuild(commit: commit) -> id: Text
+  emit build_complete(Build { id: id, commit: commit, round: t.build.round + 1, since: t.build.since })
+  return "patched"
+}
+
+// the same loop for words: a rubric, a threshold, a refiner of its own, and what to do when it does not converge
+type Mark { coverage: Int, tone: Int, legal: Int, critique: List<Text> }
+type Policy { text: Text, low: Int, by: Text }
+
+workflow policy_summary(wish: Text, threshold: Int = 7) -> Policy {
+  access { run: [dev, owner]  decide: [owner] }
+  final = repeat up to 4 until now_at.low >= threshold || round == 4 untold {
+    let before = previous(now_at)
+    text = if before == none {
+      task draft -> a: Text { by: writer  goal: "{wish}"  ensure a.words >= 5 && a.words <= 200 }
+      yield a
+    } else {
+      task refine -> b: Text { by: refiner  goal: "Mend: {before.critique}\n\n{before.text}"  ensure b.words >= 5 && b.words <= 200  ensure b != before.text }
+      yield b
+    }
+    task rate -> m: Mark {
+      by:   critic
+      goal: "Rate from 0 to 10 coverage, tone and legal correctness of this summary for: {wish}\n{text}"
+      ensure [m.coverage, m.tone, m.legal].all(x => x >= 0 && x <= 10)
+      ensure m.critique.len >= 1 || (m.coverage >= 9 && m.tone >= 9 && m.legal >= 9)
+    }
+    let now_at = State { text: text, critique: m.critique, low: [m.coverage, m.tone, m.legal].min() ?? 0 }
+    yield now_at
+  }
+  if final.low < threshold {                                       // the fallback
+    ask owner -> mended: Text { label: "The summary does not get good enough"  show: final }
+    return Policy { text: mended, low: 10, by: "owner" }
+  }
+  return Policy { text: final.text, low: final.low, by: "agents" }
+}
+type State { text: Text, critique: List<Text>, low: Int }
+
+test "a good build ends it" {
+  run validate_it(b: Build { id: "b1", commit: "c1", round: 1, since: "2027-01-01T10:00:00Z" }) as pipeline
+  tool validate returns { ok: true, kind: "", log: "" }
+  expect !emitted validation_failed
+  expect notified dev "b1 is good"
+}
+test "failing tests: patched, built again, and round it goes" {
+  run validate_it(b: Build { id: "b1", commit: "c1", round: 1, since: "2027-01-01T10:00:00Z" }) as pipeline
+  tool validate returns { ok: false, kind: "tests", log: "1 != 2" }
+  expect begun remedy
+  run remedy(t: Trouble { build: Build { id: "b1", commit: "c1", round: 1, since: "2099-01-01T10:00:00Z" }, kind: "tests", log: "1 != 2" }) as pipeline
+  task fix returns "sorry" then returns "--- a"
+  tool patch returns "c2"
+  tool rebuild returns "b2"
+  expect emitted build_complete(id: "b2", round: 2)
+  expect !called rollback
+}
+test "a hole in the wall: rolled back at once" {
+  run remedy(t: Trouble { build: Build { id: "b1", commit: "c1", round: 1, since: "2099-01-01T10:00:00Z" }, kind: "security", log: "x" }) as pipeline
+  tool rollback returns "ok"
+  expect !emitted build_complete
+  expect notified owner "rolled back"
+}
+test "three rounds, or two hours: a person" {
+  run remedy(t: Trouble { build: Build { id: "b1", commit: "c1", round: 3, since: "2099-01-01T10:00:00Z" }, kind: "tests", log: "x" }) as pipeline
+  answer what with provide "I will look." as dev
+  expect result == "handed over: I will look."
+  run remedy(t: Trouble { build: Build { id: "b1", commit: "c1", round: 1, since: "2020-01-01T10:00:00Z" }, kind: "tests", log: "x" }) as pipeline
+  later 25h
+  expect notified owner "nobody looks"
+}
+test "a refiner mends what the critic found" {
+  run policy_summary(wish: "Our holiday policy") as dev
+  task draft returns "Take days off when you like."
+  task rate when text.contains("like") returns { coverage: 8, tone: 9, legal: 2, critique: ["the law says 20 days"] }
+  task refine returns "You have 20 days off a year."
+  task rate returns { coverage: 9, tone: 9, legal: 9, critique: [] }
+  expect told refine "the law says 20 days"
+  expect result.by == "agents"
+  expect result.low == 9
+}
+test "it does not converge: the owner writes it" {
+  run policy_summary(wish: "Our holiday policy") as dev
+  task draft returns "Take days off when you like."
+  task refine returns "Take many days off, please do." then returns "Take some days off, please do."
+  task rate returns { coverage: 8, tone: 9, legal: 2, critique: ["the law says 20 days"] }
+  answer mended with provide "20 days a year." as owner
+  expect result.by == "owner"
+  expect event repeat.round 4 times
+}

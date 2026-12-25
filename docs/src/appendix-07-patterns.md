@@ -21,11 +21,13 @@ The tables below are ours: 40 of the forty-three are called *yes*, written as th
 way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
 a pattern that leads from anywhere to anywhere becomes a loop.
 
-**Somebody else rates it lower.** Three times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
-(without this page) and the compiler. The last of them gave direct support to 36 of these forty-three and partial support to 7: the multi-merge (8), arbitrary cycles (10), cancelling
+**Somebody else rates it lower.** Four times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
+(without this page) and the compiler. The last of them to rate these gave direct support to 36 of these forty-three and partial support to 7: the multi-merge (8), arbitrary cycles (10), cancelling
 a region (25), what is begun again while it is still under way (28, 31, 33) and the general synchronizing merge (38). In the first of the three rounds it had been 23, 19, and
 one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
 has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
+[In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
+Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support.
 
 ## Splitting, choosing and coming together
 
@@ -111,7 +113,8 @@ as deep as its data is worked out by a function.
 
 ## Agents
 
-`agents.leash` has the ways *Building effective agents* describes, and one more.
+`agents.leash` has the ways *Building effective agents* describes, the hedged call, and the two that other lists add: agents that hand a task on, and
+agents that talk.
 
 | Pattern | In Leash |
 |---|---|
@@ -122,6 +125,9 @@ as deep as its data is worked out by a function.
 | Orchestrator and workers | a `task` that hands in a `List<Part>`, held to its shape and length, then `for part in parts parallel 6` |
 | Evaluator and optimizer | `repeat up to 4 until review.good`, with `previous(review)` told to the writer; or [`ensure judge by`](ch06-03-judges.md) |
 | Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
+| Handoff, or swarm | [`handoffs: [billing, tech] up to 4`](ch08-05-together.md#handing-a-task-over-handoffs): whoever has the task gives it to another, who has tools and knowledge of its own |
+| Group chat, or debate | [`speakers: [writer, critic] up to 6`](ch08-05-together.md#agents-that-talk-speakers): one leads, gives the floor, and decides |
+| Circuit breaker | [`rest: 10m after 5 failures`](ch10-02-kinds.md#a-service-that-is-down-rest) in the agent, over all the runs; [`isolated as lost trip 5`](appendix-01-reference.md#for) in a loop |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
 | Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |
 | Entity, or actor | [`one per user`](ch11-07-one-for-each.md) with `on signal`: one run at a time for each, with notes of its own. One that stays waits for the signals that concern it and ends with [`begin again(...)`](ch11-06-long-lives.md) |

@@ -1,0 +1,57 @@
+// Pattern 20, Late Distribution: Service Car is given to a mechanic once one has room, though the car is there already.
+use roles { garage, mechanic }
+
+lock bench(who: Text) at most 2
+
+workflow service(car: Text, team: List<Text>) -> Text {
+  access { run: [garage] }
+  let done = hold bench(one of team) within 30d -> who {
+    ask mechanic(who) -> serviced: Text { label: "Service the car"  show: car }
+    yield "{serviced} by {who}"
+  }
+  return done
+}
+
+test "both have two: the fifth car waits, and nobody hears of it" {
+  run service(car: "C-1", team: ["ali", "bea"]) as garage
+  expect waiting
+  run service(car: "C-2", team: ["ali", "bea"]) as garage
+  expect waiting
+  run service(car: "C-3", team: ["ali", "bea"]) as garage
+  expect waiting
+  run service(car: "C-4", team: ["ali", "bea"]) as garage
+  expect event ask.waiting 1 times
+  expect waiting
+  run service(car: "C-5", team: ["ali", "bea"]) as garage
+  expect waiting
+  expect event ask.waiting 0 times
+  expect event lock.waiting
+}
+
+test "there is room" {
+  given bench("ali") held
+  given bench("ali") held
+  run service(car: "C-5", team: ["ali", "bea"]) as garage
+  answer serviced with provide "oil" as mechanic who bea
+  expect result == "oil by bea"
+}
+
+test "an hour later there is still no room" {
+  given bench("ali") held for 2h
+  given bench("ali") held for 5h
+  run service(car: "C-5", team: ["ali"]) as garage
+  later 1h
+  expect waiting
+  expect event lock.waiting
+  expect event ask.waiting 0 times
+}
+
+test "room comes, and he hears of it" {
+  given bench("ali") held for 2h
+  given bench("ali") held for 5h
+  run service(car: "C-5", team: ["ali"]) as garage
+  later 3h
+  answer serviced with provide "oil" as mechanic who ali
+  expect result == "oil by ali"
+  expect event lock.waiting
+}

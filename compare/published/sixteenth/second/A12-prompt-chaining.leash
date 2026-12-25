@@ -1,0 +1,55 @@
+// A12: plan, write code, test it (outside), mend or go on, explain. Each step reads what the one before made; all of it is on record.
+use roles { owner }
+agent coder { provider: http  url: "http://127.0.0.1:21602/turn"  on fail { retry 1  notify owner "the chain broke"  abort } }
+type Plan { steps: List<Text>, risky: Bool }
+type Tested { ok: Bool, output: Text }
+api ci { url: "http://127.0.0.1:21601"  tool run_tests(code: Text) -> Tested reads post "/tests" "Runs the tests on the code."  tool docs(about: Text) -> Text reads get "/docs" "Our house style." }
+
+main(goal: Text) -> Text {
+  agent: coder
+  task make_plan -> plan: Plan { goal: "Plan the code for {goal}"  ensure plan.steps.len >= 1 && plan.steps.len <= 6  ensure plan.steps.all(s => s.words <= 20) }
+  call docs(about: goal) -> style: Text                                    // enrichment between two steps
+  if plan.risky { ask owner -> ok: Approval { label: "A risky plan. Go on?"  show: plan } }   // a branch
+  code = repeat up to 3 until t.ok {
+    task write_code -> src: Text {
+      goal: "Write it. The plan: {plan.steps}. The style: {style}. {if (previous(t)?.ok ?? true) { "" } else { "The tests said: {previous(t)?.output ?? ""}" }}"
+      ensure src.contains("fn ") else "it is a function"
+    }
+    call run_tests(code: src) -> t: Tested                                 // validation from outside
+    yield src
+  }
+  task explain -> words: Text { goal: "Explain this to the user in two sentences: {code}"  ensure words.sentences.len <= 2 }
+  return words
+}
+test "each step builds on the last, and the tests send it back once" {
+  run main(goal: "add two numbers") as owner
+  task make_plan returns { steps: ["take a and b", "give a + b"], risky: false }
+  tool docs returns "short names"
+  task write_code when round == 1 returns "add a b"  then returns "fn add(a,b) = a - b"
+  tool run_tests when code.contains("-") returns { ok: false, output: "2+2 gave 0" }
+  tool run_tests when code.contains("+") returns { ok: true, output: "" }
+  task write_code when round == 2 returns "fn add(a,b) = a + b"
+  task explain returns "It adds two numbers."
+  expect told write_code "give a + b"
+  expect told write_code "short names"
+  expect told write_code "2+2 gave 0"
+  expect told explain "a + b"
+  expect result == "It adds two numbers."
+}
+test "the branch: a risky plan is refused, and no code is written" {
+  run main(goal: "drop the table") as owner
+  task make_plan returns { steps: ["drop it"], risky: true }
+  tool docs returns "short names"
+  answer ok with reject "no" as owner
+  expect !asked coder in write_code
+  expect failed
+}
+test "it never passes" {
+  run main(goal: "x") as owner
+  task make_plan returns { steps: ["y"], risky: false }
+  tool docs returns "s"
+  task write_code returns "fn x"
+  tool run_tests returns { ok: false, output: "no" }
+  expect called run_tests 3 times
+  expect failed
+}

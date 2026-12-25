@@ -769,8 +769,8 @@ pub struct Settled {
     pub numbers: HashSet<usize>,
     /// For each task (`name@line`), the names its `reads:` lists whose
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
-    /// `File`, or a list of them): what its model is shown.
-    pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// `File`) or hold some, and the type of each: what its model is shown.
+    pub files_read: std::collections::HashMap<String, Vec<(String, Type)>>,
     /// The type of what each `let` of a workflow gives (`name@line`).
     pub lets: std::collections::HashMap<String, Type>,
     /// The agents that a step names outright (`agent: writer`, `by: senior`),

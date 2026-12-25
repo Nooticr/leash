@@ -1,0 +1,20 @@
+// Pattern 1, Direct Distribution: "the Fix Bentley task must only be undertaken by Fred"
+use roles { mechanic, manager, partner }
+
+type Staff { name: Text, role: Text, can: List<Text>, years: Int, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+workflow bentley(plate: Text) -> Text {
+  access { run: [manager] }
+  ask mechanic("fred") -> fixed: Text { label: "Fix the Bentley"  show: plate }
+  return "{fixed}, by {work(fixed).who}"
+}
+
+test "only Fred" {
+  run bentley(plate: "B-1") as manager who mo
+  answer fixed with provide "done" as mechanic who gil refused "fred"
+  answer fixed with claim as mechanic who hana refused
+  answer fixed with provide "new clutch" as mechanic who fred
+  expect result == "new clutch, by fred"
+}

@@ -11,6 +11,7 @@ people](ch11-08-people.md)). This page is about choosing among several:
 | the person with the least to do | `let who = least_busy(team)` |
 | the person who has done this most often | `worked(team)` |
 | one drawn by chance | `let who = random(team)` |
+| whoever is there today | `let here = present(team)` |
 | one who can do it | `team.filter(a => a.can.contains("French"))` |
 | the one who did the first part | `let who = work(sort).by ?? junior` |
 
@@ -169,6 +170,8 @@ test "Ana has one open, and Ben none" {
   how often it did not (`failed`).
 - The list is of names, or of records with a `name`: `least_busy(staff.filter(p => p.can.contains("French")))` gives one of them, whole.
 - It is counted from the first run of a program that says either word. What was done before is not known.
+- Whoever is [away](ch11-08-people.md#somebody-is-away) is left out by `least_busy`, and by `in_turn` and `random` over a list of people, as long as anybody else is on it. `present(team)` gives those
+  who are there, and an empty list where nobody is.
 
 ## Whoever can: `can`
 

@@ -1,0 +1,144 @@
+// Exceptions: deadline expiry, OFF, OFC, SFF, NIL
+use roles { owner, clerk, manager, dispatcher }
+agent writer { provider: http  url: "http://127.0.0.1:21602" }
+type Job { id: Text, what: Text }
+signal called_off: Job
+queue jobs: Job by id for clerk
+
+// Deadline expiry of a person's work: said at design time, with what follows
+workflow restock(site: Text) -> Text {
+  ask clerk -> transport: Approval { label: "Confirm transport"  show: site  due in 1d  else manager after 1d  timeout 2d then abort }
+  say "loading for {site}"
+  return "confirmed for {site}"
+}
+// OFF: offered to all, not taken in two days: withdrawn and failed; nothing after it on this path, the rest of the case goes on (CWC)
+workflow base_restock(site: Text) -> Text {
+  parallel {
+    run restock(site) -> r { on fail { skip } }
+  } and {
+    ask dispatcher -> crew: Text { label: "The crew"  show: site }
+  }
+  return "{r ?? "no transport"}, crew {crew}"
+}
+test "deadline, OFF: nobody took it, it failed, the path ends and the rest goes on" {
+  run base_restock(site: "b1") as owner
+  later 2d
+  answer crew with provide "red" as dispatcher
+  expect !said "loading"
+  expect result == "no transport, crew red"
+}
+test "OFF-RCC: the whole case" {
+  run restock(site: "b1") as owner
+  later 2d
+  expect failed "no answer after 2d"
+  expect !said "loading"
+}
+
+// OFF for an item that is still offered, and only then: a deadline for the start
+workflow start_deadline(j: Job) -> Text {
+  add jobs j "new" due in 5d
+  wait until jobs.status(j.id).state != "ready" timeout 1d -> taken
+  if !taken { close jobs j blocked "nobody began it in a day"  fail "{j.id} was not begun" }
+  wait until jobs.status(j.id).state == "done" timeout 30d -> done
+  return "{j.id} done: {done}"
+}
+test "a start deadline: not begun in a day fails it" {
+  run start_deadline(j: { id: "J1", what: "x" }) as owner
+  later 1d
+  take jobs "J1" as clerk who ana refused
+  expect failed "was not begun"
+}
+test "begun in time, it may take longer" {
+  run start_deadline(j: { id: "J1", what: "x" }) as owner
+  later 20h
+  take jobs "J1" as clerk who ana
+  later 3d
+  close jobs "J1" done "ok" as clerk who ana
+  expect result == "J1 done: true"
+}
+
+// OFC: withdrawn, taken as completed, what follows is begun
+workflow tidy(room: Text) -> Text {
+  how = race {
+    ask clerk -> tidied: Text { label: "Tidy the locker room"  show: room }
+    yield tidied
+  } or { wait 2h  yield "skipped" } or { wait for signal called_off where c.id == room -> c  yield "skipped" }
+  say "the match can begin in {room}"
+  return how
+}
+test "OFC at the deadline" {
+  run tidy(room: "A") as owner
+  later 2h
+  expect said "the match can begin"
+  expect result == "skipped"
+}
+test "OFC at a word from outside" {
+  run tidy(room: "A") as owner
+  signal called_off({ id: "A", what: "" })
+  expect said "the match can begin"
+  expect result == "skipped"
+}
+
+// SFF: begun, halted, failed
+workflow advise(text: Text) -> Text {
+  ask clerk -> advice: Text { label: "Advise head office"  show: text  timeout 1d then abort }
+  say "advised"
+  return advice
+}
+test "SFF of a person's work" {
+  run advise(text: "t") as owner
+  answer advice with begin as clerk who ana
+  answer advice with draft "half" as clerk who ana
+  later 1d
+  expect !said "advised"
+  expect failed
+}
+workflow write(text: Text) -> Text {
+  task draft -> d: Text {
+    by: writer
+    goal: "Write on {text}"
+    within: 10m
+    ensure d.words < 50
+    on fail { notify owner "no draft"  abort }
+  }
+  say "drafted"
+  return d
+}
+test "SFF of an agent's work" {
+  run write(text: "t") as owner
+  task draft takes 2h returns "late"
+  later 10m
+  expect !said "drafted"
+  expect failed "10m"
+}
+workflow stopped(text: Text) -> Text {
+  parallel w { run write(text) -> d } and s while w { wait for signal called_off  -> c  stop w  fail "called off" }
+  return d ?? "none"
+}
+test "SFF at a word from outside" {
+  run stopped(text: "t") as owner
+  task draft takes 5m returns "late"
+  later 1m
+  signal called_off({ id: "A", what: "" })
+  expect !said "drafted"
+  expect failed "called off"
+}
+
+// NIL: nothing at all is done about it, and nobody is told
+api board { url: "http://127.0.0.1:21601"  tool score(m: Text) -> Text reads get "/score/{m}" "The score." }
+workflow nil(ids: List<Text>) -> Text {
+  call score(m: "x") -> s: Text? { on fail { skip } }
+  run advise("t") -> a { on fail { skip } }
+  said = for id in ids isolated as _lost { call score(m: id) -> one: Text  yield one }
+  return "{s ?? "-"} {a ?? "-"} {said.len}"
+}
+test "NIL: failures of a call, of a person's work, of an item, and nothing comes of it" {
+  run nil(ids: ["a", "b"]) as owner
+  tool score when m == "x" fails "404"
+  tool score when m == "a" fails "404"
+  tool score when m == "b" returns "1:0"
+  later 1d
+  expect result == "- - 1"
+  expect !event notify.sent
+  expect !notified owner
+}

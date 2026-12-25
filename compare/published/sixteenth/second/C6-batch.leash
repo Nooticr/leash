@@ -1,0 +1,40 @@
+// C6: every so often the marketplace's orders are fetched as a batch; each order becomes a run of its own.
+use roles { owner, clerk }
+type Order { id: Text, sum: Int }
+api market { url: "http://127.0.0.1:21601"  tool new_orders() -> List<Order> reads get "/orders" "The orders since last time." }
+api erp { url: "http://127.0.0.1:21601"  tool book(id: Text, sum: Int) -> Text once by id post "/erp" "Books an order." }
+
+workflow import_orders() -> Int {
+  schedule every 1m as owner
+  call new_orders() -> batch: List<Order> { on fail { retry 2 backoff 5s  notify owner "the marketplace does not answer"  abort } }
+  for o in batch { spawn process_order(o: o) }
+  return batch.len
+}
+workflow process_order(o: Order) -> Text {
+  one per o.id
+  call book(id: o.id, sum: o.sum) -> booked: Text { on fail { notify owner "{o.id} is not booked"  abort } }
+  if o.sum >= 30 { ask clerk -> ok: Approval { label: "A large order"  show: o } }
+  return "{o.id} booked"
+}
+test "one import, three runs" {
+  run import_orders() as owner
+  tool new_orders returns [{ id: "o1", sum: 10 }, { id: "o2", sum: 20 }, { id: "o3", sum: 30 }]
+  expect begun process_order 3 times
+  expect begun process_order(o: { id: "o2", sum: 20 })
+  expect result == 3
+}
+test "each goes its own way" {
+  run process_order(o: { id: "o1", sum: 10 }) as owner
+  tool book returns "ok"
+  expect result == "o1 booked"
+  run process_order(o: { id: "o3", sum: 30 }) as owner
+  tool book returns "ok"
+  expect waiting
+}
+test "the market does not answer: no order is begun" {
+  run import_orders() as owner
+  tool new_orders fails "503"
+  expect !begun process_order
+  expect notified owner "does not answer"
+  expect failed
+}

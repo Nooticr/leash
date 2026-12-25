@@ -1,0 +1,135 @@
+// A6: a voice line behind a telephony gateway. The gateway carries the sound; the program hears each turn, keeps the call,
+// reads the keypad, answers sentence by sentence, and stops speaking when a key is pressed.
+use roles { gate, owner }
+
+agent ear    { provider: openai  url: VOICE_URL  model: "stt"  does: speech_to_text }
+agent voice  { provider: openai  url: VOICE_URL  model: "tts"  does: text_to_speech  voice: "alloy" }
+agent helper { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A caller got no answer"  abort } }
+
+api line {
+  url: GATEWAY_URL  tries: 2
+  tool play(call: Text, n: Int, sound: Audio) -> Text reads put "/calls/{call}/play/{n}" body sound "Plays a sound to the caller."
+  tool hush(call: Text) -> Text post "/calls/{call}/hush" "Stops what is being played."
+  tool hang_up(call: Text) -> Text once post "/calls/{call}/end" "Ends the call."
+}
+
+type Heard { call: Text, n: Int, digits: Text?, sound: Audio? }
+signal heard: Heard
+
+type Caller { from: Text, account: Text, language: Text, last: Text untrusted }
+memory callers: Caller by from { keep 365d }
+session talk by id { window 12 turns  keep 7d }
+
+type Topic = "billing" | "support"
+
+workflow event(id: Text, n: Int, digits: Text? = none, sound: Audio? = none) -> Text {               // each key, each utterance, as the gateway hears it end
+  route post "/heard" as gate { key: GATE_KEY }
+  emit heard(Heard { call: id, n: n, digits: digits, sound: sound })
+  return "ok"
+}
+
+workflow speak(id: Text, n: Int, words: Text) -> Text {
+  task say_it -> sound: Audio { by: voice  goal: "{words}"  ensure sound.exists }
+  call play(call: id, n: n, sound: sound) -> ok: Text
+  return ok
+}
+
+type How = "said" | "hushed" | "unheard"
+
+workflow one_turn(id: Text, from: Text, account: Text, topic: Topic, u: Heard?, language: Text? = none) -> How {
+  agent: helper
+  if u == none || u.sound == none {
+    run speak(id: id, n: 99, words: "Please speak, or press 0 to end.") -> c
+    return "unheard"
+  }
+  let sound = u.sound
+  task hear -> said: Text? { by: ear  reads: [sound]  ensure said == none || said.words <= 200 }
+  if said == none {                          // back from speech to the keypad
+    run speak(id: id, n: u.n, words: "I did not hear you. Press 1 for yes, 2 for no.") -> e
+    return "unheard"
+  }
+  how = race {
+    task answer -> reply: Text {
+      history: talk
+      goal:  "The caller ({from}, account {account}, about {topic}) says: {said}. Answer in the caller's language ({language ?? "unknown"} last time), in short sentences."
+      reads: [talk(id)]
+      remembers: talk(id) { user: said, assistant: reply }
+      ensure reply.words <= 60
+    }
+    spoken = for s in reply.sentences as it comes {
+      run speak(id: id, n: u.n, words: s) -> ok
+      yield s
+    }
+    let done: How = "said"
+    yield done
+  } or {
+    wait for signal heard where stop.call == id && (stop.digits ?? "") == "#" from now -> stop
+    call hush(call: id) -> h: Text
+    let cut: How = "hushed"
+    yield cut
+  }
+  return how
+}
+
+workflow call_in(id: Text, from: Text) -> Text {
+  route post "/calls" as gate { key: GATE_KEY  wait: 0s }
+  agent: helper
+  recall callers(from) -> known
+
+  // the menu, by keypad
+  run speak(id: id, n: 0, words: "Press 1 for billing. Press 2 for support.") -> a
+  wait for signal heard where k.call == id && k.digits != none timeout 15s -> k
+  let topic: Topic = if (k?.digits ?? "") == "1" { "billing" } else { "support" }
+
+  // a number, by keypad: asked three times at most
+  account = repeat up to 3 until typed.len == 6 || round == 3 untold {
+    run speak(id: id, n: round, words: "Please enter your six digit account number.") -> b
+    wait for signal heard where d.call == id && d.digits != none from now timeout 20s -> d
+    let typed = d?.digits ?? ""
+    yield if typed.len == 6 { typed } else { "unknown" }
+  }
+
+  // the conversation, by voice; the key 0, or a minute of silence, ends it
+  turns = repeat up to 40 until over untold {
+    wait for signal heard where u.call == id from now timeout 60s -> u
+    let over = u == none || (u.digits ?? "") == "0"
+    if !over { run one_turn(id: id, from: from, account: account, topic: topic, u: u, language: known?.language) -> how }
+    yield round
+  }
+  remember callers(from) { account: account, language: known?.language ?? "en", last: "{topic}" }
+  call hang_up(call: id) -> end: Text
+  return "{topic}, account {account}"
+}
+
+test "menu and number by keypad, a turn by voice, a key ends it" {
+  given callers("+49 30 1") = Caller { from: "+49 30 1", account: "1", language: "de", last: "billing" }
+  run call_in(id: "c-1", from: "+49 30 1") as gate
+  task say_it returns "out/menu.wav"
+  tool play returns "ok"
+  signal heard(Heard { call: "c-1", n: 1, digits: "1" })
+  signal heard(Heard { call: "c-1", n: 2, digits: "12" })
+  signal heard(Heard { call: "c-1", n: 3, digits: "123456" })
+  signal heard(Heard { call: "c-1", n: 4, sound: "out/q.wav" })
+  signal heard(Heard { call: "c-1", n: 5, sound: "out/mumble.wav" })
+  signal heard(Heard { call: "c-1", n: 6, digits: "0" })
+  task hear when u.n == 4 returns "Warum ist meine Rechnung so hoch?"
+  task hear when u.n == 5 returns none
+  task answer returns "Sie hatten zwei Lieferungen. Beide stehen auf der Rechnung."
+  tool hang_up returns "ok"
+  expect result == "billing, account 123456"
+  expect told answer "account 123456, about billing"
+  expect told answer "de last time"
+  expect told say_it "I did not hear you. Press 1"
+  expect called play 6 times
+}
+
+test "a key pressed while it speaks stops it" {
+  run one_turn(id: "c-1", from: "+49", account: "1", topic: "support", u: Heard { call: "c-1", n: 4, sound: "out/q.wav" }) as gate
+  task hear returns "Tell me everything"
+  task answer takes 1m returns "First. Second. Third."
+  signal heard(Heard { call: "c-1", n: 5, digits: "#" })
+  tool hush returns "ok"
+  expect result == "hushed"
+  expect called hush
+}

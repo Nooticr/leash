@@ -73,6 +73,13 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
     let mut read: Vec<(Word, usize, usize)> = vec![];
     // The texts it opens: an expression may stand within one (`"{a.b}"`).
     let mut texts = vec![];
+    // What is said of a test may be of any line of it, or of the lines under
+    // one of its runs.
+    let of_test = message.starts_with("test \"");
+    let whole = of_test
+        && toks
+            .first()
+            .is_some_and(|t| t.tok == Tok::Ident("test".into()));
     let mut depth = 0i64;
     for (i, t) in toks.iter().enumerate() {
         let word = match &t.tok {
@@ -95,7 +102,11 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
                 depth -= 1;
                 // Past the end of what the line opens, or stands in.
                 let next = toks.get(i + 1).map_or(0, |n| n.line);
-                if depth < 0 || depth == 0 && next != t.line {
+                let over = match of_test {
+                    true => whole,
+                    false => next != t.line,
+                };
+                if depth < 0 || depth == 0 && over {
                     break;
                 }
                 continue;
@@ -104,7 +115,16 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
         };
         read.push((word, from + t.start, from + t.end));
     }
-    found(&read, &words).or_else(|| {
+    // One text says no more than that it is a text: it is the one that holds
+    // a name the message quotes.
+    if let [Word::Text] = words[..] {
+        let mut named = message.split('`').skip(1).step_by(2);
+        let holds = named.find_map(|q| texts.iter().find(|(a, b)| all[*a..*b].contains(q)));
+        if let Some(at) = holds {
+            return Some(*at);
+        }
+    }
+    found(all, &read, &words).or_else(|| {
         let within = |(a, b): (usize, usize)| held_in(&all[a..b]).map(move |(i, j)| (a + i, a + j));
         texts.into_iter().flat_map(within).find_map(|(a, b)| {
             let toks = crate::lexer::lex(&all[a..b]).ok()?;
@@ -120,17 +140,22 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
                     Some((word, a + t.start, a + t.end))
                 })
                 .collect();
-            found(&read, &words)
+            found(all, &read, &words)
         })
     })
 }
 
-/// Where these words stand one after the other.
-fn found(read: &[(Word, usize, usize)], words: &[Word]) -> Option<(usize, usize)> {
-    let at = read
-        .windows(words.len())
-        .position(|w| w.iter().zip(words).all(|((a, ..), b)| a == b))?;
-    Some((read[at].1, read[at + words.len() - 1].2))
+/// Where these words stand one after the other. In `Pair { x: x }` the value
+/// is meant, not the name of the field that takes it.
+fn found(all: &str, read: &[(Word, usize, usize)], words: &[Word]) -> Option<(usize, usize)> {
+    let names_a_field = |w: &[(Word, usize, usize)]| {
+        let after = all[w[0].2..].trim_start();
+        after.starts_with(':') && !after.starts_with("::")
+    };
+    let same = |w: &&[(Word, usize, usize)]| w.iter().zip(words).all(|((a, ..), b)| a == b);
+    let mut here = read.windows(words.len()).filter(same);
+    let at = here.find(|w| !names_a_field(w))?;
+    Some((at[0].1, at[words.len() - 1].2))
 }
 
 /// What stands between the braces of a text, each by its bytes.

@@ -316,6 +316,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     webhook::give_roles(file);
     staff::of_the_case(file);
     if errs.is_empty() {
+        about::begin();
         errs = check::check(file);
     }
     // Which question each `release`, `pass` and `restart` is of.

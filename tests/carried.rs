@@ -1022,6 +1022,7 @@ fn work_found_again_with_replacing_is_what_is_said_last() {
     };
     let close = |run: &str| {
         op(Op::Close {
+            anyway: false,
             queue: "fixes".into(),
             id: "a".into(),
             done: true,

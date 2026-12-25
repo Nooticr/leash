@@ -1,0 +1,87 @@
+// A15: an orchestrator plans, hands parts to researchers, writers and testers with what each needs, watches, plans again, puts it together.
+use roles { owner }
+use tools { new_task }
+agent boss { provider: http  url: "http://127.0.0.1:21602/turn"  model: "big"  system: "You lead a team."  on fail { retry 1  notify owner "the project stands still"  abort } }
+agent researcher from boss { model: "small"  system: "You find facts."  can: ["facts"] }
+agent writer     from boss { model: "mid"    system: "You write."       can: ["texts"] }
+agent tester     from boss { model: "small"  system: "You check."       can: ["quality"] }
+api web { url: "http://127.0.0.1:21601"  tool search(q: Text) -> Text reads get "/search" "Searches." }
+
+type Part { id: Text, who: Agent, what: Text, needs: List<Text> }
+type Made { id: Text, text: Text }
+type Look { enough: Bool, more: List<Part>, why: Text }
+notes project per run { made: List<Made> = []  lost: List<Text> = [] }
+
+workflow part(p: Part) -> Text {
+  // begins when what it needs is there, however long that takes
+  wait until p.needs.all(n => project.made.any(m => m.id == n) || project.lost.contains(n)) timeout 1d
+  let given = project.made.filter(m => p.needs.contains(m.id))
+  task work -> done: Text {
+    by: p.who
+    goal: "{p.what}. You are given: {given}"
+    tools: [search, new_task]                 // a worker may hand part of its part on: a second level
+    delegates: [researcher, writer]
+    makes: 3
+    within: 20m
+    ensure done.words <= 200
+    on fail { retry 1  escalate to boss  notify owner "{p.id} was not done"  abort }
+  }
+  note project.made += Made { id: p.id, text: done }
+  return done
+}
+workflow batch(parts: List<Part>) -> Int {
+  let before = project.made.len
+  for p in parts parallel 4 {
+    run part(p) -> d { on fail { skip } }
+    if d == none { note project.lost += p.id  say "lost: {p.id}" }
+  }
+  return project.made.len - before
+}
+
+main(goal: Text) -> Text {
+  agent: boss
+  task plan -> parts: List<Part> {
+    goal: "Take {goal} apart for your team. Say of each part who does it, and which parts it needs first"
+    ensure parts.len >= 1 && parts.len <= 8
+    ensure parts.all(p => p.needs.all(n => n != p.id && parts.any(q => q.id == n))) else "it needs parts that are in the plan"
+  }
+  run batch(parts) -> ok
+  repeat until look.enough || round == 3 {
+    task watch_over -> look: Look { goal: "The goal: {goal}. Made: {project.made}. Is it enough? If not, which parts more?"  ensure look.more.len <= 4  ensure look.enough || look.more.len > 0 }
+    if !look.enough { run batch(look.more) -> _n }
+  }
+  task put_together -> all: Text { goal: "One text for {goal} out of {project.made}"  ensure all.words <= 300 }
+  return all
+}
+
+test "a plan with an order in it, a part handed further down, a second look, one text" {
+  run main(goal: "a leaflet on tea") as owner
+  task plan returns [{ id: "text", who: writer, what: "write it", needs: ["facts"] }, { id: "facts", who: researcher, what: "find three facts", needs: [] }]
+  task work when p.id == "facts" calls new_task(goal: "The oldest tea", tools: ["search"], checks: ["result.words <= 20"], agent: "researcher") returns "Tea is from China."
+  task subtask calls search(q: "oldest tea") returns "China, 200 BC."
+  tool search returns "China"
+  task work when p.id == "text" returns "Drink tea. It is from China."
+  task watch_over when round == 1 returns { enough: false, more: [{ id: "check", who: tester, what: "is it true?", needs: ["text"] }], why: "nobody checked" }
+  task work when p.id == "check" returns "It is true."
+  task watch_over when round == 2 returns { enough: true, more: [], why: "" }
+  task put_together returns "Drink tea. It is from China, and that is true."
+  expect told work "Tea is from China."
+  expect asked tester in work
+  expect asked researcher
+  expect told put_together "It is true."
+  expect event task.made
+  expect result.contains("that is true")
+}
+test "a worker that fails is taken over by the boss, and one part lost does not stop the project" {
+  run main(goal: "x") as owner
+  task plan returns [{ id: "a", who: researcher, what: "a", needs: [] }, { id: "b", who: writer, what: "b", needs: ["a"] }]
+  task work when p.id == "a" fails "400 no" then fails "400 no" then returns "a, by the boss"
+  task work when p.id == "b" fails "400 no"
+  task watch_over returns { enough: true, more: [], why: "" }
+  task put_together returns "only a"
+  expect asked boss in work
+  expect said "lost: b"
+  expect notified owner "b was not done"
+  expect told put_together "a, by the boss"
+  expect result == "only a"
+}

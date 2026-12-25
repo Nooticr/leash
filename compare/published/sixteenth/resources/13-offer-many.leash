@@ -1,0 +1,32 @@
+// Pattern 13, Offer to several: Sell portfolio is offered to several stockbrokers, and none need take it.
+use roles { client, broker }
+
+workflow sell(portfolio: Text, some: List<Text>) -> Text {
+  access { run: [client] }
+  ask broker(some) -> sold: Int { label: "Sell the portfolio"  show: portfolio }
+  return "{sold} by {work(sold).who}"
+}
+
+test "whoever takes it has it, and the others have it no more" {
+  run sell(portfolio: "gold", some: ["ann", "bob", "cas"]) as client
+  answer sold with claim as broker who dan refused
+  answer sold with claim as broker who bob
+  answer sold with claim as broker who ann refused "bob"
+  answer sold with provide 90 as broker who ann refused "bob"
+  answer sold with provide 100 as broker who bob
+  expect result == "100 by bob"
+}
+
+test "given back, it is offered to all of them again" {
+  run sell(portfolio: "gold", some: ["ann", "bob", "cas"]) as client
+  answer sold with claim as broker who bob
+  answer sold with release as broker who bob
+  answer sold with provide 90 as broker who cas
+  expect result == "90 by cas"
+}
+
+test "nobody takes it" {
+  run sell(portfolio: "gold", some: ["ann", "bob"]) as client
+  later 30d
+  expect waiting
+}

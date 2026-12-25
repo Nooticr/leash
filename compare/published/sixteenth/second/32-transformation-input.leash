@@ -1,0 +1,29 @@
+// Data 32: the voltage is put into ISO form before Project Demand gets it.
+use roles { owner, clerk }
+type Reading { value: Number, unit: Text, at: Text }
+type Iso { volts: Number, day: Text }
+
+fn iso(r: Reading) -> Iso {
+  let v = match r.unit { "kV" => r.value * 1000, "mV" => r.value / 1000, _ => r.value }
+  Iso { volts: v, day: "{r.at.slice(7, 4)}-{r.at.slice(4, 2)}-{r.at.slice(1, 2)}" }
+}
+
+api forecast {
+  url: "http://127.0.0.1:21601"
+  tool project_demand(volts: Number, day: Text) -> Text reads get "/demand" "Projects the demand."
+}
+workflow project(input: Iso) -> Text { return "{input.volts} V on {input.day}" }
+
+main(voltage: Reading) -> Text {
+  run project(iso(voltage)) -> here                                                  // of a workflow
+  call project_demand(volts: iso(voltage).volts, day: iso(voltage).day) -> there: Text   // of a tool
+  ask clerk -> ok: Bool { label: "Right?"  show: iso(voltage) }                       // of a person
+  return "{here}; {there}; {ok}"
+}
+
+test "each receives it in ISO form" {
+  run main(voltage: { value: 11, unit: "kV", at: "24.12.2026" }) as owner
+  tool project_demand when volts == 11000 && day == "2026-12-24" returns "up"
+  answer ok with provide true as clerk
+  expect result == "11000 V on 2026-12-24; up; true"
+}

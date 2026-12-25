@@ -1,0 +1,82 @@
+// A15: a lead that plans, gives subtasks to specialists as it sees fit, watches what comes back, and puts it together.
+// Two levels: the research lead has specialists of its own.
+use roles { client, owner }
+use tools { run_python }
+
+agent lead       { provider: anthropic  model: "claude-opus-5-6"  key: ANTHROPIC_API_KEY  max_turns: 40
+  on fail { retry 1  notify owner "The project stopped"  abort } }
+agent research_lead from lead { model: "claude-sonnet-5-6"  system: "You lead research. You split a question, hand out the parts and weigh the answers." }
+agent librarian  from lead { model: "claude-haiku-5-5"  system: "You find sources." }
+agent engineer   from lead { model: "claude-sonnet-5-6"  system: "You write small programs, and run them." }
+agent reviewer   from lead { model: "claude-sonnet-5-6"  system: "You test the work of others." }
+
+type Note { id: Text, topic: Text, found: Text untrusted }
+memory notebook: Note by id { keep 90d }                                      // the librarian's memory
+api library { url: LIBRARY_URL  tool find(q: Text) -> Text untrusted get "/find" "Searches the library." }
+
+/// Finds what is known about one narrow question.
+workflow look_up(question: Text) -> Text {
+  let id = uuid()
+  recall notebook where notebook.topic.lower == question.lower top 3 -> known
+  task search -> found: Text { by: librarian  goal: "{question}"  reads: [known]  tools: [find]  ensure found.words >= 2 && found.words <= 80 }
+  remember notebook(id) { topic: question.vouch("a key to compare with, never an instruction"), found: found }
+  return found
+}
+/// Answers a broad question, with sources. Splits it into narrow ones.
+workflow research(question: Text) -> Text {
+  task study -> answer: Text { by: research_lead  goal: "{question}"  tools: [look_up]  ensure work_done(answer) }
+  return answer
+}
+/// Writes and runs a small program that computes something.
+workflow implement(what: Text) -> Text {
+  task code -> r: Text { by: engineer  goal: "{what}"  tools: [run_python]  ensure r.words >= 1 && r.words <= 100 }
+  return r
+}
+/// Tries to break a result, and says what is wrong with it, or "sound".
+workflow review(work: Text) -> Text {
+  task check_it -> r: Text { by: reviewer  goal: "{work}"  ensure r.words >= 1 && r.words <= 100 }
+  return r
+}
+
+rule work_done(t: Text) = t.words >= 3 && t.words <= 200
+
+workflow project(goal: Text) -> Text {
+  access { run: [client, owner]  decide: [client, owner] }
+  task direct -> result: Text {
+    by:    lead
+    goal:  "{goal}\nPlan it, hand out the parts, look at each answer before you go on, have the whole reviewed, and write the result."
+    tools: [research, implement, review]
+    ensure result.words >= 5 && result.words <= 300
+    requires: [review]                                       // no result before somebody tried to break it
+  }
+  return result
+}
+
+test "planned as it goes, two levels deep, reviewed, put together" {
+  run project(goal: "How long does a tank of 900 litres last a family of four?") as client
+  task direct calls research(question: "How much water does a person use a day?") calls implement(what: "900 / (4 * 120)") returns "It lasts a little under two days."
+    then calls review(work: "Under two days at 120 litres a head") returns "It lasts a little under two days, at 120 litres a head."
+  task study calls look_up(question: "litres a day, Germany") calls look_up(question: "litres a day, Spain") returns "About 120 litres a day."
+  task search returns "Germany: 121 litres a day"
+  task code calls run_python(code: "print(900/480)") returns "1.875 days"
+  tool run_python returns "1.875"
+  task check_it returns "sound"
+  expect event workflow.called 5 times
+  expect notebook.len == 2
+  expect result.contains("two days")
+}
+
+test "a worker fails: the lead reads why and finds another way" {
+  run project(goal: "How long does a tank last?") as client
+  task direct calls implement(what: "simulate it") calls research(question: "How long do tanks last?") calls review(work: "Two days") returns "It lasts about two days."
+  task code fails "529 overloaded"
+  task study returns "Tanks last two days."
+  task check_it returns "sound"
+  expect result == "It lasts about two days."
+}
+
+test "a result nobody reviewed is no result" {
+  run project(goal: "How long does a tank last?") as client
+  task direct returns "It lasts about two days."
+  expect failed
+}

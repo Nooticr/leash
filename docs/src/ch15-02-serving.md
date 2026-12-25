@@ -149,7 +149,8 @@ routes are for the application that owns the program, not for strangers
 
 ## Following a run
 
-`GET /runs/{id}?as=role` gives the run as `leash status` reads it. A run
+`GET /runs/{id}?as=role` gives the run as `leash status` reads it, to any role unless the workflow's
+`access` says who may [`watch`](ch11-08-people.md#who-sees-it-and-who-may-meddle). A run
 is listed by its journal's name (`sig-…`, `gather-…`, `sched-…` for one a
 signal or a schedule began), and names itself in its tool calls
 (`_meta.leash.run`) by the id on its first line: while it goes, it is read
@@ -765,6 +766,7 @@ the collector asks for.
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work; `workflow`, `run`, `step`, `queue`, `state`, `where`, `sort` and `limit` too |
 | `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on, and begun with `begin: true` |
+| `GET /worklist/away`, `POST /worklist/away` `{name, until or for, cover, fresh, as, who}`, `POST /worklist/back` `{name, as, who}` | [who is away](ch11-08-people.md#somebody-is-away), and that somebody is, or is back: what they have in hand goes on |
 | `GET /carried`, `/carried/{queue}?state=`, `/carried/figures` | the queues, the items of one, the [work figures](ch12-03-notes.md#work-figures-figures) |
 | `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/begin`, `/pass`, `/share`, `/note`, `/draft`, `/suspend`, `/resume`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `value`, `fresh`, `evidence`, `reason`, `outcome` (`done` or `blocked`), `then`; `DELETE` drops |
 | `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` `{"value": …}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |

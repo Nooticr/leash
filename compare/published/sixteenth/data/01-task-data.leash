@@ -1,0 +1,40 @@
+// Pattern 1, Task Data. The page's example: "The working trajectory variable is
+// only used within the Calculate Flight Path task."
+use roles { owner }
+
+agent pilot { provider: anthropic  model: "claude-haiku-5-5" }
+
+type Point { x: Int, y: Int }
+
+// A task made of the program's own steps. `trajectory` is declared here and is nobody else's.
+workflow calculate_flight_path(from: Point, to: Point, legs: Int = 4) -> Int {
+  let trajectory = range(0, legs).map(n => Point { x: from.x + (to.x - from.x) * n / legs, y: from.y + (to.y - from.y) * n / legs })
+  say "trajectory of {trajectory.len} points"
+  return trajectory.sum_by(p => p.x + p.y)
+}
+
+// A task for an agent: `trajectory_hint` is a data element of the task itself (its input).
+task name_the_path(length: Int, trajectory_hint: Text = "a straight line") -> title: Text {
+  goal: "A name of two words for a flight path of {length}, which is {trajectory_hint}"
+  ensure title.words == 2
+}
+
+main(goal: Point = Point { x: 40, y: 80 }) -> Text {
+  agent: pilot
+  // the same name, in the workflow around: no clash, it is another element
+  let trajectory = "not yet known"
+  run calculate_flight_path(Point { x: 0, y: 0 }, goal) -> first
+  // a second instance begins anew: nothing of the first is left in it
+  run calculate_flight_path(Point { x: 0, y: 0 }, goal, legs: 2) -> second
+  run name_the_path(first) -> title
+  return "{trajectory}: {first}, {second}, {title}"
+}
+
+test "the working trajectory is the task's own, and made anew for each instance" {
+  run main() as owner
+  task name_the_path returns "Blue Arc"
+  expect said "trajectory of 5 points"
+  expect said "trajectory of 3 points"
+  expect result == "not yet known: 300, 180, Blue Arc"
+  expect told name_the_path "a straight line"
+}

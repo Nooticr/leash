@@ -1,0 +1,64 @@
+// G6: a generator, a quality evaluator and a prompt enhancer go round. What is refined is the prompt, kept from round to round; the best draft is kept too.
+use roles { owner }
+
+agent generator { provider: http  url: MODEL_URL  system: "You write blog posts." }
+agent evaluator { provider: http  url: MODEL_URL  system: "You score a post for flow and tone, 0 to 100." }
+agent enhancer  { provider: http  url: MODEL_URL  system: "You rewrite a prompt so that the next draft is better." }
+
+type Quality { score: Int, flow: Text, tone: Text }
+type Draft   { text: Text, score: Int, round: Int }
+
+main(wish: Text = "a post on slow mornings", bar: Int = 80, most: Int = 4) -> Draft {
+  agents: [generator, evaluator, enhancer]
+  on fail { retry 1  notify owner "no post: {failure_reason}"  abort }
+  best = repeat until quality.score >= bar || round == most {
+    let prompt = previous(next) ?? wish
+    task write -> post: Text {
+      goal: "{prompt}"
+      ensure post.words >= 3 && post.words <= 900
+    }
+    task evaluate -> quality: Quality {
+      by: evaluator
+      goal: "Score this post:\n{post}"
+      ensure quality.score >= 0 && quality.score <= 100
+    }
+    let so_far = previous(kept) ?? Draft { text: "", score: -1, round: 0 }
+    let kept = if quality.score > so_far.score { Draft { text: post, score: quality.score, round: round } } else { so_far }
+    yield kept
+    if quality.score >= bar || round == most { break }
+    task enhance -> next: Text {
+      by: enhancer
+      goal: "The prompt was: {prompt}\nThe post it gave scored {quality.score}. Flow: {quality.flow}. Tone: {quality.tone}.\nWrite a better prompt for the same post."
+      ensure next.words >= 3
+      ensure next != prompt else "another prompt"
+    }
+  }
+  return best
+}
+
+test "the prompt is enhanced, and the second draft is good enough" {
+  run main() as owner
+  task write when prompt == "a post on slow mornings" returns "Mornings are slow."
+  task write when prompt.contains("one image a paragraph") returns "The kettle takes its time, and so do I."
+  task evaluate when round == 1 returns Quality { score: 40, flow: "choppy", tone: "flat" }
+  task evaluate returns Quality { score: 88, flow: "good", tone: "warm" }
+  task enhance returns "A post on slow mornings, one image a paragraph, warm"
+  expect result == Draft { text: "The kettle takes its time, and so do I.", score: 88, round: 2 }
+  expect event task.done in enhance 1 times
+  expect told enhance "Flow: choppy"
+}
+
+test "never at the bar: four rounds, and the best of them is what comes out" {
+  run main() as owner
+  task write when round == 1 returns "Mornings are one."
+  task write when round == 2 returns "Mornings are two."
+  task write when round == 3 returns "Mornings are three."
+  task write when round == 4 returns "Mornings are four."
+  task evaluate when round == 2 returns Quality { score: 70, flow: "fine", tone: "fine" }
+  task evaluate returns Quality { score: 50, flow: "dull", tone: "dull" }
+  task enhance when round == 1 returns "Try it with a cat"
+  task enhance when round == 2 returns "Try it with a dog"
+  task enhance returns "Try it with a horse"
+  expect result == Draft { text: "Mornings are two.", score: 70, round: 2 }
+  expect event task.done in write 4 times
+}

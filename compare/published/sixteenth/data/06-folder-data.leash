@@ -1,0 +1,52 @@
+// Pattern 6, Folder Data: "Selected instances of the Approve Travel Request task can access the current cash
+// reserves data element regardless of the case in which they execute, providing they nominate the folder
+// they require at case initiation."
+use roles { owner, manager }
+
+type Folder { id: Text, cash: Int, trips: List<Text> }
+
+memory folder: Folder by id                       // A, B, ...: as many as there are keys
+
+notes trip per run { folders: List<Text> = [] }   // which of them this case is bound to
+
+workflow approve(who: Text, cost: Int, from: Text) -> Text {
+  recall folder(from) -> reserves
+  ask manager -> ok: Bool { label: "Approve this trip?"  show: { who: who, cost: cost, cash: reserves?.cash } }
+  if !ok { return "{who} stays" }
+  remember folder(from) { cash: folder.cash - cost  trips: folder.trips + [who] }
+  return "{who} goes"
+}
+
+// a component that is given nothing: it goes by what the case is bound to
+workflow report() -> List<Int> {
+  left = for id in trip.folders {
+    recall folder(id) -> f
+    yield f?.cash ?? 0
+  }
+  return left
+}
+
+main(who: Text, cost: Int, folders: List<Text>) -> Text {
+  note trip.folders = folders                     // nominated as the case begins
+  run approve(who: who, cost: cost, from: folders.first ?? "none") -> said
+  run report() -> left
+  return "{said}; left {left}"
+}
+
+test "two cases share a folder, a third has two of them" {
+  given folder("A") = { id: "A", cash: 1000, trips: [] }
+  given folder("B") = { id: "B", cash: 70, trips: [] }
+
+  run main(who: "Ana", cost: 300, folders: ["A"]) as owner
+  expect waiting
+
+  run main(who: "Bo", cost: 200, folders: ["A"]) as owner          // begun while Ana's waits
+  answer ok when who == "Bo" with provide true as manager
+  expect result == "Bo goes; left [800]"
+
+  run main(who: "Cy", cost: 100, folders: ["A", "B"]) as owner
+  answer ok when who == "Cy" with provide true as manager
+  expect result == "Cy goes; left [700,70]"
+  expect folder.filter(f => f.id == "A").first?.trips == ["Bo", "Cy"]
+  expect folder.filter(f => f.id == "B").first?.trips == []
+}

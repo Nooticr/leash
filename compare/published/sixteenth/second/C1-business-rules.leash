@@ -1,0 +1,53 @@
+// C1: the discount is worked out by rules kept apart from the process; then the bill is made.
+use roles { owner, clerk }
+type Customer = "new" | "regular" | "partner"
+type Line { customer: Customer, from: Money, to: Money?, percent: Int }
+api books { url: "http://127.0.0.1:21601"  tool create_bill(order: Text, amount: Money, discount: Int) -> Text once by order post "/bills" "Makes a bill." }
+
+// the rules, as a table ...
+fn table() -> List<Line> = [
+  { customer: "new",     from: 0 EUR,    to: 100 EUR,  percent: 0 },
+  { customer: "new",     from: 100 EUR,  to: none,     percent: 3 },
+  { customer: "regular", from: 0 EUR,    to: 100 EUR,  percent: 2 },
+  { customer: "regular", from: 100 EUR,  to: 1000 EUR, percent: 5 },
+  { customer: "regular", from: 1000 EUR, to: none,     percent: 8 },
+  { customer: "partner", from: 0 EUR,    to: none,     percent: 12 },
+]
+fn by_table(sum: Money, c: Customer) -> Int {
+  table().find(l => l.customer == c && sum >= l.from && (l.to == none || sum < l.to))?.percent ?? 0
+}
+// ... or as arms the compiler checks for a case left out
+fn by_arms(sum: Money, c: Customer) -> Int {
+  match c {
+    "new"     => if sum < 100 EUR { 0 } else { 3 }
+    "regular" if sum < (100 EUR)  => 2
+    "regular" if sum < (1000 EUR) => 5
+    "regular" => 8
+    "partner" => 12
+  }
+}
+
+// the process: two steps
+main(order: Text, sum: Money, customer: Customer) -> Text {
+  let discount = by_table(sum, customer)
+  let due = sum * (1 - discount * 0.01)
+  call create_bill(order: order, amount: due, discount: discount) -> bill: Text
+  return "{bill}: {due}"
+}
+
+test "the bill of a regular customer" {
+  run main(order: "A-1", sum: 200 EUR, customer: "regular") as owner
+  tool create_bill returns "B-1"
+  expect called create_bill(discount: 5, amount: 190 EUR)
+  expect result == "B-1: 190.00 EUR"
+}
+test "the limits, both ways" {
+  run main(order: "A-1", sum: 99.99 EUR, customer: "regular") as owner
+  tool create_bill returns "B-1"
+  expect by_table(99.99 EUR, "regular") == 2
+  expect by_table(100 EUR, "regular") == 5
+  expect by_table(1000 EUR, "regular") == 8
+  expect by_table(5 EUR, "new") == by_arms(5 EUR, "new")
+  expect by_table(0 EUR, "partner") == 12
+  expect by_table(100 EUR, "new") == by_arms(100 EUR, "new")
+}

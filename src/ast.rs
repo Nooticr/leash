@@ -6311,8 +6311,9 @@ pub struct Score {
 #[derive(Debug, Clone, Default)]
 pub struct File {
     /// For each task (`name@line`), the names its `reads:` lists that are
-    /// files, as the types pass found them: what its model is shown.
-    pub files_read: std::collections::HashMap<String, Vec<String>>,
+    /// files or hold some, as the types pass found them: what its model is
+    /// shown.
+    pub files_read: std::collections::HashMap<String, Vec<(String, Type)>>,
     /// The type of what each `let` of a workflow gives (`name@line`), as the
     /// types pass found it: what a fork that gives it another value holds
     /// that value to.

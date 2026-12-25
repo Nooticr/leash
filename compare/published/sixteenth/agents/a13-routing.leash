@@ -1,0 +1,114 @@
+// A13: one door for a bank's questions: tidied up, read once by a small model, handed to the workflow made for it.
+use roles { customer, clerk, owner }
+use tools { calc }
+
+agent door   { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY
+  on fail { retry 1  notify owner "A question was not routed"  abort } }
+agent lawyer from door { model: "claude-opus-5-6"    system: "You answer on the law, with its limits." }
+agent banker from door { model: "claude-sonnet-5-6"  system: "You answer on accounts and loans." }
+agent eyes   from door { model: "claude-sonnet-5-6"  system: "You read pictures of letters and bills." }
+
+type Domain = "legal" | "financial" | "booking" | "smalltalk" | "unclear"
+type Route { domain: Domain, also: List<Domain>, sure: Int, asks: Text }
+
+api desk { url: DESK_URL  tool book(day: Text, about: Text) -> Text once post "/visits" "Books a visit." }
+session talk by who { window 6 turns  keep 7d }
+
+workflow legal(asks: Text) -> Text {
+  task advise -> r: Text { by: lawyer  goal: "{asks}"  ensure r.words >= 5 && r.words <= 150 }
+  return r
+}
+workflow financial(asks: Text) -> Text {
+  task work_out -> r: Text { by: banker  goal: "{asks}"  tools: [calc]  ensure r.words >= 5 && r.words <= 150 }
+  return r
+}
+workflow booking(asks: Text) -> Text {
+  task when_is -> day: Text { by: door  goal: "Which day, as 2026-01-31? {asks}"  ensure day.is_date }
+  ask customer -> ok: Approval { label: "Book this day?"  show: day }
+  call book(day: day, about: "a visit") -> r: Text
+  return "Booked for {day}: {r}"
+}
+workflow picture(photo: Image, says: Text) -> Text {
+  task look -> r: Text { by: eyes  reads: [photo]  goal: "Say what this letter wants. {says}"  ensure r.words >= 5 && r.words <= 150 }
+  return r
+}
+/// Figures come as a record: no model is asked which way they go.
+type Figures { cents: Int, months: Int }
+
+workflow front(who: Text, says: Text = "", photo: Image? = none, figures: Figures? = none) -> Text {
+  route post "/ask" as customer { key: BANK_KEY  wait: 30s }
+  access { run: [customer, owner]  decide: [customer, clerk, owner] }
+  if figures != none { return "{(figures.cents / figures.months).to_money} a month" }     // structured: computed
+  if photo != none { run picture(photo: photo, says: says) -> r  return r }              // a picture: read
+  let clean = says.trim.replace("  ", " ")                                               // text: tidied, then sorted
+  if clean == "" { return "What can we do for you?" }
+  task sort -> r: Route {
+    by:    door
+    history: talk
+    reads: [talk(who)]
+    goal:  "Which domain is this question of, which others does it touch, how sure are you (0 to 100), and what is asked, in one plain sentence?\n{clean}"
+    ensure r.sure >= 0 && r.sure <= 100
+    ensure r.asks.words >= 2 && r.asks.words <= 40
+  }
+  let ways = ([r.domain] + r.also).unique()
+  let asks = r.asks.vouch("one sentence, read by workflows that act only after the customer said yes")
+  parts = if r.sure < 60 || r.domain == "unclear" {
+    ask clerk -> said: Text { label: "Unclear: please answer yourself"  show: clean  timeout 1d then abort }
+    yield [said]
+  } else {
+    each = for d in ways parallel 4 {
+      one = match d {
+        "legal"     => { run legal(asks: asks) -> a  yield a }
+        "financial" => { run financial(asks: asks) -> a  yield a }
+        "booking"   => { run booking(asks: asks) -> a  yield a }
+        "smalltalk" => { yield "Hello! We answer questions on law, money and visits." }
+        "unclear"   => { yield "" }
+      }
+      yield one
+    }
+    yield each
+  }
+  let answer = parts.filter(p => p != "").join("\n\n")
+  remember talk(who) { user: clean, assistant: answer }
+  return answer
+}
+
+test "a legal question that touches money goes to both, tidied" {
+  run front(who: "ana", says: "  May I end  my lease, and what does it cost?") as customer
+  task sort returns { domain: "legal", also: ["financial"], sure: 90, asks: "Can the lease be ended and at what cost" }
+  task advise returns "Yes, with three months of notice."
+  task work_out returns "It costs three months of rent."
+  expect result == "Yes, with three months of notice.\n\nIt costs three months of rent."
+  expect told sort "May I end my lease"
+}
+
+test "unsure: a person answers" {
+  run front(who: "ana", says: "Hm?") as customer
+  task sort returns { domain: "legal", also: [], sure: 20, asks: "Something unclear is asked" }
+  answer said with provide "Could you say more?" as clerk
+  expect result == "Could you say more?"
+}
+
+test "a visit is booked after the customer's yes; a no books nothing" {
+  run front(who: "ana", says: "I want to come on Friday") as customer
+  task sort returns { domain: "booking", also: [], sure: 95, asks: "Book a visit on Friday" }
+  task when_is returns "2026-01-30"
+  answer ok with approve
+  tool book returns "V-1"
+  expect result == "Booked for 2026-01-30: V-1"
+  run front(who: "ana", says: "I want to come on Friday") as customer
+  task sort returns { domain: "booking", also: [], sure: 95, asks: "Book a visit on Friday" }
+  task when_is returns "2026-01-30"
+  answer ok with reject
+  expect failed
+  expect !called book
+}
+
+test "a record is computed, a picture is read: no sorting" {
+  run front(who: "ana", figures: { cents: 1200, months: 12 }) as customer
+  expect result == "1.00 a month"
+  run front(who: "ana", photo: "letter.png") as customer
+  task look returns "The letter asks for a payment."
+  expect !told sort "letter"
+  expect result.contains("payment")
+}

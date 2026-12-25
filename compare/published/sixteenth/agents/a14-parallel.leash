@@ -1,0 +1,55 @@
+// A14: many documents, each seen from several sides at once; what comes back is lined up, checked, freed of doubles, summed up.
+use roles { analyst, owner }
+
+agent reader { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  on fail { retry 1  notify owner "A document was not read"  abort } }
+agent editor from reader { model: "claude-opus-5-6" }
+
+type Doc { id: Text, text: Text }
+type Finding { doc: Text, view: Text, claim: Text, weight: Int }
+type Drafted { style: Text, text: Text }
+type Report { text: Text, lost: List<Text>, findings: List<Finding> }
+
+workflow study(docs: List<Doc>, views: List<Text> = ["risk", "cost", "law"], at_once: Int = 8) -> Report {
+  agent: reader
+  let work = docs.flat_map(d => views.map(v => (d, v)))
+  // the same reasoning over many items
+  read = for (d, v) in work parallel at_once isolated as lost trip 50% {
+    task find -> fs: List<Finding> {
+      goal: "From the side of {v}: what matters in this document? At most three findings.\n{d.text}"
+      ensure fs.len <= 3
+      ensure fs.all(f => f.doc == d.id && f.view == v)       else "each finding names its document and its side"
+      ensure fs.all(f => f.weight >= 1 && f.weight <= 10)
+    }
+    yield fs
+  }
+  let one_each = read.flatten().unique_by(f => "{f.doc} {f.claim.lower.trim}").sort_by(f => 0 - f.weight)
+  // several drafts, for the sake of variety
+  drafts = for style in ["plain", "bold", "numbers first"] parallel 3 {
+    task draft -> t: Text { goal: "A summary in the style: {style}. Findings: {one_each}"  ensure t.words >= 5 && t.words <= 150 }
+    yield Drafted { style: style, text: t }
+  }
+  task merge -> text: Text {
+    by:    editor
+    goal:  "Make one summary of the best of these drafts."
+    reads: [drafts, one_each]
+    ensure text.words >= 5 && text.words <= 200
+    ensure one_each.map(f => f.doc).unique().all(id => text.contains(id))  else "every document that had a finding is named"
+  }
+  return Report { text: text, lost: lost.map((i, why) => "{work.at(i)}: {why}"), findings: one_each }
+}
+
+test "side by side, one lost, doubles dropped, the rest lined up and summed up" {
+  run study(docs: [{ id: "D1", text: "a" }, { id: "D2", text: "b" }], views: ["risk", "cost"]) as analyst
+  task find when d.id == "D1" && v == "risk" takes 60s returns [{ doc: "D1", view: "risk", claim: "The roof leaks", weight: 7 }]
+  task find when d.id == "D1" && v == "cost" takes 60s returns [{ doc: "D1", view: "cost", claim: "the roof leaks ", weight: 5 }]
+  task find when d.id == "D2" && v == "risk" takes 60s returns [{ doc: "D9", view: "risk", claim: "Wrong", weight: 2 }] then returns [{ doc: "D2", view: "risk", claim: "It is dark", weight: 9 }]
+  task find when d.id == "D2" && v == "cost" fails "529 overloaded"
+  task draft returns "D1 leaks and D2 is dark."
+  task merge returns "Only the roof of D1 leaks." then returns "D1 leaks, and D2 is dark."
+  later 125s                       // one after the other they would take four minutes
+  expect told find "each finding names its document"
+  expect told merge "every document that had a finding is named"
+  expect result.findings.map(f => f.claim) == ["It is dark", "The roof leaks"]
+  expect result.lost.len == 1
+  expect event task.started in draft 3 times
+}

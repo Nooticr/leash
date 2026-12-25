@@ -1,0 +1,132 @@
+// M5: a customer talks to one desk at a time. The desk that has them answers, or gives them over to another, which then has them
+// (in the next message too), with all that was said and looked up. At most four hands, then a person.
+use roles { portal, support, owner }
+
+agent base { provider: http  url: MODEL_URL  max_turns: 6
+  on fail { retry 1  notify support "A customer got no answer"  abort } }
+agent triage    from base { system: "You are the first desk. Handle what is common; give over what is not." }
+agent technical from base { system: "You are the network desk." }
+agent financial from base { system: "You settle bills." }
+agent account   from base { system: "You restore access to accounts." }
+
+knowledge network { from: "kb/network/*.md"  index: bm25 }
+knowledge billing { from: "kb/billing/*.md"  index: bm25 }
+
+api crm { url: SHOP_URL
+  tool line_state(customer: Text) -> Text get "/lines/{customer}" "The state of a customer's line."
+  tool bills(customer: Text) -> Text get "/bills/{customer}" "Their last bills."
+  tool credit(customer: Text, cents: Int) -> Text once by customer post "/credits/{customer}" "Credits a customer."
+}
+policy {
+  approve tool_call crm.credit by support
+}
+
+type Desk = "triage" | "technical" | "financial" | "account"
+enum Move {
+  Reply(text: Text)              /// the answer to the customer; nothing more is needed now
+  Handoff(to: Desk, why: Text)   /// another desk can do this better: all of it goes to them
+  Human(why: Text)               /// it matters, and none of the desks can do it
+}
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text untrusted, calls: List<TaskCall> }
+type Did { move: Move, calls: List<TaskCall> }
+fn elsewhere(m: Move, me: Desk) -> Bool = match m { Handoff(to, why) => to != me  _ => true }
+
+// Who has a conversation now, and what was said in it.
+type Held { thread: Text, desk: Desk? }
+memory held: Held by thread { keep 30d }
+session talk by thread { window 30 turns  calls  keep 30d }
+
+workflow at_desk(desk: Desk, customer: Text, thread: Text, message: Text untrusted, passed: List<Said>, hops: Int) -> Did {
+  recall talk(thread) -> before
+  let history = before.flat_map(t => [Said { role: "user", text: t.user, calls: [] }, Said { role: "assistant", text: t.assistant, calls: [] }]) + passed
+  match desk {
+    "triage" => {
+      task greet -> move: Move { by: triage  history: history  goal: "{message}"
+        without: [Handoff when hops >= 4]  ensure elsewhere(move, desk) else "you have it already" }
+      return Did { move: move, calls: work(greet).calls }
+    }
+    "technical" => {
+      task look -> move: Move { by: technical  history: history  goal: "{message}"
+        knows: [network top 1 about message]  tools: [line_state(customer: customer)]
+        without: [Handoff when hops >= 4]  ensure elsewhere(move, desk) else "you have it already" }
+      return Did { move: move, calls: work(look).calls }
+    }
+    "financial" => {
+      task settle -> move: Move { by: financial  history: history  goal: "{message}"
+        knows: [billing top 1 about message]  tools: [bills(customer: customer), credit(customer: customer)]
+        without: [Handoff when hops >= 4]  ensure elsewhere(move, desk) else "you have it already" }
+      return Did { move: move, calls: work(settle).calls }
+    }
+    "account" => {
+      task restore -> move: Move { by: account  history: history  goal: "{message}"
+        without: [Handoff when hops >= 4]  ensure elsewhere(move, desk) else "you have it already" }
+      return Did { move: move, calls: work(restore).calls }
+    }
+  }
+}
+
+main(customer: Text, thread: Text, message: Text untrusted) -> Text {
+  access { run: [portal]  decide: [support] }
+  recall held(thread) -> h
+  answer = repeat up to 6 until over untold {
+    let desk: Desk = previous(next) ?? h?.desk ?? "triage"
+    let passed = previous(so_far) ?? []
+    run at_desk(desk, customer, thread, message, passed, round - 1) -> did
+    let next: Desk = match did.move { Handoff(to, why) => to  _ => desk }
+    let so_far = passed + [Said { role: "assistant", text: match did.move { Handoff(to, why) => "({desk}) over to {to}: {why}"  _ => "" }, calls: did.calls }]
+    let over = match did.move { Handoff(to, why) => false  _ => true }
+    out = match did.move {
+      Reply(text) => { yield text }
+      Handoff(to, why) => { yield "" }
+      Human(why) => {
+        ask support -> reply: Text { label: "A customer needs a person"  show: { customer: customer, asked: message, why: why, so_far: so_far } }
+        yield reply
+      }
+    }
+    if over { remember held(thread) { desk: desk } }
+    yield out
+  }
+  remember talk(thread) { user: message, assistant: answer }
+  return answer
+}
+
+test "triage, then the network, then the bills, then a person" {
+  run main(customer: "c-1", thread: "t-1", message: "No internet for ten days, and you billed me the month!") as portal
+  tool line_state returns "error 651 since the storm"
+  tool bills returns "June 30.00"
+  task greet returns Handoff(to: "technical", why: "the line is down")
+  task look calls line_state() then returns Handoff(to: "financial", why: "the line is mended now; ten days are to be credited")
+  task settle calls bills() then returns Human("they ask for the whole month")
+  answer reply with provide "We credit the whole month." as support
+  expect result == "We credit the whole month."
+  expect told look "over to technical: the line is down"
+  expect told settle "ten days are to be credited"
+  expect told settle "error 651 since the storm"
+  expect !told settle "You are the first desk"
+  expect told look "Line error 651"
+  expect !told settle "Line error 651"
+}
+
+test "whoever has the customer keeps them in the next message, and a credit waits for a person's yes" {
+  given held("t-1") = Held { thread: "t-1", desk: "financial" }
+  given talk("t-1") = [TalkTurn { user: "You billed me twice", assistant: "I see it" }]
+  run main(customer: "c-1", thread: "t-1", message: "So give it back") as portal
+  tool credit returns "credited"
+  task settle calls credit(cents: 3000) then returns Reply("30.00 are on your next bill.")
+  answer settle with approve as support
+  expect result == "30.00 are on your next bill."
+  expect !asked triage
+  expect told settle "You billed me twice"
+}
+
+test "they may not pass a customer round for ever" {
+  run main(customer: "c-1", thread: "t-1", message: "Hm") as portal
+  tool line_state returns "fine"
+  task greet returns Handoff(to: "technical", why: "?")
+  task look returns Handoff(to: "triage", why: "?")
+  task greet when hops >= 4 returns Handoff(to: "technical", why: "?") then returns Human("nobody here can help")
+  answer reply with provide "Hello, this is Bo." as support
+  expect result == "Hello, this is Bo."
+  expect told greet "may not be `Handoff`"
+}

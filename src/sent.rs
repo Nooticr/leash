@@ -34,23 +34,30 @@ pub fn is_file(t: &Type) -> bool {
 
 /// Whether a value of this type may hold a file.
 pub fn holds_a_file(t: &Type, f: &File) -> bool {
-    fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
+    !files_of("", t, f).is_empty()
+}
+
+/// The files that a value of this type may hold, and what each is: of a `q`
+/// of the type `Claim`, `q.photo` and its `Image`.
+pub fn files_of(name: &str, t: &Type, f: &File) -> Vec<(String, Type)> {
+    fn go(at: &str, t: &Type, f: &File, seen: &mut Vec<String>, out: &mut Vec<(String, Type)>) {
         match t {
-            t if is_file(t) => true,
-            Type::List(i) | Type::Map(i) | Type::Optional(i) => go(i, f, seen),
+            t if is_file(t) => out.push((at.to_string(), t.clone())),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => go(at, i, f, seen, out),
             Type::Named(n) if !seen.contains(n) => {
                 seen.push(n.clone());
-                f.type_decl(n).is_some_and(|d| {
-                    d.fields
-                        .iter()
-                        .chain(d.variants.iter().flat_map(|x| x.fields.iter()))
-                        .any(|(_, ty)| go(ty, f, seen))
-                })
+                let Some(d) = f.type_decl(n) else { return };
+                let shapes = d.variants.iter().flat_map(|x| x.fields.iter());
+                for (field, ty) in d.fields.iter().chain(shapes) {
+                    go(&format!("{at}.{field}"), ty, f, seen, out);
+                }
             }
-            _ => false,
+            _ => {}
         }
     }
-    go(t, f, &mut vec![])
+    let mut out = vec![];
+    go(name, t, f, &mut vec![], &mut out);
+    out
 }
 
 /// `v`, with every file in it as `each` makes it.

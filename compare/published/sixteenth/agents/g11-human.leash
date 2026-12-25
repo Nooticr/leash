@@ -1,0 +1,83 @@
+// G11: patient records are anonymised, then the run stops at a checkpoint: a compliance officer is written to through
+// an outside messaging system, and answers through it. Yes: the set is released. No: it is done again with their corrections.
+use roles { owner, officer }
+
+agent redactor {
+  provider: http  url: MODEL_URL
+  system: "You remove everything that could tell who a patient is: names, dates of birth, addresses, numbers."
+  on fail { retry 1  notify owner "A dataset was left"  abort }
+}
+
+type Row { id: Int, note: Text }
+type Review { run: Text, round: Int, ok: Bool, corrections: List<Text>? }
+signal reviewed: Review
+
+api messenger { url: SHOP_URL
+  tool post_message(to: Text, run: Text, round: Int, text: Text, key: Text) -> Text once by key post "/messages" "Writes to a person."
+}
+api research { url: SHOP_URL
+  tool release(name: Text, rows: List<Row>) -> Text once by name post "/datasets/{name}" "Gives a dataset to the researchers."
+}
+
+// The messaging system calls here with what the officer said.
+webhook "/reviews" from token "X-Review-Token" key REVIEW_KEY as officer {
+  on any r: Review emit reviewed(r)
+}
+
+main(name: Text, rows: List<Row>) -> Text {
+  agent: redactor
+  let me = run_id()
+  final = repeat up to 3 until clean {
+    let asked = previous(corrections) ?? []
+    let last = previous(safe) ?? []
+    task redact -> safe: List<Row> {
+      goal:  "Anonymise these records. What the compliance officer asked for so far: {asked.join("; ")}"
+      reads: [rows, last]
+      ensure safe.map(r => r.id) == rows.map(r => r.id) else "every record, and no other"
+      ensure safe.all(r => !r.note.matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")) else "no dates"
+    }
+    call post_message(to: "compliance", run: me, round: round, key: "{me}/{round}", text: safe.map(r => r.note).join("\n")) -> sent: Text
+    wait for signal reviewed where r.run == me && r.round == round timeout 5d -> r
+    if r == none { fail "nobody reviewed {name} in five days" }
+    let clean = r.ok
+    let corrections = asked + (r.corrections ?? []).map(c => c.vouch("the officer's own words, by the signed webhook"))
+    yield safe
+  }
+  call release(name: name, rows: final) -> where_it_is: Text
+  return where_it_is
+}
+
+test "sent back once with a correction, then released" {
+  run main(name: "asthma", rows: [Row { id: 1, note: "Ana Roy, 1980-02-01, Lyon: asthma" }]) as owner
+  given me = "r-1"
+  task redact when round == 1 returns [Row { id: 1, note: "A patient in Lyon: asthma" }]
+  task redact when round == 2 returns [Row { id: 1, note: "A patient: asthma" }]
+  tool post_message returns "ok"
+  tool release returns "datasets/asthma"
+  signal reviewed(Review { run: "r-1", round: 1, ok: false, corrections: ["towns too"] })
+  signal reviewed(Review { run: "r-1", round: 2, ok: true })
+  expect done
+  expect told redact "towns too"
+  expect called post_message 2 times
+  expect called release(rows: [Row { id: 1, note: "A patient: asthma" }])
+}
+
+test "nothing goes out while nobody has answered" {
+  run main(name: "asthma", rows: [Row { id: 1, note: "Ana: asthma" }]) as owner
+  task redact returns [Row { id: 1, note: "A patient: asthma" }]
+  tool post_message returns "ok"
+  expect waiting
+  expect !called release
+}
+
+test "three times no, and nothing is released" {
+  run main(name: "asthma", rows: [Row { id: 1, note: "Ana: asthma" }]) as owner
+  given me = "r-1"
+  task redact returns [Row { id: 1, note: "A patient: asthma" }]
+  tool post_message returns "ok"
+  signal reviewed(Review { run: "r-1", round: 1, ok: false })
+  signal reviewed(Review { run: "r-1", round: 2, ok: false })
+  signal reviewed(Review { run: "r-1", round: 3, ok: false })
+  expect failed
+  expect !called release
+}

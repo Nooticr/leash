@@ -1,0 +1,43 @@
+// 23 Resource-Initiated Execution (offered), 24 System-Determined Work Queue Content,
+// 25 Resource-Determined Work Queue Content, 26 Selection Autonomy, 42 Simultaneous Execution.
+use roles { office, driver, manager }
+
+type Parcel { id: Text, town: Text, kilos: Int, rush: Bool }
+
+workflow delivery(p: Parcel) -> Text {
+  access { run: [office] }
+  let after = if p.rush { "2027-01-02" } else { "2027-01-20" }
+  ask driver -> signed: Text {
+    label: "Deliver it: who signed?"
+    show: p
+    priority high
+    due by after
+  }
+  return "{p.id} signed by {signed}, brought by {work(signed).who}"
+}
+
+workflow survey(p: Parcel) -> Text {
+  access { run: [office] }
+  ask driver -> seen: Text { label: "How is the road?"  show: p  priority low }
+  return seen
+}
+
+test "23: one takes it from those offered and is at it; it is on offer to nobody else" {
+  run delivery(p: { id: "P-1", town: "Lyon", kilos: 3, rush: true }) as office
+  answer signed with begin as driver who ana
+  answer signed with begin as driver who bo refused "ana"
+  answer signed with claim as driver who bo refused "ana"
+  answer signed with provide "x" as driver who bo refused "ana"
+  answer signed with provide "Ida" as driver who ana
+  expect result == "P-1 signed by Ida, brought by ana"
+}
+
+test "42: one driver has begun two deliveries, and ends them in the order they like" {
+  run delivery(p: { id: "P-1", town: "Lyon", kilos: 3, rush: true }) as office
+  answer signed with begin as driver who ana
+  expect waiting
+  run delivery(p: { id: "P-2", town: "Nice", kilos: 1, rush: false }) as office
+  answer signed with begin as driver who ana
+  answer signed with provide "Bea" as driver who ana
+  expect result == "P-2 signed by Bea, brought by ana"
+}

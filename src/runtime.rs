@@ -411,6 +411,7 @@ struct Guard<'g> {
     root: Option<&'g std::path::Path>,
     blocked: &'g HashMap<String, String>,
     log: &'g mut Vec<(String, Value, Result<String, String>, bool)>,
+    said: &'g mut Option<Result<Value, String>>,
     ms: &'g mut i64,
     early: &'g mut HashMap<String, Value>,
     /// Asked before the model writes: keep the answer for the check.
@@ -428,6 +429,7 @@ impl Host for Guard<'_> {
         self.inner.tool_spec(full)
     }
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        *self.said = None;
         if let Some(src) = self.blocked.get(full) {
             self.log
                 .push((full.to_string(), args.clone(), Err(src.clone()), true));
@@ -448,6 +450,7 @@ impl Host for Guard<'_> {
         // Already asked for this attempt, and on the record then: two
         // checks on one page ask it once.
         if let Some(v) = self.early.get(&key) {
+            *self.said = Some(Ok(v.clone()));
             return Ok(v.clone());
         }
         let began = Instant::now();
@@ -471,6 +474,7 @@ impl Host for Guard<'_> {
             None => self.inner.tool(full, args),
         };
         *self.ms += began.elapsed().as_millis() as i64;
+        *self.said = Some(r.clone());
         let shown = match &r {
             Ok(v) => Ok(expr::text(v)),
             Err(m) => Err(m.clone()),
@@ -1326,6 +1330,8 @@ pub struct Runtime<'a, 'h> {
     trigger: u32,
     /// Tool calls made by `check` in the `ensure` being evaluated.
     checks: Vec<(String, Value, Result<String, String>, bool)>,
+    /// What the last tool asked by a `check` answered, or why it did not.
+    check_said: Option<Result<Value, String>>,
     /// What a check's tool answered when it was asked before the model
     /// wrote (`drawn_from`), by tool and arguments: the check that follows
     /// uses that answer rather than call again.
@@ -1496,6 +1502,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
+            check_said: None,
             early: HashMap::new(),
             worked: vec![],
             worked_at: String::new(),
@@ -1681,6 +1688,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         "after": context["release"], "from": had});
                     if context["release_fresh"] == true {
                         said["fresh"] = json!(true);
+                    }
+                    // Put to one person: to all of their role, as when they
+                    // give it back themselves.
+                    if crate::people::to_one(d) {
+                        said["open"] = json!(true);
                     }
                     let key = key_of(&[id, "release", &d["claimed"]["at"].to_string()]);
                     self.emit_new(&of("addr"), &of("path"), "ask.released", key, said);
@@ -1931,6 +1943,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
+            check_said: None,
             early: HashMap::new(),
             worked: vec![],
             worked_at: String::new(),
@@ -3087,6 +3100,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             root: self.file.root.as_deref(),
             blocked: &blocked,
             log: &mut self.checks,
+            said: &mut self.check_said,
             ms: &mut ms,
             early: &mut self.early,
             keep,
@@ -6405,8 +6419,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // And failed is failed: what the item or the way was set
                     // aside for does not come right when the run is woken.
                     let failed = self.journal.recorded(&a, "ensure.failed", *seq as u32);
-                    if failed.is_some_and(|ev| ev["data"]["def"] == *def) {
-                        let m = format!("ensure failed: {}{}", en.src(), self.said(en));
+                    if let Some(failed) = failed.filter(|ev| ev["data"]["def"] == *def) {
+                        let m = failed["data"]["said"].as_str().map(String::from);
+                        let m = m.unwrap_or_else(|| {
+                            format!("ensure failed: {}{}", en.src(), self.said(en))
+                        });
                         return Err(Stop::Failed(m));
                     }
                     self.stop_here()?;
@@ -6414,15 +6431,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.flush_checks(&a, path, *seq as u32);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
                     let paid = std::mem::take(&mut self.judged);
-                    self.emit(
-                        &a,
-                        path,
-                        kind,
-                        *seq as u32,
-                        json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid}),
-                    );
+                    let mut line = json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid});
+                    let m = match ok {
+                        true => String::new(),
+                        false => format!("ensure failed: {}{}", en.src(), self.said(en)),
+                    };
+                    // What the tool answered is not asked for again.
+                    if !ok && self.check_said_in(en).is_some() {
+                        line["said"] = json!(m);
+                    }
+                    self.emit(&a, path, kind, *seq as u32, line);
                     if !ok {
-                        let m = format!("ensure failed: {}{}", en.src(), self.said(en));
                         // In an `isolated` loop the item is set aside with
                         // this reason, and the run goes on.
                         if self.apart.is_none() {
@@ -9050,14 +9069,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         // The files it reads are shown to it (SPEC §3, *Files a model
         // sees*): a value of `reads:` that is a file (`Image`, `Audio`,
-        // `Video`, `Document`, `Model3D`, `File`, or a list of them) goes
+        // `Video`, `Document`, `Model3D`, `File`) or holds some goes
         // with the first message as the file itself where the model takes
         // it, else in another form (stills of a video, what a recording
         // says, the text of a document, the numbers of a 3D model), besides
         // its path among the values. A text that names a picture is shown
         // as one, as it always was.
         let task_files: crate::seen::Shown = {
-            let typed: Vec<String> = self
+            let typed: Vec<(String, Type)> = self
                 .file
                 .files_read
                 .get(&format!("{}@{}", t.name, t.line))
@@ -9074,14 +9093,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             for n in &t.reads {
                 let v = scope.get(n);
-                if typed.contains(n) {
-                    match v {
-                        Some(Value::String(s)) => shown.push(s.clone()),
-                        Some(Value::Array(items)) => {
-                            shown.extend(items.iter().filter_map(|i| i.as_str().map(String::from)))
-                        }
-                        _ => {}
-                    }
+                if let (Some((_, ty)), Some(v)) = (typed.iter().find(|(of, _)| of == n), v) {
+                    // Those in a record too, each once.
+                    let _ = crate::sent::each_file(v, ty, self.file, &mut |v, _| {
+                        let path = v.as_str().map(String::from);
+                        shown.extend(path.filter(|p| !shown.contains(p)));
+                        Ok(Value::Null)
+                    });
                     continue;
                 }
                 match v {
@@ -9647,7 +9665,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for (i, why) in refused.iter().enumerate() {
                 // One refusal, one line: a value quoted in it cannot start
                 // a line of its own.
-                prompt.push_str(&format!("\n- attempt {}: {}", i + 1, expr::one_line(why)));
+                prompt.push_str(&format!(
+                    "\n- attempt {}: {}",
+                    i + 1,
+                    expr::reason_lines(why)
+                ));
             }
             prompt.push_str("\nThe result must get past all of these at once.");
             // Too long, it is told what to shorten: starting from nothing, a
@@ -13639,12 +13661,60 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// `: at most five words`: what a check means in the program's own
     /// words, with the values it speaks of written in.
     fn said(&mut self, en: &Ensure) -> String {
-        match en.words() {
-            // On one line, whatever the values in it hold: a value cannot
-            // start a line of its own among the checks.
-            Some(parts) => format!(": {}", self.render(parts)),
-            None => String::new(),
+        let words = self.words_of(en);
+        words.map_or(String::new(), |w| format!(": {w}"))
+    }
+
+    /// The program's own words for a check that does not hold, with what its
+    /// tool answered where they say `answered`.
+    fn words_of(&mut self, en: &Ensure) -> Option<String> {
+        let parts = en.words()?;
+        let answered = self.check_said_in(en);
+        let mut text = String::new();
+        for part in parts {
+            let its = match (part, &answered) {
+                (Part::Expr(e), Some(v)) if reads_answered(e) => v,
+                _ => {
+                    text.push_str(&self.render(std::slice::from_ref(part)));
+                    continue;
+                }
+            };
+            let Some(v) = its else {
+                text.push('…');
+                continue;
+            };
+            let own = (crate::types::ANSWERED.to_string(), v.clone());
+            self.scopes.push(HashMap::from([own]));
+            let said = self.render(std::slice::from_ref(part));
+            self.scopes.pop();
+            text.push_str(&expr::quoted(&said));
         }
+        Some(text)
+    }
+
+    /// What `answered` stands for in the words of this check: None where they
+    /// do not say it, or the program has a value of that name; Some(None)
+    /// where the tool has not been asked, or did not answer as it should.
+    fn check_said_in(&self, en: &Ensure) -> Option<Option<Value>> {
+        let Ensure::Expr(e, _, Some(parts)) = en else {
+            return None;
+        };
+        let said = |p: &Part| matches!(p, Part::Expr(e) if reads_answered(e));
+        let its = crate::types::ANSWERED;
+        if !parts.iter().any(said) || self.scopes.iter().any(|s| s.contains_key(its)) {
+            return None;
+        }
+        let tool = *expr::checks_in(e).first()?;
+        let full = self.file.full_tool(tool);
+        let contract = self.file.contract(full.as_deref().unwrap_or(tool));
+        let ty = contract.and_then(|c| c.output.as_ref());
+        Some(match (&self.check_said, ty) {
+            (Some(Ok(v)), Some(ty)) => expr::conform_answer(v, ty, self.file).ok(),
+            (Some(Ok(v)), None) => Some(v.clone()),
+            // A command that ends badly says why, and what it printed.
+            (Some(Err(why)), Some(Type::Text) | None) => Some(Value::from(why.as_str())),
+            _ => None,
+        })
     }
 
     /// The same, before there is a result: where the words name the result
@@ -13662,7 +13732,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Part::Expr(e) => {
                     let mut read = vec![];
                     expr::reads(e, &mut vec![], &mut read);
-                    if read.iter().any(|r| r == out) {
+                    let later = |r: &String| r == out || r == crate::types::ANSWERED;
+                    if read.iter().any(later) {
                         text.push('…');
                     } else {
                         let one = [Part::Expr(e.clone())];
@@ -16380,8 +16451,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let (ok, why) = now.verdict(en, None, "", value);
                 now.flush_checks(addr, path, asked);
                 if !ok {
-                    let said = match en.words() {
-                        Some(parts) => now.render(parts),
+                    let said = match now.words_of(en) {
+                        Some(said) => said,
                         None => format!("it must hold that {}", en.src()),
                     };
                     return Some(match why.is_empty() {
@@ -16591,7 +16662,7 @@ fn again_said(out: &str, unmet: &[Unmet]) -> String {
 fn refused_said(out: &str, why: &str) -> String {
     format!(
         "`{out}` was refused: {}\nMend what you handed in: keep what is right in it, and put this right. What your tools answered still stands: call one again only for what you do not know yet. Then hand it in again, whole, with `submit`.",
-        expr::one_line(why)
+        expr::reason_lines(why)
     )
 }
 
@@ -17133,4 +17204,11 @@ fn said_no<'s>(s: &'s AskStep, answer: &'s Value) -> &'s str {
         (Some(by), false) if !by.is_empty() => by,
         _ => &s.role,
     }
+}
+
+/// Whether an expression in the words of a check says `answered`.
+fn reads_answered(e: &Expr) -> bool {
+    let mut read = vec![];
+    expr::reads(e, &mut vec![], &mut read);
+    read.iter().any(|n| n == crate::types::ANSWERED)
 }

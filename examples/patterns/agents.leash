@@ -1,6 +1,7 @@
 // The patterns agents are put together in: a chain of prompts, a router,
 // sections and votes side by side, an orchestrator and its workers, a writer
-// and its reviewer, an agent left to itself, and an answer asked of two.
+// and its reviewer, an agent left to itself, an answer asked of two, a task
+// that goes from hand to hand, and agents that talk it over.
 //
 //   leash test examples/patterns
 
@@ -166,6 +167,33 @@ workflow hedged(question: Text) -> Text {
   return answer
 }
 
+// Handoff, or swarm: whoever has the task may give it to another, with what
+// it brings: its own words, its own tools. No program says who comes next.
+agent front from quick  { system: "You are the front desk of a small shop." }
+agent money from quick  { system: "You see to orders and refunds."  can: ["refunds"]  tools: [find_order, refund] }
+
+workflow handed_over(message: Text) -> Text {
+  task reply -> note: Text {
+    by:       front
+    goal:     "Answer this customer: {message}"
+    handoffs: [money, front] up to 4
+    ensure note.words <= 80
+  }
+  return "{work(reply).by}: {note}"
+}
+
+// Group chat, or debate: one agent gives the floor to the others, in what
+// order it likes, reads all that is said, and decides.
+workflow talked_over(product: Text) -> Text {
+  task agree -> slogan: Text {
+    by:       careful
+    goal:     "Settle on a slogan for {product}: have one written, hear what is wrong with it, and decide."
+    speakers: [quick, elsewhere] up to 6
+    ensure slogan.words <= 6
+  }
+  return slogan
+}
+
 test "chain: each goes by the one before" {
   run chained(product: "a mug") as owner
   task outline returns ["warm", "light", "blue"]
@@ -256,4 +284,31 @@ test "hedged: nobody in time" {
   task there takes 5m returns "It is blue."
   later 61s
   expect result == "No answer just now: we will write to you."
+}
+
+test "handoff: a refund goes to whoever sees to money" {
+  run handed_over(message: "My mug came broken, order A-1") as owner
+  task reply
+  hands over to money "The mug came broken."
+    then calls find_order(id: "A-1")
+    then returns "A new one is on its way."
+  tool find_order returns "A-1: one mug, 19.00"
+  expect result == "money: A new one is on its way."
+}
+
+test "handoff: a question the front desk can answer stays there" {
+  run handed_over(message: "When do you open?") as owner
+  task reply returns "At nine."
+  expect result == "front: At nine."
+}
+
+test "talk: one writes, another finds fault, the third decides" {
+  run talked_over(product: "a mug") as owner
+  task agree
+  hands over to quick "Write one."
+    then says "The mug that holds your whole morning in it."
+    then hands over to elsewhere "What is wrong with it?"
+    then says "It is too long."
+    then returns "Morning, held."
+  expect result == "Morning, held."
 }
