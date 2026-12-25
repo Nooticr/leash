@@ -142,6 +142,14 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
         }
         for w in toks.windows(3) {
             use crate::lexer::Tok;
+            // The document of a service whose operations its tools name.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "openapi" && dir.join(&p).is_file() {
+                    let rel = relative(root, &dir.join(&p)).filter(|r| !all.contains(r));
+                    all.extend(rel);
+                }
+            }
             // What a gRPC service says of itself, with what that imports.
             if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");

@@ -1748,17 +1748,23 @@ impl<'a> Checker<'a> {
 
     /// An `api` says, for each of its tools, a request that can be made.
     fn apis(&mut self) {
-        for e in
-            self.f.tools.iter().filter(|e| {
-                (!e.apis.is_empty() || e.header.is_some() || e.proto.is_some()) && !e.db
-            })
-        {
+        for e in self.f.tools.iter().filter(|e| {
+            let said = e.header.is_some() || e.proto.is_some() || e.document.is_some();
+            (!e.apis.is_empty() || said) && !e.db
+        }) {
             let given = e.apis.iter().any(|t| t.addressed_by().is_some());
             let has_url = e.url.is_some() || e.url_var.is_some();
             if !has_url && (!given || e.apis.iter().any(|t| t.addressed_by().is_none())) {
+                let document = match &e.document {
+                    Some(d) => format!(", which `{}` does not say (`servers`)", d.path),
+                    None => String::new(),
+                };
                 self.err(
                     e.line,
-                    format!("api `{}` has no `url`: where its requests go", e.name),
+                    format!(
+                        "api `{}` has no `url`: where its requests go{document}",
+                        e.name
+                    ),
                 );
             }
             if given && has_url {
@@ -1819,6 +1825,33 @@ impl<'a> Checker<'a> {
                 }
                 if e.proto.is_some() || t.method == "rpc" {
                     self.rpc(e, t);
+                    continue;
+                }
+                for why in crate::openapi::called::misfits(self.f, t) {
+                    let id = t.operation.as_ref().map_or("", |o| &o.id);
+                    let name = &t.name;
+                    self.err(t.line, format!("tool `{name}`: operation \"{id}\": {why}"));
+                }
+                if t.operation.as_ref().is_some_and(|o| !o.wrong.is_empty()) {
+                    continue;
+                }
+                if t.method == crate::ast::Operation::WORD {
+                    // Once for them all.
+                    let first = (e.apis.iter()).find(|x| x.method == t.method);
+                    if first.is_some_and(|x| x.name != t.name) {
+                        continue;
+                    }
+                    let why = match &e.document {
+                        None => format!(
+                            "`operation` is a request that the OpenAPI document of its service describes: api `{}` names that file, `openapi: \"service.yaml\"`",
+                            e.name
+                        ),
+                        Some(d) => format!(
+                            "`openapi: {:?}` is read from the program's folder, and this program was not read from one",
+                            d.path
+                        ),
+                    };
+                    self.err(t.line, format!("tool `{}`: {why}", t.name));
                     continue;
                 }
                 if !matches!(

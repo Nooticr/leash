@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::proto::document::RPC;
 
+pub mod called;
 pub mod held;
 
 /// So many tools are written without being chosen: more than an agent is
@@ -500,6 +501,9 @@ struct Writer<'a> {
     sending: bool,
     door: &'a Door,
     left_out: Vec<String>,
+    /// Every field is written, whichever way it goes: for a program that is
+    /// held to the document (`called`).
+    all: bool,
     /// For `type Pet from "pet.json"`: what the schema says of a value beside
     /// its shape is written too, as `require`s, and every field is, whichever
     /// way it goes.
@@ -616,7 +620,7 @@ impl<'a> Writer<'a> {
 
     /// Whether a field is of the way that is written now.
     fn goes(&self, v: &Value) -> bool {
-        if self.held {
+        if self.held || self.all {
             return true;
         }
         let own = follow(self.doc, v).map_or(v, |(v, _)| v);
@@ -626,6 +630,13 @@ impl<'a> Writer<'a> {
             "writeOnly"
         };
         v[not] != json!(true) && own[not] != json!(true)
+    }
+
+    /// Whether what is sent may leave a field out though the service always
+    /// has it: it is the service that fills it in.
+    fn not_needed(&self, v: &Value) -> bool {
+        let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+        self.all && self.sending && [v, own].iter().any(|v| v["readOnly"] == json!(true))
     }
 
     fn shape(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> (String, bool) {
@@ -805,7 +816,7 @@ impl<'a> Writer<'a> {
         for (k, v) in here.into_iter().filter(|(k, _)| is_a_name(k)) {
             let (ty, null) = self.ty(v, &format!("{name} {k}"));
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
-            let may_miss = null || !must.contains(k.as_str()) || ty == name;
+            let may_miss = null || !must.contains(k.as_str()) || ty == name || self.not_needed(v);
             let says = said_of(v, own, 160);
             if self.held {
                 rules.extend(self.rules(k, own, &ty, may_miss));
@@ -1375,7 +1386,7 @@ impl Writer<'_> {
                 let raw = in_parts
                     && (of["contentMediaType"].is_string() || of["contentEncoding"].is_string());
                 let ty = if raw { "File".to_string() } else { ty };
-                let must = must.contains(k.as_str()) && !may_miss_all;
+                let must = must.contains(k.as_str()) && !may_miss_all && !self.not_needed(v);
                 let its = free(inputs, k, "body", self.door);
                 inputs.push(Input {
                     sent: match its == *k {
@@ -1698,6 +1709,19 @@ pub fn write(
     only: &[String],
     taken: &HashSet<String>,
 ) -> Result<Written, String> {
+    written(doc, from, set, only, taken, false)
+}
+
+/// `all`: with the fields that only the service fills in, which it does not
+/// need to be sent.
+fn written(
+    doc: &Value,
+    from: &str,
+    set: Option<&str>,
+    only: &[String],
+    taken: &HashSet<String>,
+    all_fields: bool,
+) -> Result<Written, String> {
     let set = set.map(str::to_string).unwrap_or_else(|| set_name(doc));
     if !is_a_name(&set) {
         return Err(format!("`{set}` is not a name a set of tools can have"));
@@ -1743,6 +1767,7 @@ pub fn write(
         sending: false,
         door: &door,
         left_out: vec![],
+        all: all_fields,
         held: false,
         under: String::new(),
         exact: None,

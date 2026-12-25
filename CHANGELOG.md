@@ -437,6 +437,10 @@ and still does where the task names nobody.
 - In a test: `task price calls reply(question: "Which size?") then returns 25`.
 - Tried against two Leash servers and against the protocol's own Python library in both versions; against no agent in service.
 
+**A program can be held to a service's OpenAPI document.** ([Held to an OpenAPI document](docs/src/ch08-01-declaring.md#held-to-an-openapi-document)) `openapi: "orders.yaml"` in an `api`, and a tool says `operation "getOrder"`
+where it said `get "/orders/{id}"`: the document gives the method, the path, the place of each input and the address. `leash check` refuses what the service does not do: an operation, an input or a field it has not, one it needs that
+the tool lacks, another type, a word of a choice the program does not know. The document is a file of the program and is kept with its versions.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.
@@ -460,7 +464,7 @@ which `later` lets it go by. The lines of a scripted task go on from one go of a
 
 **Programs of this machine that are stopped** at the end of their time are told from what goes on: `docker run`, `kubectl` and the like only ask a service for something, and the message says how to stop it by its name.
 
-**Descriptions of services.** `openapi:` reads a Swagger 2 answer of `type: file` as a `File`. `leash analyze` says what a `schema:` asks that is not held to: a `format`, a closed record.
+**Descriptions of services.** `leash tools add` reads a Swagger 2 answer of `type: file` as a `File`. `leash analyze` says what a `schema:` asks that is not held to: a `format`, a closed record.
 
 **Smaller.** A word told with `tell` reaches each agent of a talk once. A proxy variable that is empty names no proxy, and `NO_PROXY` holds for every request. An `expect list.at(1) == "x"` that fails shows what is there. An error in `on fail`,
 `wait for signal a and b`, `client:` or `backoff n * 1s`, a `within` on a whole workflow, the headers of an MCP server in an `api`, a schema at an address, and a name read outside the `try` it was made in are each answered with what to write.

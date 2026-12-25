@@ -148,6 +148,7 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
         sending: false,
         door: &door,
         left_out: vec![],
+        all: false,
         held: true,
         under: String::new(),
         exact: None,

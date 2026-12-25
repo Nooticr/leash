@@ -1794,6 +1794,37 @@ their own browser.
 - **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
 - **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set. The `account` of a set is the person's alone: nothing acts for two at once.
 
+### A service held to its OpenAPI document: `openapi`
+
+```
+api orders {
+  key: ORDERS_KEY
+  openapi: "orders.yaml"
+  tool some(status: Status, most: Int as "per-page" = 20) -> List<Order>  operation "listOrders"  "Orders of one status."
+  tool cancel(order_id: Text, reason: Text) -> Order  once operation "cancelOrder" "Stops an order that has not left."
+  tool add(order: NewOrder) -> Order  once operation "createOrder" body order "A new order."
+  tool one(orderId: Text) -> Order?  operation "GET /orders/{orderId}" "One order."
+}
+```
+
+`openapi:` names the document that describes a service over HTTP (OpenAPI 3.0 and 3.1, Swagger 2.0, in JSON or YAML), and `operation "<operationId>"` in the place of `get "/path"` is
+the request it describes under that name: `operation "GET /orders/{orderId}"` for one that has no `operationId`, or shares it. All that a tool of an `api` has goes with it, and an `api`
+may have tools of both kinds.
+
+- **The document is a file of the program**, in its own folder, read each time the program is and part of its plan. A version of a program that is kept for a run keeps it. An address is refused, with the
+  `curl` that makes a file of it.
+- **What the document says** is not said again: the method and the path; which input goes in the path, the query, a header or the body; whether the body is JSON, a form or a form in parts; and where
+  the service is (`servers`, the first), unless the `api` has a `url`.
+- **An input is the operation's** under the name the service gives it, or that name as this language writes it (`order_id` for `orderId`, `per_page` for `per-page`), or the one that `as "…"` says; `as header` and `as query` tell two of one
+  name apart. `body NAME` takes the fields of the body as one record; where the body is a list, or no record, the input that is nothing else is the body.
+- **A tool is held to its operation** by `leash check`: there is such an operation; each input is one it takes; each it needs is there, and is not one that may be none; and the types go together. What is sent has the fields the
+  service needs and none it does not know, a choice has none but its words, and an `Int` stands for a `number`, not the other way about. What is answered may leave fields out, and has none that the document has not, a choice has
+  every word the service may answer, and a `number` is no `Int`. `Json`, `Text`, `HttpReply` and a file take any answer. A field that the service fills in (`readOnly`) may be sent or left out.
+- **What may be missing is let through**: a field the document does not say is always there, and the type says is, is no error, for few documents say it (`required`). A call whose answer lacks it fails.
+- **What cannot be a tool** (a body of XML, a cookie that must be there) is refused with the reason. A shape that is one of several is `Json` to the document, and fits any type.
+
+`leash tools add` ([below](#the-machine-the-engine-runs-on)) writes the same requests out in full, with their types, and needs the document no more.
+
 ### A service that speaks gRPC: `proto`
 
 ```
@@ -3398,7 +3429,7 @@ name the program cannot say or a place that is not its own said with `as`; the s
 description; how a caller is let in is the `key`, `header`, `query`, `headers` or `oauth` of the `api`. A shape that is one of several is
 `Json`. A request no tool makes (an XML body, a cookie) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
-the document again: the file is the program's.
+the document again: the file is the program's. (An `api` can also be [held to the document](#a-service-held-to-its-openapi-document-openapi) itself.)
 
 `leash tools add . protos/orders.proto` does the same for a [service that speaks gRPC](#a-service-that-speaks-grpc-proto): each call is a tool, each message a type, and the comments of the file
 their descriptions. The `.proto` stays in the program's folder, with those it imports, for the `api` names it. `--only` takes a service, a call or its whole name.
@@ -15574,6 +15605,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
   Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
   went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+- **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.
+  None of those services was asked. A schema's rules on a value (`maxLength`, `pattern`) are not held to there; a type kept in a schema (§6) holds to them.
 - **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without
   TLS, through a proxy, and against no service of a company or a cloud. A program is no gRPC server.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions

@@ -5929,6 +5929,35 @@ pub struct Proto {
     pub line: usize,
 }
 
+/// The OpenAPI document of a service whose operations a program's tools name.
+#[derive(Debug, Clone, Default)]
+pub struct Document {
+    /// As the program writes it: from the folder of the file it stands in.
+    pub path: String,
+    /// What it says, for a program that was read from its folder.
+    pub read: Option<crate::openapi::called::Read>,
+    pub line: usize,
+}
+
+/// `operation "getPetById"`: the request that the document describes under
+/// that name.
+#[derive(Debug, Clone, Default)]
+pub struct Operation {
+    pub id: String,
+    /// The operation as a tool, and the types it needs, as the document has
+    /// them.
+    pub made: Option<std::sync::Arc<File>>,
+    /// Which input of the program's is which of the operation's.
+    pub pairs: Vec<(String, String)>,
+    /// Why the two do not go together, whatever their types.
+    pub wrong: Vec<String>,
+}
+
+impl Operation {
+    /// The word a tool says it with; its method, until the document is read.
+    pub const WORD: &'static str = "operation";
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -5951,6 +5980,9 @@ pub struct Endpoint {
     pub x402: Option<X402>,
     /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
     pub mandate: Option<Mandate>,
+    /// `openapi: "pets.yaml"`: the document that says what its tools that name
+    /// an `operation` ask for.
+    pub document: Option<Document>,
     /// `proto: "protos/orders.proto"`: it speaks gRPC, and that file says
     /// which calls it has. Each of its tools is one of them.
     pub proto: Option<Proto>,
@@ -6250,6 +6282,9 @@ pub struct ApiTool {
     /// `fails 409 as ok`, `fails "quota exceeded" as quota`: how this tool's
     /// failures are classed when the engine's own reading is not right.
     pub fails: Vec<crate::failure::FailRule>,
+    /// `operation "getPetById"`, in an api with a document (`openapi`):
+    /// where the method, the path and the rest were read.
+    pub operation: Option<Box<Operation>>,
     pub line: usize,
 }
 

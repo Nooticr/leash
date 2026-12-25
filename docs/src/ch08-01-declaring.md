@@ -232,7 +232,7 @@ and why.
 
 The file belongs to the program from then on. Nothing reads the document again, so
 a change of the service changes nothing until you add it once more under another
-name. Read what was written before you run it:
+name. (An `api` can also [name the document](#held-to-an-openapi-document) and be held to it.) Read what was written before you run it:
 
 - The descriptions are the service's words, and an agent reads them.
 - Say `untrusted` of a tool that answers with what others wrote: a document does
@@ -393,6 +393,140 @@ Read it, keep the tools the program needs, and `call` them or offer them to a ta
 A call acts unless its tool says `reads`: read what was written, for a `.proto` seldom says
 which of its calls change nothing. How each type of a `.proto` is written, and what each
 status of gRPC becomes, is in the [Reference](appendix-01-reference.md#proto-and-rpc).
+
+### Held to an OpenAPI document
+
+What a `.proto` is to a service that speaks gRPC, an OpenAPI document is to one over HTTP. An
+`api` can name it as well, and then each tool says which of the service's operations it is.
+This is `orders.yaml`, kept beside the program:
+
+```yaml
+openapi: 3.1.0
+info: { title: Orders, version: "3" }
+servers: [{ url: "https://orders.example.com/v3" }]
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, sent, cancelled] } }
+        - { name: per-page, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Order" } }
+  /orders/{orderId}/cancellation:
+    post:
+      operationId: cancelOrder
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, status, total]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [open, sent, cancelled] }
+        total: { type: number }
+        placedAt: { type: string, format: date-time }
+```
+
+*Listing 8-26f: tools that name an operation (main.leash)*
+
+```leash,with=orders.yaml
+use roles { owner, support }
+
+type Status = "open" | "sent" | "cancelled"
+
+type Order { id: Text, status: Status, total: Number }
+
+api orders {
+  key: ORDERS_KEY
+  openapi: "orders.yaml"
+  tool some(status: Status, most: Int as "per-page" = 20) -> List<Order>
+    operation "listOrders" "Orders of one status."
+  tool cancel(order: Text as "orderId", reason: Text) -> Order
+    once operation "cancelOrder" "Stops an order that has not left."
+}
+
+workflow tidy(reason: Text) -> Text {
+  access { run: [support] decide: [owner] }
+  call some(status: "open", most: 5) -> open: List<Order>
+  for o in open {
+    call cancel(order: o.id, reason: reason) -> now: Order
+    ensure now.status == "cancelled" else "order {o.id} is still {now.status}"
+  }
+  return "{open.len} stopped"
+}
+
+test "every open order is stopped" {
+  tool some returns [Order { id: "A-1", status: "open", total: 18.50 }]
+  tool cancel returns Order { id: "A-1", status: "cancelled", total: 18.50 }
+  run tidy(reason: "the shop closes") as support
+  expect result == "1 stopped"
+}
+```
+
+`operation "cancelOrder"` stands where `post "/orders/{orderId}/cancellation"` would. The
+document says the rest: the method and the path, and that `orderId` goes in the path and
+`reason` in the body. The address is the document's too, so the `api` needs no `url`; write
+one to ask a test server instead.
+
+An input is found by its name there, `orderId`, or as this language would write it, `order_id`.
+With another name it says whose it is: `order: Text as "orderId"`. An operation that has no
+`operationId` is named by its request: `operation "GET /orders/{orderId}"`. One whose body has many
+fields can take them as one record, with `body`: `operation "createOrder" body order "..."`.
+
+The types are yours, and need only what the program uses: this `Order` leaves `placedAt` out. What
+they do say is held to the document. Here the program knows two of the three words an order's
+status may be:
+
+*Listing 8-26g: a status the program does not know (main.leash)*
+
+```leash,fails,with=orders.yaml
+type Status = "open" | "sent"
+
+type Order { id: Text, status: Status, total: Number }
+
+api orders {
+  openapi: "orders.yaml"
+  tool some(status: Status) -> List<Order> operation "listOrders" "Orders of one status."
+}
+
+main() -> Int {
+  call some(status: "open") -> open: List<Order>
+  return open.len
+}
+```
+
+```text
+main.leash:7:8: tool `some`: operation "listOrders": what it answers is a list, of which each has a field `status` that may be "cancelled" too, which `Status` has not
+       7 |   tool some(status: Status) -> List<Order> operation "listOrders" "Orders of one status."
+         |        ^^^^
+```
+
+Such a program would have run well until the first cancelled order came back. When the service
+changes, fetch its document again and run `leash check`: it names each tool that no longer
+fits.
+
+```bash
+curl -o orders.yaml https://orders.example.com/openapi.yaml
+```
+
+The compiler never fetches it by itself, so a program means the same tomorrow as today. Which
+is better, this or the file that `leash tools add` writes? That file needs no document and
+shows each request in full; this is shorter, and follows the document.
+
+One thing no document can be relied on to say is which fields may be missing. A field that yours
+says may be missing and your type says is there is let through, and a call whose answer lacks
+it fails.
 
 ### An address that comes with the call
 

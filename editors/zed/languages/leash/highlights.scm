@@ -238,7 +238,7 @@
 (tool_declaration
   (identifier) @keyword
   (#any-of? @keyword
-    "get" "post" "put" "patch" "delete" "rpc" "resource" "once" "untrusted" "acts" "fails" "require" "else" "spotlight"
+    "get" "post" "put" "patch" "delete" "rpc" "operation" "resource" "once" "untrusted" "acts" "fails" "require" "else" "spotlight"
     "pii" "secret" "reads" "writes" "timeout"))
 ; `use: ["notion-fetch" as notion_fetch]`: a tool's name on its server, then
 ; the program's.

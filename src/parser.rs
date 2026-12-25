@@ -4227,6 +4227,15 @@ impl<'s> Parser<'s> {
                     line,
                     ..Default::default()
                 });
+            } else if self.setting("openapi")? {
+                if e.document.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `openapi`", e.name));
+                }
+                e.document = Some(Document {
+                    path: self.string()?,
+                    line,
+                    ..Default::default()
+                });
             } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
                 self.headers(&mut e.headers)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -4274,11 +4283,12 @@ impl<'s> Parser<'s> {
                 let of_tool = match word {
                     "fails" => "what `fails` says of an answer goes in the braces of its tool, where it has any (`tool find { get \"/find\"  describe: \"...\"  fails 409 as ok }`), and right after one that is written on a line: ",
                     "grpc" if matches!(self.peek_n(1), Tok::Str(_)) => habits::RPC,
+                    "document" | "swagger" | "spec" | "schema" => "the document that describes a service is its `openapi: \"service.yaml\"`, a file beside the program: ",
                     "grpc" | "protobuf" | "protos" => "the file that says which calls a gRPC service has is its `proto: \"orders.proto\"`: ",
                     _ => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
+                    "{of_tool}an api holds `url`, `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -5076,10 +5086,16 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc" | "operation"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     self.request_of(&mut t)?;
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "operationId" | "operation_id" | "op" | "endpoint"))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    return self.stop("a request is `get \"/path\"`, or `operation \"getOrder\"` in an `api` with the document of its service (`openapi: \"service.yaml\"`)");
                 } else if self.resource(&mut t, api)? {
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
@@ -5195,7 +5211,15 @@ impl<'s> Parser<'s> {
         if !api
             && matches!(
                 word.as_str(),
-                "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "rpc"
+                "get"
+                    | "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "head"
+                    | "options"
+                    | "rpc"
+                    | "operation"
             )
         {
             return Err(format!(
@@ -5587,6 +5611,12 @@ impl<'s> Parser<'s> {
                 "proto" => {
                     return Err(format!(
                         "line {key_line}: a service that speaks gRPC is an `api`, not a set of `tools`: `api {} {{ url: ...  proto: \"orders.proto\"  tool get_order(id: Text) -> Order reads rpc \"shop.v1.Orders/GetOrder\" \"One order.\" }}`",
+                        e.name
+                    ))
+                }
+                "openapi" => {
+                    return Err(format!(
+                        "line {key_line}: a service that an OpenAPI document describes is an `api`, not a set of `tools`: `api {} {{ url: ...  openapi: \"service.yaml\"  tool get_order(id: Text) -> Order reads operation \"getOrder\" \"One order.\" }}`",
                         e.name
                     ))
                 }

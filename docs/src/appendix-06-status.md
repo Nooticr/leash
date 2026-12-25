@@ -316,6 +316,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
   Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
   went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+- **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.
+  None of those services was asked. A schema's rules on a value (`maxLength`, `pattern`) are not held to there; a type kept in a schema ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) holds to them.
 - **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without
   TLS, through a proxy, and against no service of a company or a cloud. A program is no gRPC server.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions

@@ -2504,6 +2504,7 @@ text (a picture, a zip) fails a tool that gives `Text`: say `-> File` or `-> Ima
 An input that is a file (`Image`, `File`…) is sent itself: alone with `body photo`, else as a part of a form
 (`multipart/form-data`).
 
+With `openapi: "<file>"` its tools can name the operations of that document ([openapi and operation](#openapi-and-operation)).
 With `proto: "<file>.proto"` the service speaks gRPC, and its tools are its calls ([proto and rpc](#proto-and-rpc)).
 
 An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
@@ -2534,6 +2535,68 @@ main(email: Text = "ana@nord.example") {
 ```
 
 [SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)
+
+### openapi and operation
+
+```leash,fragment
+api <name> {
+  [url: "https://<host>/<path>" | <VARIABLE>]
+  openapi: "<file>.yaml" | "<file>.json"
+  tool <name>(<input>: <type> [as "<its name there>" | as query "<name>" | as header "<name>"] [= <default>], ...) -> <type>
+    [reads] [once [by <input>]] operation "<operationId>" | "<METHOD> <path>" [body <input>] "<description>"
+}
+```
+
+**Meaning.** Tools that are operations of a service's OpenAPI document (3.0, 3.1 or Swagger 2.0), which is a file of the program. The document
+gives the method, the path, the place of each input and, without a `url`, the address. `leash check` holds each tool to its operation. Everything else an `api` has goes with it.
+
+| In the document | In the program |
+|---|---|
+| `string`, `integer`, `number`, `boolean` | `Text`, `Int`, `Number`, `Bool` |
+| a `string` with an `enum` | a type of those words; to read an answer, one with all of them, or `Text` |
+| an `object` | a record of its fields: all the service needs, to send; those the program wants, to read |
+| `array`, an `object` of `additionalProperties` | `List<…>`, `Map<Text, …>` |
+| `format: binary` | a file: `File`, `Image`… |
+| `oneOf` of several shapes, or nothing said | any type; `Json` takes it as it is |
+| a parameter `per-page` | `per_page`, or any name with `as "per-page"` |
+| a body with several fields | an input each, or one record with `body <input>` |
+
+**Refused:** an operation the document has not, an input it does not take, one it needs and the tool has not, a type that is another there, a
+word of a choice that the other side does not know, a document at an address.
+
+**Example.**
+
+```yaml
+openapi: 3.1.0
+info: { title: Pets, version: "1" }
+servers: [{ url: "https://pets.example.com" }]
+paths:
+  /pets/{petId}:
+    get:
+      operationId: getPet
+      parameters: [{ name: petId, in: path, required: true, schema: { type: integer } }]
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: object, required: [name], properties: { name: { type: string }, age: { type: integer } } }
+```
+
+```leash,with=pets.yaml
+type Pet { name: Text, age: Int? }
+
+api pets {
+  openapi: "pets.yaml"
+  tool pet(pet_id: Int) -> Pet  operation "getPet" "One pet."
+}
+
+main(id: Int = 7) {
+  call pet(pet_id: id) -> found: Pet
+  return found.name
+}
+```
+
+[SPEC §3, A service held to its OpenAPI document](https://github.com/nooticr/leash/blob/main/SPEC.md#a-service-held-to-its-openapi-document-openapi)
 
 ### proto and rpc
 

@@ -487,6 +487,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 format!("a gRPC service, as `{}` says", p.path),
             ));
         }
+        if let Some(d) = &e.document {
+            it.facts.push((
+                "held to".into(),
+                format!("its OpenAPI document, `{}`", d.path),
+            ));
+        }
         let mut tools: Vec<Part> = vec![];
         for t in e.apis.iter().chain(e.contracts.iter()) {
             let inputs: Vec<String> = t

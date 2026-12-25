@@ -821,6 +821,9 @@ fn merge_read(
     let mut held: std::collections::HashMap<PathBuf, openapi::held::Read> = Default::default();
     // What each gRPC service it names says of itself.
     let mut protos: std::collections::HashMap<(PathBuf, String), proto::Read> = Default::default();
+    // And by the file and the name of the `api`: what its document says.
+    let mut documents: std::collections::HashMap<(PathBuf, String), openapi::called::Read> =
+        Default::default();
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
     let mut given_texts: Vec<String> = vec![];
     let mut seen: Vec<PathBuf> = vec![];
@@ -928,6 +931,24 @@ fn merge_read(
             })?;
             given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
             protos.insert((p.clone(), of.path.clone()), read);
+        }
+        // And what a document says of the operations its tools name.
+        for e in &f.tools {
+            let Some(of) = &e.document else { continue };
+            let asked: Vec<String> = (e.apis.iter())
+                .filter(|t| t.method == ast::Operation::WORD)
+                .map(|t| t.path.clone())
+                .collect();
+            let read =
+                openapi::called::read(&of.path, p_dir, &file_root, &asked).map_err(|why| {
+                    vec![format!(
+                        "{shown}:{}: `openapi: {:?}`: {why}",
+                        of.line % FILE_SPAN,
+                        of.path
+                    )]
+                })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            documents.insert((p.clone(), e.name.clone()), read);
         }
         let full = |name: &str| {
             if module.is_empty() {
@@ -1229,6 +1250,15 @@ fn merge_read(
         })?;
         for of in f.tools.iter_mut().filter_map(|e| e.proto.as_mut()) {
             of.read = protos.get(&(p.clone(), of.path.clone())).cloned();
+        }
+        for e in &mut f.tools {
+            let Some(of) = &mut e.document else { continue };
+            of.read = documents.get(&(p.clone(), e.name.clone())).cloned();
+            let Some(read) = &of.read else { continue };
+            if e.url.is_none() && e.url_var.is_none() {
+                e.url = read.address.clone();
+            }
+            e.apis.iter_mut().for_each(|t| read.resolve(t));
         }
         // What was written out of a schema is where the program names it.
         if let Some(read) = held.get(&p).filter(|r| !r.types.is_empty()) {
