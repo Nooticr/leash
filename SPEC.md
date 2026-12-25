@@ -1487,6 +1487,25 @@ A `Text` goes as `text/plain`, a file as itself (below), and any other value as 
 query (`?kind=done`). It is refused for a `get` or a `delete`, which have no body, and of an input
 that may be none, or that is in the path.
 
+**Under the service's own name, and where it reads it.** An input may say, after its type, what the service calls it, and that it goes
+in the query or in a header:
+
+```
+tool list_orders(status: List<Text>? = none, size: Int as "page[size]" = 20) -> List<Order>  get "/orders"  "Orders."
+tool change(order: Text, note: Text, dry: Bool as query "dry_run" = false, etag: Text as header "If-Match") -> Order
+  patch "/orders/{order}"  "Changes an order."
+```
+
+`as "page[size]"` is where the input goes anyway, under that name; `as query "dry_run"` the query of the address, also of a `post`;
+`as header "If-Match"` a header of the request, none at all where the input is none. Agents, calls, tests and the journal say the input's
+own name. Refused: two inputs under one name in one place, one that is in the path or is the whole body, a file in an address or a
+header, a header the engine writes (`Authorization`, `Content-Type`, `Idempotency-Key`…) or that `headers` says already, and `as` in an
+MCP tool. A header is one line of printable ASCII: a value that is not fails the call, and nothing is sent.
+
+In a query a list of plain values is its name once for each (`status=open&status=held`), and a record, or a list of records, is its
+JSON. In a JSON body, an input whose default is `none` and that is none is left out; an input without that default that is `none` is
+sent as `null`.
+
 **As the fields of a form.** Stripe, Twilio and many older services take no JSON. `as form` after the path sends the inputs as
 `application/x-www-form-urlencoded`:
 
@@ -1502,7 +1521,8 @@ api stripe {
 A field inside another is written with its way in brackets, `metadata[order]=A-1`, `items[0][price]=p_1`. A list of plain values
 is its name once for each (`tags=a&tags=b`); `as form[]` writes the brackets that PHP and Rails read (`tags[]=a`). What is none is left out, and an amount
 is one field (`18.50 EUR`). It is refused for a `get` or a `delete`. With a file among the inputs the form goes as
-`multipart/form-data`, and its fields keep these names (`metadata[order]`, `tags[]`).
+`multipart/form-data`, and its fields keep these names (`metadata[order]`, `tags[]`). `as parts` sends that form with no file in it
+too, for a service that reads no other.
 
 **A file is sent itself.** An input that is an `Image`, an `Audio`, a `Video`, a `Document`, a `Model3D` or a `File`
 is held in a run as the path of a file of this machine, which means nothing to another. What goes is the file:
@@ -3089,6 +3109,16 @@ to its error output. A set has a `url` or a `command`, not both; `args` and
 for a package of npm, PyPI (`--from pypi`) or crates.io (`--from crates`),
 its version pinned and its tools listed (§13), and what it gives by its
 address, twenty at most, as contracts in comments, ready to keep.
+
+`leash tools add . https://shop.example/openapi.json` (or a file; `--from openapi` where its name does not end in `.json`, `.yaml` or
+`.yml`) writes a service with an HTTP API as an `api` of the program, in a file of its own beside `main.leash`: OpenAPI 3.0 and 3.1 and
+Swagger 2.0, in JSON or YAML. Each request is a tool, under its `operationId`; its parameters and the fields of its body are inputs, a
+name the program cannot say or a place that is not its own said with `as`; the shapes it names are types, a field the service fills in
+(`readOnly`) left out of what is sent and one it never shows (`writeOnly`) out of what is read; what the document says of each is its
+description; how a caller is let in is the `key`, `header`, `query`, `headers` or `oauth` of the `api`. A shape that is one of several is
+`Json`. A request no tool makes (an XML body, a cookie) is left out and said, in the file and by the command. `--only` chooses: a tag, a
+path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
+the document again: the file is the program's.
 
 Its tools are the tools of any MCP server: named in `use`, held to a
 contract, described by `reads`, `untrusted` and `once`, locked in
@@ -13908,6 +13938,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
 | `leash tools add <program> <package> --from npm\|pypi\|crates [--as NAME] [--version V]` | adds a packaged MCP server as a set of tools: reads its latest version from its registry and pins it (`npx -y pkg@1.2.0`, `uvx pkg==1.2.0`, a crate's program by name), starts it once to list its tools, and writes the set at the end of `main.leash` with every tool in `use` (a name the program cannot say renamed with `as`). A person keeps the tools the program needs, then locks them |
+| `leash tools add <program> <document> [--from openapi] [--as NAME] [--only WHAT,WHAT]` | writes a service as its OpenAPI document (a file or an address) describes it: an `api` with its tools and types, in `NAME.leash` beside `main.leash`; nothing that is there is changed. Says what is left out and which variables it needs |
 | `leash docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They

@@ -323,6 +323,10 @@ leash: a workflow language for agents
                                          each tag and branch up again
   leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
                                          a packaged MCP server as a set of tools, its version pinned, every tool listed
+  leash tools add   <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]
+                                         a service as its OpenAPI document (a file or an address) describes it:
+                                         an `api` with its tools and their types, in a file of the program.
+                                         --only: a tag, a path (/pets), an operation's id, or `GET /pets`
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs

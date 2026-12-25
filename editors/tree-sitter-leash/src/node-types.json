@@ -1705,6 +1705,16 @@
           }
         ]
       },
+      "sent": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
       "type": {
         "multiple": false,
         "required": false,
@@ -2538,6 +2548,10 @@
     "named": false
   },
   {
+    "type": "as",
+    "named": false
+  },
+  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -2580,6 +2594,10 @@
   },
   {
     "type": "for",
+    "named": false
+  },
+  {
+    "type": "header",
     "named": false
   },
   {
@@ -2628,6 +2646,10 @@
   },
   {
     "type": "public",
+    "named": false
+  },
+  {
+    "type": "query",
     "named": false
   },
   {

@@ -583,6 +583,121 @@ fn an_input_is_the_whole_body_of_a_request() {
     }
 }
 
+/// `as "page[size]"`, `as query "..."`, `as header "..."`: an input goes where
+/// the service reads it, under the name the service has for it.
+#[test]
+fn an_input_goes_where_the_service_reads_it() {
+    let (port, asked) = service();
+    let api = |tool: &str| {
+        format!("use roles {{ owner }}\ntype Kind = \"a b\" | \"c\"\ntype Rec {{ a: Int }}\napi out {{ url: \"http://127.0.0.1:{port}\"  key: K  headers {{ \"X-Org\": \"o\" }}  {tool} }}\n")
+    };
+    let src = api(
+        r#"tool list(kinds: List<Kind>, size: Int as "page[size]" = 5, tags: List<Text> as "tags[]" = [], recs: List<Rec> = [], where: Json? = none, after: Text? = none) -> Text get "/list" "Lists."
+  tool said(etag: Text as header "If-Match", more: Int? as header "X-More" = none) -> Text get "/said" "Says what it was told."
+  tool save(id: Int, theirs: Text as "id", dry: Bool as query "dry run", note: Text? = none, memo: Text? as "me-mo") -> Text once put "/items/{id}" "Saves."
+  tool form(theirs: Text as "To", lines: List<Text> as "line") -> Text once post "/form" as form "Sends a form.""#,
+    )
+    .replace("key: K ", "");
+    let out = play(
+        &(src
+            + r#"main() -> Text {
+  call list(kinds: ["a b", "c"], tags: ["x y", "z"], recs: [Rec { a: 1 }], where: ["w"]) -> a: Text
+  call list(kinds: [], size: 7) -> b: Text
+  call said(etag: r"W/[1]", more: 3) -> heard: Text
+  call save(id: 3, theirs: "t", dry: true, memo: none) -> c: Text
+  call form(theirs: "+33", lines: ["a", "b"]) -> d: Text
+  return heard
+}
+"#),
+        json!({}),
+    );
+    let Outcome::Done(heard) = out else {
+        panic!("{out:?}")
+    };
+    let heard = heard.to_string().to_ascii_lowercase();
+    assert!(heard.contains("if-match: w/[1]"), "{heard}");
+    assert!(heard.contains("x-more: 3"), "{heard}");
+    let sent = asked.lock().unwrap().clone();
+    // A list of plain values is said once for each, and what is none or
+    // empty is not said.
+    assert_eq!(
+        sent[0].0,
+        "GET /list?kinds=a%20b&kinds=c&tags%5B%5D=x%20y&tags%5B%5D=z&recs=%5B%7B%22a%22%3A1%7D%5D&where=%5B%22w%22%5D&page%5Bsize%5D=5"
+    );
+    assert_eq!(sent[1].0, "GET /list?page%5Bsize%5D=7");
+    assert_eq!(sent[3].0, "PUT /items/3?dry%20run=true");
+    // `= none` is not in the body when nobody says it; `none` said of an
+    // input with no such default erases a field.
+    let saved: Value = serde_json::from_str(&sent[3].1).unwrap();
+    assert_eq!(saved, json!({"id": "t", "me-mo": null}));
+    assert_eq!(sent[4].1, "To=%2B33&line=a&line=b");
+
+    // What would write a second header is never sent.
+    let src = api("tool said(etag: Text as header \"If-Match\") -> Text get \"/said\" \"Says.\"")
+        .replace("key: K ", "")
+        + "main(etag: Text) -> Text {\n  call said(etag: etag) -> a: Text\n  return a\n}\n";
+    let out = play(&src, json!({"etag": "a\r\nX-Evil: 1"}));
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("goes in the header \"If-Match\", which is one line")),
+        "{out:?}"
+    );
+    assert_eq!(asked.lock().unwrap().len(), 5);
+
+    let main = "main { return \"x\" }";
+    for (tool, why) in [
+        (
+            r#"tool t(a: Int as header "If Match") -> Text get "/x" "T.""#,
+            "is no name of a header",
+        ),
+        (
+            r#"tool t(a: Text as header "authorization") -> Text get "/x" "T.""#,
+            "is a header the engine writes",
+        ),
+        (
+            r#"tool t(a: Text as header "x-org") -> Text get "/x" "T.""#,
+            "is a header that `out` says in every request already",
+        ),
+        (
+            r#"tool t(a: List<Text> as header "X-A") -> Text get "/x" "T.""#,
+            "is one line of text",
+        ),
+        (
+            r#"tool t(a: Text as "b") -> Text get "/x/{a}" "T.""#,
+            "is in the path, or is the whole body",
+        ),
+        (
+            r#"tool t(a: Json as "b") -> Text once post "/x" body a "T.""#,
+            "is in the path, or is the whole body",
+        ),
+        (
+            r#"tool t(a: Text as "b", b: Text) -> Text get "/x" "T.""#,
+            "is another of its inputs called \"b\" there",
+        ),
+        (
+            r#"tool t(a: Text as query "q", b: Text as query "q") -> Text once post "/x" "T.""#,
+            "is another of its inputs called \"q\" there",
+        ),
+        (
+            r#"tool t(a: File as query "q") -> Text once post "/x" "T.""#,
+            "is a file, which an address does not hold",
+        ),
+        (
+            r#"tool t(a: Text as "") -> Text get "/x" "T.""#,
+            "has no name there",
+        ),
+        (
+            r#"tool t(a: Text as cookie "q") -> Text get "/x" "T.""#,
+            "after `as` comes what the service calls `a`",
+        ),
+    ] {
+        refused(&(api(tool) + main), why);
+    }
+    refused(
+        "use roles { owner }\ntools srv { url: \"http://127.0.0.1:9\"  use: [t]  tool t(a: Text as \"b\") -> Text reads \"T.\" }\nmain { return \"x\" }",
+        "`as` is for a tool of an `api`",
+    );
+}
+
 /// `as form`: a body is the fields of a form, as Stripe, Twilio and a sign-in
 /// address take it; `as form[]` writes the lists as Stripe reads them.
 #[test]

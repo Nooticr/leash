@@ -5626,6 +5626,17 @@ pub enum Repeats {
     Brackets,
 }
 
+/// Where an input goes in the request, when it says so itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// `as "page[size]"`: where it would go anyway, under that name.
+    Own,
+    /// `as query "dry_run"`: in the address, whatever the method.
+    Query,
+    /// `as header "If-Match"`: a header of this request.
+    Header,
+}
+
 /// One tool of an `api`: a request to make, and what it takes.
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
@@ -5644,6 +5655,9 @@ pub struct ApiTool {
     /// `post "/charges" as form`: its body is the fields of a form
     /// (`application/x-www-form-urlencoded`), not JSON.
     pub form: Option<Repeats>,
+    /// `post "/upload" as parts`: its body is a form in parts
+    /// (`multipart/form-data`) even when no file is among them.
+    pub parts: bool,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -5683,6 +5697,9 @@ pub struct ApiTool {
     /// Those of them the program alone gives: an agent is not told of them,
     /// and one it writes itself is refused.
     pub own: Vec<String>,
+    /// `size: Int as "page[size]"`: what the service calls an input, and
+    /// where it reads it, when that is not what the program says.
+    pub sent_as: Vec<(String, Place, String)>,
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,
@@ -5703,6 +5720,12 @@ impl ApiTool {
     pub fn addressed_by(&self) -> Option<&str> {
         let name = self.path.strip_prefix('{')?.strip_suffix('}')?;
         (!self.is_resource() && !name.contains(['{', '}', '+'])).then_some(name)
+    }
+
+    /// Where an input goes and what the service calls it, if it says so.
+    pub fn sent(&self, name: &str) -> Option<(Place, &str)> {
+        let said = self.sent_as.iter().find(|(n, ..)| n == name)?;
+        Some((said.1, &said.2))
     }
 
     /// The inputs its path takes, in order: each with whether it keeps its

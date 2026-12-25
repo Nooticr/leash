@@ -3,7 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Repeats, Type};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Place, Repeats, Type};
 use crate::host::{
     open_spec, Call, EarlierCall, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest,
 };
@@ -554,6 +554,50 @@ impl LiveHost {
             Some(_) => String::new(),
             None => filled(tool, &mut left)?,
         };
+        // `as header "If-Match"`, `as "page[size]"`: where the program says,
+        // under the name it says.
+        let ty_of = |name: &str| tool.inputs.iter().find(|(n, _)| n == name).map(|(_, t)| t);
+        let mut lined = vec![];
+        let mut asked = vec![];
+        let mut inputs = tool.inputs.clone();
+        if !tool.sent_as.is_empty() {
+            for (k, v) in std::mem::take(&mut left) {
+                match tool.sent(&k) {
+                    None => {
+                        left.insert(k, v);
+                    }
+                    Some((Place::Own, name)) => {
+                        (inputs.iter_mut().filter(|(n, _)| *n == k))
+                            .for_each(|i| i.0 = name.to_string());
+                        left.insert(name.to_string(), v);
+                    }
+                    Some((Place::Query, name)) => {
+                        asked.extend(in_an_address(name, &v, ty_of(&k)));
+                    }
+                    Some((Place::Header, _)) if v.is_null() => {}
+                    Some((Place::Header, name)) => {
+                        let text = crate::expr::text(&v);
+                        if !text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+                            return Err(format!(
+                                "`{}`: `{k}` goes in the header \"{name}\", which is one line of plain letters, digits and signs: {}",
+                                tool.name,
+                                crate::expr::short(&v, 80)
+                            ));
+                        }
+                        lined.push((name.to_string(), text));
+                    }
+                }
+            }
+        }
+        // `note: Text? = none`: not said is not in the body either. One with no
+        // such default that is none is sent as `null`, which erases a field.
+        for (name, d) in &tool.defaults {
+            let called = tool.sent(name).map_or(name.as_str(), |(_, n)| n);
+            let unsaid = left.get(called).is_some_and(Value::is_null);
+            if unsaid && crate::expr::plain_value(d, &self.file).is_ok_and(|v| v.is_null()) {
+                left.remove(called);
+            }
+        }
         // `body payload`: that input, as it is, is what is sent.
         let whole = match &tool.whole {
             Some(name) => match left.remove(name) {
@@ -588,15 +632,13 @@ impl LiveHost {
                 _ => format!("{base}{path}{joined}{own}"),
             }
         });
-        // An input that is none is not asked for: `?cursor=none` would be
-        // the word.
         if in_query {
-            left.retain(|_, v| !v.is_null());
+            let ty = |name: &str| inputs.iter().find(|(n, _)| n == name).map(|(_, t)| t);
+            asked.extend(left.iter().flat_map(|(k, v)| in_an_address(k, v, ty(k))));
         }
-        if in_query && !left.is_empty() {
-            let q: Vec<String> = left
-                .iter()
-                .map(|(k, v)| format!("{}={}", encoded(k), encoded(&crate::expr::text(v))))
+        if !asked.is_empty() {
+            let q: Vec<String> = (asked.iter())
+                .map(|(k, v)| format!("{}={}", encoded(k), encoded(v)))
                 .collect();
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
@@ -622,7 +664,9 @@ impl LiveHost {
         // With a file among them, its inputs are the parts of a form, under
         // the names that `as form` writes where it stands there.
         let in_parts = match &whole {
-            None if !in_query => crate::form::of(&left, &tool.inputs, tool.form, &self.file)?,
+            None if !in_query => {
+                crate::form::of(&left, &inputs, tool.form, tool.parts, &self.file)?
+            }
             _ => None,
         };
         let (body, kind): (Option<Vec<u8>>, String) = match (alone, &whole) {
@@ -710,6 +754,9 @@ impl LiveHost {
             }
             for h in &ep.headers {
                 req = req.set(&h.name, h.text.as_deref().unwrap_or_default());
+            }
+            for (name, text) in &lined {
+                req = req.set(name, text);
             }
             if !key.is_empty() {
                 req = req.set("idempotency-key", key);
@@ -4876,6 +4923,24 @@ fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<S
     }
     path.push_str(rest);
     Ok(path)
+}
+
+/// An input as the query says it: a list of plain values once for each of
+/// them (`tag=a&tag=b`), and any other value as the text it is. One that is
+/// none is not asked for: `?cursor=none` would be the word.
+fn in_an_address(name: &str, v: &Value, ty: Option<&Type>) -> Vec<(String, String)> {
+    let one = |v: &Value| (name.to_string(), crate::expr::text(v));
+    match (v, ty.map(Type::solid)) {
+        (Value::Null, _) => vec![],
+        (Value::Array(all), Some(Type::List(of)))
+            if !matches!(of.solid(), Type::Json | Type::List(_) | Type::Map(_))
+                && !(all.iter())
+                    .any(|v| v.is_object() && crate::money::Money::read(v).is_err()) =>
+        {
+            all.iter().filter(|v| !v.is_null()).map(one).collect()
+        }
+        _ => vec![one(v)],
+    }
 }
 
 /// A text as it may stand in a path or a query.

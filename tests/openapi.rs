@@ -1,0 +1,500 @@
+//! `leash tools add ... --from openapi`: a service's own document, written as
+//! an `api` of the program. What is written is held to the compiler here, and
+//! its requests to a stand-in of the service.
+
+use leash::openapi::{parse, write, Written};
+use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, Mutex};
+
+const SHOP: &str = r##"
+openapi: 3.1.0
+info: { title: "Corner Shop API - v2", version: 2.4.0 }
+servers: [{ url: "https://{region}.shop.example/v2/", variables: { region: { default: eu } } }]
+security: [{ token: [] }]
+tags: [{ name: orders }]
+paths:
+  /orders/{order-id}:
+    parameters:
+      - { name: order-id, in: path, required: true, schema: { type: integer } }
+    get:
+      operationId: getOrder
+      tags: [orders]
+      summary: One order
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        default: { content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+    patch:
+      operationId: changeOrder
+      tags: [orders]
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string }, description: "The {etag} it was read with" }
+        - { name: dry_run, in: query, schema: { type: boolean, default: false } }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/Order" }
+      responses: { "204": { description: Done } }
+  /orders:
+    get:
+      operationId: orders.list
+      tags: [orders]
+      description: |
+        Orders, newest first.
+        <p>A page at a time.</p>
+      parameters:
+        - { name: status, in: query, schema: { type: array, items: { $ref: "#/components/schemas/Status" } } }
+        - { name: ids, in: query, explode: false, schema: { type: array, items: { type: integer } } }
+        - { name: filter, in: query, style: deepObject, schema: { type: object, properties: { city: { type: string }, min-total: { type: number } } } }
+        - { name: "page[size]", in: query, schema: { type: integer, default: 20 }, description: How many }
+        - { name: X-Shop-Key, in: header, schema: { type: string } }
+        - { name: Accept, in: header, schema: { type: string } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/Order" } }, next: { type: [string, "null"] } } } } } }
+  /photos:
+    post:
+      requestBody: { content: { multipart/form-data: { schema: { type: object, required: [file], properties: { file: { type: string, format: binary }, note: { type: string } } } } } }
+      responses: { "201": { content: { text/plain: {} } } }
+  /notes:
+    post:
+      operationId: note
+      requestBody: { content: { application/x-www-form-urlencoded: { schema: { type: object, required: [body], properties: { body: { type: string } } } } } }
+      responses: { "200": { content: { application/json: {} } } }
+  /xml:
+    post:
+      requestBody: { content: { application/xml: { schema: {} } } }
+      responses: { "200": {} }
+  /session:
+    get:
+      parameters: [{ name: sid, in: cookie, required: true, schema: { type: string } }]
+      responses: { "200": {} }
+components:
+  securitySchemes: { token: { type: http, scheme: bearer } }
+  schemas:
+    Status: { type: string, enum: [open, "on hold", closed] }
+    Money: { type: object, required: [cents], properties: { cents: { type: integer }, currency: { type: string, const: EUR } } }
+    Problem: { type: object, properties: { detail: { type: string } } }
+    Named: { type: object, required: [name], properties: { name: { type: string, description: 'Who ordered: "Ana"' } } }
+    Order:
+      allOf:
+        - { $ref: "#/components/schemas/Named" }
+        - type: object
+          required: [id, total, status]
+          properties:
+            id: { type: integer, readOnly: true }
+            status: { $ref: "#/components/schemas/Status" }
+            total: { $ref: "#/components/schemas/Money" }
+            secret: { type: string, writeOnly: true }
+            parts: { type: array, items: { $ref: "#/components/schemas/Order" } }
+            labels: { type: object, additionalProperties: { type: string } }
+            more: { oneOf: [{ type: string }, { type: object }] }
+            "x-rate": { type: number }
+"##;
+
+fn written(doc: &str, only: &[&str]) -> Written {
+    let doc = parse(doc).unwrap();
+    let only: Vec<String> = only.iter().map(|s| s.to_string()).collect();
+    write(
+        &doc,
+        "https://shop.example/openapi.yaml",
+        None,
+        &only,
+        &HashSet::new(),
+    )
+    .unwrap()
+}
+
+/// What is written is a file of a program: the compiler takes it.
+fn passes(text: &str) {
+    let src = format!("use roles {{ owner }}\nmain() -> Text {{ return \"x\" }}\n{text}");
+    if let Err(e) = Program::parse(&src) {
+        panic!("{}\n{text}", e.join("\n"));
+    }
+}
+
+fn has(text: &str, all: &[&str]) {
+    for a in all {
+        assert!(text.contains(a), "no {a:?} in:\n{text}");
+    }
+}
+
+#[test]
+fn a_document_is_an_api_of_the_program() {
+    let w = written(SHOP, &[]);
+    passes(&w.text);
+    assert_eq!(w.set, "corner_shop");
+    assert_eq!(w.keys, ["CORNER_SHOP_KEY"]);
+    assert_eq!(
+        w.tools,
+        [
+            "get_order",
+            "change_order",
+            "orders_list",
+            "post_photos",
+            "note"
+        ]
+    );
+    has(
+        &w.text,
+        &[
+            "url: \"https://eu.shop.example/v2\"\n  key: CORNER_SHOP_KEY\n",
+            // The path keeps its hole, under a name a program can say.
+            "tool get_order(order_id: Int) -> Order\n",
+            "get \"/orders/{order_id}\" \"One order\"",
+            // A header is an input of the call; braces are no part of a text.
+            "    order_id: Int,\n    /// The (etag) it was read with\n    if_match: Text as header \"If-Match\",\n",
+            // What the service fills in is not sent, and what only it is
+            // sent is not read.
+            "    secret: Text? = none",
+            "x_rate: Number? as \"x-rate\" = none",
+            "type OrderInput {\n  /// Who ordered: \"Ana\"\n  name: Text,\n  status: Status,\n",
+            "patch \"/orders/{order_id}\" \"PATCH /orders/order-id\"",
+            // Lists once for each value, or in one text; a field of its own.
+            "status: List<Status>? = none",
+            "/// Several, with commas between them\n    ids: Text? = none",
+            "filter_city: Text? as \"filter[city]\" = none",
+            "filter_min_total: Number? as \"filter[min-total]\" = none",
+            "/// How many. Default: 20\n    page_size: Int? as \"page[size]\" = none",
+            "\"Orders, newest first. A page at a time.\"",
+            "-> OrdersListAnswer\n",
+            "tool post_photos(file: File, note: Text? = none) -> Text\n  post \"/photos\" as parts \"POST /photos\"",
+            "tool note(body: Text) -> Json\n  post \"/notes\" as form",
+            "type Status = \"open\" | \"on hold\" | \"closed\"\n",
+            // A shape may hold itself, and one under the name of a type of
+            // the language is the program's own.
+            "  parts: List<Order>?,\n",
+            "  labels: Map<Text, Text>?,\n",
+            "  more: Json?,\n",
+            "  /// Who ordered: \"Ana\"\n  name: Text,\n",
+            "  id: Int,\n",
+            "// The service also has: x-rate",
+            "  next: Text?,\n",
+            // What has no request the engine makes, and why.
+            "// - POST /xml: its body is application/xml",
+            "// - GET /session: it wants a cookie, `sid`",
+        ],
+    );
+    let order = w.text.split("type Order {").nth(1).unwrap();
+    let order = order.split('}').next().unwrap();
+    assert!(!order.contains("secret"), "{order}");
+    // The key is the engine's to give, as what it accepts.
+    for no in ["Accept", "{etag}", "Problem"] {
+        assert!(!w.text.contains(no), "{no} in:\n{}", w.text);
+    }
+    let change = w.text.split("tool change_order(").nth(1).unwrap();
+    let change = change.split("tool ").next().unwrap();
+    assert!(!change.contains("id: Int?"), "{change}");
+    has(
+        change,
+        &[
+            "dry_run: Bool? as query \"dry_run\" = none",
+            "Default: false",
+        ],
+    );
+}
+
+#[test]
+fn a_part_of_a_document_is_chosen() {
+    let just = |only: &[&str]| written(SHOP, only).tools.join(" ");
+    assert_eq!(just(&["orders"]), "get_order change_order orders_list");
+    assert_eq!(just(&["getOrder", "note"]), "get_order note");
+    assert_eq!(just(&["/orders"]), "get_order change_order orders_list");
+    assert_eq!(just(&["GET /orders"]), "orders_list");
+    assert_eq!(just(&["orders_list"]), "orders_list");
+    // Only what the chosen ones take and give is written.
+    let w = written(SHOP, &["note"]);
+    assert!(!w.text.contains("type "), "{}", w.text);
+    let doc = parse(SHOP).unwrap();
+    let said = |only: &str| {
+        let only = [only.to_string()];
+        write(&doc, "x.yaml", None, &only, &HashSet::new()).unwrap_err()
+    };
+    assert!(
+        said("getOrdr").contains("no such request, tag or path"),
+        "{}",
+        said("getOrdr")
+    );
+    assert!(said("getOrdr").contains("getOrder"), "{}", said("getOrdr"));
+    assert!(
+        said("/session").contains("none of its requests can be a tool"),
+        "{}",
+        said("/session")
+    );
+    // More than a person reads is not written unasked.
+    let mut paths = json!({});
+    for i in 0..70 {
+        paths[format!("/a{i}/x")] =
+            json!({"get": {"tags": [if i % 3 == 0 { "cats" } else { "dogs" }], "responses": {}}});
+    }
+    let big = json!({"openapi": "3.0.0", "info": {"title": "Big"}, "servers": [{"url": "https://b.example"}], "paths": paths});
+    let why = write(&big, "x.json", None, &[], &HashSet::new()).unwrap_err();
+    has(&why, &["70 requests", "--only", "dogs (46), cats (24)"]);
+    let all = ["all".to_string()];
+    let w = write(&big, "x.json", None, &all, &HashSet::new()).unwrap();
+    assert_eq!(w.tools.len(), 70);
+    passes(&w.text);
+}
+
+#[test]
+fn an_older_document_says_the_same() {
+    let doc = json!({
+        "swagger": "2.0", "info": {"title": "Old", "version": "1"},
+        "host": "old.example", "basePath": "/api", "schemes": ["http", "https"],
+        "consumes": ["application/json"], "produces": ["application/json"],
+        "securityDefinitions": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}, "a": {"type": "apiKey", "in": "header", "name": "X-App"}},
+        "security": [{"k": [], "a": []}],
+        "parameters": {"page": {"name": "page", "in": "query", "type": "integer"}},
+        "paths": {
+            "/things/{id}": {"parameters": [{"name": "id", "in": "path", "type": "string", "required": true}],
+                "put": {"operationId": "PutThing", "parameters": [{"in": "body", "name": "thing", "required": true, "schema": {"$ref": "#/definitions/List"}}, {"$ref": "#/parameters/page"}],
+                    "responses": {"200": {"schema": {"type": "array", "items": {"$ref": "#/definitions/List"}}}}},
+                "post": {"operationId": "upload", "consumes": ["multipart/form-data"], "parameters": [{"in": "formData", "name": "f", "type": "file", "required": true}, {"in": "formData", "name": "tags", "type": "array", "items": {"type": "string"}, "collectionFormat": "multi"}], "responses": {"default": {"description": "ok"}}}}},
+        "definitions": {"List": {"type": "object", "properties": {"id": {"type": "string"}, "when": {"type": "string", "format": "date-time"}}}}
+    });
+    let w = written(&doc.to_string(), &[]);
+    passes(&w.text);
+    assert_eq!(w.keys, ["OLD_KEY", "OLD_X_APP"]);
+    has(
+        &w.text,
+        &[
+            "url: \"https://old.example/api\"",
+            "key: OLD_KEY\n  header: \"X-Key\"\n  headers { \"X-App\": OLD_X_APP }\n",
+            // `List` is a type of the language: the service's has another name.
+            "-> List<OldList>",
+            "page: Int? as query \"page\" = none",
+            "body_id: Text? as \"id\" = none",
+            "f: File,",
+            "as parts",
+        ],
+    );
+}
+
+#[test]
+fn a_caller_is_let_in_as_the_document_says() {
+    let with = |way: Value, base: &str| {
+        let doc = json!({"openapi": "3.0.0", "info": {"title": "D"}, "servers": [{"url": base}],
+            "security": [{"w": ["read", "write"]}],
+            "components": {"securitySchemes": {"w": way}},
+            "paths": {"/x": {"get": {"parameters": [{"name": "api_key", "in": "query", "schema": {"type": "string"}}], "responses": {}}}}});
+        let w = written(&doc.to_string(), &[]);
+        passes(&w.text);
+        w
+    };
+    let at = "https://d.example";
+    let w = with(json!({"type": "http", "scheme": "basic"}), at);
+    has(
+        &w.text,
+        &["// D_KEY holds `Basic ` and the base64 of `name:password`.\n  key: D_KEY\n  header: \"Authorization\"\n"],
+    );
+    let w = with(json!({"type": "apiKey", "in": "query", "name": "x"}), at);
+    has(&w.text, &["query: \"x\"", "api_key: Text? = none"]);
+    let w = with(
+        json!({"type": "apiKey", "in": "query", "name": "api_key"}),
+        at,
+    );
+    has(&w.text, &["query: \"api_key\"", "tool get_x() -> Text"]);
+    let flow = json!({"type": "oauth2", "flows": {"clientCredentials": {"tokenUrl": "/oauth/token", "scopes": {}}}});
+    let w = with(flow, at);
+    has(
+        &w.text,
+        &["oauth { token: \"https://d.example/oauth/token\" client: D_CLIENT secret: D_SECRET scopes: [\"read\", \"write\"] }"],
+    );
+    assert_eq!(w.keys, ["D_CLIENT", "D_SECRET"]);
+    let flow = json!({"type": "oauth2", "flows": {"authorizationCode": {"tokenUrl": "https://d.example/t", "scopes": {}}}});
+    has(
+        &with(flow, at).text,
+        &["// D_KEY holds an access token", "key: D_KEY"],
+    );
+    // Where the document does not say where the service is, the machine does.
+    let doc = r#"{"openapi": "3.0.0", "info": {"title": "D"}, "paths": {"/x": {"get": {"responses": {}}}}}"#;
+    let w = write(&parse(doc).unwrap(), "d.json", None, &[], &HashSet::new()).unwrap();
+    assert_eq!(w.keys, ["D_URL"]);
+    has(&w.text, &["url: D_URL\n"]);
+    // Or it is where the document was read.
+    has(&written(doc, &[]).text, &["url: \"https://shop.example\""]);
+}
+
+#[test]
+fn what_is_no_such_document_is_said() {
+    for (doc, why) in [
+        ("[1, 2]", "no OpenAPI document"),
+        (
+            "openapi: 4.0.0\n",
+            "OpenAPI 4.0.0: 3.0, 3.1 and Swagger 2.0 are read",
+        ),
+        ("asyncapi: 3.0.0\n", "an AsyncAPI document"),
+        ("{\"openapi\": ", "not JSON"),
+        ("a: [", "neither JSON nor YAML"),
+    ] {
+        let said = parse(doc).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    let none = parse("openapi: 3.0.0\n").unwrap();
+    let said = write(&none, "x", None, &[], &HashSet::new()).unwrap_err();
+    assert!(said.contains("describes no request"), "{said}");
+    // A shape that goes round is no reason to go on for ever.
+    let round = r##"{"openapi": "3.0.0", "info": {"title": "R"}, "servers": [{"url": "https://r.example"}],
+        "paths": {"/x": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/A"}}}}}}}},
+        "components": {"schemas": {"A": {"$ref": "#/components/schemas/B"}, "B": {"$ref": "#/components/schemas/A"}}}}"##;
+    passes(&written(round, &[]).text);
+    let round = r##"{"openapi": "3.0.0", "info": {"title": "R"}, "servers": [{"url": "https://r.example"}],
+        "paths": {"/x": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/A"}}}}}}}},
+        "components": {"schemas": {"A": {"allOf": [{"$ref": "#/components/schemas/A"}, {"type": "object", "properties": {"a": {"type": "string"}}}]}, "C": {"type": "array", "items": {"$ref": "#/components/schemas/C"}}}}}"##;
+    passes(&written(round, &[]).text);
+}
+
+type Asked = Arc<Mutex<Vec<String>>>;
+
+/// A stand-in of the shop: it keeps what it was asked, and answers an order.
+fn shop() -> (u16, Asked) {
+    let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    let asked: Asked = Default::default();
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for s in at.incoming().flatten() {
+            let mut r = BufReader::new(&s);
+            let (mut first, mut said, mut length) = (String::new(), String::new(), 0);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let low = line.to_ascii_lowercase();
+                if let Some(v) = low.strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if low.starts_with("if-match:") || low.starts_with("authorization:") {
+                    said += &format!(" [{}]", line.trim());
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            r.read_exact(&mut body).unwrap();
+            let first = first.trim().trim_end_matches(" HTTP/1.1");
+            let line = format!("{first}{said} {}", String::from_utf8_lossy(&body));
+            let one = json!({"id": 7, "name": "Ana", "status": "on hold", "total": {"cents": 450}, "x-rate": 2});
+            let answer = match first {
+                f if f.starts_with("GET /v2/orders?") => {
+                    json!({"items": [one], "next": null}).to_string()
+                }
+                f if f.starts_with("GET") => one.to_string(),
+                _ => String::new(),
+            };
+            kept.lock().unwrap().push(line);
+            let code = if answer.is_empty() {
+                "204 No Content"
+            } else {
+                "200 OK"
+            };
+            let mut out = &s;
+            let _ = write!(
+                out,
+                "HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+    (port, asked)
+}
+
+#[test]
+fn what_is_written_calls_the_service() {
+    let (port, asked) = shop();
+    let w = written(SHOP, &["orders"]);
+    let api = w
+        .text
+        .replace(
+            "https://eu.shop.example",
+            &format!("http://127.0.0.1:{port}"),
+        )
+        .replace("  key: CORNER_SHOP_KEY\n", "");
+    let src = format!(
+        r#"use roles {{ owner }}
+main() -> Text {{
+  call orders_list(status: ["open", "on hold"], filter_city: "Lyon", page_size: 2) -> found: OrdersListAnswer
+  let first = found.items.at(1)
+  call get_order(order_id: first.id) -> one: Order
+  call change_order(order_id: one.id, if_match: "\"v1\"", name: "Ana", status: "closed", total: one.total, dry_run: true) -> done: Text
+  return "{{first.name}} {{one.total.cents}} {{found.next == none}} [{{done}}]"
+}}
+{api}"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "Ana 450 true []"),
+        "{:?}",
+        r.outcome
+    );
+    let sent = asked.lock().unwrap().clone();
+    assert_eq!(
+        sent[0].trim(),
+        "GET /v2/orders?status=open&status=on%20hold&filter%5Bcity%5D=Lyon&page%5Bsize%5D=2"
+    );
+    assert_eq!(sent[1].trim(), "GET /v2/orders/7");
+    let (head, body) = sent[2].split_once('{').unwrap();
+    assert_eq!(
+        head.trim(),
+        "PATCH /v2/orders/7?dry_run=true [If-Match: \"v1\"]"
+    );
+    let body: Value = serde_json::from_str(&format!("{{{body}")).unwrap();
+    assert_eq!(
+        body,
+        json!({"name": "Ana", "status": "closed", "total": {"cents": 450}})
+    );
+}
+
+/// The command writes a file of the program and takes nothing away.
+#[test]
+fn the_command_writes_a_file_of_the_program() {
+    let dir = std::env::temp_dir().join(format!("leash-openapi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.leash"),
+        "use roles { owner }\ntype Status { a: Int }\nmain() -> Text { return \"x\" }\n",
+    )
+    .unwrap();
+    let doc = dir.join("shop.yaml");
+    std::fs::write(&doc, SHOP).unwrap();
+    let run = |more: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(["tools", "add"])
+            .args([&dir, &doc])
+            .args(["--from", "openapi"])
+            .args(more)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), said)
+    };
+    let (ok, said) = run(&["--as", "shop", "--only", "getOrder,note"]);
+    assert!(ok, "{said}");
+    has(
+        &said,
+        &[
+            "shop.leash: `api shop` with 2 tool(s)",
+            "get_order, note",
+            "It needs SHOP_KEY",
+        ],
+    );
+    let text = std::fs::read_to_string(dir.join("shop.leash")).unwrap();
+    // The program has a `Status` of its own.
+    has(&text, &["type ShopStatus = \"open\""]);
+    assert!(!run(&["--as", "shop"]).0);
+    has(&run(&["--as", "shop"]).1, &["has a `shop` already", "--as"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("shop.leash")).unwrap(),
+        text
+    );
+    has(&run(&["--as", "a b"]).1, &["is not a name"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

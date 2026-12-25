@@ -265,6 +265,11 @@ fn declarations(file: &File) -> u32 {
                                     .as_ref()
                                     .map(|b| format!(" body {b}"))
                                     .unwrap_or_default()
+                                    + &match t.sent_as.is_empty() {
+                                        true => String::new(),
+                                        false => format!(" as {:?}", t.sent_as),
+                                    }
+                                    + if t.parts { " as parts" } else { "" }
                             })
                             .collect();
                         let query = e.query.as_ref().map(|q| format!(" query {q:?}"));

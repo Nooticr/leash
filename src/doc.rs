@@ -9,7 +9,7 @@
 //! changes from one run to the next: no date, no absolute path, everything
 //! sorted.
 
-use crate::ast::{Repeats, Type, EVERY};
+use crate::ast::{Place, Repeats, Type, EVERY};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -459,7 +459,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 .iter()
                 .map(|(n, ty)| {
                     named_in(ty, &mut it.uses);
-                    format!("{n}: {}", crate::expr::type_name(ty))
+                    let place = match t.sent(n) {
+                        None => String::new(),
+                        Some((Place::Own, called)) => format!(" as \"{called}\""),
+                        Some((Place::Query, called)) => format!(" as query \"{called}\""),
+                        Some((Place::Header, called)) => format!(" as header \"{called}\""),
+                    };
+                    format!("{n}: {}{place}", crate::expr::type_name(ty))
                 })
                 .collect();
             let mut head = format!("{}({})", t.name, inputs.join(", "));
@@ -474,6 +480,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 let form = match t.form {
                     Some(Repeats::Name) => " as form",
                     Some(Repeats::Brackets) => " as form[]",
+                    None if t.parts => " as parts",
                     None => "",
                 };
                 notes.push(format!(

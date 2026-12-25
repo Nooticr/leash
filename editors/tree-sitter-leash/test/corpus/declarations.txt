@@ -429,3 +429,39 @@ api crm {
           (string_content))
         (string
           (string_content))))))
+
+==================
+What the service calls an input
+==================
+
+api shop {
+  tool orders(size: Int as "page[size]" = 20, dry: Bool as query "dry_run") -> Json get "/orders" "Orders."
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (tool_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier)
+            (string
+              (string_content))
+            (integer))
+          (parameter
+            (identifier)
+            (type_identifier)
+            (string
+              (string_content))))
+        (type_identifier)
+        (identifier)
+        (string
+          (string_content))
+        (string
+          (string_content))))))

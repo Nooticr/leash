@@ -1443,6 +1443,71 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What an input says of where it goes (`as "page[size]"`, `as header
+    /// "If-Match"`) is somewhere it can go, and nothing else is there.
+    fn sent_as(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let in_path = t.holes().unwrap_or_default();
+        let bodied = !matches!(t.method.as_str(), "get" | "delete") && t.whole.is_none();
+        // Where each input is written, and the name it has there.
+        let mut there = HashSet::new();
+        for (name, ty) in &t.inputs {
+            let own = t.whole.as_ref() == Some(name) || in_path.iter().any(|(n, _)| n == name);
+            let said = t.sent(name);
+            let (place, called) = said.unwrap_or((Place::Own, name));
+            let is_a_query = place == Place::Query || (place == Place::Own && !bodied);
+            let low = called.to_ascii_lowercase();
+            let again = match place {
+                _ if own => false,
+                Place::Header => !there.insert((0, low)),
+                _ if is_a_query => !there.insert((1, called.to_string())),
+                _ => !there.insert((2, called.to_string())),
+            };
+            let one_line = || crate::endpoint::in_an_address(ty.solid(), self.f);
+            let why = match place {
+                _ if said.is_some() && own => {
+                    "is in the path, or is the whole body: that is where it goes".to_string()
+                }
+                _ if called.trim().is_empty() => "has no name there".to_string(),
+                _ if again => format!("is another of its inputs called \"{called}\" there"),
+                Place::Own => continue,
+                Place::Query if crate::sent::holds_a_file(ty, self.f) => {
+                    "is a file, which an address does not hold".to_string()
+                }
+                Place::Query => continue,
+                Place::Header if !crate::endpoint::header_name(called) => {
+                    "is no name of a header: letters, digits and `-`, as in \"If-Match\"".to_string()
+                }
+                Place::Header if crate::parser::a_header_of_ours(called) => {
+                    "is a header the engine writes: a key is `key: VARIABLE` in the `api`, and the rest follows from the call".to_string()
+                }
+                Place::Header
+                    if (e.headers.iter().map(|h| &h.name))
+                        .chain(&e.header)
+                        .any(|h| h.eq_ignore_ascii_case(called)) =>
+                {
+                    format!("is a header that `{}` says in every request already", e.name)
+                }
+                Place::Header if !one_line() => {
+                    "is one line of text: the input is a text, a number, a yes or no, or one of a few words".to_string()
+                }
+                Place::Header => continue,
+            };
+            let place = match place {
+                Place::Own => "",
+                Place::Query => "query ",
+                Place::Header => "header ",
+            };
+            self.err(
+                t.line,
+                format!(
+                    "tool `{}`: `{name}: {} as {place}\"{called}\"` {why}",
+                    t.name,
+                    crate::expr::type_name(ty)
+                ),
+            );
+        }
+    }
+
     /// What a path (or an address) leaves open must be something the tool is
     /// given, and something that can stand there.
     fn holes(&mut self, t: &'a ApiTool, what: &str) {
@@ -1652,6 +1717,13 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                if t.parts && (t.whole.is_some() || matches!(t.method.as_str(), "get" | "delete")) {
+                    let why = match &t.whole {
+                        Some(b) => format!("the body is `{b}` alone"),
+                        None => format!("a `{}` has no body", t.method),
+                    };
+                    self.err(t.line, format!("tool `{}`: `as parts`: {why}", t.name));
+                }
                 if t.form.is_some() {
                     let whole = t.whole.as_ref();
                     let whole = whole.and_then(|b| t.inputs.iter().find(|(n, _)| n == b));
@@ -1706,6 +1778,7 @@ impl<'a> Checker<'a> {
                     }
                     self.ty(ty, t.line);
                 }
+                self.sent_as(e, t);
                 self.holes(t, "path");
             }
         }

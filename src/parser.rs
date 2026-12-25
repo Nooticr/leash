@@ -965,6 +965,26 @@ const STEP_TOO_DEEP: &str = "blocks go 100 deep inside one another, and no deepe
 const VALUE_TOO_DEEP: &str = "a value goes no deeper than this (200 brackets inside one another, 400 `+` in a row): give a part of it a name with `let`";
 const TYPE_TOO_DEEP: &str = "a type goes no deeper than this: give a part of it a name with `type`";
 
+/// A header that the engine itself writes: neither a program nor a call says it.
+pub(crate) fn a_header_of_ours(name: &str) -> bool {
+    const OURS: [&str; 13] = [
+        "authorization",
+        "connection",
+        "content-length",
+        "content-type",
+        "expect",
+        "host",
+        "idempotency-key",
+        "mcp-method",
+        "mcp-name",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "payment-signature",
+        "transfer-encoding",
+    ];
+    OURS.iter().any(|o| name.eq_ignore_ascii_case(o))
+}
+
 impl<'s> Parser<'s> {
     fn new(
         src: &'s str,
@@ -2735,11 +2755,14 @@ impl<'s> Parser<'s> {
 
     /// `max_results: Int = 5`, with its comma: an input of a tool, what it
     /// is where a call leaves it out, and what `///` says of it.
-    fn tool_input(&mut self, t: &mut ApiTool) -> PResult<()> {
+    fn tool_input(&mut self, t: &mut ApiTool, api: bool) -> PResult<()> {
         let mut said = self.docs_before();
         let name = self.ident()?;
         self.expect_sym(":")?;
         t.inputs.push((name.clone(), self.ty()?));
+        if self.is_kw("as") {
+            t.sent_as.push(self.sent_as(&name, &t.name, api)?);
+        }
         if self.eat_sym("=") {
             t.optional.push(name.clone());
             t.defaults.push((name.clone(), self.expr()?));
@@ -2750,6 +2773,34 @@ impl<'s> Parser<'s> {
             t.about.push((name, said.join(" ")));
         }
         Ok(())
+    }
+
+    /// `as "page[size]"`, `as query "dry_run"`, `as header "If-Match"`,
+    /// after the type of an input: what the service calls it, and where it
+    /// reads it.
+    fn sent_as(&mut self, input: &str, tool: &str, api: bool) -> PResult<(String, Place, String)> {
+        let line = self.line();
+        self.bump();
+        let place = match self.peek() {
+            Tok::Str(_) => Place::Own,
+            Tok::Ident(w) if w == "query" => Place::Query,
+            Tok::Ident(w) if w == "header" => Place::Header,
+            _ => {
+                return Err(format!(
+                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, or `as header \"If-Match\"`"
+                ))
+            }
+        };
+        if place != Place::Own {
+            self.bump();
+        }
+        let name = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+        if !api {
+            return Err(format!(
+                "line {line}: tool `{tool}`: `{input}` is sent under its own name: `as` is for a tool of an `api`, whose request the program writes"
+            ));
+        }
+        Ok((input.to_string(), place, name))
     }
 
     /// `depth: Int = 1`, with its comma, and what `///` says of it: before
@@ -3968,22 +4019,7 @@ impl<'s> Parser<'s> {
                     "line {line}: the header \"{name}\" is written twice"
                 ));
             }
-            const OURS: [&str; 13] = [
-                "authorization",
-                "connection",
-                "content-length",
-                "content-type",
-                "expect",
-                "host",
-                "idempotency-key",
-                "mcp-method",
-                "mcp-name",
-                "mcp-protocol-version",
-                "mcp-session-id",
-                "payment-signature",
-                "transfer-encoding",
-            ];
-            if OURS.contains(&low.as_str()) {
+            if a_header_of_ours(&low) {
                 return Err(match low.as_str() {
                     "authorization" => format!(
                         "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`. For a service that wants another word before it (`Authorization: Key ...`): `key: SERVICE_KEY  header: \"Authorization\"`, and the variable holds the word too, `Key ...`"
@@ -4355,9 +4391,13 @@ impl<'s> Parser<'s> {
         if self.is_kw("as") {
             let line = self.line();
             self.bump();
+            if self.eat_kw("parts") {
+                t.parts = true;
+                return Ok(());
+            }
             if !self.eat_kw("form") {
                 return Err(format!(
-                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`): the fields of a form",
+                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`), the fields of a form, or `as parts`, a form in parts",
                     t.name
                 ));
             }
@@ -4501,7 +4541,7 @@ impl<'s> Parser<'s> {
         if self.eat_sym("(") {
             t.has_input = true;
             while !self.is_sym(")") {
-                self.tool_input(&mut t)?;
+                self.tool_input(&mut t, api)?;
             }
             self.expect_sym(")")?;
             if self.eat_sym("->") {
@@ -4565,7 +4605,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 t.has_input = true;
                 while !self.is_sym("}") {
-                    self.tool_input(&mut t)?;
+                    self.tool_input(&mut t, api)?;
                 }
                 self.expect_sym("}")?;
             } else if self.resource(&mut t, api)? {

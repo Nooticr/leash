@@ -1,0 +1,1768 @@
+//! `leash tools add <program> <document> --from openapi`: what a service's
+//! own OpenAPI document says of it, written as an `api` of the program.
+//!
+//! The document (OpenAPI 3.0 or 3.1, or Swagger 2.0; JSON or YAML) is read
+//! once, and what comes out is source: a file of the program with the `api`,
+//! its tools and the types they take and give, for a person to read, trim and
+//! keep. Nothing is read from the service when a program runs.
+
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+/// So many tools are written without being chosen: more than an agent is
+/// offered well, or a person reads.
+const MOST: usize = 60;
+/// The largest document read.
+const LARGEST: usize = 64 * 1024 * 1024;
+
+/// What was written of a document.
+#[derive(Debug, Clone, Default)]
+pub struct Written {
+    pub set: String,
+    /// The file of the program: `<set>.leash`.
+    pub text: String,
+    /// The tools, in the order they are written.
+    pub tools: Vec<String>,
+    /// What the document has and the file does not, and why.
+    pub left_out: Vec<String>,
+    /// The variables that hold what the service is given to let it in.
+    pub keys: Vec<String>,
+}
+
+/// The document, from an address or a file, as one value.
+pub fn read(from: &str) -> Result<Value, String> {
+    let text = if from.starts_with("http://") || from.starts_with("https://") {
+        let answer = ureq::AgentBuilder::new()
+            .try_proxy_from_env(true)
+            .timeout(Duration::from_secs(60))
+            .user_agent(concat!("leash/", env!("CARGO_PKG_VERSION"), " (tools add)"))
+            .build()
+            .get(from)
+            .set(
+                "accept",
+                "application/json, application/yaml, text/yaml, */*",
+            )
+            .call()
+            .map_err(|e| format!("{from}: {e}"))?;
+        let mut raw = vec![];
+        use std::io::Read;
+        (answer.into_reader().take(LARGEST as u64 + 1))
+            .read_to_end(&mut raw)
+            .map_err(|e| format!("{from}: {e}"))?;
+        String::from_utf8(raw).map_err(|_| format!("{from}: not a text in UTF-8"))?
+    } else {
+        std::fs::read_to_string(from).map_err(|e| format!("{from}: {e}"))?
+    };
+    if text.len() > LARGEST {
+        return Err(format!("{from}: more than 64 MB"));
+    }
+    parse(&text).map_err(|why| format!("{from}: {why}"))
+}
+
+/// A document in JSON or in YAML.
+pub fn parse(text: &str) -> Result<Value, String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let doc = match text.trim_start().starts_with('{') {
+        true => serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?,
+        false => {
+            let all = yaml_rust2::YamlLoader::load_from_str(text)
+                .map_err(|e| format!("neither JSON nor YAML: {e}"))?;
+            all.first().map(|y| of_yaml(y, 0)).unwrap_or(Value::Null)
+        }
+    };
+    let version = |k: &str| match &doc[k] {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    match (version("openapi"), version("swagger")) {
+        (Some(v), _) if v.starts_with("3.") => Ok(doc),
+        (_, Some(v)) if v.starts_with('2') => Ok(of_two(&doc)),
+        (Some(v), _) | (_, Some(v)) => {
+            Err(format!("OpenAPI {v}: 3.0, 3.1 and Swagger 2.0 are read"))
+        }
+        _ if doc["asyncapi"].is_string() => Err(
+            "an AsyncAPI document says what goes through a broker, not what is asked of a service"
+                .into(),
+        ),
+        _ => Err("no OpenAPI document: it says neither `openapi` nor `swagger`".into()),
+    }
+}
+
+fn of_yaml(y: &yaml_rust2::Yaml, deep: usize) -> Value {
+    use yaml_rust2::Yaml;
+    if deep > 200 {
+        return Value::Null;
+    }
+    match y {
+        Yaml::String(s) => json!(s),
+        Yaml::Integer(n) => json!(n),
+        Yaml::Real(s) => s
+            .parse::<f64>()
+            .ok()
+            .and_then(|n| serde_json::Number::from_f64(n).map(Value::Number))
+            .unwrap_or_else(|| json!(s)),
+        Yaml::Boolean(b) => json!(b),
+        Yaml::Array(all) => all.iter().map(|y| of_yaml(y, deep + 1)).collect(),
+        Yaml::Hash(all) => {
+            let key = |k: &Yaml| match of_yaml(k, deep + 1) {
+                Value::String(s) => s,
+                other => other.to_string(),
+            };
+            (all.iter().map(|(k, v)| (key(k), of_yaml(v, deep + 1))))
+                .collect::<Map<_, _>>()
+                .into()
+        }
+        _ => Value::Null,
+    }
+}
+
+/// A Swagger 2.0 document as OpenAPI 3 says the same things.
+fn of_two(doc: &Value) -> Value {
+    // Its shapes are kept in another place.
+    fn moved(v: &mut Value) {
+        match v {
+            Value::Object(all) => {
+                if let Some(Value::String(r)) = all.get_mut("$ref") {
+                    if let Some(name) = r.strip_prefix("#/definitions/") {
+                        *r = format!("#/components/schemas/{name}");
+                    }
+                }
+                all.values_mut().for_each(moved);
+            }
+            Value::Array(all) => all.iter_mut().for_each(moved),
+            _ => {}
+        }
+    }
+    let mut doc = doc.clone();
+    moved(&mut doc);
+    let host = doc["host"].as_str().unwrap_or("");
+    let scheme = {
+        let all: Vec<&str> = (doc["schemes"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        match all.contains(&"https") || all.is_empty() {
+            true => "https",
+            false => all[0],
+        }
+    };
+    let base = doc["basePath"].as_str().unwrap_or("");
+    let url = match host {
+        "" => base.to_string(),
+        _ => format!("{scheme}://{host}{base}"),
+    };
+    let kinds = |v: &Value| -> Vec<String> {
+        (v.as_array().into_iter().flatten())
+            .filter_map(|k| k.as_str().map(str::to_string))
+            .collect()
+    };
+    let (takes, gives) = (kinds(&doc["consumes"]), kinds(&doc["produces"]));
+    let shape_of = |p: &Value| -> Value {
+        let mut s = Map::new();
+        for k in [
+            "type", "format", "items", "enum", "default", "maximum", "minimum",
+        ] {
+            if let Some(v) = p.get(k) {
+                s.insert(k.into(), v.clone());
+            }
+        }
+        if s.get("type") == Some(&json!("file")) {
+            s.insert("type".into(), json!("string"));
+            s.insert("format".into(), json!("binary"));
+        }
+        s.into()
+    };
+    let whole = doc.clone();
+    let found = |p: &Value| -> Value {
+        match p["$ref"]
+            .as_str()
+            .and_then(|r| r.strip_prefix("#/parameters/"))
+        {
+            Some(n) => whole["parameters"][n].clone(),
+            None => p.clone(),
+        }
+    };
+    let answer = |r: &Value, gives: &[String]| -> Value {
+        let r = match r["$ref"]
+            .as_str()
+            .and_then(|r| r.strip_prefix("#/responses/"))
+        {
+            Some(n) => whole["responses"][n].clone(),
+            None => r.clone(),
+        };
+        let mut out = json!({"description": r["description"]});
+        if r["schema"].is_object() {
+            let mut all = Map::new();
+            let json_first = gives.is_empty() || gives.iter().any(|k| is_json(k));
+            let kinds = match json_first {
+                true => vec!["application/json".to_string()],
+                false => gives.to_vec(),
+            };
+            for k in kinds {
+                all.insert(k, json!({"schema": r["schema"]}));
+            }
+            out["content"] = all.into();
+        }
+        out
+    };
+    let mut paths = Map::new();
+    for (path, item) in doc["paths"].as_object().into_iter().flatten() {
+        let shared: Vec<Value> = (item["parameters"].as_array().into_iter().flatten())
+            .map(&found)
+            .collect();
+        let mut out = Map::new();
+        for (method, op) in item.as_object().into_iter().flatten() {
+            if !op.is_object() {
+                continue;
+            }
+            let own: Vec<Value> = (op["parameters"].as_array().into_iter().flatten())
+                .map(&found)
+                .collect();
+            let same = |a: &Value, b: &Value| a["name"] == b["name"] && a["in"] == b["in"];
+            let all = (shared.iter())
+                .filter(|s| !own.iter().any(|o| same(o, s)))
+                .chain(&own);
+            let (mut params, mut form, mut must) = (vec![], Map::new(), vec![]);
+            let mut op = op.clone();
+            let takes = match op["consumes"].is_array() {
+                true => kinds(&op["consumes"]),
+                false => takes.clone(),
+            };
+            let gives = match op["produces"].is_array() {
+                true => kinds(&op["produces"]),
+                false => gives.clone(),
+            };
+            for p in all {
+                match p["in"].as_str() {
+                    Some("body") => {
+                        let kind = (takes.iter().find(|k| is_json(k)))
+                            .or(takes.first())
+                            .cloned()
+                            .unwrap_or("application/json".into());
+                        op["requestBody"] = json!({"required": p["required"], "description": p["description"],
+                            "content": {kind: {"schema": p["schema"]}}});
+                    }
+                    Some("formData") => {
+                        let name = p["name"].as_str().unwrap_or("").to_string();
+                        let mut shape = shape_of(p);
+                        shape["description"] = p["description"].clone();
+                        if p["required"] == json!(true) {
+                            must.push(json!(name));
+                        }
+                        form.insert(name, shape);
+                    }
+                    _ => {
+                        let mut q = p.clone();
+                        q["schema"] = shape_of(p);
+                        q["explode"] = json!(p["collectionFormat"] == json!("multi"));
+                        params.push(q);
+                    }
+                }
+            }
+            if !form.is_empty() {
+                let parts = takes.iter().any(|k| k.starts_with("multipart/"))
+                    || form.values().any(|s| s["format"] == json!("binary"));
+                let kind = match parts {
+                    true => "multipart/form-data",
+                    false => "application/x-www-form-urlencoded",
+                };
+                op["requestBody"] = json!({"required": !must.is_empty(), "content": {kind: {"schema":
+                    {"type": "object", "properties": form, "required": must}}}});
+            }
+            op["parameters"] = params.into();
+            if let Some(all) = op["responses"].as_object_mut() {
+                for r in all.values_mut() {
+                    *r = answer(r, &gives);
+                }
+            }
+            out.insert(method.clone(), op);
+        }
+        paths.insert(path.clone(), out.into());
+    }
+    let mut ways = Map::new();
+    for (name, s) in (doc["securityDefinitions"].as_object().into_iter()).flatten() {
+        let way = match s["type"].as_str() {
+            Some("basic") => json!({"type": "http", "scheme": "basic"}),
+            Some("oauth2") => {
+                let flow = match s["flow"].as_str() {
+                    Some("application") => "clientCredentials",
+                    Some("accessCode") => "authorizationCode",
+                    Some(other) => other,
+                    None => "implicit",
+                };
+                json!({"type": "oauth2", "flows": {flow: {"tokenUrl": s["tokenUrl"], "scopes": s["scopes"]}}})
+            }
+            _ => s.clone(),
+        };
+        ways.insert(name.clone(), way);
+    }
+    json!({
+        "openapi": "3.0.3", "info": doc["info"], "servers": [{"url": url}],
+        "security": doc["security"], "tags": doc["tags"], "paths": paths,
+        "components": {"schemas": doc["definitions"], "securitySchemes": ways},
+    })
+}
+
+fn is_json(kind: &str) -> bool {
+    let kind = kind.split(';').next().unwrap_or("").trim();
+    kind.eq_ignore_ascii_case("application/json")
+        || kind.to_ascii_lowercase().ends_with("+json")
+        || kind == "*/*"
+}
+
+/// What a `$ref` of the document names, and the name it gives there. None:
+/// it is in another document.
+fn follow<'a>(doc: &'a Value, mut v: &'a Value) -> Option<(&'a Value, Option<&'a str>)> {
+    let mut name = None;
+    for _ in 0..32 {
+        let Some(r) = v.get("$ref").and_then(Value::as_str) else {
+            return Some((v, name));
+        };
+        let way = r.strip_prefix('#')?;
+        name = way.rsplit('/').next();
+        let mut at = doc;
+        for part in way.split('/').skip(1) {
+            let part = percent(part).replace("~1", "/").replace("~0", "~");
+            at = match at {
+                Value::Array(all) => all.get(part.parse::<usize>().ok()?)?,
+                _ => at.get(&part)?,
+            };
+        }
+        v = at;
+    }
+    None
+}
+
+fn percent(s: &str) -> String {
+    let mut out = vec![];
+    let raw = s.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        let code = (raw[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match code {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(raw[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `findPetsByStatus`, `find-pets.byStatus` as `find_pets_by_status`.
+fn snake(s: &str) -> String {
+    let all: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    for (i, c) in all.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| all[i]);
+        let begins = c.is_ascii_uppercase()
+            && before.is_some_and(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || (b.is_ascii_uppercase()
+                        && all.get(i + 1).is_some_and(char::is_ascii_lowercase))
+            });
+        if begins {
+            out.push('_');
+        }
+        out.push(*c);
+    }
+    crate::tools_add::program_name(&out)
+}
+
+/// `pet-status`, `pet_status` as `PetStatus`.
+fn camel(s: &str) -> String {
+    let mut out = String::new();
+    let mut up = true;
+    for c in s.chars() {
+        match c.is_ascii_alphanumeric() {
+            true if up => out.push(c.to_ascii_uppercase()),
+            true => out.push(c),
+            false => {}
+        }
+        up = !c.is_ascii_alphanumeric();
+    }
+    match out.chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => out,
+        _ => format!("T{out}"),
+    }
+}
+
+fn is_a_name(s: &str) -> bool {
+    !s.is_empty()
+        && (s.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s != "_"
+}
+
+/// One line of plain words, with no `{...}` in it.
+fn words(s: &str, most: usize) -> String {
+    let mut plain = String::new();
+    let mut tag = false;
+    // Some documents describe themselves in HTML.
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' if s[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')
+                && s[i..].contains('>') =>
+            {
+                tag = true;
+                plain.push(' ');
+            }
+            '>' if tag => tag = false,
+            _ if tag => {}
+            '{' => plain.push('('),
+            '}' => plain.push(')'),
+            c if c.is_control() => plain.push(' '),
+            c => plain.push(c),
+        }
+    }
+    let all: Vec<&str> = plain.split_whitespace().collect();
+    let line = all.join(" ");
+    if line.chars().count() <= most {
+        return line;
+    }
+    // Whole sentences where one ends in time, whole words where none does.
+    let cut: String = line.chars().take(most).collect();
+    match cut.rfind(". ").filter(|i| *i > most / 3) {
+        Some(i) => cut[..=i].to_string(),
+        None => format!("{}…", cut.rsplit_once(' ').map_or(&*cut, |(a, _)| a)),
+    }
+}
+
+fn quoted(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
+}
+
+/// One tool, as it is written.
+struct Tool {
+    name: String,
+    lines: String,
+}
+
+/// An input as it is written.
+struct Input {
+    name: String,
+    ty: String,
+    /// ` as query "x"`, or nothing.
+    sent: String,
+    may_miss: bool,
+    says: String,
+}
+
+struct Writer<'a> {
+    doc: &'a Value,
+    set: String,
+    /// The names of types that are taken: the language's, the program's, and
+    /// those written already.
+    names: HashSet<String>,
+    /// The type a named shape of the document became.
+    named: HashMap<String, String>,
+    /// The types of few words that have a name, by their words.
+    choices: HashMap<String, String>,
+    types: BTreeMap<usize, String>,
+    next: usize,
+    /// Whether what is written now is sent to the service: a field that only
+    /// the service fills in is not among it. In what it answers, one that is
+    /// only ever sent is not.
+    sending: bool,
+    door: &'a Door,
+    left_out: Vec<String>,
+}
+
+impl<'a> Writer<'a> {
+    /// A name no type has yet, as near `wanted` as there is.
+    fn a_name(&mut self, wanted: &str) -> String {
+        let wanted = camel(wanted);
+        let mut tries = vec![wanted.clone(), format!("{}{wanted}", camel(&self.set))];
+        tries.extend((2..).take(10_000).map(|n| format!("{wanted}{n}")));
+        let name = (tries.into_iter())
+            .find(|n| !self.names.contains(n))
+            .unwrap_or(wanted);
+        self.names.insert(name.clone());
+        name
+    }
+
+    /// The shape with what `allOf` brings together in one.
+    fn joined(&self, shape: &Value, deep: usize) -> Value {
+        let Some(parts) = shape["allOf"].as_array().filter(|_| deep < 12) else {
+            return shape.clone();
+        };
+        let mut out = shape.clone();
+        let (mut fields, mut must) = (Map::new(), vec![]);
+        let mut take = |v: &Value| {
+            for (k, v) in v["properties"].as_object().into_iter().flatten() {
+                fields.insert(k.clone(), v.clone());
+            }
+            must.extend(v["required"].as_array().into_iter().flatten().cloned());
+        };
+        for p in parts {
+            if let Some((v, _)) = follow(self.doc, p) {
+                let whole = self.joined(v, deep + 1);
+                take(&whole);
+                for (k, v) in whole.as_object().into_iter().flatten() {
+                    if out.get(k).is_none() {
+                        out[k] = v.clone();
+                    }
+                }
+            }
+        }
+        take(shape);
+        if let Some(all) = out.as_object_mut() {
+            all.remove("allOf");
+            if !fields.is_empty() {
+                all.insert("properties".into(), fields.into());
+                all.insert("required".into(), must.into());
+            }
+        }
+        out
+    }
+
+    /// The type a shape is, and whether it may be null. `near` names a type
+    /// that has no name in the document.
+    fn ty(&mut self, shape: &Value, near: &str) -> (String, bool) {
+        let Some((v, named)) = follow(self.doc, shape) else {
+            return ("Json".into(), false);
+        };
+        let Some(name) = named else {
+            return self.shape(v, near, None);
+        };
+        // One type both ways, but where a field goes one way only.
+        let two = self.goes_one_way(v, &mut HashSet::new());
+        let sent = if two && self.sending { " sent" } else { "" };
+        let whole = format!("{}{sent}", shape["$ref"].as_str().unwrap_or(name));
+        if let Some(known) = self.named.get(&whole) {
+            let null = known.ends_with('?');
+            return (known.trim_end_matches('?').to_string(), null);
+        }
+        let near = format!("{name}{}", if sent.is_empty() { "" } else { " input" });
+        let (ty, null) = self.shape(v, &near, Some(&whole));
+        let mark = if null { "?" } else { "" };
+        self.named.insert(whole, format!("{ty}{mark}"));
+        (ty, null)
+    }
+
+    /// Whether a shape has a field, however deep, that is only read or only
+    /// sent.
+    fn goes_one_way(&self, v: &Value, seen: &mut HashSet<String>) -> bool {
+        if let Some(r) = v.get("$ref").and_then(Value::as_str) {
+            let new = seen.insert(r.to_string());
+            return new && follow(self.doc, v).is_some_and(|(v, _)| self.goes_one_way(v, seen));
+        }
+        match v {
+            Value::Object(all) => {
+                all.get("readOnly") == Some(&json!(true))
+                    || all.get("writeOnly") == Some(&json!(true))
+                    || (all.iter())
+                        .filter(|(k, _)| !matches!(k.as_str(), "example" | "examples" | "default"))
+                        .any(|(_, v)| self.goes_one_way(v, seen))
+            }
+            Value::Array(all) => all.iter().any(|v| self.goes_one_way(v, seen)),
+            _ => false,
+        }
+    }
+
+    /// Whether a field is of the way that is written now.
+    fn goes(&self, v: &Value) -> bool {
+        let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+        let not = if self.sending {
+            "readOnly"
+        } else {
+            "writeOnly"
+        };
+        v[not] != json!(true) && own[not] != json!(true)
+    }
+
+    fn shape(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> (String, bool) {
+        let json = |null: bool| ("Json".to_string(), null);
+        let mut null = shape["nullable"] == json!(true);
+        // One shape under another name, or with a word more on it.
+        for k in ["allOf", "oneOf", "anyOf"] {
+            let Some(all) = shape[k].as_array() else {
+                continue;
+            };
+            let is_null = |v: &&Value| v["type"] == json!("null");
+            null |= k != "allOf" && all.iter().any(|v| is_null(&v));
+            let real: Vec<&Value> = all.iter().filter(|v| !is_null(v)).collect();
+            let shapes: Vec<&&Value> = (real.iter())
+                .filter(|v| {
+                    k != "allOf"
+                        || v.as_object().is_some_and(|o| {
+                            o.keys().any(|k| {
+                                !matches!(
+                                    k.as_str(),
+                                    "description"
+                                        | "title"
+                                        | "example"
+                                        | "examples"
+                                        | "default"
+                                        | "nullable"
+                                        | "readOnly"
+                                        | "deprecated"
+                                )
+                            })
+                        })
+                })
+                .collect();
+            if shapes.len() == 1 && !shape["properties"].is_object() {
+                let (ty, n) = self.ty(shapes[0], near);
+                return (ty, null || n);
+            }
+            if k != "allOf" {
+                // Several shapes: one type if they are of one, else any JSON.
+                let plain: HashSet<&str> = (real.iter())
+                    .filter_map(|v| follow(self.doc, v))
+                    .map(|(v, _)| v["type"].as_str().unwrap_or("?"))
+                    .collect();
+                return match plain.into_iter().collect::<Vec<_>>()[..] {
+                    ["string"] => ("Text".into(), null),
+                    ["integer"] => ("Int".into(), null),
+                    ["number"] => ("Number".into(), null),
+                    ["boolean"] => ("Bool".into(), null),
+                    _ => json(null),
+                };
+            }
+        }
+        let mut kinds: Vec<&str> = match &shape["type"] {
+            Value::String(t) => vec![t],
+            Value::Array(all) => all.iter().filter_map(Value::as_str).collect(),
+            _ => vec![],
+        };
+        null |= kinds.contains(&"null");
+        kinds.retain(|k| *k != "null");
+        if let Some(all) = shape["enum"].as_array() {
+            null |= all.iter().any(Value::is_null);
+            let texts: Vec<&str> = all.iter().filter_map(Value::as_str).collect();
+            let numbers = all.iter().any(|v| v.is_number() || v.is_boolean());
+            if !numbers && !texts.is_empty() {
+                return (self.choice(&texts, near), null);
+            }
+        }
+        if let Some(only) = shape["const"].as_str() {
+            return (self.choice(&[only], near), null);
+        }
+        if kinds.is_empty() {
+            let has = |k: &str| shape.get(k).is_some_and(|v| !v.is_null());
+            if has("properties") || has("allOf") {
+                kinds.push("object");
+            } else if has("items") {
+                kinds.push("array");
+            }
+        }
+        let ty = match kinds[..] {
+            ["string"] => match shape["format"].as_str() {
+                Some("binary") => "File".into(),
+                _ => "Text".into(),
+            },
+            ["integer"] => "Int".into(),
+            ["number"] => "Number".into(),
+            ["integer", "number"] | ["number", "integer"] => "Number".into(),
+            ["boolean"] => "Bool".into(),
+            ["array"] => {
+                let (one, may) = match &shape["items"] {
+                    v if v.is_object() => self.ty(v, &one_of(near)),
+                    _ => json(false),
+                };
+                format!("List<{one}{}>", if may { "?" } else { "" })
+            }
+            ["object"] => return (self.record(shape, near, whole), null),
+            _ => return json(null),
+        };
+        (ty, null)
+    }
+
+    /// `type Status = "open" | "closed"`, once for the same words.
+    fn choice(&mut self, all: &[&str], near: &str) -> String {
+        let mut seen = HashSet::new();
+        // Words the language cannot say as one of a few.
+        if (all.iter()).any(|w| w.trim().is_empty() || w.contains('{')) || all.len() > 200 {
+            return "Text".into();
+        }
+        let all: Vec<String> = (all.iter().filter(|w| seen.insert(**w)))
+            .map(|w| quoted(w))
+            .collect();
+        let words = all.join(" | ");
+        if let Some(name) = self.choices.get(&words) {
+            return name.clone();
+        }
+        let name = self.a_name(near);
+        let line = match words.len() + name.len() > 100 {
+            true => format!("type {name} =\n  {}\n", all.join("\n  | ")),
+            false => format!("type {name} = {words}\n"),
+        };
+        self.types.insert(self.next, line);
+        self.next += 1;
+        self.choices.insert(words, name.clone());
+        name
+    }
+
+    /// A record, written where it is first needed.
+    fn record(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> String {
+        let shape = self.joined(shape, 0);
+        let fields = (shape["properties"].as_object()).filter(|f| !f.is_empty());
+        let Some(fields) = fields else {
+            return match &shape["additionalProperties"] {
+                v if v.as_object().is_some_and(|v| !v.is_empty()) => {
+                    let (of, may) = self.ty(v, &one_of(near));
+                    format!("Map<Text, {of}{}>", if may { "?" } else { "" })
+                }
+                _ => "Json".into(),
+            };
+        };
+        let must = required(&shape);
+        // A field the program cannot name: where it must be there, the whole
+        // is left as the JSON it is.
+        let here: Vec<(&String, &Value)> = fields.iter().filter(|(_, v)| self.goes(v)).collect();
+        let odd: Vec<&String> = (here.iter())
+            .map(|(k, _)| *k)
+            .filter(|k| !is_a_name(k))
+            .collect();
+        if odd.iter().any(|k| must.contains(k.as_str())) || odd.len() == here.len() {
+            return "Json".into();
+        }
+        let name = self.a_name(near);
+        if let Some(whole) = whole {
+            // A shape may hold itself: its name is known before its fields.
+            self.named.insert(whole.to_string(), name.clone());
+        }
+        let place = self.next;
+        self.next += 1;
+        self.types.insert(place, String::new());
+        let mut out = String::new();
+        if let Some(says) = shape["description"].as_str().map(|s| words(s, 200)) {
+            if !says.is_empty() {
+                out.push_str(&format!("/// {says}\n"));
+            }
+        }
+        out.push_str(&format!("type {name} {{\n"));
+        for (k, v) in here.into_iter().filter(|(k, _)| is_a_name(k)) {
+            let (ty, null) = self.ty(v, &format!("{name} {k}"));
+            let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+            let may_miss = null || !must.contains(k.as_str()) || ty == name;
+            let says = said_of(v, own, 160);
+            if !says.is_empty() {
+                out.push_str(&format!("  /// {says}\n"));
+            }
+            out.push_str(&format!(
+                "  {k}: {ty}{},\n",
+                if may_miss { "?" } else { "" }
+            ));
+        }
+        if !odd.is_empty() {
+            let all: Vec<&str> = odd.iter().map(|s| s.as_str()).collect();
+            out.push_str(&format!(
+                "  // The service also has: {}\n",
+                words(&all.join(", "), 300)
+            ));
+        }
+        out.push_str("}\n");
+        self.types.insert(place, out);
+        name
+    }
+
+    /// The type of one that stands in a path, a query or a header, where a
+    /// value is one line of text.
+    fn in_a_line(&mut self, shape: &Value, near: &str) -> (String, bool) {
+        match self.ty(shape, near) {
+            (t, n) if matches!(t.as_str(), "Text" | "Int" | "Bool" | "Number") => (t, n),
+            (t, n) if self.choices.values().any(|c| *c == t) => (t, n),
+            (_, n) => ("Text".into(), n),
+        }
+    }
+}
+
+/// The name of one item of what `near` names.
+fn one_of(near: &str) -> String {
+    match near.strip_suffix("ies") {
+        Some(s) if !s.is_empty() => return format!("{s}y"),
+        _ => {}
+    }
+    match near.strip_suffix('s') {
+        Some(s) if s.len() > 2 && !s.ends_with('s') && !s.ends_with("statu") => s.to_string(),
+        _ => format!("{near} item"),
+    }
+}
+
+fn required(shape: &Value) -> HashSet<&str> {
+    (shape["required"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// What a document says of a value, and what it is when nobody says it.
+fn said_of(v: &Value, own: &Value, most: usize) -> String {
+    let says = v["description"].as_str().or(own["description"].as_str());
+    let mut says = words(says.unwrap_or(""), most);
+    let usual = v.get("default").or(own.get("default"));
+    if let Some(d) = usual.filter(|d| !d.is_null() && !d.is_object() && !d.is_array()) {
+        let d = words(
+            d.as_str().map_or(d.to_string(), str::to_string).as_str(),
+            40,
+        );
+        if !d.is_empty() && !says.to_lowercase().contains("default") {
+            let dot = if says.is_empty() || says.ends_with(['.', '…']) {
+                ""
+            } else {
+                "."
+            };
+            let gap = if says.is_empty() { "" } else { " " };
+            says.push_str(&format!("{dot}{gap}Default: {d}"));
+        }
+    }
+    says
+}
+
+/// What of a document is wanted: an operation by its id, by the name its tool
+/// has, by `GET /pets/{id}`, or every one with a tag, or under a path.
+fn wanted(only: &[String], op: &Op, hit: &mut HashSet<usize>) -> bool {
+    let whole = format!("{} {}", op.method, op.path);
+    let mut any = only.is_empty();
+    for (i, w) in only.iter().enumerate() {
+        let w = w.trim();
+        let begun = w.trim_end_matches('*');
+        let under = w.starts_with('/')
+            && (op.path == w
+                || op.path.starts_with(begun) && begun.len() < w.len()
+                || op
+                    .path
+                    .starts_with(&format!("{}/", w.trim_end_matches('/'))));
+        let is = w == "all"
+            || under
+            || w == op.id
+            || w == op.name
+            || w.eq_ignore_ascii_case(&whole)
+            || op.tags.iter().any(|t| t.eq_ignore_ascii_case(w));
+        if is {
+            hit.insert(i);
+            any = true;
+        }
+    }
+    any
+}
+
+/// One request the document describes.
+struct Op<'a> {
+    method: String,
+    path: String,
+    id: String,
+    name: String,
+    tags: Vec<String>,
+    /// The path it is under, whose parameters it shares.
+    item: &'a Value,
+    op: &'a Value,
+}
+
+fn operations(doc: &Value) -> Vec<Op<'_>> {
+    let mut all = vec![];
+    for (path, item) in doc["paths"].as_object().into_iter().flatten() {
+        let item = follow(doc, item).map_or(item, |(v, _)| v);
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let op = &item[method];
+            if !op.is_object() {
+                continue;
+            }
+            let id = op["operationId"].as_str().unwrap_or("").to_string();
+            let name = match id.is_empty() {
+                false => snake(&id),
+                // `GET /pets/{id}/toys`: `get_pets_toys`.
+                true => {
+                    let plain = path.split('/').filter(|p| !p.contains('{'));
+                    let by = match path.ends_with('}') {
+                        true => " by id",
+                        false => "",
+                    };
+                    let way = plain.collect::<Vec<_>>().join(" ");
+                    snake(&format!("{method} {way}{by}"))
+                }
+            };
+            let tags = (op["tags"].as_array().into_iter().flatten())
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect();
+            all.push(Op {
+                method: method.to_uppercase(),
+                path: path.clone(),
+                id,
+                name,
+                tags,
+                item,
+                op,
+            });
+        }
+    }
+    let mut seen = HashSet::new();
+    for o in &mut all {
+        let first = o.name.clone();
+        let mut n = 2;
+        while !seen.insert(o.name.clone()) {
+            o.name = format!("{first}_{n}");
+            n += 1;
+        }
+    }
+    all
+}
+
+/// The name of the set, of the title of the document: `Pet Store API` is
+/// `pet_store`.
+fn set_name(doc: &Value) -> String {
+    let title = doc["info"]["title"].as_str().unwrap_or("");
+    let first = title.split(" - ").next().unwrap_or(title);
+    let plain = snake(first);
+    let small = |w: &&str| {
+        !matches!(
+            *w,
+            "" | "api"
+                | "apis"
+                | "rest"
+                | "the"
+                | "openapi"
+                | "swagger"
+                | "public"
+                | "web"
+                | "service"
+                | "for"
+                | "of"
+                | "documentation"
+                | "docs"
+                | "specification"
+                | "spec"
+        ) && !w
+            .trim_start_matches('v')
+            .chars()
+            .all(|c| c.is_ascii_digit())
+    };
+    let all: Vec<&str> = plain.split('_').filter(small).take(3).collect();
+    match all.is_empty() {
+        true => "service".into(),
+        false => crate::tools_add::program_name(&all.join("_")),
+    }
+}
+
+impl Writer<'_> {
+    /// One operation as a tool, or why there is none.
+    fn tool(&mut self, o: &Op) -> Result<Tool, String> {
+        let mut inputs: Vec<Input> = vec![];
+        let mut path = o.path.clone();
+        // What it takes beside its body: its own, then those of its path.
+        let mut params: Vec<Value> = vec![];
+        for from in [&o.op["parameters"], &o.item["parameters"]] {
+            for p in from.as_array().into_iter().flatten() {
+                let Some((p, _)) = follow(self.doc, p) else {
+                    return Err("one of its parameters is in another document".into());
+                };
+                if !(params.iter()).any(|q| q["name"] == p["name"] && q["in"] == p["in"]) {
+                    params.push(p.clone());
+                }
+            }
+        }
+        for p in &params {
+            let name = p["name"].as_str().unwrap_or("");
+            let must = p["required"] == json!(true);
+            let shape = &p["schema"];
+            let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
+            let says = said_of(p, own, 160);
+            let near = format!("{} {name}", o.name);
+            match p["in"].as_str().unwrap_or("") {
+                "path" => {
+                    let (mut ty, _) = self.in_a_line(shape, &near);
+                    if matches!(ty.as_str(), "Bool" | "Number") {
+                        ty = "Text".into();
+                    }
+                    let its = free(&inputs, name, "path", self.door);
+                    path = path.replace(&format!("{{{name}}}"), &format!("{{{its}}}"));
+                    inputs.push(Input {
+                        name: its,
+                        ty,
+                        sent: String::new(),
+                        may_miss: false,
+                        says,
+                    });
+                }
+                // The key is the engine's to give.
+                "query" if self.door.query.as_deref() == Some(name) => {}
+                "query" => self.asked(o, p, name, must, says, &mut inputs),
+                "header" => {
+                    let low = name.to_ascii_lowercase();
+                    if crate::parser::a_header_of_ours(&low)
+                        || matches!(low.as_str(), "accept" | "user-agent" | "accept-encoding")
+                        || (self.door.headers.iter()).any(|h| h.eq_ignore_ascii_case(name))
+                        || !crate::endpoint::header_name(name)
+                    {
+                        continue;
+                    }
+                    let (ty, null) = self.in_a_line(shape, &near);
+                    inputs.push(Input {
+                        name: free(&inputs, name, "header", self.door),
+                        ty: mark(ty, null || !must),
+                        sent: format!(" as header {}", quoted(name)),
+                        may_miss: !must,
+                        says,
+                    });
+                }
+                "cookie" if must => return Err(format!("it wants a cookie, `{name}`")),
+                _ => {}
+            }
+        }
+        // A path may name what the document never says.
+        let named: Vec<String> = (path.split('{').skip(1))
+            .map(|p| p.split('}').next().unwrap_or("").to_string())
+            .collect();
+        for name in named {
+            if inputs.iter().any(|i| i.name == name && i.sent.is_empty()) {
+                continue;
+            }
+            let its = free(&inputs, &name, "path", self.door);
+            path = path.replace(&format!("{{{name}}}"), &format!("{{{its}}}"));
+            inputs.push(Input {
+                name: its,
+                ty: "Text".into(),
+                sent: String::new(),
+                may_miss: false,
+                says: String::new(),
+            });
+        }
+        let bodied = !matches!(o.method.as_str(), "GET" | "DELETE");
+        let mut after = String::new();
+        if o.op["requestBody"].is_object() && bodied {
+            after = self.body(o, &mut inputs)?;
+            if after.starts_with(" body ") {
+                // The others go in the address by themselves then.
+                for i in inputs.iter_mut() {
+                    if let Some(name) = i.sent.strip_prefix(" as query ") {
+                        i.sent = match name == quoted(&i.name) {
+                            true => String::new(),
+                            false => format!(" as {name}"),
+                        };
+                    }
+                }
+            }
+        }
+        let gives = self.answer(o);
+        // What must be said comes first, and what its address names before all.
+        let there = |i: &Input| path.contains(&format!("{{{}}}", i.name));
+        inputs.sort_by_key(|i| (i.may_miss, !there(i)));
+        let says = {
+            let of = |k: &str| words(o.op[k].as_str().unwrap_or(""), 240);
+            let (short, long) = (of("summary"), of("description"));
+            let mut says = match (short.is_empty(), long.is_empty()) {
+                (true, true) => format!("{} {}", o.method, o.path.replace(['{', '}'], "")),
+                (true, false) => long,
+                (false, _) if long.len() > short.len() && long.starts_with(&short) => long,
+                (false, false) if short.len() + long.len() < 240 && short != long => {
+                    let dot = if short.ends_with(['.', '!', '?']) {
+                        ""
+                    } else {
+                        "."
+                    };
+                    format!("{short}{dot} {long}")
+                }
+                (false, _) => short,
+            };
+            if o.op["deprecated"] == json!(true) {
+                says = format!("Deprecated. {says}");
+            }
+            says
+        };
+        let name = &o.name;
+        let request = format!("{} {}{after}", o.method.to_ascii_lowercase(), quoted(&path));
+        let one = |i: &Input| {
+            let usual = if i.may_miss { " = none" } else { "" };
+            format!("{}: {}{}{usual}", i.name, i.ty, i.sent)
+        };
+        let plain: Vec<String> = inputs.iter().map(one).collect();
+        let flat = plain.join(", ");
+        let quiet = inputs.iter().all(|i| i.says.is_empty());
+        let mut lines = match quiet && flat.len() + name.len() < 70 {
+            true => format!("  tool {name}({flat}) -> {gives}\n"),
+            false => {
+                let mut l = format!("  tool {name}(\n");
+                for (i, said) in inputs.iter().zip(&plain) {
+                    if !i.says.is_empty() {
+                        l.push_str(&format!("    /// {}\n", i.says));
+                    }
+                    l.push_str(&format!("    {said},\n"));
+                }
+                l.push_str(&format!("  ) -> {gives}\n"));
+                l
+            }
+        };
+        lines.push_str(&format!("    {request} {}\n", quoted(&says)));
+        Ok(Tool {
+            name: name.clone(),
+            lines,
+        })
+    }
+
+    /// One of a query: as an input, or as one for each of its fields.
+    fn asked(
+        &mut self,
+        o: &Op,
+        p: &Value,
+        name: &str,
+        must: bool,
+        says: String,
+        inputs: &mut Vec<Input>,
+    ) {
+        let bodied = !matches!(o.method.as_str(), "GET" | "DELETE");
+        let sent = |its: &str, called: &str| match (bodied, its == called) {
+            (true, _) => format!(" as query {}", quoted(called)),
+            (false, true) => String::new(),
+            (false, false) => format!(" as {}", quoted(called)),
+        };
+        let near = format!("{} {name}", o.name);
+        let any = p["content"].as_object().and_then(|c| c.values().next());
+        if any.is_some() {
+            // Said in the address as the JSON it is.
+            let its = free(inputs, name, "query", self.door);
+            inputs.push(Input {
+                sent: sent(&its, name),
+                name: its,
+                ty: mark("Json".into(), !must),
+                may_miss: !must,
+                says,
+            });
+            return;
+        }
+        let shape = &p["schema"];
+        let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
+        let whole = self.joined(own, 0);
+        let several = whole["type"] == json!("array") || whole["items"].is_object();
+        let style = p["style"].as_str().unwrap_or("form");
+        let apart = match &p["explode"] {
+            Value::Bool(b) => *b,
+            _ => style == "form",
+        };
+        if let Some(fields) = whole["properties"].as_object().filter(|f| !f.is_empty()) {
+            // `filter[name]=…`, or its fields by their own names.
+            let needed = required(&whole);
+            for (k, v) in fields {
+                let called = match style {
+                    "deepObject" => format!("{name}[{k}]"),
+                    _ => k.clone(),
+                };
+                let must = must && needed.contains(k.as_str());
+                let (ty, null) = self.in_a_line(v, &format!("{near} {k}"));
+                let long = format!("{name} {k}");
+                let its = free(
+                    inputs,
+                    if style == "deepObject" { &long } else { k },
+                    "query",
+                    self.door,
+                );
+                let of = follow(self.doc, v).map_or(v, |(v, _)| v);
+                inputs.push(Input {
+                    sent: sent(&its, &called),
+                    name: its,
+                    ty: mark(ty, null || !must),
+                    may_miss: !must,
+                    says: said_of(v, of, 160),
+                });
+            }
+            return;
+        }
+        let its = free(inputs, name, "query", self.door);
+        let (ty, null, says) = match several {
+            true if apart => {
+                let (ty, _) = self.in_a_line(&whole["items"], &one_of(&near));
+                (format!("List<{ty}>"), false, says)
+            }
+            true => {
+                let by = match style {
+                    "spaceDelimited" => "spaces",
+                    "pipeDelimited" => "`|`",
+                    _ => "commas",
+                };
+                let dot = if says.is_empty() || says.ends_with(['.', '…']) {
+                    ""
+                } else {
+                    "."
+                };
+                let gap = if says.is_empty() { "" } else { " " };
+                (
+                    "Text".into(),
+                    false,
+                    format!("{says}{dot}{gap}Several, with {by} between them"),
+                )
+            }
+            false => {
+                let (ty, null) = self.in_a_line(shape, &near);
+                (ty, null, says)
+            }
+        };
+        inputs.push(Input {
+            sent: sent(&its, name),
+            name: its,
+            ty: mark(ty, null || !must),
+            may_miss: !must,
+            says,
+        });
+    }
+
+    /// The body of a request: its fields as inputs, or one input that is the
+    /// whole of it. What is written after the path.
+    fn body(&mut self, o: &Op, inputs: &mut Vec<Input>) -> Result<String, String> {
+        let Some((body, _)) = follow(self.doc, &o.op["requestBody"]) else {
+            return Err("its body is in another document".into());
+        };
+        let all = body["content"].as_object().filter(|c| !c.is_empty());
+        let Some(all) = all else {
+            return Ok(String::new());
+        };
+        let of = |like: &dyn Fn(&str) -> bool| all.iter().find(|(k, _)| like(k));
+        let json_one = of(&is_json);
+        let form = of(&|k| k.starts_with("application/x-www-form-urlencoded"));
+        let parts = of(&|k| k.starts_with("multipart/form-data"));
+        let says = |own: &Value| said_of(body, own, 160);
+        let door = self.door.clone();
+        let whole = |inputs: &mut Vec<Input>, ty: String, own: &Value| {
+            let name = free(inputs, "payload", "body", &door);
+            inputs.push(Input {
+                name: name.clone(),
+                ty,
+                sent: String::new(),
+                may_miss: false,
+                says: says(own),
+            });
+            format!(" body {name}")
+        };
+        let (kind, held) = match json_one.or(form).or(parts) {
+            Some(x) => x,
+            None => {
+                if of(&|k| k.starts_with("text/")).is_some() && of(&|k| k.contains("xml")).is_none()
+                {
+                    return Ok(whole(inputs, "Text".into(), &Value::Null));
+                }
+                let raw = |k: &str| {
+                    ["application/octet-stream", "image/", "audio/", "video/"]
+                        .iter()
+                        .any(|p| k.starts_with(p))
+                        || matches!(k, "application/pdf" | "application/zip")
+                };
+                if of(&raw).is_some() {
+                    return Ok(whole(inputs, "File".into(), &Value::Null));
+                }
+                let kinds: Vec<&str> = all.keys().map(String::as_str).collect();
+                return Err(format!("its body is {}", kinds.join(" or ")));
+            }
+        };
+        let in_parts = json_one.is_none() && form.is_none();
+        let shape = &held["schema"];
+        let (own, named) = follow(self.doc, shape).unwrap_or((shape, None));
+        // A field of a shape that has a name is named after it.
+        let near = named.unwrap_or(&o.name).to_string();
+        self.sending = true;
+        let joined = self.joined(own, 0);
+        let fields = (joined["properties"].as_object())
+            .filter(|f| !f.is_empty() && joined["oneOf"].is_null() && joined["anyOf"].is_null());
+        let done = (|| {
+            let Some(fields) = fields else {
+                if in_parts {
+                    return Err(format!("its body is {kind}, and its fields are not said"));
+                }
+                if json_one.is_none() {
+                    let body = whole(inputs, "Map<Text, Text>".into(), own);
+                    return Ok(format!("{body} as form"));
+                }
+                let (ty, _) = self.ty(shape, &format!("{} body", o.name));
+                return Ok(whole(inputs, ty, own));
+            };
+            let must = required(&joined);
+            let may_miss_all = body["required"] != json!(true) && json_one.is_some();
+            for (k, v) in fields {
+                if !self.goes(v) || k.trim().is_empty() {
+                    continue;
+                }
+                let (ty, null) = self.ty(v, &format!("{near} {k}"));
+                // An older way to say that a part is a file.
+                let of = follow(self.doc, v).map_or(v, |(v, _)| v);
+                let raw = in_parts
+                    && (of["contentMediaType"].is_string() || of["contentEncoding"].is_string());
+                let ty = if raw { "File".to_string() } else { ty };
+                let must = must.contains(k.as_str()) && !may_miss_all;
+                let its = free(inputs, k, "body", self.door);
+                inputs.push(Input {
+                    sent: match its == *k {
+                        true => String::new(),
+                        false => format!(" as {}", quoted(k)),
+                    },
+                    name: its,
+                    ty: mark(ty, null || !must),
+                    may_miss: !must,
+                    says: said_of(v, of, 160),
+                });
+            }
+            Ok(match (in_parts, json_one.is_none()) {
+                (true, _) => " as parts".into(),
+                (_, true) => " as form".into(),
+                _ => String::new(),
+            })
+        })();
+        self.sending = false;
+        done
+    }
+
+    /// The type of what an operation answers.
+    fn answer(&mut self, o: &Op) -> String {
+        let all = o.op["responses"].as_object();
+        let good = |k: &str| k.starts_with('2') || k == "default";
+        let mut good: Vec<(&String, &Value)> =
+            all.into_iter().flatten().filter(|(k, _)| good(k)).collect();
+        good.sort_by_key(|(k, _)| (*k == "default", (*k).clone()));
+        for (code, r) in good {
+            // What it says of its failures is no answer.
+            if code == "default" && all.is_some_and(|a| a.keys().any(|k| k.starts_with('2'))) {
+                break;
+            }
+            let Some((r, _)) = follow(self.doc, r) else {
+                return "Json".into();
+            };
+            let Some(kinds) = r["content"].as_object().filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            if let Some((_, held)) = kinds.iter().find(|(k, _)| is_json(k)) {
+                let shape = &held["schema"];
+                let empty = shape.as_object().is_none_or(|s| s.is_empty());
+                if empty {
+                    return "Json".into();
+                }
+                let (ty, null) = self.ty(shape, &format!("{} answer", o.name));
+                return mark(ty, null);
+            }
+            let kind = kinds.keys().next().map_or("", String::as_str);
+            return match kind {
+                k if k.starts_with("text/") || k.contains("xml") => "Text",
+                k if k.starts_with("image/") => "Image",
+                k if k.starts_with("audio/") => "Audio",
+                k if k.starts_with("video/") => "Video",
+                "application/pdf" => "Document",
+                _ => "File",
+            }
+            .into();
+        }
+        "Text".into()
+    }
+}
+
+fn mark(ty: String, may: bool) -> String {
+    if may {
+        format!("{ty}?")
+    } else {
+        ty
+    }
+}
+
+/// A name for an input that no other of the tool has: the service's own where
+/// a program can say it.
+fn free(inputs: &[Input], called: &str, place: &str, door: &Door) -> String {
+    let own = match is_a_name(called) {
+        true => called.to_string(),
+        false => crate::tools_add::program_name(called),
+    };
+    // The name of the key in every address is the engine's to give.
+    let taken = |n: &str| inputs.iter().any(|i| i.name == n) || door.query.as_deref() == Some(n);
+    if !taken(&own) {
+        return own;
+    }
+    (std::iter::once(format!("{place}_{own}")))
+        .chain((2..).map(|n| format!("{own}_{n}")))
+        .find(|n| !taken(n))
+        .unwrap_or(own)
+}
+
+/// How a caller is let in: the settings of the `api`, and the variables that
+/// hold what it is given.
+#[derive(Default, Clone)]
+struct Door {
+    lines: Vec<String>,
+    keys: Vec<String>,
+    /// The headers and the names in a query that the engine writes: they are
+    /// no inputs.
+    headers: Vec<String>,
+    query: Option<String>,
+}
+
+/// The way in that most of the operations ask for.
+fn door(doc: &Value, set: &str, ops: &[&Op], at: Option<&str>) -> Door {
+    let ways = &doc["components"]["securitySchemes"];
+    let of = |name: &str| {
+        ways.get(name)
+            .and_then(|w| follow(doc, w))
+            .map_or(&Value::Null, |(w, _)| w)
+    };
+    // The sooner, the less a person has to do for it.
+    let rank = |w: &Value| match (w["type"].as_str(), w["scheme"].as_str(), w["in"].as_str()) {
+        (Some("http"), Some(s), _) if s.eq_ignore_ascii_case("bearer") => 0,
+        (Some("oauth2"), ..) if w["flows"]["clientCredentials"].is_object() => 1,
+        (Some("apiKey"), _, Some("header")) => 2,
+        (Some("apiKey"), _, Some("query")) => 3,
+        (Some("oauth2" | "openIdConnect"), ..) => 4,
+        (Some("http"), ..) => 5,
+        _ => 9,
+    };
+    let mut asked: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    for o in ops {
+        let any = match o.op["security"].is_array() {
+            true => &o.op["security"],
+            false => &doc["security"],
+        };
+        let mut all: Vec<Vec<String>> = (any.as_array().into_iter().flatten())
+            .filter_map(Value::as_object)
+            .map(|a| a.keys().cloned().collect())
+            .collect();
+        // One that also lets in whoever says nothing asks for nothing.
+        if all.is_empty() || all.iter().any(Vec::is_empty) {
+            continue;
+        }
+        all.iter_mut().for_each(|a| a.sort_by_key(|n| rank(of(n))));
+        all.sort_by_key(|a| (a.iter().map(|n| rank(of(n))).max(), a.len()));
+        *asked.entry(all.remove(0)).or_default() += 1;
+    }
+    let Some((names, _)) = asked.into_iter().max_by_key(|(_, n)| *n) else {
+        return Door::default();
+    };
+    let up = set.to_ascii_uppercase();
+    let mut d = Door::default();
+    let mut more = vec![];
+    for (i, name) in names.iter().enumerate() {
+        let w = of(name);
+        let called = w["name"].as_str().unwrap_or("").to_string();
+        let kind = w["type"].as_str().unwrap_or("");
+        let place = w["in"].as_str().unwrap_or("");
+        if i > 0 {
+            // `key:` is one; another goes in the headers it is read from.
+            if kind == "apiKey" && place == "header" && crate::endpoint::header_name(&called) {
+                let var =
+                    format!("{up}_{}", crate::tools_add::program_name(&called)).to_uppercase();
+                more.push(format!("{}: {var}", quoted(&called)));
+                d.keys.push(var);
+                d.headers.push(called);
+            } else {
+                d.lines.push(format!(
+                    "// The service also asks for `{}`, which is not written here.",
+                    words(name, 60)
+                ));
+            }
+            continue;
+        }
+        let key = format!("{up}_KEY");
+        let in_header = |d: &mut Door, word: &str, more: &str| {
+            d.lines
+                .push(format!("// {key} holds `{word} ` and {more}."));
+            d.lines.push(format!("key: {key}"));
+            d.lines.push("header: \"Authorization\"".into());
+            d.keys.push(key.clone());
+        };
+        // Where it signs in, which may be said from where the service is.
+        let token = w["flows"]["clientCredentials"]["tokenUrl"].as_str();
+        let token = token.and_then(|t| match t.contains("://") {
+            true => Some(t.to_string()),
+            false => Some(url::Url::parse(at?).ok()?.join(t).ok()?.to_string()),
+        });
+        match (kind, place) {
+            ("http", _) => match w["scheme"].as_str().unwrap_or("bearer") {
+                s if s.eq_ignore_ascii_case("bearer") => {
+                    d.lines.push(format!("key: {key}"));
+                    d.keys.push(key);
+                }
+                s if s.eq_ignore_ascii_case("basic") => {
+                    in_header(&mut d, "Basic", "the base64 of `name:password`")
+                }
+                s => in_header(&mut d, &camel(s), "the key"),
+            },
+            ("apiKey", "header") if called.eq_ignore_ascii_case("authorization") => {
+                d.lines.push(format!("key: {key}"));
+                d.lines.push("header: \"Authorization\"".into());
+                d.keys.push(key);
+            }
+            ("apiKey", "header") if crate::endpoint::header_name(&called) => {
+                d.lines.push(format!("key: {key}"));
+                d.lines.push(format!("header: {}", quoted(&called)));
+                d.keys.push(key);
+                d.headers.push(called);
+            }
+            ("apiKey", "query") if !called.is_empty() => {
+                d.lines.push(format!("key: {key}"));
+                d.lines.push(format!("query: {}", quoted(&called)));
+                d.keys.push(key);
+                d.query = Some(called);
+            }
+            ("oauth2", _) if token.is_some() => {
+                let mut scopes: Vec<String> = vec![];
+                for o in ops {
+                    let any = match o.op["security"].is_array() {
+                        true => &o.op["security"],
+                        false => &doc["security"],
+                    };
+                    for a in any.as_array().into_iter().flatten() {
+                        for s in a[name].as_array().into_iter().flatten() {
+                            if let Some(s) = s.as_str().filter(|s| !scopes.iter().any(|x| x == s)) {
+                                scopes.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+                let said: Vec<String> = scopes.iter().map(|s| quoted(s)).collect();
+                let said = match said.is_empty() {
+                    true => String::new(),
+                    false => format!(" scopes: [{}]", said.join(", ")),
+                };
+                d.lines.push(format!(
+                    "oauth {{ token: {} client: {up}_CLIENT secret: {up}_SECRET{said} }}",
+                    quoted(token.as_deref().unwrap_or(""))
+                ));
+                d.keys
+                    .extend([format!("{up}_CLIENT"), format!("{up}_SECRET")]);
+            }
+            ("oauth2" | "openIdConnect", _) => {
+                d.lines.push(format!(
+                    "// {key} holds an access token of its sign-in (OAuth)."
+                ));
+                d.lines.push(format!("key: {key}"));
+                d.keys.push(key);
+            }
+            _ => d.lines.push(format!(
+                "// The service lets in by `{}`, which is not written here.",
+                words(name, 60)
+            )),
+        }
+    }
+    if !more.is_empty() {
+        d.lines.push(format!("headers {{ {} }}", more.join("  ")));
+    }
+    d
+}
+
+/// Where the document was, with no key an address may carry.
+fn shown(from: &str) -> String {
+    let Some(mut at) = (from.contains("://").then(|| url::Url::parse(from).ok())).flatten() else {
+        return from.to_string();
+    };
+    let _ = (at.set_username(""), at.set_password(None));
+    at.set_query(None);
+    at.to_string()
+}
+
+/// Where the service is: its address, or None when the document does not say.
+fn address(doc: &Value, from: &str) -> Option<String> {
+    let first = &doc["servers"][0];
+    let mut url = first["url"].as_str().unwrap_or("/").to_string();
+    for (name, v) in first["variables"].as_object().into_iter().flatten() {
+        let usual = v["default"].as_str().unwrap_or("");
+        url = url.replace(&format!("{{{name}}}"), usual);
+    }
+    if url.contains(['{', '}', '"', '\\']) || url.contains(char::is_whitespace) {
+        return None;
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        // From where the document was read.
+        let at = url::Url::parse(from).ok().filter(|u| u.has_host())?;
+        url = at.join(&url).ok()?.to_string();
+    }
+    let url = url.trim_end_matches('/').to_string();
+    url::Url::parse(&url).ok()?.has_host().then_some(url)
+}
+
+/// The document as a file of a program. `taken` are the names of the types
+/// the program has; `only` says which operations are wanted, all when empty.
+pub fn write(
+    doc: &Value,
+    from: &str,
+    set: Option<&str>,
+    only: &[String],
+    taken: &HashSet<String>,
+) -> Result<Written, String> {
+    let set = set.map(str::to_string).unwrap_or_else(|| set_name(doc));
+    if !is_a_name(&set) {
+        return Err(format!("`{set}` is not a name a set of tools can have"));
+    }
+    let all = operations(doc);
+    if all.is_empty() {
+        return Err("the document describes no request (`paths` is empty)".into());
+    }
+    let mut hit = HashSet::new();
+    let mut ops: Vec<&Op> = vec![];
+    for o in &all {
+        if wanted(only, o, &mut hit) {
+            ops.push(o);
+        }
+    }
+    if let Some((_, w)) = only.iter().enumerate().find(|(i, _)| !hit.contains(i)) {
+        let known = (all.iter()).flat_map(|o| [&o.name, &o.id, &o.path].into_iter().chain(&o.tags));
+        let near = crate::check::near(w, known.map(String::as_str));
+        return Err(format!(
+            "--only {w}: the document has no such request, tag or path{near}"
+        ));
+    }
+    if only.is_empty() && ops.len() > MOST {
+        return Err(too_many(&all));
+    }
+    let at = address(doc, from);
+    let door = door(doc, &set, &ops, at.as_deref());
+    let mut names: HashSet<String> = [
+        "Text", "Int", "Number", "Bool", "Url", "Money", "Json", "Audio", "Image", "Video",
+        "Document", "Model3D", "File", "Approval", "Agent", "List", "Map", "Self",
+    ]
+    .iter()
+    .map(|n| n.to_string())
+    .collect();
+    names.extend(taken.iter().cloned());
+    let mut w = Writer {
+        doc,
+        set: set.clone(),
+        names,
+        named: HashMap::new(),
+        choices: HashMap::new(),
+        types: BTreeMap::new(),
+        next: 0,
+        sending: false,
+        door: &door,
+        left_out: vec![],
+    };
+    let mut tools = vec![];
+    for o in &ops {
+        match w.tool(o) {
+            Ok(t) => tools.push(t),
+            Err(why) => w.left_out.push(format!("{} {}: {why}", o.method, o.path)),
+        }
+    }
+    if tools.is_empty() {
+        return Err(format!(
+            "none of its requests can be a tool:\n  {}",
+            w.left_out.join("\n  ")
+        ));
+    }
+    let info = |k: &str| words(doc["info"][k].as_str().unwrap_or(""), 80);
+    let mut text = format!(
+        "// {} {}, written by `leash tools add` from\n// {}\n// It is the program's from here on. Keep the tools it needs. Say `untrusted` of one that\n// answers with what others wrote, and `reads` of a `post` that changes nothing.\n",
+        info("title"),
+        info("version"),
+        shown(from)
+    )
+    .replace("  ", " ");
+    if !w.left_out.is_empty() {
+        text.push_str("// Not written:\n");
+        for l in &w.left_out {
+            text.push_str(&format!(
+                "// - {}\n",
+                words(&l.replace(['{', '}'], ""), 160)
+            ));
+        }
+    }
+    let mut keys = door.keys.clone();
+    let url = match &at {
+        Some(url) => quoted(url),
+        None => {
+            let var = format!("{}_URL", set.to_ascii_uppercase());
+            keys.insert(0, var.clone());
+            var
+        }
+    };
+    text.push_str(&format!("\napi {set} {{\n  url: {url}\n"));
+    for l in &door.lines {
+        text.push_str(&format!("  {l}\n"));
+    }
+    for t in &tools {
+        text.push('\n');
+        text.push_str(&t.lines);
+    }
+    text.push_str("}\n");
+    for t in w.types.values() {
+        text.push('\n');
+        text.push_str(t);
+    }
+    let text = crate::format::format(&text)
+        .map_err(|e| format!("what was written of it cannot be read back: {e}"))?;
+    Ok(Written {
+        set,
+        text,
+        tools: tools.into_iter().map(|t| t.name).collect(),
+        left_out: w.left_out,
+        keys,
+    })
+}
+
+/// More requests than are written unasked: what there is to choose from.
+fn too_many(all: &[Op]) -> String {
+    let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
+    for o in all {
+        // Under a tag, or else under the first part of its path.
+        match o.tags.first() {
+            Some(t) => *tags.entry(t).or_default() += 1,
+            None => {
+                let end = o.path[1.min(o.path.len())..].find('/').map(|i| i + 1);
+                *tags
+                    .entry(&o.path[..end.unwrap_or(o.path.len())])
+                    .or_default() += 1;
+            }
+        }
+    }
+    let mut tags: Vec<_> = tags.into_iter().collect();
+    tags.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let some: Vec<String> = tags
+        .iter()
+        .take(30)
+        .map(|(t, n)| format!("{t} ({n})"))
+        .collect();
+    let rest = match tags.len().saturating_sub(30) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    format!(
+        "the document describes {} requests, more than a program is given at once: say which with --only (a tag, a path as /pets, an operation's id, or `GET /pets/{{id}}`; several with commas; `all` for every one)\n  {}{rest}",
+        all.len(),
+        some.join(", ")
+    )
+}
+
+/// The names of the types, agents and sets the program in a folder declares.
+fn declared(dir: &Path) -> (HashSet<String>, HashSet<String>) {
+    let (mut types, mut sets) = (HashSet::new(), HashSet::new());
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if f.path().extension().is_none_or(|x| x != "leash") {
+            continue;
+        }
+        for line in std::fs::read_to_string(f.path())
+            .unwrap_or_default()
+            .lines()
+        {
+            let mut all = line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            let mut first = all.next().unwrap_or("");
+            if first == "public" {
+                first = all.next().unwrap_or("");
+            }
+            let name = all.find(|w| !w.is_empty()).unwrap_or("").to_string();
+            match first {
+                "type" | "enum" | "struct" | "trait" => types.insert(name),
+                "api" | "tools" | "handlers" | "db" => sets.insert(name),
+                _ => continue,
+            };
+        }
+    }
+    (types, sets)
+}
+
+/// Writes the document into the program in `dir`, as a file of its own.
+pub fn add(dir: &Path, from: &str, set: Option<&str>, only: &[String]) -> Result<Written, String> {
+    if !dir.join("main.leash").is_file() {
+        return Err(format!("{}: no main.leash here", dir.display()));
+    }
+    let doc = read(from)?;
+    let (types, sets) = declared(dir);
+    let w = write(&doc, from, set, only, &types)?;
+    let to = dir.join(format!("{}.leash", w.set));
+    if sets.contains(&w.set) || to.exists() {
+        return Err(format!(
+            "the program has a `{}` already: give another name with --as",
+            w.set
+        ));
+    }
+    std::fs::write(&to, &w.text).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(w)
+}

@@ -2441,7 +2441,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] [as form | as form[]] "<description>"
+  tool <name>(<input>: <type> [as [query | header] "<name>"] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] [as form | as form[] | as parts] "<description>"
   tool <name> {
     <get|post|put|patch|delete> "<path>"
     describe: "<description>"
@@ -2457,7 +2457,9 @@ the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path)
 `get` and `delete`, and in a JSON body for `post`, `put` and `patch`. `body payload` sends that
 one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
-its name once for each, or with `as form[]` as `tags[]=a`. The key
+its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`. An input goes under its own name, or the
+one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as header "If-Match"` in a header, whatever the method. A list in a query
+is its name once for each value. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
 request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
@@ -8855,6 +8857,7 @@ no program, `leash run` uses the current directory.
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
 | `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag, branch and range looked up again |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
+| `leash tools add <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]` | writes an `api` with its tools and types from a service's OpenAPI document, a file or an address, into a file of the program |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |
 | `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |

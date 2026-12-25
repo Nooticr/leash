@@ -341,6 +341,10 @@ const USAGE: &str = "leash: a workflow language for agents
                                          each tag and branch up again
   leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
                                          a packaged MCP server as a set of tools, its version pinned, every tool listed
+  leash tools add   <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]
+                                         a service as its OpenAPI document (a file or an address) describes it:
+                                         an `api` with its tools and their types, in a file of the program.
+                                         --only: a tag, a path (/pets), an operation's id, or `GET /pets`
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
@@ -1663,9 +1667,20 @@ fn cmd_tools_add(
         .get("from")
         .cloned()
         .or_else(|| package.starts_with('@').then(|| "npm".to_string()))
-        .ok_or("say where the package is: --from npm, --from pypi or --from crates")?;
+        .or_else(|| {
+            let doc = ["http://", "https://"].iter().any(|s| package.starts_with(s))
+                || [".json", ".yaml", ".yml"].iter().any(|s| package.ends_with(s));
+            doc.then(|| "openapi".to_string())
+        })
+        .ok_or("say where it is from: --from npm, --from pypi or --from crates for a packaged MCP server, --from openapi for a service that has an OpenAPI document")?;
+    if from == "openapi" {
+        return cmd_tools_add_openapi(program, package, flags);
+    }
+    if flags.contains_key("only") {
+        return Err("--only goes with --from openapi: the tools of an MCP server are chosen in the `use` that is written".into());
+    }
     let registry = leash::tools_add::Registry::named(&from)
-        .ok_or_else(|| format!("--from {from}: npm, pypi or crates"))?;
+        .ok_or_else(|| format!("--from {from}: npm, pypi, crates or openapi"))?;
     let a = leash::tools_add::add(
         std::path::Path::new(program),
         registry,
@@ -1689,6 +1704,52 @@ fn cmd_tools_add(
         );
     }
     println!("Keep the tools the program needs in `use`, offer them to a task, then `leash tools lock {program}`.");
+    Ok(0)
+}
+
+/// A service as its OpenAPI document describes it, in a file of the program.
+fn cmd_tools_add_openapi(
+    program: &str,
+    document: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    if flags.contains_key("version") {
+        return Err("--version is for a package: a document says its own".into());
+    }
+    let only: Vec<String> = (flags.get("only").into_iter())
+        .flat_map(|o| o.split(','))
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let sound = Program::load(program).is_ok();
+    let w = leash::openapi::add(
+        std::path::Path::new(program),
+        document,
+        flags.get("as").map(String::as_str),
+        &only,
+    )?;
+    let dir = program.trim_end_matches('/');
+    println!(
+        "wrote {dir}/{}.leash: `api {}` with {} tool(s)\n  {}",
+        w.set,
+        w.set,
+        w.tools.len(),
+        w.tools.join(", ")
+    );
+    for l in &w.left_out {
+        println!("not written: {l}");
+    }
+    if !w.keys.is_empty() {
+        println!(
+            "It needs {}: in the environment, or in a `.env` file beside the program.",
+            w.keys.join(", ")
+        );
+    }
+    println!("Read it, keep the tools the program needs, and `call` them or offer them to a task.");
+    // A program that passed still does, or it is said here why not.
+    if sound {
+        load(program)?;
+    }
     Ok(0)
 }
 

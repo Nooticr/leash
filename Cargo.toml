@@ -48,9 +48,10 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 sha3 = { version = "0.12", default-features = false }
+# An OpenAPI document written in YAML (`leash tools add ... --from openapi`).
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-yaml-rust2 = "0.13.2"

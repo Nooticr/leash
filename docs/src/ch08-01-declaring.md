@@ -98,8 +98,13 @@ How a call becomes a request:
 - An input named in the path (`{order}`) goes into the path, encoded as one
   segment: a value of `..` or `/` cannot reach another route.
 - The other inputs go in the query for `get` and `delete`, where one that is
-  `none` is left out, and in a JSON body for `post`, `put` and `patch`. A picture
-  or another file is sent itself: [A file that is sent](#a-file-that-is-sent).
+  `none` is left out, and in a JSON body for `post`, `put` and `patch`, where one
+  that has `none` as its default and is not given is left out. A picture or
+  another file is sent itself: [A file that is sent](#a-file-that-is-sent).
+- A list in a query is sent once for each value (`status=open&status=held`). A
+  record is sent as its JSON.
+- An input the service calls something else, or reads somewhere else, says so:
+  [What the service calls it](#what-the-service-calls-it-as).
 - A JSON answer is read as the value it is, and held to the answer type. Of
   a record, only the fields the type names are passed on.
 - An input or an answer of type [`Json`](std/json.md) is any JSON value, for a
@@ -151,6 +156,85 @@ The server received `GET /orders/A-17` with `Authorization: Bearer
 test-token`, then `POST /orders/A-17/refund` with the body `{"cents":4500}`
 and an `Idempotency-Key`. The `email` the server sent is not in `found`: an
 `Order` has no such field.
+
+### What the service calls it: `as`
+
+An input goes to the service under its own name. When the service uses a name a
+program cannot, or reads the value from the query of a `post` or from a header,
+the input says it after its type:
+
+```leash,fragment
+api shop {
+  url: SHOP_URL
+  tool list_orders(
+    status: List<Text>? = none,
+    size: Int as "page[size]" = 20,
+  ) -> List<Order> get "/orders" "Orders, newest first."
+
+  tool change_order(
+    order: Text,
+    note: Text,
+    dry: Bool as query "dry_run" = false,
+    etag: Text as header "If-Match",
+  ) -> Order patch "/orders/{order}" "Change the note of an order."
+}
+```
+
+| Written | Where it goes |
+|---|---|
+| `as "page[size]"` | where it would go anyway, under that name |
+| `as query "dry_run"` | in the query of the address, also of a `post` |
+| `as header "If-Match"` | in a header of the request; with `none`, no header is sent |
+
+An agent and a `call` use the input's own name. A header is one line of plain
+text: a value with a line break in it fails the call before anything is sent. The
+headers the engine writes itself (`Authorization`, `Content-Type`,
+`Idempotency-Key` and a few more) cannot be inputs.
+
+### Written from the service's own document
+
+Many services publish an OpenAPI document, which lists every request they take.
+`leash tools add` reads one, from a file or an address, and writes the `api` with
+its tools and types into a file of the program:
+
+```bash
+leash tools add . https://petstore3.swagger.io/api/v3/openapi.json --as pets --only "GET /pet/{petId},addPet"
+```
+
+```text
+wrote ./pets.leash: `api pets` with 2 tool(s)
+  add_pet, get_pet_by_id
+It needs PETS_KEY: in the environment, or in a `.env` file beside the program.
+Read it, keep the tools the program needs, and `call` them or offer them to a task.
+```
+
+In `pets.leash`:
+
+```text
+  tool get_pet_by_id(
+    /// ID of pet to return
+    petId: Int,
+  ) -> Pet
+  get "/pet/{petId}" "Find pet by ID. Returns a single pet."
+```
+
+`--only` takes what to write, separated by commas: a tag of the document, a path
+(`/pet` and all below it), one request (`GET /pet/{petId}`), an operation's id, or
+`all`. A document with more than 60 requests is not written whole unless `--only`
+says `all`: an agent does badly with a hundred tools, and nobody reads them.
+
+OpenAPI 3.0, 3.1 and Swagger 2.0 are read, in JSON and in YAML. A request that a
+tool cannot make (an XML body, a cookie) is left out, and the command says which
+and why.
+
+The file belongs to the program from then on. Nothing reads the document again, so
+a change of the service changes nothing until you add it once more under another
+name. Read what was written before you run it:
+
+- The descriptions are the service's words, and an agent reads them.
+- Say `untrusted` of a tool that answers with what others wrote: a document does
+  not tell.
+- Say `reads` of a `post` that changes nothing (a search).
 
 ### An address that comes with the call
 

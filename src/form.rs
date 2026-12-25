@@ -157,9 +157,10 @@ pub fn of(
     left: &Map<String, Value>,
     inputs: &[(String, Type)],
     named: Option<Repeats>,
+    always: bool,
     f: &File,
 ) -> Result<Option<(String, Vec<u8>)>, String> {
-    if !(inputs.iter()).any(|(n, t)| left.get(n).is_some_and(|v| is_here(v, t))) {
+    if !always && !(inputs.iter()).any(|(n, t)| left.get(n).is_some_and(|v| is_here(v, t))) {
         return Ok(None);
     }
     let mut parts = vec![];

@@ -104,6 +104,7 @@ pub mod offered;
 pub mod offers;
 pub mod on_model;
 pub mod once;
+pub mod openapi;
 pub mod org;
 pub mod others;
 pub mod packages;

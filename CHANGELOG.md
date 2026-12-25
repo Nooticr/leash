@@ -25,6 +25,8 @@ What stopped the others, and what else a program may meet:
 
 - *In a program.* `?.` and `??` on what an earlier line shows is there are refused, as they were on what is never `none`: take them out. Names in `use roles { … }` stand
   apart by a comma. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
+- *In a request.* A list of plain values in a query is sent once for each value, `status=open&status=held`, where it was the text `["open","held"]`. An input
+  of an `api` tool with `= none` that is none is left out of a JSON body, where it was `null`.
 - *In a test.* Say what a tool answers when a scripted task calls it (`tool search returns …`): it was passed over. A call is written with the inputs the tool has. A second answer
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
@@ -1652,6 +1654,13 @@ before: no check, value or instruction is left out.
   without them.
 - **The analyzer reads a `shift`.** `leash analyze`, and an editor through `leash lsp`, said of every
   `schedule shift x` that its cron was empty; `leash check` said it too beside any other mistake.
+
+- **A service's OpenAPI document written as an `api` of the program.** `leash tools add . https://shop.example/openapi.json --as shop` reads a document (OpenAPI 3.0 and
+  3.1, Swagger 2.0, JSON or YAML; a file or an address) and writes `shop.leash`: a tool for each request, the types it takes and gives, and how it lets a caller in. `--only`
+  chooses some of it. What a tool cannot send is left out, and said. Tried on 344 documents that companies publish: 341 give a program the compiler takes, with 28,966 tools, and
+  the other three describe no request a tool can make.
+- **An input says what the service calls it, and where it goes:** `size: Int as "page[size]"`, `dry: Bool as query "dry_run"` in a `post`, `etag: Text as header "If-Match"`.
+  Headers were fixed texts for the whole `api`. `as parts` sends a form in parts without a file in it.
 
 ## 2.8.0 (2026-12-22)
 
