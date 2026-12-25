@@ -1,0 +1,93 @@
+use roles { owner, clerk, ops }
+
+// E54 Test Message: is a component that is up also right? Test messages go in among the real ones,
+// marked in the header; what comes of them is taken out of the output and compared.
+
+type Order { id: Text, cents: Int }
+type Bill  { id: Text, total: Int }
+
+signal order_in: Order
+signal bill_out: Bill
+signal bill_real: Bill                     // what the rest of the world hears: no test in it
+notes health { ok: Int = 0  bad: Int = 0  vat: Int = 20 }
+
+/// The component under test. It knows nothing of tests; it passes the header on, as it does any header.
+workflow billing(o: Order) -> Text {
+  on signal order_in as clerk
+  emit bill_out(Bill { id: o.id, total: o.cents + o.cents * health.vat / 100 }) {
+    id: "bill-{o.id}"
+    attributes: received(o)?.attributes ?? Map {}
+  }
+  return o.id
+}
+
+/// The separator: a content-based router on the output.
+workflow separate(b: Bill) -> Text {
+  on signal bill_out as clerk skip b when received(b).attributes.has("test")
+  emit bill_real(b) { id: b.id }
+  return b.id
+}
+
+/// Generator, injector and verifier.
+workflow probe(within_seconds: Int = 5) -> Bool {
+  schedule every 5m as ops
+  let id = uuid()
+  let cents = random(1, 100000)
+  let expected = cents + cents * 20 / 100
+  emit order_in(Order { id: id, cents: cents }) { id: id  attributes: Map { "test": "yes" } }
+  wait for signal bill_out where b.id == id && received(b).attributes.has("test") timeout within_seconds * 1s -> b
+  let right = b != none && b.total == expected
+  if right {
+    note health.ok += 1
+  } else {
+    note health.bad += 1
+    notify ops "Billing is {if b == none { "silent" } else { "wrong: {b.total} for {expected}" }}"
+  }
+  return right
+}
+
+workflow deliver(b: Bill) -> Text {
+  on signal bill_real as clerk
+  say "billed {b.id}: {b.total}"
+  return b.id
+}
+
+test "right" {
+  given id = "t-1"
+  given cents = 100
+  run probe() as ops
+  signal bill_out(Bill { id: "real-7", total: 120 })
+  signal bill_out(Bill { id: "t-1", total: 120 }) { attributes: Map { "test": "yes" } }
+  expect result
+  expect health.ok == 1
+  expect emitted order_in(id: "t-1") 1 times
+  expect !notified ops
+}
+test "up, and wrong" {
+  given id = "t-1"
+  given cents = 100
+  run probe() as ops
+  signal bill_out(Bill { id: "t-1", total: 119 }) { attributes: Map { "test": "yes" } }
+  expect !result
+  expect notified ops "wrong: 119 for 120"
+}
+test "silent" {
+  given id = "t-1"
+  given cents = 100
+  run probe() as ops
+  later 6s
+  expect notified ops "silent"
+  expect health.bad == 1
+}
+test "a test message does not reach the world" {
+  run separate from signal bill_out(Bill { id: "t-1", total: 119 }) { attributes: Map { "test": "yes" } }
+  expect refused
+}
+test "a real one does" {
+  run separate from signal bill_out(Bill { id: "7", total: 119 })
+  expect emitted bill_real(id: "7")
+}
+test "the component passes the header on" {
+  run billing from signal order_in(Order { id: "t-1", cents: 100 }) { attributes: Map { "test": "yes" } }
+  expect emitted bill_out(id: "t-1", total: 120)
+}

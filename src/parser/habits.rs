@@ -548,7 +548,7 @@ impl Parser<'_> {
             ),
             "schedule" => "a schedule says when with `cron`, `every`, `after` or `at`, among the first lines of its workflow: `schedule cron \"30 23 * * *\" zone \"Europe/Paris\" as owner`, `schedule every 6h as owner`, `schedule at \"2027-01-04T09:00\" as owner`".into(),
             "timeout" if self.a_wait_of_require() => "a workflow's `require` is about what it is given, and is looked at before it begins: a run waits with a step, `wait until <condition> timeout 3d` (`else wait timeout 3d` is of a task's `require`)".into(),
-            "timeout" => "a workflow's time is its budget: `budget { time: 12h }`; `timeout:` is a setting of a task, a call or a wait".into(),
+            "timeout" | "within" => "how long the steps may take together, waiting included, is said around them: `try within 30m { ... } on fail { abort }`, or by who runs the workflow, `run it(...) -> r { within: 30m  on fail { abort } }`. `budget { time: 12h }` is how long its agents and calls may be at work; a task and a call have a `within:` of their own, a question and a wait a `timeout`".into(),
             "foreach" => "a list is gone over with `for x in xs { ... }`".into(),
             "switch" | "case" | "when" => format!(
                 "there is no `{w}`: `match kind {{ \"a\" => {{ ... }}, _ => {{ ... }} }}` chooses by a value"
@@ -1014,7 +1014,7 @@ impl Parser<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn no_item<T>(&self) -> PResult<T> {
-        const EXPECTED: &str = "expected a declaration: `use`, `import`, `let`, `type`, `enum`, `trait`, `impl`, `fn`, `rule`, `agent`, `team`, `tools`, `api`, `handlers`, `signal`, `webhook`, `queue`, `memory`, `notes`, `knowledge`, `lock`, `policy`, `task`, `workflow`, `main`, `test` or `eval`";
+        const EXPECTED: &str = "expected a declaration: `use`, `import`, `let`, `type`, `enum`, `trait`, `impl`, `fn`, `rule`, `agent`, `team`, `people`, `tools`, `api`, `handlers`, `signal`, `webhook`, `events`, `failures`, `queue`, `memory`, `notes`, `knowledge`, `lock`, `policy`, `task`, `workflow`, `main`, `test`, `eval`, `program`, `package` or `zone`";
         let w = match self.peek() {
             Tok::Ident(_) => self.written(),
             Tok::Sym("/") if matches!(self.peek_n(1), Tok::Sym("*")) => {

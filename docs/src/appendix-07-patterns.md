@@ -29,7 +29,8 @@ has their verdicts and their programs, and where to be careful with them: they a
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
 Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
 [in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
-Patterns, 47 of 55 with direct support and 8 with partial support, and the Open Workflow Specification, a language of its own: 12 of its 39 things in full, 25 in part, 2 not at all.
+Patterns too, and the Open Workflow Specification, a language of its own. After [a sixth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was), 52 of the 55
+integration patterns have direct support and 3 partial support; of the 39 things of the specification, 13 are met in full, 24 in part, 2 not at all.
 
 ## Splitting, choosing and coming together
 

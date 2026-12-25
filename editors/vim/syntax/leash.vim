@@ -42,11 +42,14 @@ syn keyword leashSelf        self Self
 syn keyword leashConditional if else match then otherwise when
 syn keyword leashRepeat      for in parallel race or repeat up to until untold break continue
 syn keyword leashStatement   return yield await fail abort retry wait hold
-" `receipt = try { ... } on fail { ... }`, `together { ... }`, `backoff 2s plus 5s`,
-" `fail "none left" as validation code "out_of_stock"`: names elsewhere.
-syn match   leashStatement   "\<\%(try\|together\)\>\ze\s*{"
+" `receipt = try { ... } on fail { ... }`, `try within 10m { ... }`,
+" `together { ... }`, `backoff 2s plus 5s`,
+" `fail "none left" as validation code "out_of_stock" title "Out of stock"`:
+" names elsewhere.
+syn match   leashStatement   "\<\%(try\|together\)\>\ze\s*\%({\|within\>\)"
 syn match   leashKeyword     "\%(\<backoff\s\+\d\+\w*\s\+\)\@<=plus\>"
 syn match   leashKeyword     "\%(\<as\s\+\k\+\s\+\)\@<=code\>\ze\s*\""
+syn match   leashKeyword     "\%(\<as\s.*\)\@<=\<title\>\ze\s*\""
 " `parallel news { ... } and report after news { ... }`, `and each signal claim`.
 syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\k\+\s\+\)\?\%(after\|while\|if\)\>\)"
 " `stop news, size` and `and watch while news, size { ... }`: names elsewhere.

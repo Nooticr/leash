@@ -15,19 +15,12 @@ use std::collections::HashMap;
 pub const ONE: &str = "application/cloudevents+json";
 const VERSION: &str = "1.0";
 
-/// The attributes the format has of its own: any other is an extension.
-const OWN: [&str; 10] = [
-    "specversion",
-    "id",
-    "source",
-    "type",
-    "subject",
-    "time",
-    "datacontenttype",
-    "dataschema",
-    "data",
-    "data_base64",
-];
+/// What says of what sort the value is, `application/xml`: among the
+/// `attributes` of a signal, as `dataschema` is, and every extension.
+const OF_DATA: &str = "datacontenttype";
+
+/// What holds the value: no attribute, whatever a header says.
+const DATA: [&str; 2] = ["data", "data_base64"];
 
 /// The extension that says until when an event is for anybody.
 const EXPIRY: &str = "expirytime";
@@ -100,10 +93,15 @@ fn whole(v: &Value) -> Result<Came, String> {
 
 /// An event whose attributes are headers, and whose data is the body.
 fn by_headers(headers: &HashMap<String, String>, kind: &str, body: &[u8]) -> Result<Came, String> {
-    let said = headers
+    let mut said: HashMap<String, String> = headers
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix("ce-")?.to_string(), plain(v))))
         .collect();
+    // In this form that is the business of the header every call has.
+    said.remove(OF_DATA);
+    if !kind.is_empty() {
+        said.insert(OF_DATA.into(), kind.to_string());
+    }
     let data = match body.is_empty() {
         true => Value::Null,
         false => held(kind, body)?,
@@ -147,13 +145,14 @@ fn came(mut said: HashMap<String, String>, data: Value) -> Result<Came, String> 
     };
     let about = About {
         id: Some(id),
+        kind: Some(kind.clone()),
         source: Some(source),
         subject: said.remove("subject").filter(|s| !s.is_empty()),
         time: moment("time", said.remove("time"))?,
         until: moment(EXPIRY, said.remove(EXPIRY))?,
         more: said
             .into_iter()
-            .filter(|(k, _)| !OWN.contains(&k.as_str()))
+            .filter(|(k, v)| !DATA.contains(&k.as_str()) && !v.is_empty())
             .collect(),
         trail: vec![],
     };
@@ -231,28 +230,53 @@ impl Sent<'_> {
         ];
         all.extend(self.about.subject.clone().map(|s| ("subject".into(), s)));
         all.extend(self.about.until.map(|t| (EXPIRY.into(), stamp(t))));
-        all.extend(self.about.more.clone());
+        let more = self.about.more.clone().into_iter();
+        all.extend(more.filter(|(k, _)| k != OF_DATA));
         all
     }
 
+    /// Of what sort its value is, and whether it goes as the text it is, not
+    /// as JSON. Only a text can be of a sort that is not JSON.
+    fn sort(&self) -> Result<(String, bool), String> {
+        let Some(kind) = self.about.more.get(OF_DATA) else {
+            return Ok(("application/json".into(), false));
+        };
+        match (is_json(kind), self.data.is_string()) {
+            (true, _) => Ok((kind.clone(), false)),
+            (false, true) => Ok((kind.clone(), true)),
+            (false, false) => Err(format!(
+                "its `{OF_DATA}` is {kind:?}, and its value is no text: what is not a `Text` goes as JSON"
+            )),
+        }
+    }
+
     /// Whole in the body: what the body is, and the body.
-    pub fn whole(&self) -> (&'static str, Vec<u8>) {
+    pub fn whole(&self) -> Result<(&'static str, Vec<u8>), String> {
+        let (kind, _) = self.sort()?;
         let mut v = json!({});
         for (k, x) in self.attributes() {
             v[k] = json!(x);
         }
-        v["datacontenttype"] = json!("application/json");
+        v[OF_DATA] = json!(kind);
         v["data"] = self.data.clone();
-        (ONE, v.to_string().into_bytes())
+        Ok((ONE, v.to_string().into_bytes()))
     }
 
     /// Its attributes as headers, and its data as the body.
-    pub fn by_headers(&self) -> (Vec<(String, String)>, Vec<u8>) {
+    pub fn by_headers(&self) -> Result<(Headers, Vec<u8>), String> {
+        let (kind, plain) = self.sort()?;
         let all = self.attributes().into_iter();
         let heads = all.map(|(k, v)| (format!("ce-{k}"), in_header(&v)));
-        (heads.collect(), self.data.to_string().into_bytes())
+        let heads = heads.chain([("content-type".to_string(), kind)]);
+        let body = match (plain, self.data.as_str()) {
+            (true, Some(text)) => text.to_string(),
+            _ => self.data.to_string(),
+        };
+        Ok((heads.collect(), body.into_bytes()))
     }
 }
+
+type Headers = Vec<(String, String)>;
 
 #[cfg(test)]
 mod tests {
@@ -280,7 +304,7 @@ mod tests {
         assert_eq!(e.about.more["comexampleothervalue"], "5");
         assert_eq!(e.whole_id(), "/mycontext C234-1234-1234");
         let by = heads(&[
-            ("content-type", "application/json; charset=utf-8"),
+            ("content-type", "application/json"),
             ("ce-specversion", "1.0"),
             ("ce-type", "com.example.someevent"),
             ("ce-source", "/mycontext"),
@@ -337,12 +361,11 @@ mod tests {
             about: &about,
             data: &data,
         };
-        let (kind, body) = e.whole();
+        let (kind, body) = e.whole().unwrap();
         let one = read(&heads(&[("content-type", kind)]), &body)
             .unwrap()
             .remove(0);
-        let (mut by, body) = e.by_headers();
-        by.push(("content-type".into(), "application/json".into()));
+        let (by, body) = e.by_headers().unwrap();
         assert!(by.iter().all(|(_, v)| v.is_ascii()));
         let two = read(&by.into_iter().collect(), &body).unwrap().remove(0);
         assert_eq!(one, two);
@@ -350,8 +373,45 @@ mod tests {
         assert_eq!(one.about.id.as_deref(), Some("order_placed/A 1%é"));
         assert_eq!(one.about.subject, about.subject);
         assert_eq!(one.about.until, about.until);
-        assert_eq!(one.about.more, about.more);
+        assert_eq!(one.about.more["region"], "île");
+        assert_eq!(one.about.more["datacontenttype"], "application/json");
+        assert_eq!(one.about.kind.as_deref(), Some("order_placed"));
         assert_eq!(one.about.time, Some(1_700_000_000_456));
         assert_eq!(one.about.source.as_deref(), Some("https://shop.example"));
+    }
+
+    #[test]
+    fn a_text_goes_as_what_its_sender_says_it_is() {
+        let of = |kind: &str, data: &Value| {
+            let about = About {
+                more: [(OF_DATA.to_string(), kind.to_string())].into(),
+                ..About::default()
+            };
+            let e = Sent {
+                id: "1",
+                source: "https://shop.example",
+                kind: "t",
+                at: 0,
+                about: &about,
+                data,
+            };
+            Ok::<_, String>((e.whole()?, e.by_headers()?))
+        };
+        let xml = json!("<order id=\"7\"/>");
+        let ((kind, whole), (by, body)) = of("application/xml", &xml).unwrap();
+        assert_eq!(body, b"<order id=\"7\"/>");
+        let said: Vec<_> = by.iter().filter(|(k, _)| k.contains("content")).collect();
+        assert_eq!(said, [&("content-type".into(), "application/xml".into())]);
+        let one = read(&heads(&[("content-type", kind)]), &whole).unwrap();
+        let two = read(&by.into_iter().collect(), &body).unwrap();
+        assert_eq!(one, two);
+        assert_eq!(one[0].data, xml);
+        assert_eq!(one[0].about.more[OF_DATA], "application/xml");
+        // A kind of JSON is sent as JSON; what is no text cannot be XML.
+        let (_, (_, body)) = of("application/vnd.shop+json", &json!([1])).unwrap();
+        assert_eq!(body, b"[1]");
+        assert!(of("application/xml", &json!([1]))
+            .unwrap_err()
+            .contains("no text"));
     }
 }

@@ -1,0 +1,16 @@
+use roles { owner, clerk }
+
+// The second application, that hears of the parcel over CloudEvents.
+type Parcel { id: Text, skus: List<Text> }
+signal parcel_ready: Parcel
+webhook "/bus" from cloudevents key BUS_KEY as clerk {
+  on "parcel_ready" p: Parcel emit parcel_ready(p)
+}
+workflow ship(p: Parcel) -> List<Text> {
+  on signal parcel_ready as clerk
+  let past = received(p)?.trail ?? []
+  let r = received(p)
+  say "source {r?.source ?? "-"}, attributes {json(r?.attributes)}"
+  for h in past { say "{h.name} {h.id} by {h.by} at {h.at} after [{h.after.join(", ")}]" }
+  return past.map(h => h.name)
+}

@@ -1,0 +1,62 @@
+// O30 Retry policy. Played for real against standin.py (`main`), and in the tests.
+use roles { owner }
+
+api s {
+  url: "http://127.0.0.1:22200"
+  tries: 1
+  tool ask(status: Int, times: Int, name: Text) -> Json  get "/status/{status}/{times}/{name}" "Fails so many times, then answers."
+  tool slow(seconds: Text, name: Text) -> Json  get "/slow/{seconds}/{name}" "Answers late."
+}
+
+// a policy kept once and used by name
+failures patient {
+  on fail transient { retry 3 backoff 300ms by 1 }
+  on fail { notify owner "given up: {failure_reason}"  skip }
+}
+
+main() -> Text {
+  call ask(status: 503, times: 3, name: "exponential") -> a: Json { on fail transient { retry 3 backoff 200ms by 3 } }
+  call ask(status: 503, times: 3, name: "linear") -> b: Json { on fail transient { retry 3 backoff 200ms plus 300ms } }
+  call ask(status: 503, times: 3, name: "constant") -> c: Json { on fail transient { retry 3 backoff 300ms by 1 } }
+  call ask(status: 503, times: 3, name: "jitter") -> d: Json { on fail transient { retry 3 backoff 100ms by 1 jitter 200ms to 900ms } }
+  call ask(status: 503, times: 99, name: "for") -> e: Json? { on fail transient { retry for 2s backoff 500ms by 1 } on fail { skip } }
+  call slow(seconds: "3", name: "each") -> f: Json? { within: 1s  on fail transient { retry 1 backoff 100ms } on fail { skip } }
+  call ask(status: 422, times: 99, name: "not_when") -> g: Json? { on fail when failure_status != "422" { retry 5 } on fail { retry 0 skip } }
+  return "for: {work(e).attempts} tries; each: {work(f).attempts} tries; except: {work(g).attempts} try"
+}
+
+// limit.attempt.duration for a `try` of several steps: `try` has no `within` (tmp/r2, r3, r4), so a race inside it stands for one
+workflow two_steps() -> Text {
+  got = try {
+    q = race {
+      call slow(seconds: "0.1", name: "p") -> p: Json
+      call slow(seconds: "0.2", name: "q") -> r: Json
+      yield "both"
+    } or {
+      wait 2s
+      fail "the two steps took more than 2s" as transient
+    }
+    yield q
+  } on fail as patient
+  return got ?? "given up after {work(got).attempts}"
+}
+
+test "the policy with a name: four tries, a third of a second apart, then the owner hears of it" {
+  run two_steps() as owner
+  tool slow takes 10s returns { ok: true }
+  later 1m
+  later 1m
+  expect result == "given up after 4"
+  expect notified owner "given up: the two steps took more than 2s" 1 times
+}
+
+test "when, and all but" {
+  run main() as owner
+  tool ask when name == "exponential" fails "503 a" then fails "503 a" then returns { ok: true }
+  tool ask when name == "not_when" fails "422 no"
+  tool ask when name == "for" fails "503 b"
+  tool ask returns { ok: true }
+  tool slow returns { ok: true }
+  later 10s
+  expect result.contains("except: 1 try")
+}

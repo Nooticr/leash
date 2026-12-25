@@ -1,0 +1,76 @@
+// Data pattern 6, Folder Data: approving travel requests against the cash reserves of a folder that several cases share.
+use roles { clerk, manager }
+
+type Folder { id: Text, reserves: Int, approved: Int, last: Text }
+
+// The folder: one record per id, that any number of cases may be bound to.
+memory folder: Folder by id { keep 3650d }
+lock purse(id: Text) guards folder
+
+// What binds a case to its folders: said when it begins, read by every workflow the case plays.
+notes bound per run { home: Text = ""  project: Text = "" }
+
+type Verdict = "approved" | "refused"
+
+// A block of the case: it is handed the amount, and finds the folder by itself.
+workflow draw(cents: Int, why: Text) -> Verdict {
+  hold purse(bound.home) {
+    recall folder(bound.home) -> f
+    if (f?.reserves ?? 0) < cents { return "refused" }
+    remember folder(bound.home) { reserves: folder.reserves - cents  approved: folder.approved + 1  last: why }
+  }
+  return "approved"
+}
+
+workflow approve_travel(who: Text, cents: Int, home: Text, project: Text = "") -> Text {
+  access { run: [clerk]  decide: [manager] }
+  note bound.home = home
+  note bound.project = project
+  hold purse(home) shared { recall folder(home) -> before }
+  ask manager -> ok: Approval { label: "May this person travel?"  show: "{who}: {cents} of {before?.reserves ?? 0}" }
+  run draw(cents: cents, why: who) -> v
+  if project != "" {
+    hold purse(project) {
+      remember folder(project) { approved: folder.approved + 1  last: who }
+    }
+  }
+  hold purse(home) shared { recall folder(home) -> after }
+  return "{v}: {after?.reserves ?? 0} left"
+}
+
+// The folder's own life is apart from any case's.
+workflow fill(id: Text, cents: Int) -> Int {
+  access { run: [manager] }
+  hold purse(id) {
+    remember folder(id) { reserves: folder.reserves + cents }
+    recall folder(id) -> f
+  }
+  return f?.reserves ?? 0
+}
+
+test "two cases of one folder draw on the same reserves; a third, of another folder, does not" {
+  given folder("sales") = Folder { id: "sales", reserves: 1000, approved: 0, last: "" }
+  given folder("lab")   = Folder { id: "lab", reserves: 1000, approved: 0, last: "" }
+  answer ok with approve as manager
+  run approve_travel(who: "ana", cents: 700, home: "sales") as clerk
+  expect result == "approved: 300 left"
+  run approve_travel(who: "bo", cents: 700, home: "sales") as clerk
+  answer ok with approve as manager
+  expect result == "refused: 300 left"
+  run approve_travel(who: "cy", cents: 700, home: "lab") as clerk
+  answer ok with approve as manager
+  expect result == "approved: 300 left"
+}
+
+test "a case bound to two folders, and a folder that two cases write (m-n)" {
+  given folder("sales") = Folder { id: "sales", reserves: 1000, approved: 0, last: "" }
+  given folder("lab")   = Folder { id: "lab", reserves: 1000, approved: 0, last: "" }
+  given folder("fair")  = Folder { id: "fair", reserves: 0, approved: 0, last: "" }
+  run approve_travel(who: "ana", cents: 100, home: "sales", project: "fair") as clerk
+  answer ok with approve as manager
+  expect result == "approved: 900 left"
+  run approve_travel(who: "bo", cents: 100, home: "lab", project: "fair") as clerk
+  answer ok with approve as manager
+  expect result == "approved: 900 left"
+  expect folder.any(f => f.id == "fair" && f.approved == 2 && f.last == "bo")
+}

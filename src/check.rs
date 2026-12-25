@@ -6023,7 +6023,13 @@ impl<'a> Checker<'a> {
                         let both = within(&i.then, name, "if");
                         both.or_else(|| within(&i.els, name, "if"))
                     }
+                    Step::For(f) if f.again.is_some() => within(&f.steps, name, "try"),
                     Step::For(f) => within(&f.steps, name, "for"),
+                    Step::Race(r) => {
+                        // (The steps of a `try within 10m` are the `try`'s.)
+                        let kind = r.limit.as_ref().map_or("race", |_| kind);
+                        r.ways.iter().find_map(|w| within(w, name, kind))
+                    }
                     // With an `else`, one way or the other was played.
                     Step::Hold(h) if h.els.is_some() => {
                         if h.who.as_deref() == Some(name) {
@@ -6062,6 +6068,12 @@ impl<'a> Checker<'a> {
             ),
             "if" => format!(
                 ": `{name}` is given inside an `if`, and stays there. What an `if` hands on is named before it: `let {name} = if ... {{ ... yield {name} }} else {{ yield ... }}`"
+            ),
+            "race" => format!(
+                ": `{name}` is given inside a way of a `race`, and stays there. What the first to end hands on is named before it: `{name} = race {{ ... yield {name} }} or {{ ... yield ... }}`"
+            ),
+            "try" => format!(
+                ": `{name}` is given inside a `try`, and stays there. What a `try` hands on is named before it: `{name} = try {{ ... yield {name} }} on fail {{ ... }}`"
             ),
             _ => format!(
                 ": `{name}` is given inside a loop, and stays there. What a loop hands on is named before it: `let all = for ... {{ ... yield {name} }}`"
@@ -7593,10 +7605,10 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, "sent", w.line);
                 }
                 Step::Fail(x) => match &x.why {
-                    crate::ast::Why::Words(words, _, code) => {
+                    crate::ast::Why::Words(words, _, named) => {
                         self.parts(words, scopes, x.line);
-                        if let Some(code) = code {
-                            self.parts(code, scopes, x.line);
+                        for said in named.all() {
+                            self.parts(said, scopes, x.line);
                         }
                     }
                     crate::ast::Why::Failure(e) => self.names(e, scopes, &mut vec![], x.line),
@@ -7858,8 +7870,14 @@ impl<'a> Checker<'a> {
                             }
                         }
                         KeepOp::Take {
-                            queue, bind, fit, ..
+                            queue,
+                            bind,
+                            fit,
+                            limit,
                         } => {
+                            if let Some(Width::Of(e, _)) = limit {
+                                self.names(e, scopes, &mut vec![], k.line);
+                            }
                             if let Some(f) = fit {
                                 let what = format!("`{queue}.ready where {}`", f.src);
                                 self.of_an_item(queue, &f.name, &f.cond, scopes, &what, k.line);
@@ -8026,7 +8044,12 @@ impl<'a> Checker<'a> {
                     self.leave.push(Some(
                         "a `race`: its ways are played side by side, in no order to stop in",
                     ));
-                    let given_up = self.given_up.replace("a way of a `race`");
+                    // The steps of a `try within 10m` that ran out of time
+                    // are put right with it.
+                    let given_up = self.given_up;
+                    if r.limit.is_none() {
+                        self.given_up = Some("a way of a `race`");
+                    }
                     for way in &r.ways {
                         // What a way makes is gone when another wins: it
                         // comes out through `yield`.

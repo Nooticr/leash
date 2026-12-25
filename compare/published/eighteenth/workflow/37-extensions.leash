@@ -1,0 +1,50 @@
+// O37 Extensions: something before and after every task of a kind, where a condition holds.
+use roles { owner }
+
+signal seen: Text
+
+handlers app { url: "http://127.0.0.1:22200/hooks"  use: [before_any, after_any, called, answered] }
+
+api shop {
+  url: "http://127.0.0.1:22200"
+  tool stock(id: Int) -> Json get "/stock/{id}" "x"
+  tool log_line(text: Text) -> Json post "/log" "x"
+}
+
+// what the hooks of the language give: they tell, they do nothing else
+workflow with_hooks(n: Int) -> Text {
+  before workflow { emit seen("begins with {n}") }
+  after workflow  { emit seen("ended with {n}") }
+  before task     { call before_any }
+  after task      { call after_any }
+  on event tool.called   { call called }
+  on event tool.returned { call answered }
+  call stock(id: n) -> x: Json
+  run inner() -> y
+  return y
+}
+workflow inner() -> Text { call stock(id: 100) -> x: Json  return "inner" }
+
+// the same as the schema means it: a workflow around the call, which each place has to use in the call's stead
+workflow stock_told(id: Int) -> Json {
+  if id > 3 { call log_line(text: "before {id}") -> a: Json }
+  call stock(id: id) -> x: Json
+  if id > 3 { call log_line(text: "after {id}") -> b: Json }
+  return x
+}
+main() -> Text {
+  run with_hooks(n: 7) -> y
+  run stock_told(id: 2) -> a
+  run stock_told(id: 5) -> b
+  return y
+}
+
+test "hooks tell of each call" {
+  run with_hooks(n: 7) as owner
+  tool stock returns { n: 1 }
+  expect event tool.called 2 times
+  expect emitted seen("begins with 7")
+  expect emitted seen("ended with 7")
+}
+test "the condition, by hand: not for 2" { run stock_told(id: 2) as owner  tool stock returns {}  expect !called log_line }
+test "the condition, by hand: for 5, before and after" { run stock_told(id: 5) as owner  tool stock returns {}  tool log_line returns {}  expect called log_line then stock then log_line }

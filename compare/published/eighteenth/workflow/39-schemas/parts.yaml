@@ -1,0 +1,14 @@
+$defs:
+  Line:
+    type: object
+    required: [sku, count]
+    properties:
+      sku: { type: string }
+      count: { type: integer, minimum: 1, maximum: 99 }
+  Odd:
+    type: object
+    required: [a]
+    properties:
+      a: { type: string, not: { const: x } }
+    if: { properties: { a: { const: y } } }
+    then: { required: [b] }

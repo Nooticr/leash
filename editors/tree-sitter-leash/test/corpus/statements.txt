@@ -881,7 +881,6 @@ main() {
               (identifier)
               (field_identifier))
             (integer))
-          (identifier)
           (integer)
           (block
             (clause
@@ -895,7 +894,6 @@ main() {
           (field_expression
             (identifier)
             (field_identifier))
-          (identifier)
           (integer)
           (binary_expression
             (field_expression
@@ -908,3 +906,138 @@ main() {
               (identifier)
               (identifier)
               (identifier))))))))
+
+==================
+steps with a time together, and a limit that is worked out
+==================
+
+main(most: Int, hours: Int) {
+  x = try within hours * 1h { yield 1 } on fail { skip }
+  for f in fixes.ready where f.mins > 1 limit most - 1 { close fixes f done }
+  add fixes f due in 2 * 1h expires in hours * 1h
+  fail "none left" as validation code "out_of_stock" title "Out of stock"
+}
+
+---
+
+(source_file
+  (clause
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (binary_expression
+          (identifier)
+          (duration))
+        (block
+          (clause
+            (identifier)
+            (integer)))
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier))))
+      (clause
+        (for_expression
+          (identifier)
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (binary_expression
+            (field_expression
+              (identifier)
+              (field_identifier))
+            (integer))
+          (binary_expression
+            (identifier)
+            (integer))
+          (block
+            (clause
+              (identifier)
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (binary_expression
+          (integer)
+          (duration))
+        (identifier)
+        (identifier)
+        (binary_expression
+          (identifier)
+          (duration)))
+      (clause
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (string
+          (string_content))))))
+
+==================
+An input that is named like a keyword
+==================
+
+workflow main(type: Text, enum: Text) -> Text {
+  let kind = detect(type, enum)
+  return type
+}
+
+type Order { id: Text }
+
+---
+
+(source_file
+  (workflow_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (arrow_binding
+      (type_identifier))
+    (block
+      (let_statement
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier)
+            (identifier))))
+      (clause
+        (identifier)
+        (identifier))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)))))

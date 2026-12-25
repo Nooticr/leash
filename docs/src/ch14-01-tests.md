@@ -558,6 +558,16 @@ goes on by as much and the run with it, also where two ways of a `race` only wai
 `wait`, an answer that `takes` its time, a question, a signal and a [lock](ch12-04-locks.md) held by another are waited for: say
 `later 3d`, `answer` or `signal`. What comes after them, a `wait 2s` once the lock was had, passes within that `later`.
 
+Nothing else moves the test's clock, however slow the machine is that plays it. A test whose run still waits at its end says for what:
+
+```text
+FAIL  one that is in time writes the letter
+        main.leash:31: expected result == "Welcome aboard, Ana.", the run is waiting (the answer of `draft` takes 2m: a `later 2m` in the test lets that go by; in a `wait` of 10m)
+```
+
+Where a [`try`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) begins again, a line goes on where it was: `task draft fails "busy" then returns "Welcome, Ana."` fails the first
+try, and answers the second.
+
 A wait until an hour of the day (`wait until begun.next_at("18:00", "Europe/Paris")`) lasts as long as it is from now to then. Without a `clock` line, a
 test begins at the moment you play it, so the same test sleeps through that wait at half past five and stands still in the
 morning. Give such a test its `clock`.

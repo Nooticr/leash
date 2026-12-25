@@ -1,0 +1,37 @@
+use roles { owner, trader }
+
+// E17 for real: a queue whose items live 4 seconds, a signal that lives as long as its sender says,
+// and the same from another system, over CloudEvents (`expirytime`).
+
+type Quote { id: Text, price: Int }
+queue quotes: Quote by id expires in 4s to dead
+queue dead:   Quote by id
+signal offered: Quote
+
+webhook "/bus" from cloudevents key BUS_KEY as trader {
+  on "quote.offered" q: Quote emit offered(q)
+}
+
+workflow send(q: Quote, seconds: Int = 0) -> Text {
+  let t = now()
+  if seconds > 0 { add quotes q expires t.add_minutes(0) } else { add quotes q }
+  return q.id
+}
+
+workflow heard(q: Quote) -> Text {
+  on signal offered as trader
+  let r = received(q)
+  return "{q.id} until {r?.expires ?? "ever"}"
+}
+
+/// Begins to listen only after some seconds: what has gone stale by then is not heard.
+workflow late(id: Text) -> Text {
+  wait 6s
+  wait for signal offered where o.id == id timeout 2s -> o
+  return if o == none { "{id}: never heard" } else { "{id}: heard" }
+}
+
+workflow take() -> List<Text> {
+  got = for q in quotes.ready { close quotes q done  yield q.id }
+  return got
+}

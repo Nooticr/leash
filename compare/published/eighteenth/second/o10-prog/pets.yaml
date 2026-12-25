@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info: { title: Pets, version: "1.0" }
+servers:
+  - url: http://127.0.0.1:{port}/api
+    variables: { port: { default: "22514" } }
+security: [ { tok: [] } ]
+paths:
+  /pet/{petId}:
+    get:
+      operationId: getPetById
+      parameters:
+        - { name: petId, in: path, required: true, schema: { type: integer } }
+        - { name: fields, in: query, schema: { type: array, items: { type: string } } }
+        - { name: X-Trace, in: header, schema: { type: string } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Pet' } } } } }
+    delete:
+      operationId: deletePet
+      parameters: [ { name: petId, in: path, required: true, schema: { type: integer } } ]
+      responses: { "204": { description: gone } }
+  /pet/search:
+    get:
+      operationId: searchPets
+      parameters:
+        - { name: tags, in: query, explode: false, style: form, schema: { type: array, items: { type: string } } }
+        - { name: filter, in: query, style: deepObject, explode: true, schema: { type: object, properties: { color: { type: string } } } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Pet' } } } } } }
+  /pet:
+    post:
+      operationId: addPet
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewPet' } } } }
+      responses: { "201": { description: made, content: { application/json: { schema: { $ref: '#/components/schemas/Pet' } } } }, "422": { description: bad } }
+  /mine:
+    get:
+      operationId: myPets
+      parameters: [ { name: session, in: cookie, required: true, schema: { type: string } } ]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Pet' } } } } } }
+  /import:
+    post:
+      operationId: importXml
+      requestBody: { required: true, content: { application/xml: { schema: { type: string } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+  /photo/{petId}:
+    get:
+      operationId: getPhoto
+      parameters: [ { name: petId, in: path, required: true, schema: { type: integer } } ]
+      responses: { "200": { description: ok, content: { image/png: { schema: { type: string, format: binary } } } } }
+  /old/{petId}:
+    get:
+      operationId: oldPet
+      parameters: [ { name: petId, in: path, required: true, schema: { type: integer } } ]
+      responses: { "302": { description: moved }, "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Pet' } } } } }
+components:
+  securitySchemes: { tok: { type: http, scheme: bearer } }
+  schemas:
+    Kind: { type: string, enum: [cat, dog, "sea-horse"] }
+    NewPet:
+      type: object
+      required: [name, kind]
+      properties: { name: { type: string }, kind: { $ref: '#/components/schemas/Kind' }, tag: { type: [string, "null"] }, born: { type: string, format: date } }
+    Pet:
+      allOf:
+        - $ref: '#/components/schemas/NewPet'
+        - type: object
+          required: [id]
+          properties: { id: { type: integer }, owner: { oneOf: [ { type: string }, { type: object, properties: { name: { type: string } } } ] } }

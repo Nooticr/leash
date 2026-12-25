@@ -51,6 +51,19 @@ fn same_step(a: &str, b: &str, sits: &[std::ops::Range<usize>]) -> bool {
     rest == &a[from..]
 }
 
+/// The tasks and the workflows among these steps.
+fn named<'s>(steps: &'s [Step], out: &mut Vec<&'s str>) {
+    for s in steps {
+        match s {
+            Step::Task(t) => out.push(&t.name),
+            Step::Run(r) => out.push(&r.target),
+            Step::Workflow(w) => out.push(&w.name),
+            _ => {}
+        }
+        s.blocks().into_iter().for_each(|b| named(b, out));
+    }
+}
+
 /// What became of a call in an earlier try of the steps it is part of.
 pub(super) enum Before {
     /// It failed, and may have done its work all the same: it is the same
@@ -171,7 +184,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 idx: idx.to_string(),
                 n,
             });
-            let r = self.item_steps(f, addr, path, &format!("{idx}[{n}]"));
+            let here = format!("{idx}[{n}]");
+            if let Some(last) = n.checked_sub(1) {
+                let mut names = vec![];
+                named(&f.steps, &mut names);
+                let last = format!("{idx}[{last}]");
+                self.host.tried_anew(path, &names, &last, &here);
+            }
+            let r = self.item_steps(f, addr, path, &here);
             self.trying.pop();
             let given = self.yields.pop().unwrap_or_default();
             self.scopes.pop();
@@ -268,6 +288,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What is written of a workflow that failed: why, and all else that is
+    /// known of it.
+    pub(super) fn failed_with(&self, why: &str) -> Value {
+        let mut d = self.failure_of(why);
+        if let Some(d) = d.as_object_mut() {
+            d.remove("wait_ms");
+        }
+        d
+    }
+
     /// All that is known of the failure that ended something for this
     /// reason, read from what the journal says of the step it began at: the
     /// kind, the tool, the status, the code.
@@ -314,7 +344,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let kind = was["kind"].as_str().and_then(FailKind::parse);
         out.insert("kind".into(), json!(kind.unwrap_or(FailKind::Other).name()));
         out.insert("reason".into(), json!(why));
-        for k in ["tool", "source", "status", "code", "step", "wait_ms"] {
+        for k in [
+            "tool", "source", "status", "code", "title", "step", "wait_ms",
+        ] {
             if !was[k].is_null() {
                 out.insert(k.into(), was[k].clone());
             }
@@ -322,6 +354,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for (k, said) in [
             ("status", failure::status_of(why).map(|s| json!(s))),
             ("code", failure::code_of(why).map(|s| json!(s))),
+            ("title", failure::title_of(why).map(|s| json!(s))),
             ("wait_ms", failure::retry_after_ms(why).map(|s| json!(s))),
         ] {
             if let (Some(said), false) = (said, out.contains_key(k)) {

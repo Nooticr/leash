@@ -39,8 +39,13 @@ fn those(file: &File, runs: &Path, which: &Which) -> Result<Vec<Signal>, String>
     let only = which.only.map(condition).transpose()?;
     let now = now_ms();
     let mut all = FileInbox(runs.join("signals")).every();
+    // One that a program gives an id is kept as `<signal>/<id>`.
+    let its = |s: &Signal, i: &str| {
+        let own = s.id.strip_prefix(s.name.as_str());
+        i == s.id || own.and_then(|o| o.strip_prefix('/')) == Some(i)
+    };
     all.retain(|s| {
-        !s.gone(now) && which.name.is_none_or(|n| n == s.name) && which.id.is_none_or(|i| i == s.id)
+        !s.gone(now) && which.name.is_none_or(|n| n == s.name) && which.id.is_none_or(|i| its(s, i))
     });
     if let Some(e) = &only {
         let read: Vec<Value> = all.iter().map(fields).collect();
@@ -67,8 +72,10 @@ pub fn list(file: &File, runs: &Path, which: &Which) -> Result<Value, String> {
 }
 
 /// Takes them back. A run that waits, or that will, does not hear them; what
-/// has begun with one goes on. The id is known still: sent again, it is the
-/// same event, and for nobody.
+/// has begun with one goes on; one that waits to be sent to another service
+/// or member does not go. The id is known still: sent again, it is the same
+/// event, and for nobody. `sent`: those that had gone out by then, by the
+/// `events` block that sent them.
 pub fn drop(file: &File, runs: &Path, which: &Which) -> Result<Value, String> {
     let all = those(file, runs, which)?;
     let inbox = FileInbox(runs.join("signals"));
@@ -76,7 +83,15 @@ pub fn drop(file: &File, runs: &Path, which: &Which) -> Result<Value, String> {
         inbox.take_back(s)?;
     }
     let ids: Vec<&str> = all.iter().map(|s| s.id.as_str()).collect();
-    Ok(json!({"dropped": ids.len(), "ids": ids}))
+    let mut said = json!({"dropped": ids.len(), "ids": ids});
+    for d in &file.events {
+        let gone = crate::bus::sent(runs, &d.name);
+        let gone: Vec<&&str> = ids.iter().filter(|i| gone.contains(**i)).collect();
+        if !gone.is_empty() {
+            said["sent"][&d.name] = json!(gone);
+        }
+    }
+    Ok(said)
 }
 
 /// `leash signals <program> [NAME | drop NAME [ID]] [--where COND]`.
@@ -97,7 +112,18 @@ pub fn command(
             };
             let said = drop(file, runs, &which)?;
             if !as_json {
-                println!("{} signal(s) `{name}` taken back", said["dropped"]);
+                match (id.first(), said["dropped"] == json!(0)) {
+                    (Some(id), true) => {
+                        println!("no signal `{name}` with the id `{id}` is kept: `leash signals <program> {name}` lists them")
+                    }
+                    _ => println!("{} signal(s) `{name}` taken back", said["dropped"]),
+                }
+                for (block, ids) in said["sent"].as_object().into_iter().flatten() {
+                    println!(
+                        "{} of them had been sent to `{block}` already",
+                        ids.as_array().map_or(0, Vec::len)
+                    );
+                }
             }
             said
         }

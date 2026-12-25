@@ -543,6 +543,10 @@ pub trait Host: Send {
     /// This attempt of a task ended before its agent was asked: in a test, the
     /// answer that is up is still up.
     fn not_asked(&mut self, _path: &str, _attempt: u32) {}
+    /// Several steps are tried again (`try { ... } on fail { retry 2 }`), the
+    /// tasks and workflows of these names under `path`, which stood at
+    /// `from` and stand at `to` now: in a test, their lines go on.
+    fn tried_anew(&mut self, _path: &str, _names: &[&str], _from: &str, _to: &str) {}
     /// In a test: how long this attempt of a task takes to be answered, in
     /// milliseconds (`task draft takes 20m returns ...`). `at` is the place in
     /// the run, and the task's name.

@@ -135,9 +135,7 @@ pub fn matches(pattern: &str, name: &str) -> bool {
 
 fn agent(url: &str) -> ureq::Agent {
     // A mirror on this machine is reached directly, not through a proxy.
-    let local = crate::net::is_local(url);
-    ureq::AgentBuilder::new()
-        .try_proxy_from_env(!local)
+    crate::net::on_its_way(ureq::AgentBuilder::new(), url)
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(120))
         .build()

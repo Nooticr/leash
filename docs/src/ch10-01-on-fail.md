@@ -798,6 +798,72 @@ main.leash:8: warning: this `try` is played again when it fails (`retry`), and e
 There is no `catch` and no `finally`. What is done about a failure is a step after the `try`, which reads what failed;
 what is done in both cases is a step after it too.
 
+A second try plays every step anew, those that only write something down too: a `note jobs.taken += 1` in it counts twice, a `notify` tells twice.
+Count after the `try`.
+
+### So long, and no longer: `try within`
+
+A `within:` on a [task or a `call`](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped) is about that step alone. `try within 2h { … }` gives a time to several
+steps together, whatever they do or wait for: a call, a task, a loop, a question to a person.
+
+*Listing 10-13f: a room is held for two hours (main.leash)*
+
+```leash
+use roles { owner, buyer }
+
+api desk {
+  url: "https://desk.example/api"
+  tool hold(room: Text) -> Text  post "/holds" "Holds a room, and gives the number."
+  tool free(id: Text)   -> Text  delete "/holds/{id}" "Lets it go."
+}
+
+main(room: Text = "12") -> Text {
+  booked = try within 2h {
+    call hold(room: room) -> held: Text
+    undo { call free(id: held) }
+    ask buyer -> nights: Int { label: "The room is held for you. How many nights?"  show: room }
+    yield "{held}, {nights} night(s)"
+  } on fail { notify owner "Room {room}: {failure_reason}"  skip }
+
+  return booked ?? "no room"
+}
+
+test "answered in time" {
+  run main() as owner
+  tool hold returns "H-1"
+  later 1h
+  answer nights with provide 3 as buyer
+  expect result == "H-1, 3 night(s)"
+  expect !called free
+}
+
+test "nobody answers" {
+  run main() as owner
+  tool hold returns "H-1"
+  tool free returns "gone"
+  later 2h
+  expect result == "no room"
+  expect called free(id: "H-1") 1 times
+  expect notified owner "it was not done within 2h"
+}
+```
+
+```text
+ok    answered in time  (15 events)
+ok    nobody answers  (23 events)
+2 test(s), 0 failed
+```
+
+When the two hours are over, the question is taken back from the buyer's list, the room is let go by its `undo`, and
+the `try` has failed with *it was not done within 2h*, a `transient` failure. What comes after is the policy's, as for any other.
+
+- The time goes on while the run is parked or the server is down: it is counted by the clock, not by work done. (`budget { time: 12h }` counts work.)
+- With `retry`, each try has the whole time anew. Where one `try within` stands in another, the shorter of what is left holds.
+- It is from 1 second to 10 years, and may be worked out: `try within hours * 1h { … }`.
+- A call or a model that is at work when the time ends is given up; what a tool that acts was asked may have been done all the same.
+- `run order(sku) -> got { within: 10m  on fail { skip } }` is the same for one workflow.
+- **A whole workflow** that must be over in time has its steps between those braces: `try within 1d { … } on fail { abort }`.
+
 ### What failed, as a value
 
 `work(receipt).failure` is a `Failure?`, none when all went well. It has what a program needs to choose
@@ -809,10 +875,11 @@ what comes next:
 | `reason` | what was said |
 | `status` | the HTTP status, an `Int?` |
 | `code` | the service's own word, a `Text?`: `card_declined`, read from the JSON it answered |
+| `title` | what such a failure is called, the same each time, a `Text?`: the `title` of a [problem document](https://www.rfc-editor.org/rfc/rfc9457) |
 | `tool`, `step` | the tool that failed and the name of the step, each a `Text?` |
 
 It is there for a `try`, a `run`, a `call` and a task that the run went on without. A loop gives one for each item it sets aside,
-with `isolated as lost with failure`. And a program says its own, with `fail … as <kind> code "…"`:
+with `isolated as lost with failure`. And a program says its own, with `fail … as <kind> code "…" title "…"`, of which it may leave out any but the reason:
 
 *Listing 10-13d: gone, or not looked at (main.leash)*
 
@@ -994,7 +1061,8 @@ times. These are two of the *hooks*, which the rest of this section covers.
 A hook is a block of actions attached to a moment of a workflow. Unlike
 `on fail`, which decides what happens to a failing task, the other hooks only
 observe: they tell people, write a line on the journal, or call your
-application. They never change what the run does.
+application. They never change what the run does. They hold for the workflows that this one runs too, and read the names of the workflow
+they are written in: `{name}` in a hook of `main` is `main`'s, whatever is being played.
 
 *Listing 10-15: the forms of the hooks*
 

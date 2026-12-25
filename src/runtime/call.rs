@@ -183,6 +183,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             stop => stop?,
         }
+        if let (Err(why), false) = (self.time_left(), out) {
+            self.emit(a, p, "budget.exceeded", n, json!({"reason": why}));
+            self.note_deciders(a, p, "Budget spent: the workflow stops here");
+            return Err(Stop::Failed(format!(
+                "`call {}` was not made: {why}",
+                c.tool
+            )));
+        }
         let full = self
             .file
             .full_tool(&c.tool)

@@ -1,0 +1,102 @@
+// O29 Try and catch, O35 errors as things
+use roles { owner, clerk }
+
+api shop {
+  url: SHOP_URL  tries: 1
+  tool stock(sku: Text) -> Int get "/stock/{sku}" "How many are left."
+  tool reserve(sku: Text) -> Text post "/reserve" "Sets one aside."
+  tool pay(sku: Text) -> Text once post "/pay" "Pays."
+}
+
+/// several steps tried as one; which errors are caught: by kind, by status, by the service's code, by the words, by the step
+workflow order(sku: Text, vip: Bool = false) -> Text {
+  receipt = try {
+    call stock(sku: sku) -> left: Int
+    call reserve(sku: sku) -> held: Text
+    call pay(sku: sku) -> paid: Text
+    yield "{held} {paid}"
+  } on fail transient { retry 2 backoff 100ms }                                          // errors.with type, retry
+    on fail when failure_status == "402" { skip }                                          // errors.with status
+    on fail when failure_code == "gone" { skip }                                         // errors.with type (the service's word)
+    on fail when failure_reason.contains("weird") && vip { skip }                        // detail, when
+    on fail when failed_tool == "shop.stock" && failure_status != "500" { skip }           // instance, exceptWhen
+  // as: the error under a name; do: what is done instead
+  if receipt == none {
+    let e = work(receipt).failure ?? Failure { kind: "other", reason: "?" }
+    if (e.status ?? 0) == 402 {
+      ask clerk -> cash: Approval { label: "Paid in cash?"  show: sku }
+      return "cash for {sku}"
+    }
+    return "{e.kind} {e.status ?? 0} {e.code ?? "-"} at {e.step ?? "?"} of {e.tool ?? "?"}"
+  }
+  return receipt
+}
+
+test "passing: tried again, all of it" {
+  run order(sku: "lamp") as owner
+  tool stock returns 3
+  tool reserve returns "R1" then returns "R2"
+  tool pay fails "503 busy" then returns "P1"
+  expect result == "R2 P1"
+  expect called stock 2 times
+}
+test "no money: something else is done" {
+  run order(sku: "lamp") as owner
+  tool stock returns 3
+  tool reserve returns "R1"
+  tool pay fails "402 no funds"
+  answer cash with approve as clerk
+  expect result == "cash for lamp"
+}
+test "the service's own word" {
+  run order(sku: "lamp") as owner
+  tool stock returns 3
+  tool reserve fails "410 \{\"error\":\{\"code\":\"gone\"\}\}"
+  expect result == "capability 410 gone at held of shop.reserve"
+}
+test "not caught: the run fails" {
+  run order(sku: "lamp") as owner
+  tool stock returns 3
+  tool reserve returns "R1"
+  tool pay fails "418 weird"
+  expect failed "418"
+}
+test "caught where the condition holds" {
+  run order(sku: "lamp", vip: true) as owner
+  tool stock returns 3
+  tool reserve returns "R1"
+  tool pay fails "418 weird"
+  expect result.starts_with("other 418")
+}
+test "all but" {
+  run order(sku: "lamp") as owner
+  tool stock fails "404 no such"
+  expect result.contains("at left of shop.stock")
+}
+test "all but this one" {
+  run order(sku: "lamp") as owner
+  tool stock fails "500 broken"
+  expect failed
+}
+
+/// the policy said once, used by its name; caught again and handed on
+failures patient { on fail transient { retry 2 backoff 100ms }  on fail when failure_status == "404" { skip } }
+workflow by_name(sku: Text) -> Text {
+  held = try {
+    call reserve(sku: sku) -> held_it: Text
+    yield held_it
+  } on fail as patient
+  if held == none { fail work(held).failure ?? Failure { kind: "other", reason: "?" } }
+  return held
+}
+test "by its name: tried again" {
+  run by_name(sku: "lamp") as owner
+  tool reserve fails "503 busy" then fails "503 busy" then returns "R"
+  expect result == "R"
+  expect called reserve 1 times
+}
+test "by its name: caught and handed on" {
+  run by_name(sku: "lamp") as owner
+  tool reserve fails "404 no such"
+  expect failed "404"
+}

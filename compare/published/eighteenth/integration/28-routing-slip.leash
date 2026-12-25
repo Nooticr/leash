@@ -1,0 +1,105 @@
+use roles { owner, shop }
+
+// E28 Routing Slip
+
+policy { egress allow ["127.0.0.1", "*.steps.example"] }
+
+type Doc { id: Text, kind: Text, text: Text }
+
+// ---- (a) The steps are workflows of the program; the slip is computed for each message.
+type Step = "decrypt" | "check" | "enrich" | "stamp"
+type Slipped { doc: Doc, slip: List<Step>, done: List<Text> }
+
+fn slip_for(d: Doc) -> List<Step> = match d.kind {
+  "partner" => ["decrypt", "check", "stamp"]
+  "intern"  => ["stamp"]
+  _         => ["check", "enrich", "check", "stamp"]
+}
+
+workflow play(d: Doc, step: Step) -> Doc {
+  return match step {
+    "decrypt" => Doc { ...d, text: d.text.replace("#", "") }
+    "check"   => Doc { ...d, text: "{d.text} ok" }
+    "enrich"  => Doc { ...d, text: "{d.text} +address" }
+    "stamp"   => Doc { ...d, text: "{d.text} [stamped]" }
+  }
+}
+
+workflow along_the_slip(d: Doc) -> Slipped {
+  let slip = slip_for(d)
+  stages = for s in slip {
+    run play(d: previous(out) ?? d, step: s) -> out
+    yield out
+  }
+  return Slipped { doc: stages.last ?? d, slip: slip, done: slip.map(s => s) }
+}
+
+// ---- (b) As the page draws it: the slip travels with the message, each component does its part,
+//          reads the slip and passes the message on. Nobody in the middle.
+signal work: Slipped
+signal finished: Slipped
+
+fn passed_on(m: Slipped, d: Doc) -> Slipped = Slipped { doc: d, slip: m.slip.skip(1), done: m.done + [m.slip.first ?? "check"] }
+
+workflow receive(d: Doc) -> Text {
+  emit work(Slipped { doc: d, slip: slip_for(d), done: [] })
+  return d.id
+}
+workflow component(m: Slipped) -> Text {
+  on signal work as shop skip m when m.slip.is_empty
+  depth: 32
+  let s = m.slip.first ?? "check"
+  run play(d: m.doc, step: s) -> d
+  let next = passed_on(m, d)
+  if next.slip.is_empty { emit finished(next) } else { emit work(next) }
+  return s
+}
+workflow arrived(m: Slipped) -> Text {
+  on signal finished as shop
+  say "{m.doc.id}: {m.doc.text}  by {m.done.join(">")}"
+  return m.doc.text
+}
+
+// ---- (c) The steps are other systems, known by their address only: the slip is a list of addresses.
+api steps { tries: 1
+  tool process(to: Url, doc: Doc) -> Doc once post "{to}" body doc "One step of the slip." }
+
+workflow by_address(d: Doc, slip: List<Text>) -> Text {
+  stages = for to in slip {
+    call process(to: to, doc: previous(out) ?? d) -> out: Doc { on fail transient { retry 2 backoff 1s } }
+    yield out
+  }
+  return stages.last?.text ?? d.text
+}
+
+test "each kind has a slip of its own" {
+  run along_the_slip(d: Doc { id: "1", kind: "partner", text: "#hello#" }) as owner
+  expect result.doc.text == "hello ok [stamped]"
+  expect result.done == ["decrypt", "check", "stamp"]
+}
+test "a step may stand twice" {
+  run along_the_slip(d: Doc { id: "1", kind: "other", text: "hello" }) as owner
+  expect result.doc.text == "hello ok +address ok [stamped]"
+}
+test "the message says its own way: the first component passes it on" {
+  run component from signal work(Slipped { doc: { id: "1", kind: "partner", text: "#hello#" }, slip: ["decrypt", "check", "stamp"], done: [] })
+  expect emitted work(slip: ["check", "stamp"], done: ["decrypt"]) 1 times
+  expect !emitted finished
+}
+test "the last one says it has arrived" {
+  run component from signal work(Slipped { doc: { id: "1", kind: "partner", text: "hello" }, slip: ["stamp"], done: ["decrypt", "check"] })
+  expect emitted finished 1 times
+  expect !emitted work
+}
+test "addresses that nobody knew when this was written" {
+  run by_address(d: Doc { id: "1", kind: "x", text: "a" }, slip: ["https://one.steps.example/", "https://two.steps.example/"]) as owner
+  tool process when to.contains("one.") returns Doc { id: "1", kind: "x", text: "a1" }
+  tool process when to.contains("two.") && doc.text == "a1" returns Doc { id: "1", kind: "x", text: "a12" }
+  expect result == "a12"
+}
+test "a step that fails: the message goes no further" {
+  run by_address(d: Doc { id: "1", kind: "x", text: "a" }, slip: ["https://one.steps.example/", "https://two.steps.example/"]) as owner
+  tool process fails "422 cannot"
+  expect failed "422"
+  expect called process 1 times
+}

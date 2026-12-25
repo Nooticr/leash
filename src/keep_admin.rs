@@ -508,6 +508,7 @@ pub fn act_at(
             json!({"evidence": e})
         }
     };
+    let mut to_role = String::new();
     if !q.people.is_empty() {
         let roles = q.people.join(", ");
         if hand.role.is_empty() {
@@ -534,6 +535,8 @@ pub fn act_at(
         if ["pass", "share"].contains(&what) {
             let to = crate::people::handed_to(Some(file), &of_these, what, hand.to)?;
             if what == "pass" {
+                let role = crate::people::as_whom(Some(file), &of_these, &to);
+                to_role = role.as_str().unwrap_or("").into();
                 crate::away::not_there(&crate::away::all(board, now), &to)?;
             }
         }
@@ -554,6 +557,7 @@ pub fn act_at(
             role: hand.role.into(),
             who: who.into(),
             to: hand.to.trim().into(),
+            to_role,
             note: said.into(),
             done: !hand.blocked,
             work: evidence,
@@ -646,6 +650,48 @@ pub fn empty(
     Ok(json!({"dropped": dropped}))
 }
 
+/// What may be said of an item from outside, beside the item itself.
+const OF_AN_ITEM: [&str; 3] = ["priority", "due", "expires"];
+
+/// `{"priority": "high", "due": "2027-01-04", "expires": "..."}`, as a step's
+/// `add` keeps it. What is neither one of these nor `known` is refused.
+fn work_of(file: &File, said: &Value, known: &[&str]) -> Result<Value, String> {
+    let mut work = json!({});
+    for (k, v) in said.as_object().into_iter().flatten() {
+        if known.contains(&k.as_str()) {
+            continue;
+        }
+        if !OF_AN_ITEM.contains(&k.as_str()) {
+            let all = known.iter().chain(&OF_AN_ITEM);
+            let all = all.filter(|w| !["as", "who"].contains(w));
+            let all: Vec<String> = all.map(|w| format!("`{w}`")).collect();
+            return Err(format!(
+                "`{k}` is not said of an item: it is one of {}, and the item's own fields stand in `item`",
+                all.join(", ")
+            ));
+        }
+        let text = v.as_str().unwrap_or("");
+        work[k] = match k.as_str() {
+            "priority" if crate::ast::PRIORITIES.contains(&text) => v.clone(),
+            "priority" => {
+                return Err(format!(
+                    "`priority` is one of {}, and was {v}",
+                    crate::ast::PRIORITIES.join(", ")
+                ))
+            }
+            _ if v.is_null() => continue,
+            _ => json!(moment(file, k, text)?),
+        };
+    }
+    Ok(work)
+}
+
+fn moment(file: &File, what: &str, t: &str) -> Result<u64, String> {
+    crate::keep::moment(t, crate::zone::of_run(file, &Value::Null).as_deref()).ok_or_else(|| {
+        format!("`{what}`: {t:?} is not a date (2027-01-04) or a moment (2027-01-04T09:00:00Z)")
+    })
+}
+
 /// Work handed to a queue from outside: the application says there is
 /// something to do. Held to the queue's type, named as every item is.
 pub fn add(
@@ -657,6 +703,30 @@ pub fn add(
     reason: &str,
     replacing: bool,
 ) -> Result<Value, String> {
+    add_with(
+        file,
+        board,
+        queue,
+        item,
+        until,
+        reason,
+        replacing,
+        json!({}),
+    )
+}
+
+/// As `add`, with what is said of the item as work (`work_of`).
+#[allow(clippy::too_many_arguments)]
+fn add_with(
+    file: &File,
+    board: &dyn Board,
+    queue: &str,
+    item: &Value,
+    until: Option<&str>,
+    reason: &str,
+    replacing: bool,
+    mut work: Value,
+) -> Result<Value, String> {
     let q = file
         .queue(queue)
         .ok_or_else(|| format!("no queue `{queue}`"))?;
@@ -665,11 +735,9 @@ pub fn add(
     let id = crate::keep::identity(item, &q.by)?;
     let until = match until {
         None => Value::Null,
-        Some(t) => {
-            json!({"at": crate::keep::moment(t, crate::zone::of_run(file, &Value::Null).as_deref())
-            .ok_or_else(|| format!("{t:?} is not a date (2027-01-04) or a moment (2027-01-04T09:00:00Z)"))?})
-        }
+        Some(t) => json!({"at": moment(file, "until", t)?}),
     };
+    crate::keep::as_the_queue_says(q, &mut work);
     kept(
         board,
         "",
@@ -681,7 +749,7 @@ pub fn add(
             reason: reason.into(),
             run: "a person".into(),
             by: "a person".into(),
-            work: json!({}),
+            work,
             replacing,
         },
         now(),
@@ -744,17 +812,24 @@ pub fn route(
             ok(items(file, board, q, state).map(|i| json!({"items": i})))
         }
         ("POST", ["carried", q]) => match body.get("item") {
-            Some(item) => ok(add(
-                file,
-                board,
-                q,
-                item,
-                body["until"].as_str(),
-                body["reason"].as_str().unwrap_or(""),
-                body["replacing"] == true,
-            )),
+            Some(item) => {
+                // (`as`, as everywhere: who says so.)
+                let known = ["item", "until", "reason", "replacing", "as", "who"];
+                ok(work_of(file, body, &known).and_then(|work| {
+                    add_with(
+                        file,
+                        board,
+                        q,
+                        item,
+                        body["until"].as_str(),
+                        body["reason"].as_str().unwrap_or(""),
+                        body["replacing"] == true,
+                        work,
+                    )
+                }))
+            }
             None => failed(
-                "the body is {\"item\": {...}, \"until\"?: \"2027-01-04\", \"reason\"?: \"...\", \"replacing\"?: true}"
+                "the body is {\"item\": {...}, \"until\"?: \"2027-01-04\", \"expires\"?, \"due\"?, \"priority\"?: \"high\", \"reason\"?: \"...\", \"replacing\"?: true}"
                     .into(),
             ),
         },
@@ -1211,19 +1286,24 @@ pub fn carried_command(
                 Some((r, rest)) if r == "replacing" => (rest, true),
                 _ => (rest, false),
             };
-            let until = match rest {
-                [u, date] if u == "until" => Some(date.as_str()),
-                [] => None,
-                _ => return Err("usage: leash carried <program> <queue> add JSON [replacing] [until DATE]".into()),
-            };
-            let r = self::add(
+            let usage = "usage: leash carried <program> <queue> add JSON [replacing] [until DATE] [due DATE] [expires MOMENT] [priority high]";
+            let mut said = json!({});
+            for pair in rest.chunks(2) {
+                match pair {
+                    [k, v] if said[k].is_null() => said[k] = json!(v),
+                    _ => return Err(usage.into()),
+                }
+            }
+            let work = work_of(file, &said, &["until"])?;
+            let r = add_with(
                 file,
                 board,
                 q,
                 &item,
-                until,
+                said["until"].as_str(),
                 "added by a person",
                 replacing,
+                work,
             )?;
             println!("{}", r);
         }

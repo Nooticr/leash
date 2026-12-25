@@ -220,7 +220,16 @@ pub struct Envelope {
     pub about: crate::inbox::About,
 }
 
+/// The signal's own id, of the id of its message: without the member.
+pub fn own_id(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(_, own)| own)
+}
+
 impl Envelope {
+    pub fn own_id(&self) -> &str {
+        own_id(&self.id)
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut v = json!({
             "v": 1, "id": self.id, "signal": self.signal, "value": self.value,
@@ -432,6 +441,7 @@ impl Records {
             .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
             .collect();
         paths.sort();
+        let kept = crate::inbox::FileInbox(runs.join("signals"));
         let mut n = 0;
         for path in paths {
             let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -457,6 +467,16 @@ impl Records {
                 if !wanted(&env.signal) || self.published.has(&env.id) {
                     continue;
                 }
+                let mut line = json!({
+                    "id": env.id, "signal": env.signal, "run": env.run,
+                    "step": env.step, "at": crate::inbox::now_ms(),
+                });
+                // Taken back while it waited (`leash signals … drop`).
+                if kept.is_back(env.own_id()) {
+                    line["back"] = json!(true);
+                    self.published.add(line)?;
+                    continue;
+                }
                 transport
                     .publish(
                         &subject_for(workspace, &self.tenant, &env.signal),
@@ -471,10 +491,7 @@ impl Records {
                     .map_err(|m| format!("publishing `{}`: {m}", env.signal))?;
                 // The mark is written after the log has the message. A crash
                 // between the two publishes it again, under the same id.
-                self.published.add(json!({
-                    "id": env.id, "signal": env.signal, "run": env.run,
-                    "step": env.step, "at": crate::inbox::now_ms(),
-                }))?;
+                self.published.add(line)?;
                 n += 1;
             }
             if whole.len() as u64 == len {

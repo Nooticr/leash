@@ -1,0 +1,85 @@
+// O12 Call AsyncAPI, over the one of its protocols that Leash speaks (http): publish with payload and headers,
+// subscribe with a filter, for a time, a number, while or until; something done with each.
+use roles { owner, broker }
+
+type Reading { station: Text untrusted, celsius: Int }
+type Alarm { station: Text, text: Text }
+signal reading: Reading
+notes tally per run { sum: Int = 0  n: Int = 0 }
+
+// what an AsyncAPI document would say: server, channel, message, headers, authentication (typed by hand)
+api line {
+  url: BROKER_URL  key: BROKER_KEY  tries: 2
+  tool publish(topic: Text, payload: Alarm, corr: Text as header "correlation-id") -> Text once post "/channels/{topic}/messages" body payload "Publishes a message."
+}
+webhook "/in/readings" from cloudevents key BROKER_KEY as broker {
+  on "reading" r: Reading emit reading(r)
+}
+
+workflow alarm(a: Alarm) -> Text {
+  access { run: [owner] }
+  let corr = run_id()
+  call publish(topic: "alarms", payload: a, corr: corr) -> ack: Text
+  return ack
+}
+
+workflow amount(station: Text, n: Int) -> List<Text> {
+  access { run: [owner] }
+  got = for i in range(1, n) {
+    wait for signal reading where r.station == station timeout 1h -> r
+    if r == none { break }
+    yield "{i}: {r.celsius}"
+  }
+  return got
+}
+
+workflow until_hot(station: Text) -> Int {
+  access { run: [owner] }
+  hot = repeat until (r?.celsius ?? 99) >= 40 {
+    wait for signal reading where r.station == station timeout 1h -> r
+    yield r?.celsius ?? 0
+  }
+  return hot
+}
+
+workflow for_a_time(station: Text, seconds: Int) -> Int {
+  access { run: [owner] }
+  race {
+    repeat until false {
+      wait for signal reading where r.station == station -> r
+      note tally.sum += r.celsius
+      note tally.n += 1
+    }
+  } or { wait seconds * 1s }
+  return if tally.n == 0 { 0 } else { tally.sum / tally.n }
+}
+
+test "published once, with its header" {
+  given corr = "c-1"
+  run alarm(a: { station: "north", text: "hot" }) as owner
+  tool publish returns "ok"
+  expect called publish(topic: "alarms", payload: { station: "north", text: "hot" }, corr: "c-1") 1 times
+}
+test "two of this station, and no more" {
+  run amount(station: "north", n: 2) as owner
+  signal reading({ station: "south", celsius: 1 })
+  signal reading({ station: "north", celsius: 20 })
+  expect waiting
+  signal reading({ station: "north", celsius: 21 })
+  expect result == ["1: 20", "2: 21"]
+}
+test "until one is hot" {
+  run until_hot(station: "north") as owner
+  signal reading({ station: "north", celsius: 20 })
+  expect waiting
+  signal reading({ station: "north", celsius: 41 })
+  expect result == 41
+}
+test "for a time" {
+  run for_a_time(station: "north", seconds: 7200) as owner
+  signal reading({ station: "north", celsius: 20 })
+  later 1h
+  signal reading({ station: "north", celsius: 30 })
+  later 1h
+  expect result == 25
+}

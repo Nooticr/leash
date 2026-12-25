@@ -1,0 +1,156 @@
+// M8, reliability: a market brief by several agents, each point of the page's list at work.
+use roles { owner }
+
+// (6) each agent with an endpoint of its own: none shares a point of failure with the others.
+agent prices  { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "prices"  timeout: 30s }
+agent news    { provider: openai  url: "http://127.0.0.1:22412/v1"  key: MADE_UP_KEY  model: "news"    rest: 10m after 2 failures }
+agent spare   { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "spare" }
+agent editor  { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "editor" }
+agent checker { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "checker" }
+
+// (6) what several agents and runs share has room for two at a time.
+lock maas at most 2
+
+type Finding { about: Text, says: Text, confidence: Number }
+type Brief   { text: Text, gaps: List<Text> }
+
+// (1) a limit of time on each attempt, tries with a pause that grows; (4) checked before anybody reads it.
+workflow look(about: Text) -> Finding {
+  access { run: [owner] }
+  let who = match about { "news" => news, _ => prices }
+  task find -> f: Finding {
+    by:     who
+    goal:   "What is there to say on {about} today? Say how sure you are, from 0 to 1."
+    within: 20s
+    ensure f.confidence >= 0.6             else "too unsure: look again, or say what is missing"
+    ensure f.says.words >= 3
+    ensure judge by checker "It is about {about}, and about nothing else"
+    on fail transient { retry 2 backoff 1s by 2 up to 10s }
+    on fail output    { retry 1  notify owner "{about}: {failure_reason}"  abort }
+    on fail           { escalate to spare  notify owner "{about}: {source} is down, {failure_reason}"  abort }
+  }
+  return f
+}
+
+// (2) one of them down does not take the brief with it; (3) who writes it, and the caller, are told what is missing and why.
+workflow brief(topics: List<Text>) -> Brief {
+  access { run: [owner] }
+  on fail { notify owner "no brief: {failure_reason}"  abort }
+  found = for t in topics parallel 5 isolated as lost with failure {
+    f = hold maas { run look(about: t) -> x  yield x }
+    yield f
+  }
+  if found.is_empty { fail "nobody found anything" as unavailable code "all_down" }
+  let gaps = lost.map((i, why) => "{topics.at(i)}: {why.kind}")
+  task write -> b: Brief {
+    by:   editor
+    goal: "Write the brief from {found}. These could not be had, say so to the reader: {gaps}"
+    ensure gaps.all(g => b.gaps.contains(g))   else "name each thing that is missing"
+    ensure b.text.words >= 3
+    on fail { retry 1  notify owner "the brief was refused"  abort }
+  }
+  return b
+}
+
+// (4) unsure is a result of its own: the next agent is not given it, a person is asked, or the workflow halts.
+enum Reading { Sure(cents: Int), Unsure(question: Text) }
+
+workflow invoice(scan: Text) -> Int {
+  access { run: [owner]  decide: [owner] }
+  on fail { notify owner "not read"  abort }
+  task read -> r: Reading { by: prices  goal: "The total of this invoice, in cents, or what you would have to know: {scan}"  ensure match r { Sure(cents) => cents > 0, Unsure(question) => question.words >= 3 } }
+  let total = match r {
+    Sure(cents) => cents
+    Unsure(question) => none
+  }
+  if total.exists { return total }
+  ask owner -> said: Int? { label: "The reader is not sure"  show: r  timeout 1d then skip }
+  if said == none { fail "the invoice cannot be read" as output code "unread" }
+  return said
+}
+
+fn ok(about: Text) -> Finding = Finding { about: about, says: "{about} went up a little", confidence: 0.9 }
+
+test "(1) an answer that does not come in time is given up and tried again" {
+  run look(about: "steel") as owner
+  task find takes 25s returns ok("steel")
+  judge find returns true
+  later 21s
+  expect event task.attempt_failed in find
+  expect waiting
+}
+
+test "(1) a passing failure is tried again, then the spare agent takes over" {
+  run look(about: "steel") as owner
+  task find fails "503 busy" then fails "503 busy" then fails "503 busy" then returns ok("steel")
+  judge find returns true
+  expect event task.escalated
+  expect asked spare
+  expect result.says == "steel went up a little"
+}
+
+test "(2, 3) one of three is down for good: the brief is written, and it says what is missing and why" {
+  run brief(topics: ["steel", "news", "copper"]) as owner
+  task find when about == "news" fails "401 unauthorized"
+  task find when about != "news" returns ok(about)
+  judge find returns true
+  task write when gaps == ["news: auth"] && found.len == 2 returns Brief { text: "Metals went up.", gaps: ["news: auth"] }
+  expect result.gaps == ["news: auth"]
+  expect notified owner "news"
+}
+
+test "(3) all of them down: the run fails, and says so with a kind and a code" {
+  run brief(topics: ["steel"]) as owner
+  task find fails "401 unauthorized"
+  expect failed "nobody found anything"
+}
+
+test "(4) unsure, off the point, malformed: each is refused before the next agent reads it" {
+  run brief(topics: ["steel", "copper"]) as owner
+  task find when about == "steel" returns Finding { about: "steel", says: "it may be up", confidence: 0.3 } then returns ok("steel")
+  task find when about == "copper" returns Finding { about: "copper", says: "I like trains a lot", confidence: 0.9 }
+  judge find returns true
+  judge find returns false "it is about trains"
+  task write when found.len == 1 && gaps == ["copper: output"] returns Brief { text: "Steel went up.", gaps: ["copper: output"] }
+  expect result.text == "Steel went up."
+}
+
+test "(4) unsure: a person is asked what was not clear, and with no answer the workflow halts" {
+  run invoice(scan: "smudged") as owner
+  task read returns Unsure("is it 12 or 72 euros?")
+  answer said with provide 7200 as owner
+  expect result == 7200
+  run invoice(scan: "smudged") as owner
+  task read returns Unsure("is it 12 or 72 euros?")
+  later 1d
+  expect failed "cannot be read"
+}
+
+test "(5) the circuit breaker: two failures, and the next run does not ask that agent" {
+  judge find returns true
+  run look(about: "news") as owner
+  task find fails "503 busy" then fails "503 busy" then returns ok("news")
+  expect event agent.rests
+  expect asked spare
+  run look(about: "news") as owner
+  task find returns ok("news")
+  expect !asked news
+  expect asked spare
+  later 11m
+  run look(about: "news") as owner
+  task find returns ok("news")
+  expect asked news
+  expect !asked spare
+}
+
+test "(6) the shared endpoint has room for two: a third waits until one of them is through" {
+  given maas held for 5m
+  given maas held for 9m
+  run brief(topics: ["steel", "copper"]) as owner
+  task find returns ok(about)
+  judge find returns true
+  task write returns Brief { text: "Metals went up.", gaps: [] }
+  later 6m
+  expect event lock.waiting
+  expect result.gaps == []
+}

@@ -3630,6 +3630,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
     let mut failed_with: std::collections::HashMap<String, Value> = Default::default();
+    let mut run_failure = Value::Null;
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
@@ -3688,6 +3689,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
             "run.failed" => {
                 run = "failed";
                 reason = ev["data"]["reason"].clone();
+                run_failure = failure::said(&ev["data"]);
                 continue;
             }
             "run.cancelled" => {
@@ -3725,11 +3727,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         // The last failure of a step, with its kind (SPEC section 7).
         if matches!(s, "retrying" | "failed") {
-            failed_with.insert(
-                addr.clone(),
-                json!({"kind": ev["data"]["kind"].as_str().unwrap_or("other"),
-                       "reason": ev["data"]["reason"]}),
-            );
+            failed_with.insert(addr.clone(), failure::said(&ev["data"]));
         }
         if !state.contains_key(&addr) {
             order.push(addr.clone());
@@ -4034,6 +4032,9 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         "unchecked": unchecked, "calls": calls, "branches": branches,
         "queued": queued,
     });
+    if run == "failed" {
+        shown["failure"] = run_failure;
+    }
     if let Some(next) = j.goes_on() {
         shown["goes_on"] = json!(next);
     }

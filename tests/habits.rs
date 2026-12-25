@@ -1115,7 +1115,7 @@ fn what_the_ninth_readers_wrote() {
         (
             "a-workflows-time",
             "main() {\n  §timeout§: 12h\n  return \"x\"\n}\n",
-            "a workflow's time is its budget: `budget { time: 12h }`",
+            "`try within 30m { ... } on fail { abort }`",
         ),
         (
             "a-function-that-returns",
@@ -1139,6 +1139,65 @@ fn what_the_ninth_readers_wrote() {
             panic!("{src}{}", e.join("\n"));
         }
     }
+}
+
+#[test]
+fn what_the_eighteenth_readers_wrote() {
+    for (name, src, why) in [
+        (
+            "a-wait-for-two-signals",
+            "signal paid: Text\nsignal gone: Text\nmain() { wait for signal paid §and§ gone timeout 2d -> x  return \"x\" }\n",
+            "one wait hears one signal. For the first of several: `race { wait for signal paid -> a ... } or { wait for signal gone -> b ... }`",
+        ),
+        (
+            "a-client-written-out",
+            "api s { url: \"https://s.example\" oauth { token: \"https://s.example/t\" §client:§ \"my-app\" secret: S_SECRET }  tool x() -> Text reads get \"/x\" \"x\" }\nmain() { return \"x\" }\n",
+            "`client:` names the environment variable that holds it, written without quotes (`client: MY_CLIENT`)",
+        ),
+        (
+            "a-header-of-tool-servers",
+            "§api§ s { url: \"https://s.example\" headers { \"MCP-Protocol-Version\": \"1\" }  tool x() -> Text reads get \"/x\" \"x\" }\nmain() { return \"x\" }\n",
+            "such a server is a `tools name { url: ... }`",
+        ),
+        (
+            "a-shape-that-is-marked",
+            "enum Turn { Spoke(words: Text §untrusted§) }\nmain() { return \"x\" }\n",
+            "with the mark on a field of the `type Message { words: Text untrusted }`",
+        ),
+        (
+            "a-limit-on-a-list",
+            "main(n: Int = 2) { for i in [1, 2] §limit§ n { say \"{i}\" }  return \"x\" }\n",
+            "of a list, the first are a list of their own: `for i in items.take(20)`",
+        ),
+        (
+            "a-step-among-actions",
+            "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { before task { §let§ x = 1 }  task t -> y: Text { by: a goal: \"g\" ensure y.len > 0 }  return y }\n",
+            "`let` is a step, and here stand actions: `log`, `notify`",
+        ),
+        (
+            "a-pause-worked-out",
+            "api s { url: \"https://s.example\"  tool x() -> Text reads get \"/x\" \"x\" }\nmain(n: Int = 2) { call x() -> t: Text { on fail { retry 3 §backoff§ n * 1s  skip } }  return t ?? \"x\" }\n",
+            "It is not worked out: for waits that are, `repeat` the steps, with a `try` and a `wait n * 1s`",
+        ),
+    ] {
+        points(name, src, why);
+    }
+    let (.., said) = first(
+        "a-schema-at-an-address",
+        "type T from \"https://s.example/t.json\"\nmain() { return \"x\" }\n",
+    );
+    assert!(
+        said.contains("`curl -o schema.json https://s.example/t.json`"),
+        "{said}"
+    );
+    let (.., said) = first(
+        "a-name-in-a-try",
+        "use roles { owner }\nmain() -> Text { try { ask owner -> found: Text { label: \"x\" } } on fail { skip }  return found }\n",
+    );
+    assert!(
+        said.contains("`found` is given inside a `try`") && said.contains("`found = try {"),
+        "{said}"
+    );
 }
 
 /// What a feed holds is as much from outside as the feed.

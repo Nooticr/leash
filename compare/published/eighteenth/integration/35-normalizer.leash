@@ -1,0 +1,103 @@
+use roles { owner, partner }
+
+// E35 Normalizer: one meaning, four formats. The kind is told from a header, a file's name, the root element,
+// a sub-node, or the number of fields; each goes to its own translator, all come out as an Order.
+
+type Order { id: Text, customer: Text, cents: Int, from: Text }
+signal order_in: Order                                    // the common format
+type Row { order_no: Text, buyer: Text, total: Text }
+
+type Format = "acme_xml" | "bolt_xml_new" | "bolt_xml_old" | "csv" | "csv_bare" | "json" | "unknown"
+
+fn root(t: Text untrusted) -> Text = t.capture(r"^\s*(?:<\?[^>]*\?>\s*|<!--(?s:.*?)-->\s*|<!DOCTYPE[^>]*>\s*)*<([\w:.-]+)") ?? ""
+
+/// The message router.
+fn detect(t: Text untrusted, name: Text = "", type: Text = "") -> Format {
+  if name.starts_with("acme-") || root(t) == "PurchaseOrder" { "acme_xml" }
+  else if root(t) == "order" && t.element("header") != none { "bolt_xml_new" }
+  else if root(t) == "order" { "bolt_xml_old" }
+  else if type.contains("json") || t.trim_start.starts_with("\{") { "json" }
+  else if t.lines.len > 1 && csv_header(t).contains("order_no") { "csv" }
+  else if t.trim.split(";").len == 3 && t.trim.split(";").at(3).trim.is_number { "csv_bare" }
+  else { "unknown" }
+}
+
+// The translators.
+fn from_acme(t: Text untrusted) -> List<Order> = [Order {
+  id: t.attribute("PurchaseOrder", "number") ?? "", customer: t.element("Buyer") ?? "",
+  cents: (t.element("Total") ?? "").to_cents ?? 0, from: "acme" }]
+fn from_bolt_new(t: Text untrusted) -> List<Order> = [Order {
+  id: t.element("header")?.trim ?? "", customer: t.element("name") ?? "", cents: (t.element("cents") ?? "").to_int ?? 0, from: "bolt" }]
+fn from_bolt_old(t: Text untrusted) -> List<Order> = t.elements("line").map(l => Order {
+  id: l.attribute("line", "id") ?? "", customer: l.attribute("line", "who") ?? "", cents: (l.element("eur") ?? "").to_cents ?? 0, from: "bolt" })
+fn from_commas(t: Text untrusted) -> List<Order> = Row.from_csv(t).map(r => Order { id: r.order_no, customer: r.buyer, cents: r.total.to_cents ?? 0, from: "csv" })
+fn from_bare(t: Text untrusted) -> List<Order> = t.trim.lines.map(l => { let f = l.split(";")  Order { id: f.at(1).trim, customer: f.at(2).trim, cents: f.at(3).to_cents ?? 0, from: "bare" } })
+type Js { ref: Text, client: Client, amount: Number }
+type Client { name: Text }
+fn from_js(t: Text untrusted) -> List<Order> { let j = Js.from_json(t)  [Order { id: j.ref, customer: j.client.name, cents: (j.amount * 100).round, from: "json" }] }
+
+workflow normalize(body: Text untrusted, name: Text = "", type: Text = "") -> List<Order> {
+  route post "/orders" as partner { key: PARTNER_KEY  body: body  headers: { name: "X-File-Name", type: "Content-Type" } }
+  let kind = detect(body, name, type)
+  let orders = match kind {
+    "acme_xml"     => from_acme(body)
+    "bolt_xml_new" => from_bolt_new(body)
+    "bolt_xml_old" => from_bolt_old(body)
+    "csv"          => from_commas(body)
+    "csv_bare"     => from_bare(body)
+    "json"         => from_js(body)
+    "unknown"      => []
+  }
+  if kind == "unknown" { fail "no translator for this: {body.first_chars(40)}" }
+  ensure !orders.is_empty && orders.all(o => o.id != "" && o.customer != "") else "taken for {kind}, but an order without a number or a customer came of it"
+  for o in orders { emit order_in(o) { id: "{o.from}-{o.id}" } }
+  return orders
+}
+
+workflow book(o: Order) -> Text {
+  on signal order_in as partner
+  say "{o.id} | {o.customer} | {o.cents} | {o.from}"
+  return o.id
+}
+
+test "acme, by its root element" {
+  run normalize(body: """
+    <?xml version="1.0"?>
+    <!-- from acme -->
+    <PurchaseOrder number="A-1"><Buyer>Ana &amp; Co</Buyer><Total>1,060.50</Total></PurchaseOrder>
+    """) as owner
+  expect result == [Order { id: "A-1", customer: "Ana & Co", cents: 106050, from: "acme" }]
+  expect emitted order_in(id: "A-1", cents: 106050)
+}
+test "one root, two formats, told apart by a node below it" {
+  run normalize(body: "<order><header>B-2</header><name>Bo</name><cents>990</cents></order>") as owner
+  expect result == [Order { id: "B-2", customer: "Bo", cents: 990, from: "bolt" }]
+}
+test "the older of the two" {
+  run normalize(body: "<order><line id='B-3' who='Cy'><eur>12.00</eur></line><line id='B-4' who='Di'><eur>7.5</eur></line></order>") as owner
+  expect result.map(o => o.cents) == [1200, 750]
+  expect emitted order_in 2 times
+}
+test "comma separated, by its header" {
+  run normalize(body: "order_no,buyer,total\nC-1,\"Lind, Bo\",12.34\nC-2,Mia,5") as owner
+  expect result.map(o => o.customer) == ["Lind, Bo", "Mia"]
+  expect result.map(o => o.cents) == [1234, 500]
+}
+test "no header: by the number of fields and the kind of the last" {
+  run normalize(body: "D-1;Ana;19.90") as owner
+  expect result == [Order { id: "D-1", customer: "Ana", cents: 1990, from: "bare" }]
+}
+test "JSON" {
+  run normalize(body: "\{\"ref\":\"E-1\",\"client\":\{\"name\":\"Eli\"},\"amount\":19.9}") as owner
+  expect result == [Order { id: "E-1", customer: "Eli", cents: 1990, from: "json" }]
+}
+test "none of them" {
+  run normalize(body: "hello") as owner
+  expect failed "no translator"
+  expect !emitted order_in
+}
+test "a name that lies: the translator finds nothing, and nothing goes on" {
+  run normalize(body: "<x number='1'/>", name: "acme-0412.xml") as owner
+  expect failed "taken for acme_xml"
+  expect !emitted order_in
+}

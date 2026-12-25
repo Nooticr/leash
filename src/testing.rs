@@ -1150,7 +1150,47 @@ impl Host for TestHost<'_> {
         }
         let said = self.said_of(at, attempt, scope);
         let takes = said.and_then(|a| a.takes.as_deref());
-        takes.and_then(crate::expr::duration_ms).unwrap_or(0).max(0) as u64
+        let takes = takes.and_then(crate::expr::duration_ms);
+        let takes = takes.unwrap_or(0).max(0) as u64;
+        // One that is not waited for to its end has had this part all the
+        // same.
+        if takes > 0 {
+            let first = self.begins(at.0, attempt.max(1));
+            let mut all = self.stands.lock().unwrap();
+            let s = all.entry(at.0.to_string()).or_default();
+            if s.attempt < attempt.max(1) {
+                *s = Stand {
+                    attempt: attempt.max(1),
+                    first,
+                    part: first,
+                    ..Stand::default()
+                };
+            }
+        }
+        takes
+    }
+
+    fn tried_anew(&mut self, path: &str, names: &[&str], from: &str, to: &str) {
+        let mut all = self.stands.lock().unwrap();
+        let anew: Vec<(String, Stand)> = all
+            .iter()
+            .filter_map(|(at, s)| {
+                let rest = at.strip_prefix(path)?.strip_prefix('/')?;
+                let (name, rest) = rest.split_at(rest.find('[')?);
+                let rest = rest.strip_prefix(from).filter(|_| names.contains(&name))?;
+                let s = Stand {
+                    attempt: 0,
+                    first: s.part,
+                    part: s.part,
+                    called: false,
+                    before: s.before && s.attempt > 0,
+                };
+                Some((format!("{path}/{name}{to}{rest}"), s))
+            })
+            .collect();
+        for (at, s) in anew {
+            all.entry(at).or_insert(s);
+        }
     }
 
     fn so_far(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> Option<String> {
@@ -2395,6 +2435,58 @@ fn gone_wrong(asleep: &[Asleep]) -> String {
         _ => None,
     });
     wrong.collect::<Vec<_>>().join("; ")
+}
+
+/// What a run that waits is waiting for, for whoever expected it to be done:
+/// the questions put to people, the signals, the answers that take their time
+/// (`takes 20m`) and the waits.
+fn waits_on(journal: &Journal) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for ask in journal.pending() {
+        let mut m = format!(
+            "waiting on `{}`: {}",
+            step_name(ask["path"].as_str().unwrap_or("")),
+            ask["data"]["message"].as_str().unwrap_or("")
+        );
+        if let Some(why) = ask["data"]["not_taken"].as_str() {
+            m.push_str(&format!(", asked again: the answer was not taken, {why}"));
+        }
+        out.push(m);
+    }
+    for w in crate::inbox::open_waits(&journal.events) {
+        if let Some(s) = w["signal"].as_str() {
+            out.push(format!("waiting for the signal `{s}`"));
+        }
+    }
+    let of = |kind: &'static str| journal.events.iter().filter(move |e| e["kind"] == kind);
+    let over: Vec<(&Value, &Value)> = of("wait.done").map(|e| (&e["addr"], &e["round"])).collect();
+    let behind = crate::race::Behind::of(&journal.events);
+    let open = |w: &&Value| {
+        !over.contains(&(&w["addr"], &w["round"])) && !behind.has(w["addr"].as_str().unwrap_or(""))
+    };
+    for w in of("wait.started").filter(open) {
+        let long = crate::runtime::spelled(w["data"]["ms"].as_u64().unwrap_or(0));
+        out.push(match w["data"]["why"].as_str() {
+            Some("answer") => {
+                let whose = w["path"].as_str().unwrap_or("");
+                let whose = whose.split('#').next().unwrap_or("");
+                format!(
+                    "the answer of `{}` takes {long}: a `later {long}` in the test lets that go by",
+                    step_name(whose)
+                )
+            }
+            None => {
+                let long = w["data"]["for"].as_str().unwrap_or("");
+                match w["data"]["limit"] == true {
+                    true => format!("it has {long} for it"),
+                    false => format!("in a `wait` of {long}"),
+                }
+            }
+            _ => continue,
+        });
+    }
+    out.truncate(5);
+    out
 }
 
 /// Puts a run's own share of what was answered in turn in the place of
@@ -3856,7 +3948,11 @@ fn play_run<'f>(
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),
         (None, Outcome::Done(v)) => ("done", v.clone(), gone_wrong(&world.asleep)),
-        (None, Outcome::Waiting) => ("waiting", Value::Null, gone_wrong(&world.asleep)),
+        (None, Outcome::Waiting) => {
+            let mut why = waits_on(&journal);
+            why.extend(Some(gone_wrong(&world.asleep)).filter(|w| !w.is_empty()));
+            ("waiting", Value::Null, why.join("; "))
+        }
         (None, Outcome::Failed(m)) => ("failed", Value::Null, m.clone()),
         (None, Outcome::Cancelled(who)) => ("cancelled", Value::Null, who.told()),
     };
@@ -4242,16 +4338,6 @@ fn play_run<'f>(
                 }
                 if !reason.is_empty() {
                     m.push_str(&format!(" ({reason})"));
-                }
-                for ask in journal.pending() {
-                    m.push_str(&format!(
-                        " (waiting on `{}`: {})",
-                        step_name(ask["path"].as_str().unwrap_or("")),
-                        ask["data"]["message"].as_str().unwrap_or("")
-                    ));
-                    if let Some(why) = ask["data"]["not_taken"].as_str() {
-                        m.push_str(&format!(", asked again: the answer was not taken, {why}"));
-                    }
                 }
                 Some(m)
             }

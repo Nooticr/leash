@@ -692,6 +692,174 @@ fn an_event_waits_until_it_is_taken_and_one_that_cannot_be_read_is_left() {
     );
 }
 
+/// A server sends what a run says as it is said, and not at its next look,
+/// five seconds later.
+#[test]
+fn a_server_sends_an_event_at_once() {
+    let dir = folder("at-once", &seller(""));
+    let there = taker(&[204]);
+    let url = format!("http://127.0.0.1:{}/in", there.port);
+    let vars = [
+        ("SW_URL", url.as_str()),
+        ("SW_KEY", "k1"),
+        ("NO_PROXY", "127.0.0.1"),
+        ("LEASH_TOKEN", "k"),
+    ];
+    let server = serve(&dir, &vars);
+    let heads = [
+        ("authorization", "Bearer k"),
+        ("content-type", "application/json"),
+    ];
+    let began = Instant::now();
+    for n in 1..=4 {
+        let body = json!({"workflow": "sell", "as": "owner", "inputs": {"id": format!("Q{n}")}});
+        let (code, _, said) = call(server.port, "POST", "/runs", &heads, &body.to_string());
+        assert_eq!(code, 201, "{said}");
+        assert_eq!(there.got(n).len(), n);
+    }
+    // Four looks are twenty seconds; a slow machine has half of them.
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+/// The type, the content type and the id of an event are the program's to
+/// say, and it reads those of one it hears.
+#[test]
+fn an_event_goes_out_as_the_program_says_it_is() {
+    let main = r#"
+use roles { owner, robot }
+type Order { id: Text }
+signal placed: Order
+signal note: Text
+signal heard: Json
+events bus { url: SW_URL  source: "https://a.example"  ids: own  form: headers  send placed as "com.order", note }
+webhook "/events" from cloudevents key SW_KEY as robot { on any e: Json emit heard(e) }
+workflow sell(o: Order) -> Text {
+  access { run: [owner] }
+  emit placed(o) { id: "evt-{o.id}"  type: "com.order.placed.v2" }
+  emit note("<x/>") { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://a.example/x.xsd" } }
+  return "sold"
+}
+workflow hears(h: Json) -> Text {
+  access { run: [robot] }
+  on signal heard as robot
+  let r = received(h)
+  return "{r?.type ?? "-"} {r?.attributes?.get("datacontenttype") ?? "-"} {r?.attributes?.get("dataschema") ?? "-"}"
+}
+test "what an event says of itself is read" {
+  run hears from webhook "/events" { specversion: "1.0" id: "1" source: "https://b" type: "com.b.x" datacontenttype: "application/json" dataschema: "https://b/s" data: { a: 1 } }
+  expect result == "com.b.x application/json https://b/s"
+}
+"#;
+    passes(main);
+    let there = taker(&[204]);
+    let url = format!("http://127.0.0.1:{}/in", there.port);
+    let dir = folder("says", main);
+    let args = [
+        "run",
+        ".",
+        "sell",
+        "--as",
+        "owner",
+        "--input",
+        "{\"o\":{\"id\":\"7\"}}",
+        "--runs",
+        "runs",
+    ];
+    let vars = [
+        ("SW_URL", url.as_str()),
+        ("SW_KEY", "k"),
+        ("NO_PROXY", "127.0.0.1"),
+    ];
+    let (code, said) = leash(&dir, &args, &vars);
+    assert_eq!(code, 0, "{said}");
+    let got = there.got(2);
+    let (head, body) = &got[0];
+    assert!(head.contains("ce-id: evt-7\r\n"), "{head}");
+    assert!(head.contains("ce-type: com.order.placed.v2"), "{head}");
+    assert_eq!(body, "{\"id\":\"7\"}");
+    let (head, body) = &got[1];
+    assert!(head.contains("ce-type: note"), "{head}");
+    assert!(head.contains("content-type: application/xml"), "{head}");
+    assert!(
+        head.contains("ce-dataschema: https://a.example/x.xsd"),
+        "{head}"
+    );
+    assert!(!head.contains("ce-datacontenttype"), "{head}");
+    assert_eq!(body, "<x/>");
+
+    let with =
+        |block: &str| main.replace("form: headers  send placed as \"com.order\", note", block);
+    refused(&with("send placed as \"com.{o.id}\""), "`type`");
+    refused(
+        &main.replace(
+            "source: \"https://a.example\"",
+            "source: \"https://{day}.example\"",
+        ),
+        "events bus",
+    );
+    refused(&main.replace("ids: own", "ids: mine"), "`own`");
+}
+
+/// Taken back while it waits for a service that is down, a signal is not sent
+/// when that is up again. Of one that has gone, it is said.
+#[test]
+fn a_signal_taken_back_before_it_is_sent_does_not_go() {
+    let dir = folder("back", &seller(""));
+    let nobody = format!("http://127.0.0.1:{}/in", support_port::free_port());
+    let to = |url: &str| {
+        [
+            ("SW_URL", url.to_string()),
+            ("SW_KEY", "k1".into()),
+            ("NO_PROXY", "127.0.0.1".into()),
+        ]
+    };
+    let sold = |id: &str, url: &str| {
+        let vars = to(url);
+        let vars = vars.each_ref().map(|(k, v)| (*k, v.as_str()));
+        assert_eq!(sell(&dir, id, &vars).0, 0);
+    };
+    let drop = |more: &[&str]| {
+        let args = [
+            &["signals", ".", "drop", "order_placed"],
+            more,
+            &["--runs", "runs"],
+        ]
+        .concat();
+        let (code, said) = leash(&dir, &args, &[]);
+        assert_eq!(code, 0, "{said}");
+        said
+    };
+    let there = taker(&[204]);
+    let url = format!("http://127.0.0.1:{}/in", there.port);
+    sold("C0", &url);
+    assert_eq!(there.got(1).len(), 1);
+    for id in ["C1", "C2", "C3"] {
+        sold(id, &nobody);
+    }
+    // By the id it is kept under, or the one that the program gave it.
+    assert!(drop(&["C1"]).contains("1 signal(s) `order_placed` taken back"));
+    assert!(drop(&["order_placed/C3"]).contains("1 signal(s)"));
+    assert!(drop(&["C9"]).contains("no signal `order_placed` with the id `C9`"));
+    let said = drop(&["C0"]);
+    assert!(
+        said.contains("1 of them had been sent to `shop` already"),
+        "{said}"
+    );
+    sold("C4", &url);
+    let ids = |all: Vec<(String, String)>| -> Vec<String> {
+        let of = |b: &str| serde_json::from_str::<Value>(b).unwrap()["data"]["id"].to_string();
+        all.iter().map(|(_, b)| of(b)).collect()
+    };
+    let vars = to(&url);
+    let _on = serve(&dir, &vars.each_ref().map(|(k, v)| (*k, v.as_str())));
+    let mut got = ids(there.got(3));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(there.got(3).len(), 3);
+    got.sort();
+    assert_eq!(got, ["\"C0\"", "\"C2\"", "\"C4\""]);
+}
+
 #[test]
 fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
     let with = |block: &str| format!("{SHOP}\n{block}\nmain() {{ say \"x\" }}\n");

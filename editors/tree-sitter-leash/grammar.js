@@ -55,6 +55,10 @@ module.exports = grammar({
     [$.agent_declaration, $._primary],
     [$.visibility, $._clause_item],
     [$.tool_declaration, $._primary],
+    [$.type_declaration, $._primary],
+    [$.enum_declaration, $._primary],
+    [$.trait_declaration, $._primary],
+    [$.impl_declaration, $._primary],
     [$.named_argument],
     [$.struct_expression, $._name],
     [$._primary, $._name],
@@ -156,7 +160,7 @@ module.exports = grammar({
       )),
     )),
 
-    type_declaration: $ => seq(
+    type_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'type',
       field('name', $._type_name),
@@ -166,7 +170,7 @@ module.exports = grammar({
         seq('=', field('value', $.union_type)),
         seq(alias('from', $.identifier), field('from', $.string)),
       ),
-    ),
+    )),
 
     union_type: $ => prec.left(seq($._type, repeat(seq('|', $._type)))),
 
@@ -192,13 +196,13 @@ module.exports = grammar({
       repeat(field('mark', $._mark)),
     ),
 
-    enum_declaration: $ => seq(
+    enum_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'enum',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       field('body', $.enum_variant_list),
-    ),
+    )),
 
     enum_variant_list: $ => seq(
       '{',
@@ -211,22 +215,22 @@ module.exports = grammar({
       optional(field('parameters', $.parameters)),
     ),
 
-    trait_declaration: $ => seq(
+    trait_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'trait',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       field('body', $.block),
-    ),
+    )),
 
-    impl_declaration: $ => seq(
+    impl_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'impl',
       optional(field('type_parameters', $.type_parameters)),
       field('trait', $._type),
       optional(seq('for', field('type', $._type))),
       field('body', $.block),
-    ),
+    )),
 
     // `tool find_contact(email: Text) -> Contact get "/contacts/{email}" "..."`
     tool_declaration: $ => prec.right(seq(
@@ -377,8 +381,9 @@ module.exports = grammar({
       $.match_expression,
       $.for_expression,
       $.task_expression,
-      // `task.done`, `tool.called`; `workflow main` in an `eval live`.
-      alias(choice('task', 'tool', 'workflow', 'agent'), $.identifier),
+      // `task.done`, `tool.called`; `workflow main` in an `eval live`; an input
+      // that is named `type`.
+      alias(choice('task', 'tool', 'workflow', 'agent', 'type', 'enum', 'trait', 'impl'), $.identifier),
     ),
 
     unary_expression: $ => prec(PREC.unary, seq(
@@ -499,12 +504,13 @@ module.exports = grammar({
 
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,
     // `for x in xs parallel 3 { ... }`,
-    // `for j in jobs.ready limit 5 where j.size > 2 { ... }`
+    // `for j in jobs.ready limit most - 1 where j.size > 2 { ... }`
     _for_modifier: $ => choice(
       $.identifier,
       $.integer,
       $.duration,
       seq('where', field('condition', $._expression)),
+      seq('limit', field('limit', $._expression)),
     ),
 
     match_expression: $ => seq(

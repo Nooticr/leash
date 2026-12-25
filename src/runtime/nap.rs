@@ -4,11 +4,14 @@
 
 use super::*;
 use crate::ast::{Lasts, Wait, Within};
-use crate::number::Num;
 use crate::quiet::Limits;
 
 /// The longest a run waits.
 const MOST_MS: u64 = crate::ast::PARKED_MS as u64;
+
+/// How long past the time of the steps it is one of a call is given up: the
+/// others are told to stop first.
+const PAST_MS: u64 = 200;
 
 impl<'a, 'h> Runtime<'a, 'h> {
     /// How long `w` is from now, in milliseconds, and how the record says it.
@@ -35,10 +38,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// `within: 2m`, `quiet: 20s`: how long an attempt or a try may take, and
     /// may say nothing, worked out as it begins.
     pub(super) fn limits_of(&mut self, w: Option<&Within>, q: Option<&Within>) -> R<Limits> {
-        Ok(Limits {
+        let mut all = Limits {
             within: self.limit_of("within:", w)?,
             quiet: self.limit_of("quiet:", q)?,
-        })
+            of: None,
+        };
+        // The steps it is one of have a time together: what is left of it,
+        // and a moment more, for it to be the time that is over first.
+        if let Some((until, long)) = self.until {
+            let left = until.saturating_sub(self.clock()) + PAST_MS;
+            if all.within.is_none_or(|own| left < own) {
+                (all.within, all.of) = (Some(left), Some(long));
+            }
+        }
+        Ok(all)
+    }
+
+    /// `try within 10m { ... }`: until when, and how long that is. Written
+    /// down by its `wait`: a run picked up again has what is left.
+    pub(super) fn held_until(&mut self, w: &'a Wait, addr: &str, idx: &str) -> R<(u64, u64)> {
+        let a = format!("{addr}.{}{idx}", w.num);
+        let begun = self.journal.recorded(&a, "wait.started", 0);
+        if let Some(e) = begun {
+            let until = e["data"]["until"].as_u64().unwrap_or(0);
+            let long = until.saturating_sub(e["ts"].as_u64().unwrap_or(0));
+            return Ok((until, long));
+        }
+        let (long, said) = self.nap(w)?;
+        if long < 1000 {
+            return Err(Stop::Failed(format!(
+                "`within {}` comes to {said}, and steps are given a second or more",
+                w.time
+            )));
+        }
+        Ok((self.clock() + long, long))
     }
 
     /// How long a `hold` waits for its locks, and in words.
@@ -76,13 +109,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (ms, said) = match how {
             Lasts::Fixed => (expr::fine_ms(time).unwrap_or(0) as u64, time.to_string()),
             Lasts::Times(e, unit) => {
-                let one = expr::fine_ms(unit).unwrap_or(0);
                 let times = self.ev(e)?;
-                let ms = Num::read(&times)
-                    .and_then(|n| n.times(&Num::read(&json!(one))?))
-                    .map_err(|why| Stop::Failed(format!("`{word} {time}`: {why}")))?
-                    .floor()
-                    .clamp(0, i128::from(u64::MAX)) as u64;
+                let ms = crate::number::times(&times, unit)
+                    .map_err(|why| Stop::Failed(format!("`{word} {time}`: {why}")))?;
                 (ms, spelled(ms))
             }
             Lasts::Until(e) => {

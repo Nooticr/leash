@@ -209,6 +209,20 @@ fn letter(addr: &str, idx: &str) -> char {
 
 /// `race { ... } or { ... }`: its ways, each with the steps it would play.
 fn race(f: &File, r: &Race, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
+    if let Some(limit) = &r.limit {
+        let mut n = Node::new(
+            format!("{addr}{idx}"),
+            &format!("within {limit}"),
+            "race",
+            "",
+            String::new(),
+            depth,
+            r.line,
+        )
+        .with("seq", json!(r.seq));
+        n.children = steps(f, &r.ways[0], addr, depth + 1, &format!("{idx}[0]"), agent);
+        return n;
+    }
     let mut n = Node::new(
         format!("{addr}{idx}"),
         "race, the first to end counts",

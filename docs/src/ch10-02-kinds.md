@@ -446,7 +446,7 @@ the plain policy alone took three attempts.
 
 ## What a message can read
 
-The `notify` and `ask` of an `on fail`, plain or by kind, can name six
+The `notify` and `ask` of an `on fail`, plain or by kind, can name eight
 values that describe the failure:
 
 | Name | Holds |
@@ -456,6 +456,8 @@ values that describe the failure:
 | `failed_tool` | the tool, `crm.find`; empty for a model |
 | `failure_status` | the HTTP status, empty if there was none |
 | `failure_code` | the service's own word for it, `card_declined`, read from the JSON it answered; empty if there was none |
+| `failure_title` | what the service calls such a failure, `Out of stock`; empty if it does not say |
+| `failure_step` | the name of the step that failed: that of its result, `held` |
 | `failure_reason` | what the service said |
 
 The hooks at a workflow's end read less: `on error` has `failure` and `failure_reason`, `on cancel` has `failure_reason` (the
@@ -671,6 +673,8 @@ same to a program that only waits. Three limits tell them apart:
 | `quiet` | an `agent`, a `tools`, an `api`, a `task`, between the braces of a `call` | nothing at all may come |
 | `timeout` | an `agent`, a `tools`, an `api` | one whole answer of the model, or one call, may take |
 | `within` | a `task`, between the braces of a `call` | one attempt of the task, or one try of the call, may take |
+
+A `within` can also hold for [several steps, or a whole workflow](ch10-01-on-fail.md#so-long-and-no-longer-try-within).
 
 *Listing 10-27: films, each in its own time (main.leash)*
 

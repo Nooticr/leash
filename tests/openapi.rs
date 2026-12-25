@@ -248,6 +248,8 @@ fn an_older_document_says_the_same() {
         "security": [{"k": [], "a": []}],
         "parameters": {"page": {"name": "page", "in": "query", "type": "integer"}},
         "paths": {
+            "/things/{id}/photo": {"get": {"operationId": "photo", "responses": {"200": {"schema": {"type": "file"}}}}},
+            "/things/{id}/thumb": {"get": {"operationId": "thumb", "produces": ["image/png"], "responses": {"200": {"schema": {"type": "file"}}}}},
             "/things/{id}": {"parameters": [{"name": "id", "in": "path", "type": "string", "required": true}],
                 "put": {"operationId": "PutThing", "parameters": [{"in": "body", "name": "thing", "required": true, "schema": {"$ref": "#/definitions/List"}}, {"$ref": "#/parameters/page"}],
                     "responses": {"200": {"schema": {"type": "array", "items": {"$ref": "#/definitions/List"}}}}},
@@ -268,6 +270,8 @@ fn an_older_document_says_the_same() {
             "body_id: Text? as \"id\" = none",
             "f: File,",
             "as parts",
+            "tool photo(id: Text) -> File",
+            "tool thumb(id: Text) -> Image",
         ],
     );
 }
@@ -449,6 +453,63 @@ main() -> Text {{
         body,
         json!({"name": "Ana", "status": "closed", "total": {"cents": 450}})
     );
+}
+
+/// The document is fetched the way the environment says: through the proxy,
+/// or past it, where `NO_PROXY` names the host or the variable is empty. The
+/// name is one that no machine has, so that only the way tells.
+#[test]
+fn the_document_is_fetched_by_the_way_the_environment_says() {
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("leash-openapi-way-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), "main() -> Text { return \"x\" }\n").unwrap();
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", proxy.local_addr().unwrap());
+    let asked = std::thread::spawn(move || {
+        let (mut s, _) = proxy.accept().unwrap();
+        let mut buf = [0; 2000];
+        let n = s.read(&mut buf).unwrap();
+        s.write_all(b"HTTP/1.1 502 No\r\ncontent-length: 0\r\n\r\n")
+            .unwrap();
+        String::from_utf8_lossy(&buf[..n]).to_string()
+    });
+    let run = |vars: &[(&str, &str)]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        for v in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"] {
+            c.env_remove(v).env_remove(v.to_lowercase());
+        }
+        let out = (c.args(["tools", "add"]).arg(&dir))
+            .args([
+                "http://docs.invalid/shop.json",
+                "--from",
+                "openapi",
+                "--as",
+                "shop",
+            ])
+            .envs(vars.iter().copied())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let shut = "http://127.0.0.1:9";
+    let past = run(&[("HTTP_PROXY", shut), ("NO_PROXY", "other.example,.invalid")]);
+    has(&past, &["docs.invalid"]);
+    assert!(!past.contains("proxy"), "{past}");
+    let none = run(&[("ALL_PROXY", ""), ("HTTP_PROXY", " ")]);
+    assert!(!none.contains("proxy"), "{none}");
+    has(
+        &run(&[("HTTP_PROXY", shut), ("NO_PROXY", "other.example")]),
+        &[
+            "it went through the proxy that `HTTP_PROXY` names",
+            "`NO_PROXY`",
+        ],
+    );
+    run(&[("HTTPS_PROXY", ""), ("HTTP_PROXY", &at)]);
+    let asked = asked.join().unwrap();
+    assert!(asked.contains("docs.invalid"), "{asked}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The command writes a file of the program and takes nothing away.

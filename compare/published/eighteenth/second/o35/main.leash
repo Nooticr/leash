@@ -1,0 +1,45 @@
+// O35 Errors as things: type, status, instance, title, detail; raised, caught, read, handed on
+use roles { owner, visitor }
+
+type Order { sku: Text, count: Int }
+// said once, used by name
+fn sold_out(sku: Text, asked: Int) -> Failure = Failure {
+  kind: "validation", code: "https://errors.example/sold-out", status: 409,
+  reason: "Sold out: {asked} of {sku} were asked for", step: "/do/2/reserve", tool: none
+}
+
+workflow reserve(o: Order) -> Text {
+  access { run: [owner, visitor] }
+  route post "/reserve" as visitor { open: yes  body: o  wait: 5s }
+  if o.count > 3 { fail sold_out(o.sku, o.count) }
+  if o.count < 0 { fail "less than nothing" as validation code "https://errors.example/negative" }
+  if o.count == 0 { fail "nothing" }
+  return "ok"
+}
+
+workflow order(o: Order) -> Text {
+  access { run: [owner, visitor] }
+  route post "/order" as visitor { open: yes  body: o  wait: 5s }
+  run reserve(o) -> done { on fail when failure_code.ends_with("/sold-out") { skip } }
+  if done == none {
+    let e = work(done).failure
+    return "{e?.kind ?? "other"} | {e?.code ?? ""} | {e?.status ?? 0} | {e?.step ?? ""} | {e?.reason ?? ""}"
+  }
+  return done
+}
+workflow hands_on(o: Order) -> Text {
+  access { run: [owner, visitor] }
+  route post "/hands" as visitor { open: yes  body: o  wait: 5s }
+  expose "/ex" as visitor { open: yes  wait: 5s }
+  run reserve(o) -> done { on fail { skip } }
+  if done == none { fail work(done).failure ?? Failure { kind: "other", reason: "?" } }
+  return done
+}
+test "all its parts are read" {
+  run order(o: { sku: "lamp", count: 9 }) as owner
+  expect result == "validation | https://errors.example/sold-out | 409 | /do/2/reserve | Sold out: 9 of lamp were asked for"
+}
+test "one that is not caught" {
+  run order(o: { sku: "lamp", count: -1 }) as owner
+  expect failed "less than nothing"
+}

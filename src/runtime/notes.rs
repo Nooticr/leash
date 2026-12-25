@@ -49,7 +49,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .ok_or("this run has nowhere to keep it")?;
             return crate::board::kept(&**board, key, op, self.clock());
         }
-        let done = crate::board::kept(&self.case.board, key, op, self.clock())?;
+        // (Its board goes with this process: what a step was answered is on
+        // the run's own record, and is not kept a second time by its key.)
+        let done = crate::board::kept(&self.case.board, "", op, self.clock())?;
         if matches!(op, Op::Write { .. }) && self.case.watched.load(Ordering::SeqCst) {
             self.case.wrote.fetch_add(1, Ordering::SeqCst);
         }
@@ -117,6 +119,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What a note became by a line of this run that is read back.
+    pub(super) fn note_became(&mut self, line: &Value) -> Value {
+        let d = &line["data"];
+        if let Some(now) = d.get("now") {
+            return now.clone();
+        }
+        // One more than this run holds of it.
+        let full = d["note"].as_str().unwrap_or("");
+        let seen = self.note_versions.lock().unwrap().get(full).copied();
+        if seen.is_some_and(|v| Some(v + 1) == d["version"].as_u64()) {
+            if let Some(mut had) = self.note_held(full).cloned() {
+                crate::until::grow(&mut had, &d["value"]);
+                return had;
+            }
+        }
+        self.journal
+            .with(|j| crate::until::became(j.of_kind("note.written").rev(), line))
+    }
+
     /// The value of a note as the run holds it.
     fn note_held(&self, full: &str) -> Option<&Value> {
         match full.split_once('.') {
@@ -168,26 +189,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !self.reads_notes() {
             return;
         }
-        let mut left: HashMap<String, (u64, Value)> = HashMap::new();
-        self.journal.with(|j| {
-            let mut one = |name: &str, version: &Value, value: &Value| {
+        let left: HashMap<String, (u64, Value)> = self.journal.with(|j| {
+            /// What was read, or the line that wrote it.
+            enum Last<'e> {
+                Read(&'e Value),
+                Wrote(&'e Value),
+            }
+            let mut left: HashMap<&str, (u64, Last)> = HashMap::new();
+            let j: &crate::journal::Journal = j;
+            let mut one = |name, version: &Value, last| {
                 let version = version.as_u64().unwrap_or(0);
                 if left.get(name).is_none_or(|(v, _)| *v <= version) {
-                    left.insert(name.to_string(), (version, value.clone()));
+                    left.insert(name, (version, last));
                 }
             };
             let its = |e: &&Value| by(e["addr"].as_str().unwrap_or(""));
             for kind in ["lock.taken", "until.held", "until.timeout"] {
                 for e in j.of_kind(kind).filter(its) {
                     for (name, n) in e["data"]["notes"].as_object().into_iter().flatten() {
-                        one(name, &n["version"], &n["value"]);
+                        one(name, &n["version"], Last::Read(&n["value"]));
                     }
                 }
             }
             for e in j.of_kind("note.written").filter(its) {
                 let d = &e["data"];
-                one(d["note"].as_str().unwrap_or(""), &d["version"], &d["now"]);
+                one(
+                    d["note"].as_str().unwrap_or(""),
+                    &d["version"],
+                    Last::Wrote(e),
+                );
             }
+            let whole = |last| match last {
+                Last::Read(v) => v.clone(),
+                Last::Wrote(e) => crate::until::became(j.of_kind("note.written").rev(), e),
+            };
+            let left = left.into_iter();
+            left.map(|(name, (version, last))| (name.to_string(), (version, whole(last))))
+                .collect()
         });
         for (full, (version, value)) in left {
             // One of a workflow begun in there, which this one does not read;

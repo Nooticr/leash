@@ -1,0 +1,131 @@
+// M3, group chat: municipal specialists debate a park proposal in one thread, a chat manager gives the floor, an employee takes part.
+use roles { employee, director }
+
+knowledge civic  { from: "kb/civic.md" }
+knowledge nature { from: "kb/nature.md" }
+
+agent manager     { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "manager"      system: "You chair the meeting. You decide who speaks next, and when all agree." }
+agent community   { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "community"    system: "You speak for the residents."  knows: [civic top 1]  can: ["access", "residents"] }
+agent environment { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "environment"  system: "You speak for the river and its trees."  knows: [nature top 1]  can: ["ecology"] }
+agent budget      { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "budget"       system: "You speak for the city's purse."  can: ["costs"] }
+
+type Park { proposal: Text, agreed: Bool, open_points: List<Text> }
+
+// The employee is asked from within the talk: the talk waits, and the answer is read by whoever asked.
+workflow ask_employee(question: Text) -> Text {
+  label: "Ask the parks department's employee, who knows the place."
+  access { run: [employee, director]  decide: [employee] }
+  ask employee -> word: Text? { label: "The meeting asks you"  show: question  timeout 2h then skip }
+  return word ?? "nobody could be asked"
+}
+
+workflow consult(draft: Text) -> Park {
+  access { run: [employee]  watch: [employee, director]  decide: [employee]  tell: [employee] }
+  on fail { ask employee "The meeting came to no end: decide yourself" { retry | provide | abort } }
+  task debate -> park: Park {
+    by:       manager
+    goal:     "Bring the three to one proposal they can all defend, from this draft: {draft}. Have them challenge each other."
+    speakers: [community, environment, budget] up to 8
+    tools:    [ask_employee]
+    ensure park.agreed || park.open_points.len > 0   else "either they agree, or it says on what they do not"
+    ensure park.proposal.words >= 5
+  }
+  say work(debate).log
+  return park
+}
+
+test "the manager gives the floor, each reads what was said, the employee is asked, and the result is one proposal" {
+  run consult(draft: "A paved plaza by the river") as employee
+  task debate
+    hands over to community "What do residents need?"
+    then says "Paths of 1.8 m, and quiet at night."
+    then hands over to environment "Can we pave there?"
+    then says "Not within 10 m of the river. I disagree with the plaza."
+    then calls ask_employee(question: "How far is the plaza from the river?")
+    then hands over to budget "What does a gravel path cost instead?"
+    then says "Half of paving."
+    then returns Park { proposal: "A gravel path of 1.8 m, 12 m from the river", agreed: true, open_points: [] }
+  answer word with provide "It can be moved to 12 m." as employee
+  expect said "(environment) Not within 10 m of the river. I disagree with the plaza."
+  expect said "(budget) Half of paving."
+  expect said "It can be moved to 12 m."
+  expect asked budget in debate
+  expect result.agreed
+}
+
+test "no consensus within the turns allowed: the employee decides" {
+  run consult(draft: "A paved plaza by the river") as employee
+  task debate fails "the floor was given 8 times"
+  answer debate with provide Park { proposal: "Leave the meadow as it is", agreed: false, open_points: ["the plaza"] } as employee
+  expect result.open_points == ["the plaza"]
+}
+
+// The employee as the chat manager: no construct has a person give the floor, so the thread is a list that this program carries from round to round.
+type Next = "community" | "environment" | "budget" | "enough"
+type Floor { to: Next, why: Text }
+
+workflow consult_led_by_a_person(draft: Text) -> List<Text> {
+  access { run: [employee]  watch: [employee, director]  decide: [employee] }
+  on fail { retry 1  notify employee "a speaker does not answer"  abort }
+  thread = repeat until over || round == 8 {
+    let said = previous(now) ?? ["(draft) {draft}"]
+    ask employee -> floor: Floor { label: "Who speaks next, and on what?"  show: said }
+    let over = floor.to == "enough"
+    let who = match floor.to { "community" => community, "environment" => environment, _ => budget }
+    heard = if over { yield said } else {
+      task speak -> words: Text {
+        by:   who
+        goal: "The talk so far:\n{said.join("\n")}\n\nYou have the floor: {floor.why}"
+        ensure words.words >= 2
+      }
+      yield said + ["({floor.to}) {words}"]
+    }
+    let now = heard
+    yield now
+  }
+  return thread
+}
+
+test "a person gives the floor" {
+  run consult_led_by_a_person(draft: "A paved plaza") as employee
+  answer floor with provide Floor { to: "environment", why: "Can we pave?" } as employee
+  answer floor with provide Floor { to: "budget", why: "And gravel?" } as employee
+  answer floor with provide Floor { to: "enough", why: "" } as employee
+  task speak when said.len == 1 returns "Not by the river."
+  task speak when said.last == "(environment) Not by the river." returns "Half of paving."
+  expect asked environment in speak
+  expect asked budget in speak
+  expect result == ["(draft) A paved plaza", "(environment) Not by the river.", "(budget) Half of paving."]
+}
+
+// Maker-checker, the group chat of two: clear criteria, a cap, and a fallback when it is reached.
+workflow rewrite(draft: Text) -> Text {
+  access { run: [employee]  watch: [employee, director]  decide: [employee] }
+  task letter -> text: Text {
+    by:   community
+    goal: "Rewrite this for the residents: {draft}"
+    ensure text.words >= 4
+    ensure judge by environment "It names what is lost for nature, and what is done about it"
+    on fail { retry 2  ask employee "Three rounds, and the checker still says no" { retry | provide | abort } }
+  }
+  return text
+}
+
+test "the checker pushes it back with what is wrong, then approves" {
+  run rewrite(draft: "A gravel path") as employee
+  task letter returns "We build a path." then returns "We build a path; two poplars go, ten willows come."
+  judge letter returns false "it does not say what is lost"
+  judge letter returns true
+  expect told letter "it does not say what is lost"
+  expect result == "We build a path; two poplars go, ten willows come."
+}
+
+test "at the cap a person takes over" {
+  run rewrite(draft: "A gravel path") as employee
+  task letter returns "We build a path."
+  judge letter returns false "it does not say what is lost"
+  judge letter returns true                                     // what the person provides is put to the checker too
+  answer letter with provide "We build a path. Two poplars go." as employee
+  expect event task.attempt_failed in letter 3 times
+  expect result == "We build a path. Two poplars go."
+}

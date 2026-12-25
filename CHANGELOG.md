@@ -13,6 +13,7 @@
 | The judge of an `eval live`, with a `url:` held in a variable, sends what your runs read and gave, with its key, to `api.openai.com` or `api.anthropic.com` (`leash score`, and `leash serve` by itself) | write that address between quotes, and change the key that was sent |
 | `limit turns` and `limit money` over a window (`per day`, `per 1m`) let far more through than they say | set a `limit` or a `budget` per run too, and a cap at the provider |
 | At a door open to anyone, a stranger makes tenants, each with a fresh `limit` | do not open one in a program with tenants |
+| A `gate` of a workflow that `run`s another is asked with the other's names: a shut gate (`require approved`) opens where the workflow it runs has an input or a step called `approved` that says yes | give what a gate reads a name that no workflow under it has |
 | `not starter` and `quorum` are passed by giving no name (very likely) | give each person's name (`who`) |
 | `DELETE /memory/<name>/<subject>` answers 200 and erases nothing where the subject is written as an address writes it (`ana%40shop.com`, `Jos%C3%A9`) | see that the answer says `"existed": true`; erase with `leash memory . erase <name> <subject> --runs runs`, and again what was asked to be erased this way |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
@@ -35,6 +36,8 @@ What stopped the others, and what else a program may meet:
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
+- *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
+- *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
   made is a `404`: make it with `PUT /tenants/{id}`. A program with several workflows and no `main` asks which to begin.
 - *In what a model is sent.* A file inside a record that a task reads is shown, where its name alone was; a judge reads its agent's own `system`; a retried task is told what it already did; an answer that is only words, or too long, is
@@ -387,6 +390,45 @@ run it came from, which went on: an order had two. The new run takes the old one
 
 **Forgetting somebody over HTTP forgets them.** `GET` and `DELETE /memory/customer/ana%40shop.com` looked for a subject called `ana%40shop.com`, found none and answered 200: what was remembered of `ana@shop.com`
 stayed. A name in such an address is read as it is meant, in `/once/…` too.
+
+**Several steps have a time together: `try within 2h { … }`.** ([So long, and no longer](docs/src/ch10-01-on-fail.md#so-long-and-no-longer-try-within))
+- A call, a task, a question, a loop or a wait in it is stopped where it is when the time is over, what was done is put right by its `undo`s, and the policy after it says what comes next. The time is the clock's:
+  it goes on while a run is parked or the server is down, and it may be worked out, `try within hours * 1h`.
+- `run order(sku) -> got { within: 10m  on fail { skip } }` says it of a workflow, and `try within 1d { … } on fail { abort }` of a whole one.
+- `limit`, `expires` and `due` may be worked out as well: `for f in fixes.ready limit most`, `add fixes f due in hours * 1h expires in minutes * 1m`, `emit offered(o) { expires: hours * 1h }`.
+
+**Security: a hook and a `gate` read the names of the workflow that says them.** Played while another workflow was run, they read that one's: a gate that was shut, `gate tool_call bank.* { require approved }`, opened where
+the workflow it ran had an `approved` of its own, and a `notify` told of the wrong `{name}`. **2.8.0 has this.**
+
+**A failure says what it is called, and where.** `work(x).failure?.title` is the `title` of a problem document (RFC 9457), and `fail "…" as validation code "out_of_stock" title "Out of stock"` gives one. A message reads `{failure_title}` and
+`{failure_step}`. `leash status` and the server tell the kind, code, title, HTTP status, tool and step of each failure, and of the run's own. A `Failure` made without its `reason` is refused; it failed as it was read.
+
+**Events between programs, whole.** ([CloudEvents](docs/src/ch15-02-serving.md#events-between-programs-cloudevents))
+- `emit placed(o) { type: "order.placed.v2" }` says the type of one event, `ids: own` gives each the id its signal says and nothing before it, and what is no JSON is sent as what its `datacontenttype` says.
+  `received(o).type` is what the sender calls it, and its `datacontenttype` and `dataschema` are among the `attributes`. `leash emit --type` says it from outside.
+- **A server sends an event at once.** It could take five seconds: the run said that there was something to send before it had written it down. So for the signals between the members of a workspace.
+- A signal taken back (`leash signals . drop paid A2`) before it was sent does not go, and what had gone by then is said.
+- A `{` in the fixed `source`, `type` or sign-in address of a block is refused: it was sent as it stood.
+
+**Work handed in from outside says as much as a step does.** `leash carried . fixes add JSON due 2027-01-04 expires 2027-01-08T09:00:00Z priority high`, and the same names beside `item` in `POST /carried/fixes`. It expires as the queue says
+where it says nothing: it never did. A field that is not known is refused. Who has work that was passed on has it in the role that `people` gives them there.
+
+**A run told of thousands of signals keeps up.** Each look read every signal of the week again: with 1,300 bids for one auction, a run had read 500 when the time was over. What a file says is read once, and only what is new after that. A long
+list among a run's own `notes … per run` writes what is added, not the whole list at each bid: such a line of the journal has `items`, and `whole` now and then, in place of `now`. A signal taken back has a file ending in
+`.back` beside its own, in `signals/`.
+
+**A test's clock stands still**, but for its waits and what it says. A run was played by the machine's clock between them, so that a slow machine could fail a test that a fast one passed. A test that ends while its run waits says for what, and
+which `later` lets it go by. The lines of a scripted task go on from one go of a `try` to the next: `task draft fails "busy" then returns "ok"`. The answer of a tool counts against `budget { time: … }` for as long as it `takes`.
+
+**Programs of this machine that are stopped** at the end of their time are told from what goes on: `docker run`, `kubectl` and the like only ask a service for something, and the message says how to stop it by its name.
+
+**Descriptions of services.** `openapi:` reads a Swagger 2 answer of `type: file` as a `File`. `leash analyze` says what a `schema:` asks that is not held to: a `format`, a closed record.
+
+**Smaller.** A word told with `tell` reaches each agent of a talk once. A proxy variable that is empty names no proxy, and `NO_PROXY` holds for every request. An `expect list.at(1) == "x"` that fails shows what is there. An error in `on fail`,
+`wait for signal a and b`, `client:` or `backoff n * 1s`, a `within` on a whole workflow, the headers of an MCP server in an `api`, a schema at an address, and a name read outside the `try` it was made in are each answered with what to write.
+
+**What the eighteenth readers met.** Five more rated 53 things: 41 that the seventeenth had not called whole, and 12 that they had. 20 in full, 31 in part, and 2 not at all, gRPC and AsyncAPI
+([their words and programs](compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was)). Two of the twelve were not whole to them. Most of what is above came of it; nobody outside has rated it since.
 
 **What the seventeenth readers met.** Six more rated what had changed, the 55 Enterprise Integration Patterns (47 with direct support, 8 with partial support) and the Open Workflow Specification, a language of
 its own, thing by thing: of 39, 12 in full, 25 in part, and 2 not at all, gRPC and AsyncAPI ([their words and programs](compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language)). Most of what

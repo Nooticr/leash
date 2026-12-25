@@ -2834,7 +2834,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     let env_file = flags.get("env-file");
-    let said: Value = ["subject", "source", "time", "expires"]
+    let said: Value = ["type", "subject", "source", "time", "expires"]
         .into_iter()
         .filter_map(|k| Some((k.to_string(), serde_json::json!(flags.get(k)?))))
         .collect::<serde_json::Map<_, _>>()

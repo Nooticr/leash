@@ -382,6 +382,14 @@ pub fn average(items: &[Num]) -> Result<Option<Num>, String> {
     sum(items)?.over(&count).map(Some)
 }
 
+/// So many times a duration, in milliseconds: `n * 30s`. Less than nothing is
+/// nothing.
+pub(crate) fn times(n: &serde_json::Value, unit: &str) -> Result<u64, String> {
+    let one = crate::expr::fine_ms(unit).unwrap_or(0);
+    let ms = Num::read(n)?.times(&Num::read(&serde_json::json!(one))?)?;
+    Ok(ms.floor().clamp(0, i128::from(u64::MAX)) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

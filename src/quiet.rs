@@ -42,6 +42,9 @@ pub(crate) struct Watch {
     step: Option<Duration>,
     /// When the time is over, and how long it was.
     due: Option<(Instant, Duration)>,
+    /// What the time was, for whoever reads that it is over, where the step
+    /// had what was left of a longer one.
+    said: Option<Duration>,
     /// The same of the one answer of a model under way (`timeout` of its agent).
     answer: Option<(Instant, Duration)>,
 }
@@ -67,7 +70,7 @@ impl Stop {
 
 thread_local! {
     static WATCH: std::cell::RefCell<Watch> = const {
-        std::cell::RefCell::new(Watch { race: None, stop: None, quiet: None, step: None, due: None, answer: None })
+        std::cell::RefCell::new(Watch { race: None, stop: None, quiet: None, step: None, due: None, said: None, answer: None })
     };
 }
 
@@ -198,12 +201,19 @@ impl Drop for Quiet {
 pub(crate) struct Limits {
     pub within: Option<u64>,
     pub quiet: Option<u64>,
+    /// The time of the steps it is one of, where `within` is what is left of
+    /// it (`try within 10m { ... }`).
+    pub of: Option<u64>,
 }
 
 /// While it stands, no wait of this thread goes on past the time its step
 /// has, nor past the silence it allows. A step within a step has its own, and
 /// not those of the one around it.
-pub(crate) struct Due(Option<(Instant, Duration)>, Option<Duration>);
+pub(crate) struct Due(
+    Option<(Instant, Duration)>,
+    Option<Duration>,
+    Option<Duration>,
+);
 
 impl Due {
     pub(crate) fn of(limits: Limits) -> Due {
@@ -211,17 +221,23 @@ impl Due {
             let long = Duration::from_millis(ms);
             (Instant::now() + long, long)
         });
-        Due::set(due, limits.quiet.map(Duration::from_millis))
+        let of = limits.of.map(Duration::from_millis);
+        Due::set(due, limits.quiet.map(Duration::from_millis), of)
     }
 
     /// What stood before is given back.
-    fn set(due: Option<(Instant, Duration)>, step: Option<Duration>) -> Due {
+    fn set(
+        due: Option<(Instant, Duration)>,
+        step: Option<Duration>,
+        said: Option<Duration>,
+    ) -> Due {
         WATCH.with(|w| {
             let mut w = w.borrow_mut();
             w.quiet = step;
             Due(
                 std::mem::replace(&mut w.due, due),
                 std::mem::replace(&mut w.step, step),
+                std::mem::replace(&mut w.said, said),
             )
         })
     }
@@ -231,7 +247,7 @@ impl Drop for Due {
     fn drop(&mut self) {
         WATCH.with(|w| {
             let mut w = w.borrow_mut();
-            (w.due, w.step, w.quiet) = (self.0, self.1, self.1);
+            (w.due, w.step, w.quiet, w.said) = (self.0, self.1, self.1, self.2);
         });
     }
 }
@@ -258,8 +274,14 @@ pub(crate) fn overdue() -> Option<String> {
     WATCH.with(|w| w.borrow().overdue())
 }
 
+/// The same in a test, where nothing takes longer than it says.
+pub(crate) fn late_of(ms: u64) -> String {
+    let said = WATCH.with(|w| w.borrow().said);
+    late(said.map_or(ms, |of| of.as_millis() as u64))
+}
+
 /// What a step that took longer than it may failed with.
-pub(crate) fn late(ms: u64) -> String {
+fn late(ms: u64) -> String {
     let long = crate::runtime::spelled(ms);
     format!("it was not done within {long}, and it was not waited for any longer")
 }
@@ -313,8 +335,9 @@ impl Watch {
             due.filter(|(at, _)| Instant::now() >= *at)
                 .map(|(_, long)| long.as_millis() as u64)
         };
+        let said = |ms| self.said.map_or(ms, |of| of.as_millis() as u64);
         over(self.due)
-            .map(late)
+            .map(|ms| late(said(ms)))
             .or_else(|| over(self.answer).map(late_answer))
     }
 

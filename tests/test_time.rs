@@ -82,7 +82,8 @@ test "in the third round" { run patient() as owner  expect result == "round 3, 6
 test "side by side it is as long as the longest" { run beside() as owner  expect result == "[10,30,20] 30" }
 test "the shorter comes first" { run first() as owner  expect result == "quick" }
 test "a longer one is waited for" { run far() as owner  expect waiting }
-test "looks go by in a race too" { run polls() as owner  tool look returns "RUNNING"  expect result == "TIMED OUT"  expect called look 30 times }
+// At 0, 1, ... 30: the last at the moment the time is up, and of two ways that end together the first counts.
+test "looks go by in a race too" { run polls() as owner  tool look returns "RUNNING"  expect result == "TIMED OUT"  expect called look 31 times }
 // Somebody could answer first: the test says what comes, a person or the time.
 test "a question is not run out on" { run asked() as owner  expect waiting }
 test "answered" { run asked() as owner  answer ok with provide "yes"  expect result == "yes" }

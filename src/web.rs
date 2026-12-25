@@ -214,7 +214,7 @@ pub(crate) fn agent_for(
     let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
         Ok(a) => a.collect(),
         // Behind a proxy, a name this machine cannot look up is the proxy's.
-        Err(_) if crate::egress::proxied() => return Ok(base().try_proxy_from_env(true).build()),
+        Err(_) if crate::egress::proxied(url) => return Ok(crate::net::proxied(base()).build()),
         Err(e) => return Err(format!("`{host}` does not resolve: {e}")),
     };
     if addrs.is_empty() {
@@ -229,8 +229,8 @@ pub(crate) fn agent_for(
             ));
         }
     }
-    if private.is_none() && crate::egress::proxied() {
-        return Ok(base().try_proxy_from_env(true).build());
+    if private.is_none() && crate::egress::proxied(url) {
+        return Ok(crate::net::proxied(base()).build());
     }
     Ok(direct(base(), addrs).build())
 }

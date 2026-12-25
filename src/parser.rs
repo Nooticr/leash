@@ -1251,10 +1251,29 @@ impl<'s> Parser<'s> {
                 && s.len() <= 64
                 && s.chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            // Which setting it is: the word before the `:`.
+            let word = match self
+                .pos
+                .checked_sub(2)
+                .map(|i| (&self.toks[i].tok, &self.toks[i + 1].tok))
+            {
+                Some((Tok::Ident(w), Tok::Sym(":"))) => w.clone(),
+                _ => "key".to_string(),
+            };
+            let line = self.line();
+            if ["client", "user", "audience", "scope"].contains(&word.as_str()) {
+                let shown = if named {
+                    s
+                } else {
+                    format!("MY_{}", word.to_ascii_uppercase())
+                };
+                return Err(format!(
+                    "line {line}: `{word}:` names the environment variable that holds it, written without quotes (`{word}: {shown}`): it is another one wherever the program is installed, and is no part of it"
+                ));
+            }
             let shown = if named { s } else { "MY_API_KEY".to_string() };
             return Err(format!(
-                "line {}: `key:` names the environment variable that holds the key, written without quotes (`key: {shown}`); the key itself is never written in a program",
-                self.line()
+                "line {line}: `{word}:` names the environment variable that holds the key, written without quotes (`{word}: {shown}`); the key itself is never written in a program"
             ));
         }
         self.ident()
@@ -4279,6 +4298,9 @@ impl<'s> Parser<'s> {
                     "authorization" => format!(
                         "line {line}: the key of a service goes in `key: SERVICE_KEY` (sent as `Authorization: Bearer`, or in the header that `header:` names), or it is signed in to with `oauth {{ ... }}`. For a service that wants another word before it (`Authorization: Key ...`): `key: SERVICE_KEY  header: \"Authorization\"`, and the variable holds the word too, `Key ...`"
                     ),
+                    "mcp-protocol-version" | "mcp-session-id" => format!(
+                        "line {line}: the header \"{name}\" is of a tool server that speaks MCP, and the engine writes it to those: such a server is a `tools name {{ url: ... }}`, whose tools are listed by it, and no `api`"
+                    ),
                     _ => format!("line {line}: the engine writes the header \"{name}\" itself"),
                 });
             }
@@ -4535,6 +4557,11 @@ impl<'s> Parser<'s> {
             };
             let address = |p: &mut Self| -> PResult<String> {
                 let u = p.string()?;
+                if u.contains(['{', '}']) {
+                    return Err(format!(
+                        "line {at}: `{key}: \"{u}\"` is one address, the same for every call, and nothing is filled in: write it out, with the name that stands for the part between braces"
+                    ));
+                }
                 if u.starts_with("https://") || u.starts_with("http://") && crate::net::is_local(&u)
                 {
                     return Ok(u);
@@ -6545,11 +6572,18 @@ impl<'s> Parser<'s> {
                         return self.stop(&why);
                     }
                 }
-                let e = if self.is_kw("done")
-                    || self.is_kw("failed")
-                    || self.is_kw("waiting")
-                    || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
-                    || self.is_kw("refused")
+                // `expect refused.items.len == 1`: a queue, or a value, of
+                // that name.
+                let read = matches!(
+                    self.peek_n(1),
+                    Tok::Sym("." | "?" | "?." | "??" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "[")
+                );
+                let e = if !read
+                    && (self.is_kw("done")
+                        || self.is_kw("failed")
+                        || self.is_kw("waiting")
+                        || (self.is_kw("cancelled") && !matches!(self.peek_n(2), Tok::Sym("(")))
+                        || self.is_kw("refused"))
                 {
                     let state = self.ident()?;
                     match self.peek() {
@@ -7395,6 +7429,11 @@ impl<'s> Parser<'s> {
                 said.extend(self.doc_after());
                 while !self.is_sym(")") {
                     if !matches!(self.peek_n(1), Tok::Sym(":")) {
+                        if self.is_kw("untrusted") && !fields.is_empty() {
+                            return self.stop(&format!(
+                                "what a shape carries is not marked `untrusted` by itself: `{vname}(message: Message)`, with the mark on a field of the `type Message {{ words: Text untrusted }}`, or on the whole where it comes in (`(turn: {name} untrusted)`)"
+                            ));
+                        }
                         return Err(format!(
                             "line {}: what `{vname}` carries has a name: `{vname}(reason: Text)`",
                             self.line()
@@ -9734,6 +9773,14 @@ impl<'s> Parser<'s> {
     /// `events shop { url: EVENTS_URL  key: EVENTS_KEY  source: "https://..."
     /// send order_placed as "com.example.order.placed" }`.
     fn events_out(&mut self) -> PResult<EventsDecl> {
+        fn fixed(what: &str, k: &str, said: &str, line: usize, else_: &str) -> PResult<()> {
+            match said.contains(['{', '}']) {
+                false => Ok(()),
+                true => Err(format!(
+                    "line {line}: {what}: the `{k}` of its events is \"{said}\", the same for each, and nothing is filled in: {else_}"
+                )),
+            }
+        }
         const FORM: &str = "`events shop { url: EVENTS_URL  key: EVENTS_KEY  source: \"https://shop.example\"  send order_placed }`";
         let line = self.line();
         self.bump();
@@ -9747,6 +9794,7 @@ impl<'s> Parser<'s> {
             header: None,
             source: String::new(),
             by_headers: false,
+            own_ids: false,
             sends: vec![],
             line,
         };
@@ -9761,6 +9809,17 @@ impl<'s> Parser<'s> {
                 d.header = Some(self.string()?);
             } else if self.setting("source")? {
                 d.source = self.string()?;
+                fixed(&what, "source", &d.source, l, "a signal says one of its own: `emit order_placed(o) { source: \"https://shop.example/tills/{o.till}\" }`")?;
+            } else if self.setting("ids")? {
+                d.own_ids = match self.ident()?.as_str() {
+                    "own" => true,
+                    "whole" => false,
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `ids` is `whole` (the signal's name before the id it was given: `order_placed/A-17`) or `own` (`A-17`, where no two signals of one source are given the same), not `{other}`"
+                        ))
+                    }
+                };
             } else if self.setting("form")? {
                 d.by_headers = match self.ident()?.as_str() {
                     "headers" => true,
@@ -9780,6 +9839,9 @@ impl<'s> Parser<'s> {
                         true => Some(self.string()?),
                         false => None,
                     };
+                    if let Some(k) = &kind {
+                        fixed(&what, "type", k, l, "what differs from one to the next is of the value, or stands in the `subject` or the `attributes` of the signal")?;
+                    }
                     d.sends.push((signal, kind, l));
                     if !self.eat_sym(",") {
                         break;
@@ -11441,7 +11503,7 @@ impl<'s> Parser<'s> {
                 }))
             }
             _ => Err(format!(
-                "line {line}: `backoff` takes a duration of 10ms or more: 200ms, 2s, 10m"
+                "line {line}: `backoff` takes a duration of 10ms or more, written out: `backoff 2s`, `backoff 200ms by 3 up to 1m`, `backoff 1s plus 2s jitter`. It is not worked out: for waits that are, `repeat` the steps, with a `try` and a `wait n * 1s`"
             )),
         }
     }
@@ -11564,6 +11626,11 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 v.push(Action::Call(tool));
+            } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
+                let w = self.written().to_string();
+                return self.stop(&format!(
+                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                ));
             } else {
                 return self.err(
                     "expected `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
@@ -11791,15 +11858,15 @@ impl<'s> Parser<'s> {
                 }
             }
         };
-        let code = match self.is_kw("code") && matches!(self.peek_n(1), Tok::Str(_)) {
-            false => None,
-            true => {
+        let mut named = crate::ast::Named::default();
+        for (word, said) in [("code", &mut named.code), ("title", &mut named.title)] {
+            if self.is_kw(word) && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
                 let raw = self.raw_string()?;
-                Some(self.parts(&raw, line)?)
+                *said = Some(self.parts(&raw, line)?);
             }
-        };
-        let why = Why::Words(words, kind, code);
+        }
+        let why = Why::Words(words, kind, named);
         Ok(Step::Fail(Fail { why, line }))
     }
 
@@ -11915,7 +11982,7 @@ impl<'s> Parser<'s> {
             whom: self.whom(),
         };
         match self.is_sym("{") && !background {
-            true => self.run_held(run),
+            true => self.run_held(run, n),
             false => Ok(Step::Run(run)),
         }
     }
@@ -11923,15 +11990,25 @@ impl<'s> Parser<'s> {
     /// `run review(x) -> r { on fail { ... } }`: what is done here when the
     /// workflow it runs fails. All of it is played again, or this one goes on
     /// with `r` none, or ends as it would have.
-    fn run_held(&mut self, mut run: Run) -> PResult<Step> {
+    fn run_held(&mut self, mut run: Run, n: &mut usize) -> PResult<Step> {
         let (line, start) = (run.line, self.pos);
         let what = format!("run {}", run.target);
         self.bump();
-        let mut acts = None;
+        let (mut acts, mut limit) = (None, None);
         while !self.eat_sym("}") {
+            if self.is_kw("within") {
+                if limit.is_some() {
+                    return self.err(&format!("`{what}`: `within` is said twice"));
+                }
+                self.bump();
+                self.expect_sym(":")?;
+                limit = Some(self.limit("within", line)?);
+                self.eat_sym(",");
+                continue;
+            }
             if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
                 return self.err(&format!(
-                    "between the braces of `{what}` stands what is done when it fails: `{what}(...){} {{ on fail {{ retry 2  skip }} }}`",
+                    "between the braces of `{what}` stands how long it may take, and what is done when it fails: `{what}(...){} {{ within: 20m  on fail {{ retry 2  skip }} }}`",
                     match run.out_name.starts_with('\u{b7}') {
                         true => String::new(),
                         false => format!(" -> {}", run.out_name),
@@ -11944,13 +12021,20 @@ impl<'s> Parser<'s> {
         }
         let Some(acts) = acts else {
             return Err(format!(
-                "line {line}: `{what}`: nothing stands between its braces: leave them out, or say what is done when it fails (`on fail {{ retry 2  skip }}`)"
+                "line {line}: `{what}`: {} say what is done when it fails: `on fail {{ retry 2  skip }}`, or `on fail {{ abort }}` for this workflow to fail with it",
+                match limit {
+                    Some(_) => "beside how long it may take,",
+                    None => "nothing stands between its braces: leave them out, or",
+                }
             ));
         };
         let out = run.out_name.clone();
         let one = format!("_{out}_here");
         run.out_name = one.clone();
-        let steps = vec![Step::Run(run), Step::Yield(Expr::Var(one), line)];
+        let mut steps = vec![Step::Run(run), Step::Yield(Expr::Var(one), line)];
+        if let Some(limit) = limit {
+            steps = self.timed(steps, limit, n, line);
+        }
         let def = self.fingerprint(start);
         Ok(self.piece(steps, acts, Some(out), line, def))
     }
@@ -11962,7 +12046,14 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         self.bump();
-        let steps = self.block(n)?;
+        let limit = match self.eat_kw("within") {
+            true => Some(self.limit("within", line)?),
+            false => None,
+        };
+        let mut steps = self.block(n)?;
+        if let Some(limit) = limit {
+            steps = self.timed(steps, limit, n, line);
+        }
         let mut acts = None;
         while self.is_kw("on") && self.is_kw_at(1, "fail") {
             self.bump();
@@ -11981,6 +12072,60 @@ impl<'s> Parser<'s> {
         };
         let def = self.fingerprint(start);
         Ok(self.piece(steps, acts, bind, line, def))
+    }
+
+    /// How long several steps may take together, with where it is written.
+    fn limit(&mut self, word: &str, line: usize) -> PResult<(Within, u32)> {
+        let (at, from) = (self.pos, self.toks[self.pos].start);
+        if self.is_sym("{") {
+            return self.stop("`within` says how long the steps may take together: `try within 20m { ... } on fail { ... }`");
+        }
+        let how = self.lasts(word, line, 1_000..=PARKED_MS, "1 second to 10 years, how long its steps may take together (`within 20m`, `within n * 1m`)")?;
+        let time = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok((Within { time, how }, self.fingerprint(at)))
+    }
+
+    /// Steps held to a time: they are played against a wait, which ends in a
+    /// failure if it comes in first.
+    fn timed(
+        &mut self,
+        steps: Vec<Step>,
+        (limit, def): (Within, u32),
+        n: &mut usize,
+        line: usize,
+    ) -> Vec<Step> {
+        let mut why = vec![Part::Lit("it was not done within ".into())];
+        match &limit.how {
+            Lasts::Times(e, unit) => {
+                why.push(Part::Expr(e.clone()));
+                why.push(Part::Lit(format!(" * {unit}")));
+            }
+            _ => why.push(Part::Lit(limit.time.clone())),
+        }
+        let late = Why::Words(
+            why,
+            Some(crate::failure::FailKind::Transient),
+            Default::default(),
+        );
+        let wait = Step::Wait(Wait {
+            time: limit.time.clone(),
+            how: limit.how,
+            limit: true,
+            line,
+            num: next_num(n),
+            def,
+        });
+        vec![Step::Race(Race {
+            bind: None,
+            ways: vec![steps, vec![wait, Step::Fail(Fail { why: late, line })]],
+            lines: vec![line, line],
+            isolated: None,
+            isolated_with: Lost::Why,
+            limit: Some(limit.time),
+            line,
+            seq: self.next_block(),
+            def,
+        })]
     }
 
     fn piece(
@@ -12022,7 +12167,8 @@ impl<'s> Parser<'s> {
     /// Whether a `try { ... }` begins here.
     fn tries(&self, at: usize) -> bool {
         matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(t), Some(b))
-            if matches!(&t.tok, Tok::Ident(k) if k == "try") && matches!(b.tok, Tok::Sym("{")))
+            if matches!(&t.tok, Tok::Ident(k) if k == "try")
+                && (matches!(b.tok, Tok::Sym("{")) || matches!(&b.tok, Tok::Ident(k) if k == "within")))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -12194,12 +12340,9 @@ impl<'s> Parser<'s> {
                 ));
             }
             if name == "expires" {
-                said.expires = Some(match self.peek().clone() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => {
-                        self.bump();
-                        Due::In(d)
-                    }
-                    _ => Due::At(self.moment_said()?),
+                said.expires = Some(match self.time_from_now("expires")? {
+                    Some(d) => d,
+                    None => Due::At(self.moment_said()?),
                 });
             } else {
                 let e = match name.as_str() {
@@ -12208,6 +12351,7 @@ impl<'s> Parser<'s> {
                 };
                 *match name.as_str() {
                     "id" => &mut said.id,
+                    "type" => &mut said.kind,
                     "subject" => &mut said.subject,
                     "source" => &mut said.source,
                     "attributes" => &mut said.attributes,
@@ -12863,6 +13007,13 @@ impl<'s> Parser<'s> {
         } else {
             (None, String::new())
         };
+        if let (Tok::Ident(w), Tok::Ident(other)) = (self.peek().clone(), self.peek_n(1).clone()) {
+            if ["and", "or"].contains(&w.as_str()) {
+                return self.stop(&format!(
+                    "one wait hears one signal. For the first of several: `race {{ wait for signal {signal} -> a ... }} or {{ wait for signal {other} -> b ... }}`; for all of them, `parallel {{ wait for signal {signal} timeout 3d -> a }} and {{ wait for signal {other} timeout 3d -> b }}`. A workflow that begins with both says `on signal {signal} and {other} where ...`"
+                ));
+            }
+        }
         let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
         if fresh {
             self.bump();
@@ -13674,6 +13825,15 @@ impl<'s> Parser<'s> {
                     && !matches!(self.peek_n(1), Tok::Sym("="))
                     && !habits::KEPT.contains(&w.as_str()) =>
             {
+                if matches!(self.peek_n(1), Tok::Sym("(")) {
+                    let takes = match w.as_str() {
+                        "expires" | "due" => "a time that is worked out has a name first",
+                        _ => "what is worked out has a name first",
+                    };
+                    return self.stop(&format!(
+                        "{takes}: `let when = ...` on the line above, and `{w} when` here"
+                    ));
+                }
                 self.stop(&format!(
                     "the reason is a text, in quotes: `\"{{{w}}}\"` for the one that `{w}` holds"
                 ))
@@ -14273,6 +14433,7 @@ impl<'s> Parser<'s> {
             lines,
             isolated,
             isolated_with,
+            limit: None,
             line,
             seq,
             // The whole of it: once a way has won, the race is history.
@@ -14343,7 +14504,19 @@ impl<'s> Parser<'s> {
                     let (mut limit, mut fit) = (None, None);
                     loop {
                         if limit.is_none() && self.eat_kw("limit") {
-                            limit = Some(self.int()?);
+                            limit = Some(match (self.peek().clone(), self.peek_n(1)) {
+                                (Tok::Int(n), next) if !matches!(next, Tok::Sym(s) if *s != "{") => {
+                                    self.bump();
+                                    Width::Fixed(n)
+                                }
+                                (Tok::Sym("{"), _) => return self.err(
+                                    "`limit` is followed by how many items are taken: `limit 20`",
+                                ),
+                                _ => {
+                                    let (e, src) = self.head(Self::expr_src)?;
+                                    Width::Of(e, src)
+                                }
+                            });
                         } else if fit.is_none() && self.eat_kw("where") {
                             let (cond, src) = self.head(Self::expr_src)?;
                             fit = Some(Fit {
@@ -14372,6 +14545,11 @@ impl<'s> Parser<'s> {
                     iter = Expr::Var(name);
                 }
             }
+        }
+        if self.is_kw("limit") {
+            return self.stop(&format!(
+                "`limit` says how many items are taken from a queue (`for {var} in fixes.ready limit 20`); of a list, the first are a list of their own: `for {var} in items.take(20)`"
+            ));
         }
         let more = self.more_items(&var, n)?;
         let coming = self.as_it_comes()?;
@@ -14630,17 +14808,36 @@ impl<'s> Parser<'s> {
         Ok(true)
     }
 
+    /// A duration that begins here, or a number times one; nothing where
+    /// something else stands.
+    fn time_from_now(&mut self, word: &str) -> PResult<Option<Due>> {
+        let line = self.line();
+        let fixed = match self.peek().clone() {
+            Tok::Dur(d) if crate::expr::duration_ms(&d).is_none_or(|ms| ms <= 0) => {
+                return Ok(None)
+            }
+            Tok::Dur(d) => Some(d),
+            _ if self.nap_star(self.pos).is_none() => return Ok(None),
+            _ => None,
+        };
+        let takes = "a duration of up to 10 years, or a number times one (`2d`, `n * 1h`)";
+        Ok(Some(
+            match (self.lasts(word, line, 0..=PARKED_MS, takes)?, fixed) {
+                (Lasts::Times(e, unit), _) => Due::Times(e, unit),
+                (_, Some(d)) => Due::In(d),
+                _ => return Ok(None),
+            },
+        ))
+    }
+
     /// `due in 2d`, `due by friday`, `expires 2027-01-04`, the word not read
     /// yet.
     fn a_time(&mut self, word: &str) -> PResult<Due> {
         self.bump();
         Ok(if self.eat_kw("in") {
-            match self.peek().clone() {
-                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => {
-                    self.bump();
-                    Due::In(d)
-                }
-                _ => return self.stop(&format!("`{word} in` takes a duration: `{word} in 2d`")),
+            match self.time_from_now(&format!("{word} in"))? {
+                Some(d) => d,
+                None => return self.stop(&format!("`{word} in` takes a duration, or a number times one: `{word} in 2d`, `{word} in n * 1h`")),
             }
         } else if self.is_kw("by") && !matches!(self.peek_n(1), Tok::Sym("." | "(" | "?")) {
             self.bump();
@@ -14764,7 +14961,6 @@ impl<'s> Parser<'s> {
     fn nap_star(&self, from: usize) -> Option<usize> {
         let line = self.toks[from].line;
         let mut deep = 0i32;
-        let mut star = None;
         for (i, t) in self.toks.iter().enumerate().skip(from) {
             if t.line != line {
                 break;
@@ -14773,7 +14969,7 @@ impl<'s> Parser<'s> {
                 Tok::Sym("(" | "[" | "{") => deep += 1,
                 Tok::Sym(")" | "]" | "}") => deep -= 1,
                 Tok::Dur(_) if deep == 0 && self.toks[i - 1].tok == Tok::Sym("*") => {
-                    star = Some(i - 1)
+                    return Some(i - 1)
                 }
                 _ => {}
             }
@@ -14781,7 +14977,7 @@ impl<'s> Parser<'s> {
                 break;
             }
         }
-        star
+        None
     }
 
     /// `wait 30s`, `wait n * 30s`, `wait until started.add_hours(2)`.
@@ -14814,6 +15010,7 @@ impl<'s> Parser<'s> {
         Ok(Step::Wait(Wait {
             time: self.src[from..end].to_string(),
             how,
+            limit: false,
             line,
             num: next_num(n),
             def: self.fingerprint(start),

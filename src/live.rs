@@ -47,7 +47,8 @@ pub struct LiveHost {
     tenant: String,
     tenant_folder: Option<std::path::PathBuf>,
     http: ureq::Agent,
-    /// For this machine's own addresses, which no proxy can reach.
+    /// For what no proxy is asked for: this machine's own addresses, and the
+    /// hosts that `NO_PROXY` names.
     local: ureq::Agent,
     next_id: u64,
     /// What the last judge's turn took.
@@ -514,8 +515,7 @@ impl LiveHost {
             // No redirect is followed: a key goes where the program
             // addressed it, and the service that answered does not get to
             // say where it goes next (`net.rs`).
-            http: ureq::AgentBuilder::new()
-                .try_proxy_from_env(true)
+            http: crate::net::proxied(ureq::AgentBuilder::new())
                 .redirects(0)
                 .timeout(Duration::from_secs(600))
                 .build(),
@@ -1765,14 +1765,14 @@ impl LiveHost {
         })
     }
 
-    /// This machine's own addresses are reached directly; no proxy can.
+    /// The way to an address: through the proxy, or directly.
     fn agent_for(&self, url: &str) -> ureq::Agent {
         // The address was looked up and checked before the call
         // (`egress deny private`): the connection goes to that address, not
         // to whatever the name says a moment later. (Behind a proxy it is
         // the proxy that resolves the name; there it is only checked.)
         if let Some(addrs) = crate::egress::pinned(url) {
-            if !crate::egress::proxied() {
+            if !crate::egress::proxied(url) {
                 return ureq::AgentBuilder::new()
                     .redirects(0)
                     .timeout(Duration::from_secs(600))
@@ -1780,10 +1780,9 @@ impl LiveHost {
                     .build();
             }
         }
-        if crate::net::is_local(url) {
-            self.local.clone()
-        } else {
-            self.http.clone()
+        match crate::net::by_proxy(url) {
+            None => self.local.clone(),
+            Some(_) => self.http.clone(),
         }
     }
 
@@ -5117,9 +5116,8 @@ fn of_whom(shown: &str, why: String) -> String {
 /// `agent_for`, it goes to the address that was looked up and checked, and
 /// past no proxy but to this machine.
 fn through(wire: &Wire, url: &str) -> ureq::Agent {
-    let addrs = crate::egress::pinned(url).filter(|_| !crate::egress::proxied());
-    let client = ureq::AgentBuilder::new()
-        .try_proxy_from_env(addrs.is_none() && !crate::net::is_local(url))
+    let addrs = crate::egress::pinned(url).filter(|_| !crate::egress::proxied(url));
+    let client = crate::net::on_its_way(ureq::AgentBuilder::new(), url)
         .redirects(0)
         .timeout(Duration::from_secs(600));
     wire.carry(client, addrs).build()

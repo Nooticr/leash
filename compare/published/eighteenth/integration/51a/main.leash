@@ -1,0 +1,44 @@
+use roles { owner, clerk }
+
+// E51 Message History, the first application: takes an order, checks it, splits it, puts it together again.
+
+type Order { id: Text, lines: List<Text> }
+type Line  { order: Text, sku: Text }
+type Parcel { id: Text, skus: List<Text> }
+
+signal order_placed: Order
+signal lamp_wanted: Line
+signal mug_wanted: Line
+signal lamp_found: Line
+signal mug_found: Line
+signal parcel_ready: Parcel
+
+events bus {
+  url: BUS_URL
+  key: BUS_KEY
+  source: "https://shop.example"
+  send parcel_ready
+}
+
+workflow split(o: Order) -> Text {
+  on signal order_placed as clerk
+  emit lamp_wanted(Line { order: o.id, sku: "lamp" }) { id: "{o.id}-lamp" }
+  emit mug_wanted(Line { order: o.id, sku: "mug" }) { id: "{o.id}-mug" }
+  return o.id
+}
+workflow lamps(l: Line) -> Text { on signal lamp_wanted as clerk  emit lamp_found(l) { id: "{l.order}-lamp" }  return l.sku }
+workflow mugs(l: Line) -> Text { on signal mug_wanted as clerk  emit mug_found(l) { id: "{l.order}-mug" }  return l.sku }
+
+/// The aggregator: what it says has the history of both.
+workflow join_them(a: Line, b: Line) -> Text {
+  on signal lamp_found and mug_found where a.order == b.order as clerk
+  emit parcel_ready(Parcel { id: a.order, skus: [a.sku, b.sku] }) { id: a.order }
+  return a.order
+}
+
+workflow label(p: Parcel) -> List<Hop> {
+  on signal parcel_ready as clerk
+  let past = received(p)?.trail ?? []
+  for h in past { say "{h.name} {h.id} by {h.by} at {h.at} after [{h.after.join(", ")}]" }
+  return past
+}

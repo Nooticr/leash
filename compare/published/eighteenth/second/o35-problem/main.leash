@@ -1,0 +1,8 @@
+use roles { owner }
+api shop { url: SHOP_URL  tries: 1  tool pay(sku: Text) -> Text once post "/pay" "Pays." }
+main(sku: Text = "lamp") -> Text {
+  call pay(sku: sku) -> paid: Text? { on fail { skip } }
+  if paid == none { let e = work(paid).failure
+    return "{e?.kind ?? "other"} | {e?.code ?? "-"} | {e?.status ?? 0} | {e?.step ?? "-"} | {e?.tool ?? "-"} | {e?.reason ?? "-"}" }
+  return paid
+}

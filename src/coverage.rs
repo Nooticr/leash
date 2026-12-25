@@ -719,12 +719,12 @@ impl<'a> Lister<'a, '_> {
                 }
                 Step::Race(r) => {
                     for (k, way) in r.ways.iter().enumerate() {
-                        self.push(
-                            key(way, THEN),
-                            true,
-                            format!("way {} of this `race`: it never came in first", k + 1),
-                            r.lines[k],
-                        );
+                        let what = match (&r.limit, k) {
+                            (Some(_), 0) => "its steps, done within their time".to_string(),
+                            (Some(t), _) => format!("`within {t}`: its time never ran out"),
+                            _ => format!("way {} of this `race`: it never came in first", k + 1),
+                        };
+                        self.push(key(way, THEN), true, what, r.lines[k]);
                         self.steps(way, policy, in_loop);
                     }
                 }

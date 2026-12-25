@@ -197,7 +197,11 @@ struct Kept<'a> {
 impl Kept<'_> {
     /// Reads a file, and those it names; gives the name it has.
     fn read(&mut self, path: &Path) -> Result<String, String> {
-        let shown = path.display();
+        let shown = path.display().to_string();
+        let at = ["https://", "http://"].iter().find_map(|s| shown.find(s));
+        if let Some(address) = at.map(|i| &shown[i..]) {
+            return Err(format!("a schema is a file beside the program, which is checked with it and goes where it goes: keep that one as a file (`curl -o schema.json {address}`), and write `from \"schema.json\"`"));
+        }
         let real = path.canonicalize().map_err(|e| format!("{shown}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok(key.clone());
@@ -334,7 +338,18 @@ impl Writer<'_> {
         }
         Err(match ty.as_str() {
             "Json" => "it is not one record, nor one of a few texts: where a value may have several forms, read it as `Json`".to_string(),
-            ty => format!("it is no record and not one of a few texts: write `{ty}` where `{name}` is meant"),
+            ty => {
+                let mut besides = self.held_to("x", v, ty, 0, &mut vec![]).into_iter();
+                let besides: Vec<String> = besides.by_ref().map(|(_, says)| says).collect();
+                let besides = match besides.is_empty() {
+                    true => String::new(),
+                    false => format!(
+                        "; what it is held to besides ({}) goes in a `require` of the record it stands in, or an `ensure` where it comes in",
+                        besides.join(", ")
+                    ),
+                };
+                format!("it is no record and not one of a few texts: write `{ty}` where `{name}` is meant{besides}")
+            }
         })
     }
 
@@ -520,6 +535,29 @@ impl Writer<'_> {
     pub(super) fn unsaid(&mut self, shape: &Value, name: &str) {
         for k in UNSAID.iter().filter(|k| shape.get(**k).is_some()) {
             self.looser.push(format!("what `{k}` says of {name}"));
+        }
+        if shape["additionalProperties"] == json!(false) {
+            self.looser.push(format!(
+                "that {name} has no other fields (`additionalProperties: false`): one more is let through"
+            ));
+        }
+        let forms: Vec<String> = (shape["properties"].as_object().into_iter().flatten())
+            .filter_map(|(k, v)| {
+                let mut all = vec![];
+                self.all_of(v, 0, &mut all);
+                let of = all.into_iter().find_map(|v| v["format"].as_str())?;
+                let text = follow(self.doc, v).is_some_and(|(v, _)| v["type"] != json!("array"));
+                // What is no form of a text, or says only how to show one.
+                let other = [
+                    "binary", "password", "int32", "int64", "float", "double", "text", "textarea",
+                ];
+                (text && !other.contains(&of)).then(|| format!("`{k}` ({of})"))
+            })
+            .collect();
+        if !forms.is_empty() {
+            let them = words(&forms.join(", "), 300);
+            self.looser
+                .push(format!("the `format` of {them}: any text is taken there"));
         }
         if shape["anyOf"].is_array() || shape["oneOf"].is_array() {
             self.looser

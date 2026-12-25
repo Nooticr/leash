@@ -39,6 +39,103 @@ pub fn is_local(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// The proxy requests go through, as the environment names one. A variable
+/// that is set and empty names none.
+fn proxy() -> Option<(String, &'static str)> {
+    let all = [
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ];
+    all.into_iter().find_map(|v| {
+        let said = std::env::var(v).ok()?;
+        let said = said.trim();
+        (!said.is_empty()).then(|| (said.to_string(), v))
+    })
+}
+
+/// Whether `NO_PROXY` says that this address is reached without the proxy:
+/// a host and all below it (`corp.example`, `.corp.example`), one port of it
+/// (`corp.example:8443`), a range of addresses (`10.0.0.0/8`), or `*`.
+fn spared(said: &str, url: &str) -> bool {
+    let (host, port) = (host_of(url), crate::egress::port_of(url));
+    let ip = host.parse::<std::net::IpAddr>().ok();
+    said.split([',', ' ', '\t']).any(|one| {
+        let one = one.trim().to_ascii_lowercase();
+        if one.is_empty() {
+            return false;
+        }
+        if one == "*" || one.trim_matches(['[', ']']) == host {
+            return true;
+        }
+        if let (Some(ip), Some((net, bits))) = (ip, one.split_once('/')) {
+            return match (net.parse(), bits.parse::<u32>()) {
+                (Ok(net), Ok(bits)) => within(ip, net, bits),
+                _ => false,
+            };
+        }
+        let one = one.strip_prefix('*').unwrap_or(&one);
+        let (name, only) = match one.rsplit_once(':') {
+            Some((n, p)) if p.parse::<u16>().is_ok() => (n, p.parse::<u16>().ok()),
+            _ => (one, None),
+        };
+        let name = name.trim_start_matches('.');
+        let of = host == name || host.strip_suffix(name).is_some_and(|h| h.ends_with('.'));
+        !name.is_empty() && of && only.is_none_or(|p| p == port)
+    })
+}
+
+fn within(ip: std::net::IpAddr, net: std::net::IpAddr, bits: u32) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match (ip, net) {
+        (V4(a), V4(b)) if bits <= 32 => {
+            let off = 32 - bits;
+            u32::from(a).checked_shr(off) == u32::from(b).checked_shr(off)
+        }
+        (V6(a), V6(b)) if bits <= 128 => {
+            let off = 128 - bits;
+            u128::from(a).checked_shr(off) == u128::from(b).checked_shr(off)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a request to this address goes through a proxy, and the variable
+/// that names it. This machine's own addresses are reached directly: no
+/// proxy can.
+pub fn by_proxy(url: &str) -> Option<&'static str> {
+    let (_, var) = proxy()?;
+    let no = ["NO_PROXY", "no_proxy"].map(|v| std::env::var(v).unwrap_or_default());
+    (!is_local(url) && !no.iter().any(|n| spared(n, url))).then_some(var)
+}
+
+/// A client that goes through the proxy, where there is one.
+pub fn proxied(client: ureq::AgentBuilder) -> ureq::AgentBuilder {
+    match proxy().and_then(|(at, _)| ureq::Proxy::new(at).ok()) {
+        Some(p) => client.proxy(p),
+        None => client,
+    }
+}
+
+/// A client for this address: through the proxy, if that is its way.
+pub fn on_its_way(client: ureq::AgentBuilder, url: &str) -> ureq::AgentBuilder {
+    match by_proxy(url) {
+        Some(_) => proxied(client),
+        None => client,
+    }
+}
+
+/// Said beside a request that did not get through: by which way it went.
+pub fn way(url: &str) -> String {
+    match by_proxy(url) {
+        Some(var) => format!(" (it went through the proxy that `{var}` names; `NO_PROXY` names the hosts that are reached without it)"),
+        None => String::new(),
+    }
+}
+
 fn scheme_of(url: &str) -> String {
     url.split_once("://")
         .map(|(s, _)| s.to_ascii_lowercase())
@@ -302,5 +399,30 @@ mod tests {
     fn a_dot_segment_is_a_way_out_of_the_path() {
         assert!(climbs("..") && climbs(".") && climbs("%2E%2e"));
         assert!(!climbs("a.b") && !climbs("...") && !climbs("..x"));
+    }
+
+    #[test]
+    fn what_no_proxy_names_is_reached_without_one() {
+        let all = "localhost, .corp.example,*.svc.cluster.local,db.example:8443,10.0.0.0/8,fd00::/8 192.0.2.7";
+        for (url, yes) in [
+            ("https://corp.example/v1", true),
+            ("https://api.corp.example/v1", true),
+            ("https://notcorp.example/v1", false),
+            ("https://a.svc.cluster.local", true),
+            ("https://db.example:8443/x", true),
+            ("https://db.example/x", false),
+            ("http://10.20.30.40:9000/x", true),
+            ("http://11.20.30.40/x", false),
+            ("http://[fd12::1]/x", true),
+            ("http://[fe80::1]/x", false),
+            ("http://192.0.2.7/x", true),
+            ("https://bob@corp.example@evil.example/", false),
+        ] {
+            assert_eq!(spared(all, url), yes, "{url}");
+        }
+        assert!(spared("*", "https://api.example.com"));
+        assert!(!spared("", "https://api.example.com"));
+        assert!(!spared(" , .", "https://api.example.com"));
+        assert!(spared("0.0.0.0/0", "http://8.8.8.8/") && !spared("0.0.0.0/33", "http://8.8.8.8/"));
     }
 }

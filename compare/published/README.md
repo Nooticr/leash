@@ -1,17 +1,17 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In seventeen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In eighteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 537 in which twenty-six others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 618 in which thirty-one others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 142 with direct support and 10 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
-publish, 49 and 3; of the 55 Enterprise Integration Patterns, 47 and 8. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
-Open Workflow Specification, a reader found 12 in full, 25 in part, and 2 not at all. Much of it was added since, and that has not been rated by anybody.
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 143 with direct support and 9 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+publish, 50 and 2; of the 55 Enterprise Integration Patterns, 52 and 3. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
+Open Workflow Specification, the last to rate each found 13 in full, 24 in part, and 2 not at all. Some of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
 
@@ -532,8 +532,44 @@ They also found some thirty faults and unclear messages; those that gave a wrong
 [`seal` and `sign`](../../docs/src/ch12-04-locks.md) (31); [`together`](../../docs/src/ch12-03-notes.md) (39); a condition on what is taken from a queue, and what is left over cleared (44, 55); a program's version, title and tags (1);
 [failure policies by name, failures as values](../../docs/src/ch10-01-on-fail.md) (3, 21, 29, 30, 35); headers of a reply, `HEAD` and a redirect read, and [an OpenAPI document written out as an `api`](../../docs/src/ch08-01-declaring.md) by `leash tools add` (9, 10); `stdin`, `env` and what a
 process gave back (23, 24, 26); four more ways to sign in (33); [rules in a type, and a type from a JSON Schema](../../docs/src/ch03-02-types.md) (39). A broker is reached through a gateway that speaks HTTP, which the book now says how
-to do. As they were: 8, 21 (the pattern), 29, *Resource Unavailability*, RBK, speech, gRPC, containers, `goto`, a second expression language, and a person who leads a talk. Nobody has rated any of this again. Two programs compared what may be none,
+to do. As they were: 8, 21 (the pattern), 29, *Resource Unavailability*, RBK, speech, gRPC, containers, `goto`, a second expression language, and a person who leads a talk. The next round rated it again. Two programs compared what may be none,
 which is refused in a listener's `skip` too since, and say it otherwise, each with a line that tells so.
+
+### The eighteenth: what was not whole, and what was
+
+Five readers, who again had the book and the compiler alone, rated the 41 things that the last to rate them had not called whole, and 12 that they had, drawn at random and put among the others. They were told
+nothing of what had been said of any. The criterion was the same.
+
+| | Rated | `+` | `+/-` | `-` |
+|---|---|---|---|---|
+| Of the initiative's | 5 | 3 | 2 | 0 |
+| Patterns for agents | 4 | 2 | 2 | 0 |
+| Enterprise Integration Patterns | 15 | 12 | 3 | 0 |
+| Open Workflow Specification | 29 | 3 | 24 | 2 |
+| **All** | **53** | **20** | **31** | **2** |
+
+**Of the 41, ten are whole now**: five integration patterns (17, 31, 39, 44, 55), *Resource Unavailability*, Microsoft's patterns for reliability, and running a script, a shell command and what a run gives back. **Of the 12 that were, two are not**, to these readers:
+what a workflow takes held to a schema (2: only from a file beside the program), and timeouts (5: none on a whole workflow, nor on several steps). That is a correction of the seventeenth and not a change of the language: nothing was taken away.
+
+**A second reader** rated 13 of them, drawn before anybody began, and gave another rating to one: AsyncAPI `+/-` for `-`, as the second reader before.
+
+Their words are in [`workflow`, 1 to 18](eighteenth/workflow/RATINGS-01-18.md) and [20 to 39](eighteenth/workflow/RATINGS-20-39.md), [`integration`](eighteenth/integration/RATINGS.md), [`resources`](eighteenth/resources/RATINGS.md) (data and
+exceptions too), [`agents`](eighteenth/agents/RATINGS.md) and the [second reading](eighteenth/second/RATINGS.md), beside 81 programs. What they wrote to show what the compiler refuses, or a fault alone (`tries`, `tmp`, `probe`, `bugs` in their words), is not here.
+
+What they found partly met or missing, and why:
+
+- **The specification.** No time for a whole workflow, a `run` or several steps (5, 8, 30). A failure without a title (21, 35), and a policy that cannot ask which step failed (29). An event whose `id` goes out changed, whose
+  data is always JSON, and of which the hearer cannot read the type (6, 18, 20, 36). No version of the language in a program, and `metadata` that is one word for each name (1). Sign-ins and timeouts that cannot be named (3). No other language
+  for expressions (7). A query or headers given as a map (9). A program does not name an OpenAPI document (10), nor choose a method of A2A (13) or read lists and prompts over MCP (14). No lifetime of a container (22). No step by name to
+  go to (32). No sign-in page, and no assertion made elsewhere (33). No key for an address that is worked out (38). Hooks that hold neither steps nor a condition (37). A schema at an address, or in another format (39). gRPC (11) and AsyncAPI (12) not at all.
+- **Integration patterns.** No broker's own protocol (8). Rules that arrive while it runs are code, or another program's (21). What was sent to another program does not carry where it had been (51).
+- **The initiative's, and agents.** As before: 29, RBK, a person who leads a talk (Microsoft), and speech (AWS).
+
+They also found some fifteen faults and a good many unclear messages; those that gave a wrong result are mended.
+
+**Since:** [`try within 2h`, and `within` on a `run`](../../docs/src/ch10-01-on-fail.md#so-long-and-no-longer-try-within) (5, 8, 30); the title of a failure and the step it came from, in a policy's condition too (21, 29, 35); an event's own id, type and kind of
+content, sent and read (6, 18, 20, 36); numbers worked out in `expires`, `due` and `limit`; what `leash analyze` had left unsaid of a schema (2, 39). The rest is as it was, some of it on purpose: Leash is one language, whose expressions the compiler checks, and a key goes to the one
+service it is for. Nobody has rated any of this again.
 
 ## What it was worth
 

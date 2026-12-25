@@ -1093,6 +1093,16 @@
           }
         ]
       },
+      "limit": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
       "pattern": {
         "multiple": false,
         "required": true,
@@ -2676,6 +2686,10 @@
   },
   {
     "type": "let",
+    "named": false
+  },
+  {
+    "type": "limit",
     "named": false
   },
   {

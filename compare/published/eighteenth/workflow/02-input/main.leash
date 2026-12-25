@@ -1,0 +1,26 @@
+use roles { owner }
+
+type Order from "order.json"
+
+/// The input as it comes, held to its schema; then only what the steps need of it.
+type Need { skus: List<Text>, pieces: Int }
+
+fn need(o: Order) -> Need {
+  Need { skus: o.lines.map(l => l.sku), pieces: o.lines.map(l => l.count).sum }
+}
+
+workflow take(o: Order) -> Text {
+  let input = need(o)
+  return "{input.pieces}: {input.skus.join("+")}"
+}
+
+test "only what is needed goes on" {
+  run take(o: Order { id: "ORD-0001", email: "a@b.org",
+    lines: [OrderLine { sku: "mug", count: 2 }, OrderLine { sku: "cup", count: 1 }] }) as owner
+  expect result == "3: mug+cup"
+}
+
+test "a number that is no order's" {
+  run take(o: Order { id: "17", email: "a@b.org", lines: [OrderLine { sku: "mug", count: 2 }] }) as owner
+  expect refused "`id` has the form"
+}

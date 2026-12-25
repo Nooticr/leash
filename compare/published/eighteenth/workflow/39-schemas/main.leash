@@ -1,0 +1,28 @@
+// O39 Schemas: written here, or kept in a file, in JSON Schema (JSON or YAML).
+use roles { owner }
+
+type Order from "order.json"
+type Line  from "parts.yaml#/$defs/Line"
+
+type Address {                                   // written here, in the language's own words
+  street: Text, zip: Text, country: Text
+  require zip.matches(r"^[0-9]{5}$") else "a zip has five digits"
+}
+
+main(order: Order, to: Address) -> Text { return "{order.id} {order.lines.len} {order.kind} {to.zip}" }
+
+workflow said(text: Text) -> Text {
+  r = try { let o = Order.from_json(text)  yield "{o.id} fits" } on fail { skip }
+  return r ?? "refused"
+}
+
+test "fits" { run main(order: Order { id: "A1", kind: "physical", email: none, note: none, lines: [Line { sku: "s", count: 2 }] }, to: Address { street: "x", zip: "12345", country: "FR" }) as owner  expect result == "A1 1 physical 12345" }
+fn good() -> Text = "\{\"id\":\"A1\",\"kind\":\"physical\",\"lines\":[\{\"sku\":\"s\",\"count\":1\}]\}"
+test "a text that fits" { run said(text: good()) as owner  expect result == "A1 fits" }
+test "a pattern not met" { run said(text: good().replace("A1", "B1")) as owner  expect result == "refused" }
+test "a limit of the other file not met" { run said(text: good().replace("1}]", "100}]")) as owner  expect result == "refused" }
+// two words of JSON Schema that are read and not held to, and `leash analyze` does not say so
+test "additionalProperties: false lets one more field through" { run said(text: good().replace("\{\"id", "\{\"x\":1,\"id")) as owner  expect result == "A1 fits" }
+test "none of the enum" { run said(text: good().replace("physical", "other")) as owner  expect result == "refused" }
+test "no line at all" { run said(text: "\{\"id\":\"A1\",\"kind\":\"physical\",\"lines\":[]\}") as owner  expect result == "refused" }
+test "format: email lets anything through" { run said(text: good().replace("\"kind", "\"email\":\"no\",\"kind")) as owner  expect result == "A1 fits" }

@@ -84,7 +84,7 @@ every word below as taken.
 | `wait` | waits for a while, or for a signal | [Waiting](ch11-02-waiting.md) |
 | `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
-| `try` | several steps that are one piece of work, tried again together or gone on without | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
+| `try`, `try within` | several steps that are one piece of work, tried again together or gone on without; and how long they may take | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
 | `fail` | stops the workflow, failed, with a reason, and with `as <kind> code "…"` where it says them | [`on fail`](ch10-01-on-fail.md) |
 | `ensure` | a condition a result must meet | [`ensure`](ch06-02-ensure.md) |
 | `return` | what the workflow hands back, at its end or from a branch | [Declaring a workflow](ch04-01-declaring.md) |
@@ -274,7 +274,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `speakers` | in a task: the agents that talk, led by the task's own | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |
 | `rest` | in an agent: how long it is left alone once its service has failed so often | [A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |
-| `within`, `quiet` | on a task or a `call`: how long one attempt may take; on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
+| `within`, `quiet` | on a task or a `call`: how long one attempt may take (after `try`, or on a `run`: several steps, or a workflow); on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
 | `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
 
 ### Tests and evals
@@ -308,7 +308,7 @@ the places listed.
 | `result` | what the run handed back | in a test's `expect`, an eval |
 | `case` | the case being played | in an eval |
 | `worked_out` | what a task's tools answered | in a task's checks |
-| `failure`, `source`, `failed_tool`, `failure_status`, `failure_code`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
+| `failure`, `source`, `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 

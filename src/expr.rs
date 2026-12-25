@@ -2927,6 +2927,28 @@ fn named_or(e: &Expr) -> Option<String> {
     Some(format!("({} ?? {other})", named(l)?))
 }
 
+/// `result.at(1)`, `words.count("a")`: what is asked of a value by its name,
+/// with what is asked written out.
+fn asked_of(e: &Expr) -> Option<String> {
+    let Expr::Call(of, method, args) = e else {
+        return None;
+    };
+    let said: Option<Vec<String>> = args
+        .iter()
+        .map(|a| match a {
+            Arg::Expr(Expr::Lit(v)) => Some(v.to_string()),
+            Arg::Expr(Expr::Str(parts)) => match parts.as_slice() {
+                [] => Some("\"\"".into()),
+                [Part::Lit(t)] => Some(format!("{t:?}")),
+                _ => None,
+            },
+            Arg::Expr(x) => named(x),
+            _ => None,
+        })
+        .collect();
+    Some(format!("{}.{method}({})", named(of)?, said?.join(", ")))
+}
+
 /// The sides of the comparisons in a condition that did not hold: the ones
 /// that are measured, not written. `words <= 4` alone does not tell a model
 /// that cannot count that it wrote five.
@@ -2951,7 +2973,8 @@ pub fn measurable(e: &Expr, out: &mut Vec<(String, Expr)>) {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" => {
                 for side in [l, r] {
-                    if let Some(name) = named(side).or_else(|| named_or(side)) {
+                    let name = named(side).or_else(|| named_or(side));
+                    if let Some(name) = name.or_else(|| asked_of(side)) {
                         if name != "none" && !out.iter().any(|(n, _)| *n == name) {
                             out.push((name, (**side).clone()));
                         }

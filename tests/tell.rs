@@ -62,6 +62,20 @@ workflow pays() -> Text {
   return x
 }
 
+agent b { provider: http url: "http://agent.invalid" }
+
+workflow talk() -> Text {
+  access { run: [owner]  decide: [owner] }
+  task debate -> x: Text { by: a  goal: "Agree." speakers: [b] up to 4  tools: [look]  ensure x.len > 3 }
+  return x
+}
+
+workflow passed() -> Text {
+  access { run: [owner]  decide: [owner] }
+  task debate -> x: Text { by: a  goal: "Agree." handoffs: [b] up to 2  tools: [look]  ensure x.len > 3 }
+  return x
+}
+
 workflow both() -> Text {
   access { run: [owner]  decide: [owner] }
   parallel {
@@ -85,6 +99,8 @@ struct Desk {
     say: Vec<Say>,
     /// Every turn asked: the task, and the last thing its agent was sent.
     asked: Arc<Mutex<Vec<(String, String)>>>,
+    /// The whole of what was sent at each of them.
+    sent: Arc<Mutex<Vec<String>>>,
 }
 
 impl Desk {
@@ -100,6 +116,7 @@ impl Desk {
             script,
             say,
             asked: Default::default(),
+            sent: Default::default(),
         }
     }
 
@@ -135,6 +152,8 @@ impl Host for Desk {
         Ok(())
     }
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let whole = req.messages.iter().map(|m| format!("{m:?}"));
+        (self.sent.lock().unwrap()).push(whole.collect::<Vec<_>>().join("\n"));
         let nth = {
             let mut asked = self.asked.lock().unwrap();
             let last = match req.messages.last() {
@@ -150,11 +169,18 @@ impl Host for Desk {
                 leash::tell(&self.program, &self.journal, "owner", None, *step, text).unwrap();
             }
         }
-        let submit = req.tools.iter().find(|t| t.name == "submit").unwrap();
-        let out = submit.schema["required"][0].as_str().unwrap();
         let (_, does) = self.script.iter().find(|(t, _)| *t == req.task).unwrap();
+        let Some(submit) = req.tools.iter().find(|t| t.name == "submit") else {
+            // On a floor it was given: it says its words.
+            return Ok(Turn {
+                text: does[nth].into(),
+                ..Default::default()
+            });
+        };
+        let out = submit.schema["required"][0].as_str().unwrap();
         let (name, args) = match does[nth] {
             tool @ ("look" | "pay") => (tool, json!({"what": "it"})),
+            "to b" => ("hand_over", json!({"to": "b", "why": "your turn"})),
             text => ("submit", json!({ out: text })),
         };
         Ok(Turn {
@@ -264,6 +290,45 @@ fn an_attempt_that_begins_anew_is_told_again_and_the_checks_hold() {
     assert!(asked[2].contains("Write a letter."), "{}", asked[2]);
     assert!(asked[2].contains("Only write `no`."), "{}", asked[2]);
     assert_eq!(told(&j).len(), 2);
+}
+
+/// Each agent of a talk reads a word once, as new; whoever has the task again
+/// later finds it where it was said, before what it has learned since.
+#[test]
+fn a_word_said_in_a_talk_is_new_once_to_each() {
+    let p = Arc::new(accepted(PROGRAM));
+    for (workflow, script, news) in [
+        // The one who leads has the floor back twice, the other has it twice.
+        (
+            "talk",
+            vec![
+                "look", "to b", "no trees", "look", "to b", "agreed", "a park",
+            ],
+            2,
+        ),
+        // Handed over whole, it is read with the rest.
+        ("passed", vec!["look", "look", "to b", "look", "a park"], 1),
+    ] {
+        let j = journal(workflow);
+        let said = vec![("debate", 0, None, "The meadow floods.")];
+        let desk = Desk::new(&p, &j, vec![("debate", script.clone())], said);
+        assert_eq!(done(desk.play(Some(workflow))), json!("a park"));
+        let sent = desk.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), script.len());
+        assert!(!sent[0].contains("floods"));
+        for one in &sent[1..] {
+            assert_eq!(one.matches("The meadow floods.").count(), 1, "{one}");
+        }
+        assert_eq!(told(&j).len(), news, "{workflow}");
+        // The last answer of its tool comes after the word, not before it.
+        let last = sent.last().unwrap();
+        assert!(last.find("floods") < last.rfind("fine"), "{last}");
+        // Played again from the last turn, it is all the same.
+        cut_before(&j, "task.done");
+        assert_eq!(done(desk.play(Some(workflow))), json!("a park"));
+        assert_eq!(desk.asked().len(), script.len());
+        assert_eq!(told(&j).len(), news);
+    }
 }
 
 #[test]

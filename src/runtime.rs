@@ -806,6 +806,8 @@ fn failure_values(last: &Value, reason: &str) -> Vec<(&'static str, Value)> {
                 .into(),
         ),
         ("failure_code", last["code"].as_str().unwrap_or("").into()),
+        ("failure_title", last["title"].as_str().unwrap_or("").into()),
+        ("failure_step", last["step"].as_str().unwrap_or("").into()),
         ("failure_reason", reason.into()),
     ]
 }
@@ -869,6 +871,9 @@ enum Flow {
 }
 
 type R<T> = Result<T, Stop>;
+
+/// What a workflow under way reads by name, the innermost block last.
+type Scopes = Vec<HashMap<String, Value>>;
 
 /// What a run waits for in `await_signal`: a signal under a condition, or a
 /// time alone, for how long.
@@ -977,6 +982,15 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 /// Told when a signal is put in the inbox by an `emit` step: the runs that
 /// wait for it can be played now instead of at the next look.
 pub type SignalWatcher<'a> = Arc<dyn Fn(&crate::inbox::Signal) + Send + Sync + 'a>;
+
+/// Tells of a signal when it goes: at the end of the step that said it.
+struct Tells<'a>(SignalWatcher<'a>, crate::inbox::Signal);
+
+impl Drop for Tells<'_> {
+    fn drop(&mut self) {
+        (self.0)(&self.1);
+    }
+}
 
 /// What a signal is handed to when it may be listened to beyond this program:
 /// the other members of its workspace. It begins what listens there and wakes
@@ -1158,7 +1172,11 @@ pub struct Runtime<'a, 'h> {
     /// as its workflow began. Found by where the words are in the program.
     raised: Vec<(usize, Arc<Bound>)>,
     globals: HashMap<String, Value>,
-    scopes: Vec<HashMap<String, Value>>,
+    scopes: Scopes,
+    /// What each workflow under way that called another reads, the outermost
+    /// first, with how many hooks held as it did: a hook reads the names of
+    /// the workflow that says it, however deep it is played.
+    callers: Vec<(usize, Arc<Scopes>)>,
     /// Inside a `for` or a `repeat`: which of `scopes` holds the item (the
     /// round) being played. What stands before it is the same for every
     /// item; what stands from it on is this item's own.
@@ -1372,6 +1390,9 @@ pub struct Runtime<'a, 'h> {
     apart: Option<usize>,
     /// The tries under way around what is played, the outermost first.
     trying: Vec<tries::Try>,
+    /// When the time of the steps around is over (`try within 10m { ... }`),
+    /// and how long it was.
+    until: Option<(u64, u64)>,
     /// Why the item being played was set aside, when an earlier play of the
     /// run did so: what it did is read back, and nothing new is done in it.
     aside_for: Option<String>,
@@ -1439,6 +1460,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|t| (t.name.clone(), t.value.clone()))
                 .collect(),
             scopes: vec![],
+            callers: vec![],
             item_at: None,
             hooks: vec![],
             levels: vec![],
@@ -1534,6 +1556,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             told: Arc::new(AtomicBool::new(false)),
             apart: None,
             trying: vec![],
+            until: None,
             aside_for: None,
             words: vec![],
             hands: Arc::default(),
@@ -1886,6 +1909,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             raised: self.raised.clone(),
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
+            callers: self.callers.clone(),
             item_at: self.item_at,
             hooks: self.hooks.clone(),
             levels: self.levels.clone(),
@@ -1978,6 +2002,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             told: self.told.clone(),
             apart: self.apart,
             trying: self.trying.clone(),
+            until: self.until,
             aside_for: self.aside_for.clone(),
             words: vec![],
             hands: self.hands.clone(),
@@ -2738,6 +2763,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // new is done, and every workflow that was under way plays its
             // `on cancel`, each once.
             self.scopes = top;
+            self.callers.clear();
             self.system.truncate(marks.0);
             self.agents.truncate(marks.1);
             self.bound.truncate(marks.2);
@@ -2834,7 +2860,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let out = Outcome::Failed(m.clone());
                 self.say_set_aside(wf, &out);
-                self.emit("1", &wf.name, "run.failed", 0, json!({"reason": m}));
+                let d = self.failed_with(&m);
+                self.emit("1", &wf.name, "run.failed", 0, d);
                 out
             }
         }
@@ -3102,7 +3129,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         &mut self,
         (a, p, attempt): (&str, &str, u32),
         (turn, key): (u32, &str),
-        handed: bool,
+        (handed, stands): (bool, &[u64]),
     ) -> bool {
         let Some(ear) = self.ear.clone() else {
             return false;
@@ -3119,7 +3146,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         let new: Vec<crate::tell::Word> = crate::tell::said(&ear)
             .into_iter()
-            .filter(|w| w.to.iter().any(|t| t == a) && !read.contains(&w.n))
+            .filter(|w| w.to.iter().any(|t| t == a))
+            .filter(|w| !read.contains(&w.n) && !stands.contains(&w.n))
             .collect();
         for w in &new {
             let n = self.journal.with(|j| j.events.len()) as u32;
@@ -3380,10 +3408,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(ev) = self.journal.recorded(&a, event, 0) {
             match &k.op {
                 KeepOp::Note { set, name, .. } => {
+                    let now = self.note_became(&ev);
                     self.noted(
                         set.as_deref(),
                         name,
-                        ev["data"]["now"].clone(),
+                        now,
                         ev["data"]["version"].as_u64().unwrap_or(0),
                     );
                 }
@@ -3463,7 +3492,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     start,
                     run: self.run_id.clone(),
                 };
-                let res = match alone {
+                let mut res = match alone {
                     true => self.kept_where(set.as_deref(), &key, &op).map_err(&fail)?,
                     false => match self.keep_here(&key, &k.label(), op)? {
                         Some(res) => res,
@@ -3483,6 +3512,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             d["shared"] = json!(s);
                             if self.file.per_run(s) {
                                 d["per_run"] = json!(true);
+                                let long = self.journal.with(|j| {
+                                    let before = j.of_kind("note.written").rev();
+                                    crate::until::said_whole(before, &full, &d["now"])
+                                });
+                                if let Some((n, whole)) = long.filter(|_| *add) {
+                                    let d = d.as_object_mut().expect("it is a record");
+                                    d.remove("now");
+                                    d.insert("items".into(), json!(n));
+                                    d.insert("whole".into(), json!(whole));
+                                }
                             }
                         }
                         d
@@ -3491,7 +3530,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.noted(
                     set.as_deref(),
                     name,
-                    res["value"].clone(),
+                    res["value"].take(),
                     res["version"].as_u64().unwrap_or(0),
                 );
                 drop(turn);
@@ -3530,7 +3569,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
                 let mut work_v = self.work_value(q, work)?;
-                self.as_the_queue_says(q, &mut work_v);
+                crate::keep::as_the_queue_says(q, &mut work_v);
                 if crate::attributes::hands_on(self.file) {
                     work_v["trail"] = json!(self.trail_of(queue, &id));
                 }
@@ -3625,7 +3664,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let mut work_v = self.work_value(q, work)?;
                 // Another time: it goes where the queue says still.
                 if work_v.get("expires").is_some() {
-                    self.as_the_queue_says(q, &mut work_v);
+                    crate::keep::as_the_queue_says(q, &mut work_v);
                 }
                 let op = Op::Mark {
                     queue: queue.clone(),
@@ -3685,7 +3724,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, value) = self.item(q, item).map_err(&fail)?;
                 let mut work_v = self.work_value(q, work)?;
-                self.as_the_queue_says(q, &mut work_v);
+                crate::keep::as_the_queue_says(q, &mut work_v);
                 if crate::attributes::hands_on(self.file) {
                     work_v["trail"] = json!(self.trail_of(queue, &id));
                 }
@@ -3905,10 +3944,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The most pressing first, then the soonest due, then the oldest.
                 ready.sort_by_key(|x| x.2);
                 let own = crate::testing::own_fields(self.file, q);
+                let limit = match limit {
+                    None => None,
+                    Some(Width::Fixed(n)) => Some((*n).max(0) as usize),
+                    Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
+                        Some(n) if n >= 0 => Some(n as usize),
+                        got => {
+                            return Err(Stop::Failed(format!(
+                                "`{queue}.ready limit {src}`: it is a count of items, 0 or more, not {}",
+                                got.map_or("this".to_string(), |n| n.to_string())
+                            )))
+                        }
+                    },
+                };
                 let op = Op::Take {
                     queue: queue.clone(),
                     ids: ready.into_iter().map(|(i, u, _)| (i, u)).collect(),
-                    limit: limit.map(|l| l.max(0) as usize),
+                    limit,
                     wip: q.wip.map(|w| w.max(0) as usize),
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
@@ -4042,6 +4094,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let ms = expr::duration_ms(d).unwrap_or(0).max(0) as u64;
                 return Ok(json!(self.clock() + ms));
             }
+            crate::ast::Due::Times(e, unit) => {
+                let times = self.ev(e)?;
+                let ms = crate::number::times(&times, unit)
+                    .map_err(|why| Stop::Failed(format!("`{word} in`: {why}")))?;
+                return Ok(json!(self.clock() + ms));
+            }
             crate::ast::Due::At(e) => e,
         };
         let t = self.ev(e)?;
@@ -4052,22 +4110,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => Err(Stop::Failed(format!(
                 "`{word}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
             ))),
-        }
-    }
-
-    /// What the queue says of every item that is carried to it: how long it
-    /// is for anybody, and where it goes then.
-    fn as_the_queue_says(&self, q: &crate::ast::QueueDecl, work: &mut Value) {
-        let Some((long, to)) = &q.expires else { return };
-        if !work.is_object() {
-            *work = json!({});
-        }
-        work["lasts"] = json!(expr::duration_ms(long).unwrap_or(0).max(0));
-        if let Some(to) = to {
-            if !work["gone"].is_object() {
-                work["gone"] = json!({});
-            }
-            work["gone"]["to"] = json!(to);
         }
     }
 
@@ -4617,7 +4659,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if new && !self.in_hook {
             let key = event.as_ref().and_then(|e| e["k"].as_str()).unwrap_or("");
             let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
-            for h in self.hooks.clone() {
+            for (i, h) in self.hooks.clone().into_iter().enumerate() {
                 if let Hook::OnEvent(k, acts) = h {
                     if k == kind {
                         // What was just made or written is told by the event:
@@ -4627,7 +4669,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             "output": data["output"],
                             "event": {"kind": kind, "path": path, "data": data},
                         });
-                        self.actions(acts, addr, path, &format!("on event {k}"), &of);
+                        self.actions(acts, addr, path, &format!("on event {k}"), &of, Some(i));
                     }
                 }
             }
@@ -4654,7 +4696,51 @@ impl<'a, 'h> Runtime<'a, 'h> {
         ])
     }
 
-    fn actions(&mut self, acts: &'a [Action], addr: &str, path: &str, origin: &str, end: &Value) {
+    /// Which of the hooks that hold here says this `on fail`.
+    fn hook_of(&self, acts: &'a [Action]) -> Option<usize> {
+        self.hooks.iter().rposition(|h| match h {
+            Hook::OnFail(all, _) => all.as_ptr_range().contains(&acts.as_ptr()),
+            _ => false,
+        })
+    }
+
+    /// A workflow is called: it reads what it is given, `own`, and nothing of
+    /// its caller's.
+    fn goes_in(&mut self, own: HashMap<String, Value>) {
+        let around = std::mem::replace(&mut self.scopes, vec![own]);
+        self.callers.push((self.hooks.len(), Arc::new(around)));
+    }
+
+    fn comes_out(&mut self) {
+        let (_, around) = self.callers.pop().expect("a workflow was called");
+        self.scopes = Arc::try_unwrap(around).unwrap_or_else(|a| (*a).clone());
+    }
+
+    /// `f`, played with the names of the workflow that says the hook `hook`.
+    /// A gate of the program's `policy` is no workflow's: it reads what is there.
+    fn in_names_of<T>(&mut self, hook: Option<usize>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let hook = hook.filter(|h| *h >= self.file.policy_gates.len());
+        let of = hook.and_then(|h| self.callers.iter().find(|(held, _)| h < *held));
+        let Some(names) = of.map(|(_, names)| (**names).clone()) else {
+            return f(self);
+        };
+        let around = std::mem::replace(&mut self.scopes, names);
+        let out = f(self);
+        self.scopes = around;
+        out
+    }
+
+    /// `hook`: which of the hooks that hold here it is, where the step is not
+    /// its workflow's own.
+    fn actions(
+        &mut self,
+        acts: &'a [Action],
+        addr: &str,
+        path: &str,
+        origin: &str,
+        end: &Value,
+        hook: Option<usize>,
+    ) {
         // What a failure's own hooks say reaches a person about it.
         if matches!(origin, "on error" | "timeout")
             && acts
@@ -4677,16 +4763,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // What it ended for, under the program's own names,
                     // which win.
                     let ended = self.what_ended_it(end);
-                    self.scopes.insert(0, ended);
-                    let m = self.render(msg);
-                    self.scopes.remove(0);
+                    let m = self.in_names_of(hook, |me| {
+                        me.scopes.insert(0, ended);
+                        let m = me.render(msg);
+                        me.scopes.remove(0);
+                        m
+                    });
                     self.note(addr, path, role, &m);
                 }
                 Action::Emit(e) => {
                     let ended = self.what_ended_it(end);
-                    self.scopes.insert(0, ended);
-                    let said = self.spoken(e);
-                    self.scopes.remove(0);
+                    let said = self.in_names_of(hook, |me| {
+                        me.scopes.insert(0, ended);
+                        let said = me.spoken(e);
+                        me.scopes.remove(0);
+                        said
+                    });
                     let n = self.trigger ^ key_of(&[origin, &e.signal]);
                     let (a, p) = (format!("{addr}@{n:08x}"), format!("{path}/{}", e.signal));
                     let sent = said.and_then(|s| self.send_signal(&a, &p, &e.signal, s, None));
@@ -4793,16 +4885,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         addr: &str,
         path: &str,
     ) {
-        let of = self.hooks.iter().rposition(|h| match h {
-            Hook::OnFail(all, _) => all.as_ptr_range().contains(&acts.as_ptr()),
-            _ => false,
-        });
+        let of = self.hook_of(acts);
         let held = of.is_some_and(|h| self.apart.is_some_and(|n| h < n));
         for act in acts {
             let Action::Notify(role, msg) = act else {
                 continue;
             };
-            let message = self.render_with(msg, told);
+            let message = self.in_names_of(of, |me| me.render_with(msg, told));
             if !held {
                 self.note(addr, path, role, &message);
                 self.heard();
@@ -4855,13 +4944,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn around(&mut self, before: bool, target: Target, addr: &str, path: &str) {
-        for h in self.hooks.clone() {
+        for (i, h) in self.hooks.clone().into_iter().enumerate() {
             match h {
                 Hook::Before(t, acts) if before && *t == target => {
-                    self.actions(acts, addr, path, "before", &Value::Null)
+                    self.actions(acts, addr, path, "before", &Value::Null, Some(i))
                 }
                 Hook::After(t, acts) if !before && *t == target => {
-                    self.actions(acts, addr, path, "after", &Value::Null)
+                    self.actions(acts, addr, path, "after", &Value::Null, Some(i))
                 }
                 _ => {}
             }
@@ -4887,14 +4976,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if b.credits.is_some_and(|c| b.used + 1 > c) {
                 return Err("the workflow's credits are spent");
             }
-            if b.ms.is_some_and(|m| b.used_ms >= m) {
-                return Err("the workflow's time is spent");
-            }
         }
+        self.time_left()?;
         for b in &self.budgets {
             b.lock().unwrap().used += 1;
         }
         Ok(())
+    }
+
+    /// Whether the time of every budget around has something left: asked
+    /// before each model turn, and before each `call`.
+    fn time_left(&self) -> Result<(), &'static str> {
+        let over = |b: &Arc<Mutex<Spend>>| {
+            let b = b.lock().unwrap();
+            b.ms.is_some_and(|m| b.used_ms >= m)
+        };
+        match self.budgets.iter().any(over) {
+            true => Err("the workflow's time is spent"),
+            false => Ok(()),
+        }
     }
 
     /// Asks a human and stops this branch until the journal holds the answer.
@@ -5114,7 +5214,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(addr, path, "workflow.done", 0, json!({"def": wf.def}));
             }
             Err(Stop::Failed(m)) => {
-                self.emit(addr, path, "workflow.failed", 0, json!({"reason": m}))
+                let d = self.failed_with(m);
+                self.emit(addr, path, "workflow.failed", 0, d)
             }
             Err(Stop::Waiting) => {}
             Err(Stop::Cancelled) => {}
@@ -5156,20 +5257,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for h in &b.hooks {
                 if let Hook::OnError(acts) = h {
                     if end["status"] == "failed" {
-                        self.actions(acts, addr, path, "on error", &end);
+                        self.actions(acts, addr, path, "on error", &end, None);
                     }
                 }
             }
             for h in &b.hooks {
                 if let Hook::OnCancel(acts) = h {
                     if end["status"] == "cancelled" {
-                        self.actions(acts, addr, path, "on cancel", &end);
+                        self.actions(acts, addr, path, "on cancel", &end, None);
                     }
                 }
             }
             for h in &b.hooks {
                 if let Hook::OnFinalize(acts) = h {
-                    self.actions(acts, addr, path, "on finalize", &end);
+                    self.actions(acts, addr, path, "on finalize", &end, None);
                 }
             }
         }
@@ -5425,13 +5526,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             || self.leaves(long);
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
-                        self.emit(
-                            &a,
-                            &p,
-                            "wait.started",
-                            0,
-                            json!({"for": said, "until": self.clock() + long, "def": w.def, "parked": parked}),
-                        );
+                        let mut d = json!({"for": said, "until": self.clock() + long, "def": w.def, "parked": parked});
+                        if w.limit {
+                            d["limit"] = json!(true);
+                        }
+                        self.emit(&a, &p, "wait.started", 0, d);
                         let until = self
                             .journal
                             .recorded(&a, "wait.started", 0)
@@ -5699,7 +5798,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if crate::attributes::hands_on(self.file) {
                         scope.insert(crate::attributes::AROUND.into(), self.trail_here());
                     }
-                    let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+                    self.goes_in(scope);
                     // Called for an item, all it is given is that item's.
                     let around = self.item_at;
                     self.item_at = around.map(|_| 0);
@@ -5732,7 +5831,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(of) = loops {
                         (self.rounds, self.round_reads, self.round_measures) = of;
                     }
-                    self.scopes = saved;
+                    self.comes_out();
                     self.item_at = around;
                     let v = res?;
                     self.bind(&r.out_name, v);
@@ -6766,7 +6865,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn step_fails(&mut self, x: &'a crate::ast::Fail, addr: &str, path: &str, idx: &str) -> Stop {
         use crate::ast::Why;
         let mut d = match &x.why {
-            Why::Words(words, kind, code) => {
+            Why::Words(words, kind, named) => {
                 let why = match self.text_of(words, "the reason of this `fail`") {
                     Ok(why) => why,
                     Err(e) => return Stop::Failed(e),
@@ -6775,9 +6874,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(k) = kind {
                     d["kind"] = json!(k.name());
                 }
-                if let Some(code) = code {
-                    match self.text_of(code, "the `code` of this `fail`") {
-                        Ok(code) => d["code"] = json!(code),
+                for (what, words) in [("code", &named.code), ("title", &named.title)] {
+                    let Some(words) = words else { continue };
+                    match self.text_of(words, &format!("the `{what}` of this `fail`")) {
+                        Ok(said) => d[what] = json!(said),
                         Err(e) => return Stop::Failed(e),
                     }
                     d["kind"] = json!(kind.unwrap_or(FailKind::Other).name());
@@ -8391,12 +8491,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let key = charge.map_or("plain".to_string(), |c| c.key());
                 // The failure says what it was, to whoever is told of it.
                 let mut told = xtold.unwrap_or_default();
-                for (name, value) in failure_values(&last, &self.journal.last_error(&a)) {
-                    if !told.contains_key(name) && !self.scopes.iter().any(|s| s.contains_key(name))
-                    {
-                        told.insert(name.to_string(), value);
+                let hook = self.hook_of(xpolicy);
+                let said = failure_values(&last, &self.journal.last_error(&a));
+                self.in_names_of(hook, |me| {
+                    for (name, value) in said {
+                        if !told.contains_key(name)
+                            && !me.scopes.iter().any(|s| s.contains_key(name))
+                        {
+                            told.insert(name.to_string(), value);
+                        }
                     }
-                }
+                });
                 let told_with = Some(told);
                 let last_kind = last["kind"].as_str().and_then(FailKind::parse);
                 let last_kind = last_kind.unwrap_or(FailKind::Other);
@@ -8415,7 +8520,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     return self.task_failed_as(&a, &p, &why, last_kind);
                 };
-                let message = self.render_with(msg, told_with.as_ref());
+                let message = self.in_names_of(hook, |me| me.render_with(msg, told_with.as_ref()));
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
                 let context = json!({"task": t.name, "last_error": self.journal.last_error(&a),
                     "kind": last_kind.name()});
@@ -8964,11 +9069,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         call: Option<Value>,
     ) -> Result<(), Fault> {
         // Not waited for past the time the step has (`within: 2m`).
-        let late = crate::quiet::allowed().filter(|most| ms > *most);
+        let begun = self.until.and_then(|_| {
+            let e = self.journal.recorded(at, "wait.started", 0)?;
+            Some((e["data"]["late"] == true).then(|| e["data"]["ms"].as_u64().unwrap_or(0)))
+        });
+        // What is left of the time of several steps was looked at as the
+        // answer began.
+        let late = match begun {
+            Some(late) => late,
+            None => crate::quiet::allowed().filter(|most| ms > *most),
+        };
         let ms = late.unwrap_or(ms);
         let there = match late {
             Some(ms) => Err(Fault::Kinded(
-                Failure::of_model("", &crate::quiet::late(ms)),
+                Failure::of_model("", &crate::quiet::late_of(ms)),
                 0,
             )),
             None => Ok(()),
@@ -8981,6 +9095,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(s) = so_far {
             said["so_far"] = json!(s);
         }
+        if self.until.is_some() && late.is_some() {
+            said["late"] = json!(true);
+        }
         // The call that is out: a test counts it while it is.
         if let Some(call) = call {
             said["call"] = call;
@@ -8991,7 +9108,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if now < until {
             return Err(Fault::Waiting);
         }
-        self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
+        // It is the workflow's time, as that of a real answer is.
+        self.charge(0, ms as i64);
+        let mut over = json!({"why": "answer"});
+        // (Of a call that was too late, `tool.returned` says how long.)
+        let of_a_task = at
+            .rsplit_once("#answer")
+            .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if late.is_none() || of_a_task {
+            over["ms"] = json!(ms);
+        }
+        self.emit(at, p, "wait.done", 0, over);
         there
     }
 
@@ -10566,6 +10693,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut room = room::Room::default();
         // The words of people it has read, by their place among the run's.
         let mut heard: Vec<u64> = vec![];
+        // Those that stand in what was said before it had the task: read
+        // there, at their place, they are not new.
+        let stands = match &desk {
+            Some(d) => {
+                (self.journal).with(|j| crate::desks::stands(j.at(a), &agent.name, d.hands.led))
+            }
+            None => vec![],
+        };
         // The turn before which it was asked for its result, in words that
         // say what it writes is taken as it.
         let mut asked_for: Option<u32> = None;
@@ -10725,7 +10860,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             // Said to it since: on record first, then read as above.
-            if held.is_none() && self.hear((a, p, attempt), (turn, &key), false) {
+            if held.is_none() && self.hear((a, p, attempt), (turn, &key), (false, &stands)) {
                 sieve.masker.take();
                 next = turn;
                 continue;
@@ -12623,7 +12758,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         next("agent.turn").is_some(),
                     )
                 });
-                if stood_back || !went_on && self.hear((a, p, attempt), (turn + 1, &after), true) {
+                if stood_back
+                    || !went_on && self.hear((a, p, attempt), (turn + 1, &after), (true, &stands))
+                {
                     for (id, name) in handed_in {
                         results.push(ToolResult {
                             id,
@@ -13060,7 +13197,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if crate::attributes::hands_on(self.file) {
             own.insert(crate::attributes::AROUND.into(), self.trail_here());
         }
-        let saved = std::mem::replace(&mut self.scopes, vec![own]);
+        self.goes_in(own);
         let around = self.item_at;
         self.item_at = around.map(|_| 0);
         let mut given: R<()> = Ok(());
@@ -13124,7 +13261,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.judge_at = judge_at;
         self.last_vote = last_vote;
         self.picking = picking;
-        self.scopes = saved;
+        self.comes_out();
         self.item_at = around;
         match &res {
             Ok(v) => {
@@ -15925,6 +16062,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(id) = &given {
             data["id"] = json!(id);
         }
+        // Whoever sends it on reads it in the record: told once it is there,
+        // or once the step has failed.
+        let mut _told = None;
         if let Some(inbox) = self.inbox.clone() {
             let fresh = inbox
                 .put(&sig)
@@ -15940,8 +16080,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(a, p, "signal.emitted", 0, data);
                 return Ok(());
             }
-            if let (true, Some(told)) = (fresh, &self.on_signal) {
-                told(&sig);
+            if fresh {
+                _told = self.on_signal.clone().map(|f| Tells(f, sig.clone()));
             }
         }
         // One that is past already is for nobody.
@@ -16177,38 +16317,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (Some(name), Some(inbox)) = (w.signal, self.inbox.clone()) {
             let since = self.journal.with(|j| crate::inbox::began(&j.events));
             let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
-            let taken = self.journal.with(|j| crate::inbox::taken(&j.events));
-            let list = inbox
-                .list(name, since, until, &taken)
-                .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
-            for s in list {
-                let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
-                if !fits || s.gone(self.clock()) {
-                    continue;
-                }
-                let with = crate::attributes::record(self.file, name, &s.brief(), false);
-                if let Some(cond) = w.cond {
-                    self.scopes.push(HashMap::from([
-                        (w.bind.to_string(), s.value.clone()),
-                        (crate::attributes::key(w.bind), with.clone()),
-                    ]));
-                    let r = self.eval(cond);
-                    self.scopes.pop();
-                    match r {
-                        Ok(Value::Bool(true)) => {}
-                        Ok(Value::Bool(false)) => continue,
-                        Ok(v) => {
-                            return Err(Stop::Failed(format!(
-                                "`where` of a wait for `{name}` is {v}, not true or false"
-                            )))
-                        }
-                        Err(m) => {
-                            return Err(Stop::Failed(format!(
-                                "`where` of a wait for `{name}`: {m}"
-                            )))
-                        }
+            let taken = self.journal.with(|j| j.taken());
+            let mut found: R<Option<(crate::inbox::Signal, Value)>> = Ok(None);
+            let now = self.clock();
+            inbox
+                .look(name, since, until, &taken, &mut |s| {
+                    let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
+                    if !fits || s.gone(now) {
+                        return true;
                     }
-                }
+                    let with = crate::attributes::record(self.file, name, &s.brief(), false);
+                    match self.is_awaited(w, name, s, &with) {
+                        Ok(false) => return true,
+                        Ok(true) => found = Ok(Some((s.clone(), with))),
+                        Err(e) => found = Err(e),
+                    }
+                    false
+                })
+                .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+            drop(taken);
+            if let Some((s, with)) = found? {
                 // This line is what makes the signal this run's: from here the
                 // journal answers, not the inbox.
                 let mut d = json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
@@ -16229,6 +16357,32 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(None);
         }
         Err(Stop::Waiting)
+    }
+
+    /// Whether a signal is one that the `where` of the wait holds for.
+    fn is_awaited(
+        &mut self,
+        w: &SigWait,
+        name: &str,
+        s: &crate::inbox::Signal,
+        with: &Value,
+    ) -> R<bool> {
+        let Some(cond) = w.cond else {
+            return Ok(true);
+        };
+        self.scopes.push(HashMap::from([
+            (w.bind.to_string(), s.value.clone()),
+            (crate::attributes::key(w.bind), with.clone()),
+        ]));
+        let r = self.eval(cond);
+        self.scopes.pop();
+        match r {
+            Ok(Value::Bool(yes)) => Ok(yes),
+            Ok(v) => Err(Stop::Failed(format!(
+                "`where` of a wait for `{name}` is {v}, not true or false"
+            ))),
+            Err(m) => Err(Stop::Failed(format!("`where` of a wait for `{name}`: {m}"))),
+        }
     }
 
     /// `follow`: looks with a tool, and looks again after each interval (or
@@ -16655,7 +16809,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             false => json!({"after": after}),
                         },
                     );
-                    self.actions(acts, &a, &p, "timeout", &Value::Null);
+                    self.actions(acts, &a, &p, "timeout", &Value::Null, None);
                     if acts.iter().any(|x| matches!(x, Action::Abort)) {
                         return Err(Stop::Failed(format!("{p}: no answer after {after}")));
                     }

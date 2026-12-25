@@ -102,12 +102,12 @@
 (assignment
   right: (identifier) @keyword.control.exception
   (#eq? @keyword.control.exception "try"))
-; `fail "none left" as validation code "out_of_stock"`
+; `fail "none left" as validation code "out_of_stock" title "Out of stock"`
 (clause
   (identifier) @keyword
   .
   (string)
-  (#eq? @keyword "code"))
+  (#any-of? @keyword "code" "title"))
 ; `backoff 2s plus 5s up to 1m`
 (clause
   (identifier) @keyword
@@ -243,7 +243,9 @@
   (#eq? @keyword "as"))
 (for_expression
   (identifier) @keyword.control.repeat
-  (#any-of? @keyword.control.repeat "parallel" "first" "limit" "isolated" "as" "it" "comes" "until"))
+  (#any-of? @keyword.control.repeat "parallel" "first" "isolated" "as" "it" "comes" "until"))
+(for_expression
+  ["where" "limit"] @keyword.control.repeat)
 (for_more
   ["and" "each" "signal" "where" "until" "once"] @keyword.control.repeat)
 ((identifier) @variable.builtin

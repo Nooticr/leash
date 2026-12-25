@@ -1,0 +1,12 @@
+use roles { owner, legacy }
+type Envelope { id: Text, body: Text }
+api line { url: "http://127.0.0.1:22512"  tries: 1
+  tool send(e: Envelope) -> Text post "/bus" body e "x"
+  tool raw(x: Text) -> Text post "/raw" body x "x"
+}
+workflow wrap(x: Text) -> Text {
+  route post "/xml" as legacy { open: yes  body: x  wait: 20s }
+  call send(e: Envelope { id: "1", body: x }) -> a: Text
+  call raw(x: x) -> b: Text
+  return "sent {x.len}"
+}

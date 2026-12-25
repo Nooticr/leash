@@ -120,6 +120,12 @@ fn the_fifth_raters_programs_still_pass() {
     rated("seventeenth", 143, 401);
 }
 
+/// The eighteenth's: what the seventeenth had not called whole, and a few that it had.
+#[test]
+fn the_sixth_raters_programs_still_pass() {
+    rated("eighteenth", 81, 251);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [

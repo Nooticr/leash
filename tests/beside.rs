@@ -130,7 +130,7 @@ test "half of an odd one" {
     assert_eq!(all[0].failures, Vec::<String>::new());
     let m = &all[1].failures[0];
     assert!(
-        m.contains("the run is waiting (the run of `half` before it failed: "),
+        m.contains("the run is waiting (waiting for the signal `told`; the run of `half` before it failed: "),
         "{m}"
     );
 }

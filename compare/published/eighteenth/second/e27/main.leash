@@ -1,0 +1,121 @@
+// E27 Scatter-Gather: the page's example, an item that is not in stock is asked of all suppliers
+use roles { owner, shop, partner }
+
+policy { egress allow ["http://127.0.0.1", "*.example"] }
+
+type Supplier { name: Text, at: Url }
+type Quote { from: Text, cents: Int, days: Int }
+type Item { id: Text, what: Text }
+type Best { item: Text, best: Quote?, of: Int, silent: List<Text> }
+
+/// what an auction says and hears
+type Call { rfq: Text, item: Item }
+type Bid { rfq: Text, quote: Quote }
+signal wanted: Call
+signal bid: Bid
+
+api suppliers {
+  tries: 1
+  tool quote(to: Url, what: Text) -> Quote? get "{to}" "What it costs there, and when it can be there; none where they have none."
+}
+
+fn best_of(all: List<Quote>) -> Quote? = all.filter(q => q.days <= 10).min_by(q => q.cents)
+
+/// 1. a recipient list: whoever is on it is asked at once; who fails or is too late does not hold up the others
+workflow fill(item: Item, ask_of: List<Supplier>, seconds: Int = 3) -> Best {
+  access { run: [owner, shop] }
+  route post "/fill" as shop { open: yes  wait: 30s }
+  got = for s in ask_of parallel 50 isolated as lost {
+    race {
+      call quote(to: s.at, what: item.what) -> q: Quote?
+      if q == none { fail "has none" }
+      yield Quote { ...q, from: s.name }
+    } or {
+      wait seconds * 1s
+      fail "too late"
+    }
+  }
+  return Best { item: item.id, best: best_of(got), of: ask_of.len, silent: lost.map((n, why) => "{ask_of.at(n).name}: {why}") }
+}
+
+/// 2. an auction: published to whoever listens; bids come back one by one, until the time is over or three are in
+workflow auction(item: Item, seconds: Int = 3) -> Best {
+  access { run: [owner, shop] }
+  let rfq = uuid()
+  emit wanted(Call { rfq: rfq, item: item })
+  let opening = Bid { rfq: rfq, quote: Quote { from: "", cents: 0, days: 0 } }
+  bids = for b in [opening] and each signal bid where b.rfq == rfq parallel 50 {
+    if b.quote.from == "" { wait seconds * 1s } else { yield b.quote }
+  }
+  return Best { item: item.id, best: best_of(bids), of: bids.len, silent: [] }
+}
+
+/// 3. the first two that answer are enough, and the others are let go
+workflow quick(item: Item, ask_of: List<Supplier>) -> Best {
+  access { run: [owner, shop] }
+  got = for s in ask_of parallel 50 first 2 {
+    call quote(to: s.at, what: item.what) -> q: Quote?
+    if q != none { yield Quote { ...q, from: s.name } }
+  }
+  return Best { item: item.id, best: best_of(got), of: got.len, silent: [] }
+}
+
+/// one who takes part in auctions, unknown to the one that asks
+workflow bidder_ana(c: Call) -> Text {
+  on signal wanted as partner
+  access { run: [owner, partner] }
+  emit bid(Bid { rfq: c.rfq, quote: Quote { from: "ana", cents: 900, days: 3 } })
+  return "said"
+}
+workflow bidder_bo(c: Call) -> Text {
+  on signal wanted as partner  skip c when c.item.what != "lamp"
+  access { run: [owner, partner] }
+  emit bid(Bid { rfq: c.rfq, quote: Quote { from: "bo", cents: 700, days: 4 } })
+  return "said"
+}
+
+test "all are asked at once, the best is taken; one is down, one has none, one too late" {
+  run fill(item: { id: "i1", what: "lamp" }, ask_of: [
+    { name: "ana", at: "https://a.example/q" }, { name: "bo", at: "https://b.example/q" }, { name: "cy", at: "https://c.example/q" },
+    { name: "di", at: "https://d.example/q" }, { name: "ed", at: "https://e.example/q" }], seconds: 5) as owner
+  tool quote when to == "https://a.example/q" takes 2s returns { from: "x", cents: 900, days: 2 }
+  tool quote when to == "https://b.example/q" takes 2s returns { from: "x", cents: 800, days: 9 }
+  tool quote when to == "https://c.example/q" fails "503 down"
+  tool quote when to == "https://d.example/q" returns none
+  tool quote when to == "https://e.example/q" takes 1m returns { from: "x", cents: 1, days: 1 }
+  later 6s
+  expect done
+  expect result.best?.from == "bo"
+  expect result.silent.len == 3
+}
+
+test "the best price that comes too late in days is not the best" {
+  run fill(item: { id: "i1", what: "lamp" }, ask_of: [{ name: "ana", at: "https://a.example/q" }, { name: "bo", at: "https://b.example/q" }]) as owner
+  tool quote when to == "https://a.example/q" returns { from: "x", cents: 900, days: 2 }
+  tool quote when to == "https://b.example/q" returns { from: "x", cents: 100, days: 90 }
+  expect result.best?.from == "ana"
+}
+
+test "an auction: bids of this one alone, until the time is over" {
+  given rfq = "rfq-1"
+  run auction(item: { id: "i1", what: "lamp" }, seconds: 7200) as owner
+  expect emitted wanted
+  signal bid({ rfq: "rfq-1", quote: { from: "ana", cents: 900, days: 3 } })
+  signal bid({ rfq: "rfq-2", quote: { from: "zoe", cents: 1, days: 1 } })
+  later 1h
+  signal bid({ rfq: "rfq-1", quote: { from: "bo", cents: 700, days: 4 } })
+  expect waiting
+  later 61m
+  expect result.best?.from == "bo"
+  expect result.of == 2
+}
+
+test "the first two are enough" {
+  run quick(item: { id: "i1", what: "lamp" }, ask_of: [
+    { name: "ana", at: "https://a.example/q" }, { name: "bo", at: "https://b.example/q" }, { name: "cy", at: "https://c.example/q" }]) as owner
+  tool quote when to == "https://a.example/q" takes 9s returns { from: "x", cents: 1, days: 2 }
+  tool quote when to == "https://b.example/q" takes 1s returns { from: "x", cents: 800, days: 9 }
+  tool quote when to == "https://c.example/q" takes 2s returns { from: "x", cents: 600, days: 9 }
+  later 3s
+  expect result.best?.from == "cy"
+}

@@ -351,6 +351,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if r.isolated.is_some() {
             self.apart = Some(self.hooks.len());
         }
+        let until = self.until;
+        if let (Some(_), Some(Step::Wait(w))) = (&r.limit, r.ways.last().and_then(|w| w.first())) {
+            let own = self.held_until(w, addr, &format!("{idx}[1]"))?;
+            // One within another has no more than is left of it.
+            self.until = Some(until.map_or(own, |around| around.min(own)));
+        }
         let came = self.contest(
             &Contest {
                 lanes: Mutex::new(lanes),
@@ -368,6 +374,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             idx,
         );
         self.apart = around;
+        self.until = until;
         let came = came?;
         if came.short {
             let each: Vec<String> = came
@@ -1119,11 +1126,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return first;
         };
         let now = self.clock();
-        let all = self.journal.with(|j| {
-            let any = j.of_kind("signal.waiting").next().is_some();
-            any.then(|| crate::inbox::heard_at(&j.events, &**inbox, now, |a| at.lane(a).is_some()))
-        });
-        for (addr, moment) in all.into_iter().flatten() {
+        let all = self
+            .journal
+            .with(|j| j.heard_at(&**inbox, now, |a| at.lane(a).is_some()));
+        for (addr, moment) in all {
             let Some(lane) = at.lane(&addr) else {
                 continue;
             };

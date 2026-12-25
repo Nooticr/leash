@@ -1,0 +1,40 @@
+// O35 Errors as things: type, status, instance, title, detail. `main` is played for real against standin.py, whose /problem answers an RFC 9457 problem.
+use roles { owner }
+
+type Problem { type: Url, title: Text, status: Int, detail: Text, instance: Text? }
+
+api shop {
+  url: "http://127.0.0.1:22200"
+  tries: 1
+  tool pay() -> Json  get "/problem" "Fails with a problem of its own."
+  tool pay_whole() -> HttpReply  get "/problem" "The same, read as a reply."
+}
+
+// what the engine makes of it: a Failure
+workflow as_failure() -> Failure {
+  call pay() -> x: Json? { on fail { retry 0 skip } }
+  return work(x).failure ?? Failure { kind: "other", reason: "nothing failed" }
+}
+
+// all five by hand: the reply read as the program's own type; such a value cannot be what `fail` raises
+workflow as_problem() -> Problem? {
+  call pay_whole() -> r: HttpReply
+  return if r.status >= 400 { Problem.from_json(r.body) } else { none }
+}
+
+main() -> Text {
+  run as_failure() -> f
+  run as_problem() -> p
+  say failure: f
+  say problem: p
+  return "type {f.code ?? "-"}, status {f.status ?? 0}, step {f.step ?? "-"}, detail only inside the reason: {f.reason.contains("30 is asked")}; {p?.title ?? "-"}"
+}
+
+test "a failure is a value with its parts" {
+  run as_failure() as owner
+  tool pay fails "422 \{\"type\": \"https://e.example/errors/no-credit\", \"title\": \"No credit\", \"detail\": \"30 is asked\"\}"
+  expect result.code == "https://e.example/errors/no-credit"
+  expect result.status == 422
+  expect result.step == "x"
+  expect result.kind == "validation"
+}

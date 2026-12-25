@@ -1,0 +1,46 @@
+program petstore.orders { version: "1.4.0" }
+use roles { owner }
+
+/// Expressions stand where they are used: in a text, a path, a header, a query, a condition, a wait, a limit.
+api pets {
+  url: PETS_URL
+  tool find(id: Int, trace: Text as header "X-Trace", lang: Text = "en") -> Json reads get "/pet/{id}" "A pet."
+}
+
+/// The expression language of the specification, as a program of the machine.
+tools box { allow: [jq]  reads: [jq]  timeout: 5s }
+
+type Asked { ids: List<Int>, secs: Int }
+
+main(a: Json) -> Text {
+  let asked = Asked { ids: (a.at("order.pets")?.items ?? []).filter_map(p => p.at("id")?.int), secs: a.at("secs")?.int ?? 1 }
+  let id_of_run = run_id()
+  all = for id in asked.ids {
+    if id % 2 == 0 && asked.ids.len > 1 { wait asked.secs * 1s }
+    call find(id: id, trace: if id > 9 { "{id_of_run}/big" } else { "small" }) -> pet: Json { within: (asked.secs + 1) * 1s }
+    yield pet
+  }
+  let names = all.filter_map(p => p.at("name")?.text).sort
+  let dear = all.filter(p => (p.at("price")?.number ?? 0.0) > 10.0).len
+  return "{names.join(", ").upper}, {dear} dear"
+}
+
+/// Written in jq, chosen while it runs.
+workflow by_jq(doc: Json, expression: Text) -> Json {
+  call jq(args: ["-c", expression], stdin: doc.to_json) -> out: Text
+  return Json.from_json(out)
+}
+
+test "worked out as it goes" {
+  run main(a: { order: { pets: [{ id: 7 }, { id: 12 }, { name: "none" }] } }) as owner
+  tool find when id == 7 returns { name: "tom", price: 12.5 }
+  tool find when id == 12 returns { name: "ada" }
+  later 1s
+  expect result == "ADA, TOM, 1 dear"
+  expect called find(id: 7, trace: "small")
+}
+
+test "an expression that finds nothing says what stands for it" {
+  run main(a: { other: true }) as owner
+  expect result == ", 0 dear"
+}

@@ -1,0 +1,71 @@
+// E28 Routing Slip: the page's example, orders that need other validations each
+use roles { owner, shop }
+
+policy { egress allow ["http://127.0.0.1", "*.example"] }
+
+type Kind = "purchase_order" | "credit_card"
+type Order { id: Text, kind: Kind, by_vpn: Bool, body: Text, cents: Int, seen: List<Text> }
+enum Step { Decrypt, Authenticate, CreditCard, Limit(most: Int) }
+
+queue rejects: Order by id       // the exception channel
+
+/// the component at the beginning: works out the slip of each message
+fn slip_of(o: Order) -> List<Step> = [
+  ...(if o.by_vpn { [] } else { [Decrypt, Authenticate] }),
+  ...(if o.kind == "credit_card" { [CreditCard, Limit(most: 100000)] } else { [Limit(most: 5000000)] }),
+]
+
+api checks {
+  url: "http://127.0.0.1:22512"  tries: 1
+  tool decrypt(o: Order) -> Order       post "/decrypt" body o "Decrypts it."
+  tool authenticate(o: Order) -> Order  post "/authenticate" body o "Who sent it."
+  tool credit(o: Order) -> Order        post "/credit" body o "Looks at the card."
+}
+
+workflow validate(order: Order) -> Text {
+  access { run: [owner, shop] }
+  let slip = slip_of(order)
+  passed = try {
+    walked = for step in slip {
+      let o = previous(after) ?? order
+      let after = match step {
+        Decrypt => { call decrypt(o: o) -> d: Order  yield d }
+        Authenticate => { call authenticate(o: o) -> a: Order  yield a }
+        CreditCard => { call credit(o: o) -> c: Order  yield c }
+        Limit(most) => {
+          if o.cents > most { fail "over {most}" as validation code "limit" }
+          yield Order { ...o, seen: o.seen + ["limit {most}"] }
+        }
+      }
+      yield after
+    }
+    yield walked.last ?? order
+  } on fail { skip }
+  if passed == none {
+    add rejects order "{work(passed).failure?.reason ?? ""}"
+    return "refused: {work(passed).failure?.code ?? "?"}"
+  }
+  return passed.seen.join(" > ")
+}
+
+test "a card over the open net goes through all four" {
+  run validate(order: { id: "a", kind: "credit_card", by_vpn: false, body: "x", cents: 900, seen: [] }) as owner
+  tool decrypt returns { id: "a", kind: "credit_card", by_vpn: false, body: "clear", cents: 900, seen: ["decrypt"] }
+  tool authenticate when o.body == "clear" returns { id: "a", kind: "credit_card", by_vpn: false, body: "clear", cents: 900, seen: ["decrypt", "authenticate"] }
+  tool credit returns { id: "a", kind: "credit_card", by_vpn: false, body: "clear", cents: 900, seen: ["decrypt", "authenticate", "credit"] }
+  expect called decrypt then authenticate then credit
+  expect result == "decrypt > authenticate > credit > limit 100000"
+}
+
+test "a purchase order over the VPN has one step" {
+  run validate(order: { id: "b", kind: "purchase_order", by_vpn: true, body: "x", cents: 900, seen: [] }) as owner
+  expect !called decrypt
+  expect !called credit
+  expect result == "limit 5000000"
+}
+
+test "a rule that is not met ends its way, on the exception channel" {
+  run validate(order: { id: "c", kind: "purchase_order", by_vpn: true, body: "x", cents: 9000000, seen: [] }) as owner
+  expect result == "refused: limit"
+  expect rejects.first.id == "c"
+}

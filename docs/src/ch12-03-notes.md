@@ -315,7 +315,7 @@ it is still open is not added twice, and keeps its history.
 | `defer fixes f until 2027-01-04` | carries it, ready on that date, where the program or the client is ([zone](std/time.md)), or at a moment |
 | `defer fixes f until connected(f.store)` | carries it, ready when a `rule` holds, asked each time a run looks |
 | `add fixes f replacing`, `defer fixes f replacing for 10m` | the same, and if the item is there already, what is said now takes the place of what was said |
-| `for f in fixes.ready limit 20 { … }` | takes what is ready, at most 20, and loops over it: the [urgent](#work-items-priority-due-next-evidence) first, then the first due, then the oldest |
+| `for f in fixes.ready limit 20 { … }` | takes what is ready, at most 20 (or as many as a value says: `limit most`), and loops over it: the [urgent](#work-items-priority-due-next-evidence) first, then the first due, then the oldest |
 | `close fixes f done` | ends the item |
 | `close fixes f blocked "why"` | ends it, saying why it could not be done |
 | `close fixes f done anyway` | ends it though a [person](ch11-08-people.md#a-queue-that-people-work) has it in hand; without `anyway` the step fails |
@@ -796,7 +796,7 @@ A queue is worked by runs, and looked after by its operator with these. One that
 |---|---|---|
 | queues, what is in each state, and the owner | `leash carried <program>` | `GET /carried` |
 | the items of a queue, who handled each last, with history | `leash carried <program> <queue> [state]` (`overdue` and `aside` too) | `GET /carried/{queue}[?state=]` |
-| hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` |
+| hand work in from outside | `… <queue> add JSON [replacing] [until DATE] [due DATE] [expires MOMENT] [priority high]`; it expires as the queue says where it says nothing | `POST /carried/{queue}` `{"item": …, "until"?, "due"?, "expires"?, "priority"?, "reason"?, "replacing"?}`; any other field is refused |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 | drop each item that is so, open or closed | `… <queue> drop --where 'kind == "old" && state == "ready"'` | `DELETE /carried/{queue}?where=…` |
 | take, pass on, note, by a person of a queue `for` them | `… <queue> take ID`, `pass ID NAME`, `note ID "…"`, with `--as` and `--who` | `POST /carried/{queue}/{id}/take\|pass\|note` |
@@ -1178,7 +1178,7 @@ test "without a hurry it has two hours" {
 An item that nobody has in hand at that moment is closed, `blocked`, with the reason `expired`. What follows `else` is said
 once: `notify owner "..."`, `emit unserved(ride)`, or both. One that a run or a person holds then is left to them.
 
-On the queue, `expires in 2h` is said of every item that says no time of its own. `to missed` puts what has expired in another
+The time may be worked out: `expires in ride.minutes * 1m`. On the queue, `expires in 2h` is said of every item that says no time of its own. `to missed` puts what has expired in another
 queue of the same items, where a person or another workflow finds it. `mark rides r expires in 1h` gives an item more time.
 
 `due` is the other time: a day by which it should be done. Past its `due` an item is late, and still to be done; past its

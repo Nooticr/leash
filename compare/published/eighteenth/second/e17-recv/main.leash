@@ -1,0 +1,13 @@
+use roles { owner, robot }
+type Ride { id: Text, from: Text }
+queue rides: Ride by id expires in 2h to missed
+queue missed: Ride by id
+signal offered: Ride
+workflow hear(r: Ride) -> Text {
+  on signal offered as robot
+  access { run: [owner, robot] }
+  let m = received(r)
+  let good_until = m?.expires ?? started.add_hours(1)
+  add rides r expires good_until
+  return m?.expires ?? "no limit"
+}

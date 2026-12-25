@@ -1,0 +1,62 @@
+use roles { owner }
+
+/// A named timeout: a number of seconds, given its unit where it is used.
+fn patience() -> Int = 5
+
+api stock {
+  url: "http://127.0.0.1:22101/stock"
+  oauth { token: "http://127.0.0.1:22101/token"  client: SHOP_ID  secret: SHOP_SECRET }
+  tool left(sku: Text) -> Int get "/{sku}" "How many are left."
+}
+
+api depot {
+  url: "http://127.0.0.1:22101/depot"
+  oauth { token: "http://127.0.0.1:22101/token"  client: SHOP_ID  secret: SHOP_SECRET }
+  tool hold_one(sku: Text) -> Text once post "/{sku}" "Keeps one aside, and gives its number."
+}
+
+main(sku: Text) -> Text {
+  run shared::care::reserve(sku) -> number
+  return number
+}
+
+workflow or_none(sku: Text) -> Text {
+  got = try { run shared::care::reserve(sku) -> number  yield number } on fail { skip }
+  if (work(got).failure?.code ?? "") == "out_of_stock" { return "sold out" }
+  return got ?? "not known"
+}
+
+/// The named timeout, used by two steps.
+workflow quick(sku: Text) -> Int {
+  call left(sku: sku) -> n: Int { within: patience() * 1s  on fail { abort } }
+  call left(sku: "{sku}-spare") -> m: Int { within: patience() * 1s  on fail { abort } }
+  return n + m
+}
+
+test "the named timeout" {
+  run quick(sku: "rug") as owner
+  tool left when sku == "rug" returns 1
+  tool left when sku == "rug-spare" takes 6s returns 2
+  later 5s
+  expect failed "5s"
+}
+
+test "the named retry policy" {
+  run main(sku: "lamp") as owner
+  tool left fails "503 busy" then returns 2
+  tool hold_one returns "H1"
+  expect result == "H1"
+}
+
+test "the named error, by its code" {
+  run or_none(sku: "rug") as owner
+  tool left returns 0
+  expect result == "sold out"
+}
+
+test "another failure is not that error" {
+  run or_none(sku: "rug") as owner
+  tool left fails "422 what"
+  expect result == "not known"
+  expect notified owner "stock.left"
+}

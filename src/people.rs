@@ -228,6 +228,20 @@ pub fn handed_to(
     first.or_else(|m| known.find_map(Result::ok).ok_or(m))
 }
 
+/// As which of these roles somebody who is named has work in hand, or null
+/// where nobody can tell: it may be for several, and the program has no list
+/// of its people.
+pub fn as_whom(file: Option<&File>, roles: &[&str], who: &str) -> Value {
+    let known = |f: &File| {
+        let theirs = |r: &&&str| crate::staff::known(f, r, who).is_ok();
+        roles.iter().find(theirs).filter(|_| f.people.is_some())
+    };
+    match roles {
+        [one] => json!(one),
+        _ => json!(file.and_then(known)),
+    }
+}
+
 /// Whether this person was asked for help with it, by name or as one of a
 /// role: they write on it, and one whose role it is may finish it too.
 fn is_helper(held: &Value, me: &Person) -> bool {
@@ -375,7 +389,9 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
             }
             "ask.begun" => held["begun"] = json!(at),
             "ask.passed" => {
-                held = json!({"by": d["by"], "who": d["to"], "from": d["who"], "at": at});
+                // (As which role: not that of whoever passed it on.)
+                let role = d.get("as").unwrap_or(&d["by"]);
+                held = json!({"by": role, "who": d["to"], "from": d["who"], "at": at});
                 if d["step"] == true {
                     held["from"] = json!(PROGRAM);
                 }
@@ -732,6 +748,9 @@ impl Journal {
                 let to = handed_to(with.file, &able, what, to)?;
                 let not = json!({"not": d["context"]["people"]["not"]});
                 is_for(&not, &Person::new(me.role, Some(&to)), None)?;
+                if what == "pass" {
+                    data["as"] = as_whom(with.file, &able, &to);
+                }
                 data["to"] = json!(to);
             }
             // The one person it was put to gives it back: to the role.
@@ -988,6 +1007,8 @@ pub struct OnItem {
     pub role: String,
     pub who: String,
     pub to: String,
+    /// The role that `to` has it as, or empty where nobody can tell.
+    pub to_role: String,
     pub note: String,
     /// Closed as done, and not as blocked.
     pub done: bool,
@@ -1408,6 +1429,10 @@ pub(crate) fn on_item(
             it["person"] = in_hands(p, to, now);
             if to != who {
                 it["person"]["from"] = json!(who);
+                it["person"]["by"] = match p.to_role.as_str() {
+                    "" => Value::Null,
+                    role => json!(role),
+                };
             }
             if p.what == "begin" {
                 it["person"]["begun"] = json!(now);

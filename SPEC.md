@@ -102,8 +102,8 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 10 years) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
 | `wait until desk.free > 0 timeout 3d -> held` | the run is parked until the program's notes, figures or queues are as it says, or the time is out (§6) |
 | `notify owner "text {x}"` | tells a role something, and waits for nobody; on record (`notify.sent`), told once |
-| `fail "reason"` | the workflow stops there, failed, for that reason. `fail "reason" as validation code "out_of_stock"` says its kind and a code, for who reads the failure (§6) |
-| `try { … } on fail { … }` | several steps that are one piece of work: tried again together, or gone on without (§6) |
+| `fail "reason"` | the workflow stops there, failed, for that reason. `fail "reason" as validation code "out_of_stock" title "Out of stock"` says its kind, a code and a title, for who reads the failure (§6) |
+| `try { … } on fail { … }` | several steps that are one piece of work: tried again together, or gone on without; `try within 10m { … }` gives them so long together (§6) |
 
 `return value` ends the workflow with its result: as its last step, or
 sooner, from inside an `if` or a `match` (§6). `undo { … }` says how what was
@@ -3101,9 +3101,9 @@ it is read up to 400 KB. A program that leaves its group (`setsid`, a
 daemon) still carries the call's mark: on Linux, the engine finds it by that
 and stops it when the call ends. What runs without the mark is beyond its
 reach: a program that drops its environment, and work handed to something
-already running (`sudo` with its own environment, `systemd-run`, `docker
-run -d`, a tmux server). The call still ends at its time; that program keeps
-running. A set with `allow` lists programs and nothing
+already running (`sudo` with its own environment, `systemd-run`, a tmux server, a container: `docker run` only asks a
+service for one, with or without `-d`). The call still ends at its time; that program keeps
+running. Give a container a name (`--name job-7`), and stop it by that name in the `on fail` of what ran it. A set with `allow` lists programs and nothing
 else. Ending well is an answer, and so is ending with 1 where it printed
 something and nothing on the error output (`diff`, a linter), or where it is a program that looks for something and found
 nothing (`grep`, `rg`, `pgrep`, `git grep`); anything else, a signal included, is
@@ -3745,6 +3745,7 @@ Three limits, for three questions.
 agent writer { provider: anthropic  model: "claude-sonnet-5-6"  quiet: 30s }   // silent for so long: given up
 api   render { url: "https://render.example"  timeout: 10m  quiet: 20s  … }    // one call, whatever it says
 task film { goal: "…"  within: 5m  on fail transient { retry 2 } }             // one attempt, turns and tools together
+shown = try within 1h { … } on fail { skip }                                   // several steps, their waits included
 call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on fail transient { retry 2 } }
 ```
 
@@ -3752,7 +3753,7 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
 |---|---|---|
 | `quiet` | an `agent`, a `tools`, an `api`; a `task`, a `call` | how long nothing at all may come |
 | `timeout` | an `agent`, a `tools`, an `api` | one answer of the model, one call: from its start to its end |
-| `within` | a `task`, a `call` | one attempt of the task, or one try of the call |
+| `within` | a `task`, a `call`; a `try`, a `run` | one attempt of the task, one try of the call; one go of the steps, or of the workflow, whatever they do or wait for |
 
 - **`quiet: 20s`** (1 second to 24 hours) tells what has stopped from what takes long. Any sign
   of life begins the count anew: a piece of a model's answer, or of its thinking; a keep-alive
@@ -3773,6 +3774,10 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
   1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
   time a person takes to approve a call is not counted, and the attempt has its time again after
   the yes. A workflow that the agent calls as a tool is let finish, and the limit looked at then.
+- **`try within 10m { … } on fail { … }`** and `run book(o) -> b { within: 10m  on fail { … } }` (1 second to 10 years; `n * 1m`) are for steps
+  together: tasks, calls, questions, waits, loops, what a workflow they run does. See [`try`](#several-steps-as-one-piece-of-work-try). A
+  whole workflow has its time so, with its steps between those braces and `on fail { abort }` after them: `budget { time: 12h }` counts
+  work, and not waiting.
 - **The other end is told.** A call or a model given up, for its time or because another way of a `race` came first, has
   its connection closed: the service sees it go, and a model stops writing what nobody reads. The tools of the engine
   that go out (`fetch_page`, `web_search`) are held to `within` and `quiet` like the others.
@@ -5646,7 +5651,7 @@ other, as if it had been written out:
   its own (`type Customer from "schemas/customer.yaml"`) has that name
   wherever another schema refers to it (`"$ref": "customer.yaml"`).
   `leash doc` shows every one with its fields.
-- **What a type cannot hold a value to** (`not`, `if`, `patternProperties`,
+- **What a type cannot hold a value to** (`not`, `if`, `patternProperties`, the `format` of a text,
   a pattern with a look-ahead, a field whose name is no name here) is no
   secret: `leash analyze` says of each that the type is looser than the
   schema. A field that the schema does not have is let through, also where
@@ -6352,6 +6357,11 @@ if order == none { return "not ordered: {work(order).failure?.reason ?? ""}" }
 - **A step's own `on fail` is played first.** What fails the `try` is a failure that
   step did not deal with: a `call` past its retries, a task out of attempts, a
   person's no, an `ensure`, a `fail`, a workflow it `run`s.
+- **`try within 10m { … }`**: the steps have so long together, by the clock: a question that nobody answers, a wait, a loop and a
+  parked or restarted run count. When the time is over they are stopped where they are (a model and a call are given up, a question is taken back), the
+  `undo`s of this try are played, and the `try` has failed: `transient`, *it was not done within 10m*. Each try has the time anew, worked out
+  as it begins where it is a product (`within: n * 1m`); the pause before it is not counted. In one of these that stands in another, the shorter
+  of what is left holds. A call that acts and is given up may have done its work: the next try sends it under the same key.
 - **What it gives** is what it `yield`s last. Its value is a `T?` where a part of the
   policy says `skip`, and a `T` where none does. With no name on its left it need not yield, and in a loop or
   another `try` its `yield` is one of the block around it. What is made inside is not read outside.
@@ -6364,6 +6374,8 @@ if order == none { return "not ordered: {work(order).failure?.reason ?? ""}" }
   made again, and gives what it answered (`once.found`), unless an `undo` right after it put it right: then
   it is made anew. A call that acts, is not `once` and has no `undo` right after it is made again by
   each try: `leash check` warns of it, and `retries idempotent only` (§7) refuses it. A question in it is asked again.
+- **What it writes twice.** `note jobs.taken += 1`, `remember`, `emit` and `notify` in it are steps like others: a second try plays them again, and the note
+  is one more than the work done. Write what counts after the `try`, or give the signal an `id` of its own.
 - **What ends the run ends it here too**: a limit it has spent, a person who stops it.
 - **On record**: each try is an item of `loop.expanded`, `loop.grew`; one that failed is
   `item.failed`, with its `failure`; a wait is `wait.started`, at `<step>#try<n>#retry<n>`; the end of the
@@ -6371,7 +6383,7 @@ if order == none { return "not ordered: {work(order).failure?.reason ?? ""}" }
   reads back what each try did, and goes on in the one it was in.
 - `work(order).failure`, `.failed` and `.attempts` speak of the last try and of how many there were.
 
-`run order(sku) -> r { on fail … }` is the same, for a whole workflow.
+`run order(sku) -> r { on fail … }` is the same, for a whole workflow, and `run order(sku) -> r { within: 10m  on fail … }` gives it so long.
 
 There is no `catch` and no `finally`: what is done about a failure is a step after
 the `try` that reads `work(order).failure`; what is done either way is a step after it too.
@@ -6388,13 +6400,15 @@ goes on without it. `isolated as lost with failure` gives one for each item.
 | `reason: Text` | what it said |
 | `status: Int?` | the HTTP status, where a service answered with one |
 | `code: Text?` | the service's own word for it (`card_declined`), read from the JSON it answered: `error.code`, `code`, `errors[0].code`, `error` or `type`, the first that is a word; or the one a `fail … as … code` gave |
+| `title: Text?` | what such a failure is called, the same each time: the `title` of a problem document (RFC 9457), or the one a `fail … title` gave |
 | `tool: Text?` | the tool that failed, `shop.pay` |
 | `step: Text?` | the step it failed at, by the name it gives |
 
 **A program says its own failures**: `fail "no stock of {sku}" as validation code
 "out_of_stock"`. The kind is one of §7 (`other` where none is said), the code a word of
-the program's. `fail work(r).failure ?? Failure { kind: "other", reason: "…" }` fails with one that was read: it
+the program's; `title "Out of stock"` after them says what such a failure is called. `fail work(r).failure ?? Failure { kind: "other", reason: "…" }` fails with one that was read: it
 goes on up as it was, its code and its status with it, through as many workflows as it passes.
+`kind` and `reason` are always given: `Failure { kind: "other" }` alone is refused.
 The type is there once a program reads or makes one; a program with a type `Failure` of
 its own keeps that, and `work(…).failure` is then refused.
 
@@ -6679,7 +6693,7 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   race, nor an item of a loop with `parallel`. `first` needs a `yield` to count.
 - **In a test** nothing takes time but what says so: the ways are played in the
   order written, and the first is the first to end, unless a `task` line `takes`
-  a while (§9).
+  a while (§9). Two that end at one moment: the first written counts.
 - The forty-three published patterns of control flow are written with these and
   the steps above in `examples/patterns/`.
 
@@ -7885,6 +7899,9 @@ contract: the next attempt is told what failed and, for a tool the program
 declares, what the tool takes. A model that fails (its provider answered an
 error) always ends the attempt, and has its kind.
 
+**Whose names a hook reads.** Those of the workflow that says it: its inputs and the steps it has done, whichever workflow it runs is being played, and never a
+name of that one. A `gate` holds for the workflows its own runs, and reads its own names too; so a workflow that is run cannot open the gate of the one that runs it by a name of its own.
+
 **What a message reads.** A hook that plays as a workflow ends reads less, and no more than this: `failure` and `failure_reason` in
 `on error`, `failure_reason` (the reason given) in `on cancel`, `failure_reason` and `stopped` in `on finalize`. One of these names where the
 engine gives none (`before`, `after`, `on event`, a question's `timeout`) is refused, unless the program has a value by it.
@@ -7892,8 +7909,8 @@ The `notify` and `ask` of an `on fail`, plain or by
 kind, and the condition of a section, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 `crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
 empty for a model), `failure_status` (the HTTP status, empty if none), `failure_code` (the service's own word for
-it, `card_declined`, or the program's; empty if none; §6) and
-`failure_reason` (what it said). A name the program has of its own is the
+it, `card_declined`, or the program's; empty if none; §6), `failure_title` (what such a failure is called; empty if none), `failure_step` (the step it
+failed at, by the name it gives) and `failure_reason` (what it said). A name the program has of its own is the
 program's. The kind is also on the journal's `task.attempt_failed`,
 `task.failed` and `tool.returned`, in `leash status` (`cost.failures` counts
 the refused attempts by kind), in the lines of `leash status`'s tree (`[auth]
@@ -7960,7 +7977,9 @@ step of the workflow may fail with a stranger's words. It is refused in `on canc
 **What a hook's message reads.** A hook of a workflow is played at every
 step below it, so its message may name anything the workflow reads or
 produces: its inputs, the context, what any of its steps gives a name to.
-What is not there yet when the message is written shows as `{?}`. A name
+What is not there yet when the message is written shows as `{?}`. Played for a
+step of a workflow that this one calls (`run`, or as a tool), it still reads the names of the
+workflow that says it: so does a `gate`, whatever the called one has of the same name. A name
 that nothing in the workflow bears is refused, with the closest one. A
 task's own `on fail` reads what the task can read; an agent's reads what
 the agent is given; what a `timeout` tells people reads what its step can.
@@ -8960,7 +8979,7 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   theirs, and so is any answer where the one left out gave none (a run begun with no name, `not starter`): neither can be told apart from the other.
 - *Who answered.* `work(filed)` of an answered question is an `AskAnswer`: `who` (the role, where no name was given), `role`, `at` (a moment),
   `reason` (a `Text?`) and `asked`, how often it was put.
-- *In whose hands.* An open question is taken by one person (`claim`), passed on (`pass`, to anybody a `not` does not leave out, named in the brackets or not), given back (`release`, by
+- *In whose hands.* An open question is taken by one person (`claim`), passed on (`pass`, to anybody a `not` does not leave out, named in the brackets or not; it is then in their hands in the role that `people` gives them there, or in none where it says none), given back (`release`, by
   who has it or by anybody else it is for; by the one person it names, in hand or not, to all of their role but whom a `not` leaves out: `open` on `ask.released`) and written about (`note`). `begin` says that they are at it, and takes it; `draft` keeps half an answer with it, of any shape,
   for whoever has it next; `share` lets another person note, draft and answer it too. `pass`, `release` and `begin` may be `fresh`: the draft is dropped, and nobody has begun it. While somebody has it, nobody else answers it, but those it is shared with. These are
   lines of the journal (`ask.claimed`, `ask.begun`, `ask.passed`, `ask.released`, `ask.noted`, `ask.drafted`, `ask.shared`), end nothing and stop no clock.
@@ -9195,7 +9214,8 @@ emit order_placed(order) {
   source:     "https://shop.example"            // where it is from
   time:       order.placed_at                   // when it happened, where that is not now
   attributes: Map { "region": order.region }    // whatever else, as texts
-  expires:    30m                               // or a date or a moment: nobody hears it after
+  expires:    30m                               // or `hours * 1h`, a date or a moment: nobody hears it after
+  type:       "order.placed.v2"                 // what such an event is called elsewhere (`events`, below)
 }
 ```
 
@@ -9204,8 +9224,8 @@ needs to read no value, and no type has to make room for them.
 
 - **`received(o)`** gives them where a signal is at hand: for the first input of a workflow that listens, for the name of a
   `wait for signal … -> o`, in the `where` of a wait, and in `skip o when` and `urgent o when`. It is a `Received`: `id`,
-  `signal`, `at` (when it came), `by`, `priority`, `urgent`, `subject: Text?`, `source: Text?`, `time` (when it happened: when it came, if
-  nobody says), `expires: Text?` and `attributes: Map<Text>`. It is none for a run that no signal began, and for a wait whose time ran out,
+  `signal`, `type: Text?` (what its sender calls such an event: the `type` of a CloudEvent, `issues` of GitHub), `at` (when it came), `by`, `priority`, `urgent`, `subject: Text?`, `source: Text?`, `time` (when it happened: when it came, if
+  nobody says), `expires: Text?` (a moment as a text, `2027-01-04T09:00:00Z`) and `attributes: Map<Text>`. It is none for a run that no signal began, and for a wait whose time ran out,
   so it is asked about as the value is (`if p == none { … }`).
 - **An id of one's own is one event.** The second signal of that name with that id is a `duplicate`: it begins nothing and wakes nobody,
   whichever run says it. Without one, the engine makes an id of the run and the step.
@@ -9220,13 +9240,13 @@ needs to read no value, and no type has to make room for them.
   member of a workspace that uses another or makes a name `public`; there `Hop` is a type of the language's own.
 - **`received(j)` of a queue's item**: in `for j in jobs.ready`, a `Received` as well, never none: `signal` is the queue's name, `id` the item's key, `at` and `time` when it was
   put there, `by` the workflow that put it, `priority` and `expires` the item's, `attributes` empty, and `trail`. A loop inside may not give its items the same name.
-- **What a stranger may have written.** `subject`, `source` and every attribute are untrusted text: they may have come from another service.
+- **What a stranger may have written.** `type`, `subject`, `source` and every attribute are untrusted text: they may have come from another service.
   The rest is the engine's, save the `id` of an event from outside.
 - The name of an attribute is of small letters and digits, 40 at most; its text is a line of 1,000 characters at most.
-- **From outside**: `leash emit … --id --subject --source --time --expires`, and the same names in the body of `POST /signals`, `attributes` too.
+- **From outside**: `leash emit … --id --type --subject --source --time --expires`, and the same names in the body of `POST /signals`, `attributes` too.
 - **Those that are kept** are listed by `leash signals <program> [NAME] [--where CONDITION] [--json yes]` and `GET /signals[?name=&where=]`, and taken back
   by `leash signals <program> drop NAME [ID] [--where CONDITION]` and `DELETE /signals/{name}[/{id}][?where=]`: no run hears one that is
-  taken back, and a run it began goes on. Its id is known still: sent again, it is the same event, and for nobody. The condition is one over the fields of the value, `value`
+  taken back, and a run it began goes on. One that waits to be sent on (`events`, below; to another member) does not go; what had gone by then is said. Its id is known still: sent again, it is the same event, and for nobody. The condition is one over the fields of the value, `value`
   itself, and `id`, `by`, `subject`, `source`; one that reads what none of them has is refused.
 - **In a test**: `signal paid(Order { … }) { source: "https://bank.example" }` while a run waits, and `run ship from signal
   order_placed(Order { … }) { id: "A7" }` for the run that a signal begins, with the role that listens. What `skip` leaves out, and what has expired, is
@@ -9665,7 +9685,7 @@ workflow desk(scan: List<Fix> = []) -> Text {
   for f in scan {
     defer fixes f until connected(f.store) "waiting for the store"
   }
-  for f in fixes.ready limit 20 {
+  for f in fixes.ready limit 20 {        // or a number worked out: `limit most`
     if f.attempts > 3 {
       close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
     } else {
@@ -9756,7 +9776,8 @@ kept is held to it again when it is read.
   begins as it is declared, every workflow the run plays (`run`, or as a tool of an agent) reads and writes the
   same one, by the rules of shared notes, and no other run does: one begun with `spawn` or in this one's
   place (`begin again`) begins with its own. It is on the run's journal alone (`note.written` with
-  `"per_run": true`) and on no board: whoever plays the run on takes it up from there, a fork has it as it stood
+  `"per_run": true`; of a long list that is added to, the line says the addition, how many `items` there are
+  now and how many were there when the `whole` of it was last written, which is each time it has doubled) and on no board: whoever plays the run on takes it up from there, a fork has it as it stood
   at its step, and `leash status` shows it, `notes` in its JSON. `wait until claim.found.len >= 2` in one branch
   goes on once another has written that. Refused by the compiler, since no other run is concerned: `lock … guards
   claim`, `when` and `on change`, the `when` of a `schedule`, `given claim.stage = …`. `leash notes` does not list
@@ -9930,7 +9951,7 @@ words to the next run, so untrusted text in it is refused as in a field.
 - *Until when.* An item that `expires` and that nobody has in hand at that
   moment, ready or deferred, is closed: `blocked`, its reason `expired`, a line
   `expired` of its history. No run and no person takes it from then on, and it
-  begins no run. The `else` written after it is said once, to the people of a
+  begins no run. The time is a duration, a number times one (`expires in hours * 1h`; `due in` the same), a date or a moment. The `else` written after it is said once, to the people of a
   role, as a signal, or both. One that a run or a person holds then is left to
   them; let go of, it is closed. `mark q f expires in 2h` gives it another
   time, and its own `else` with it. Found again once closed, it is opened again
@@ -10088,7 +10109,7 @@ board is `--runs DIR`'s `board.json`.
 | queues, what is in each state, overdue and escalated, the owner and helpers | `leash carried <program>` | `GET /carried` |
 | the items of a queue (priority, due, responsible, stage, next, evidence, handoff), who handled each last, with history | `leash carried <program> <queue> [state\|overdue\|aside]` | `GET /carried/{queue}[?state=]` |
 | work figures of each queue and owner, and approval delays | `leash carried <program> --figures` | `GET /carried/figures` |
-| hand work in from outside | `… <queue> add JSON [replacing] [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?, "replacing"?: true}` |
+| hand work in from outside | `… <queue> add JSON [replacing] [until DATE] [due DATE] [expires MOMENT] [priority high]`; it expires as the queue says where it says nothing | `POST /carried/{queue}` `{"item": …, "until"?, "due"?, "expires"?, "priority"?, "reason"?, "replacing"?: true}`, and nothing else |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` (or `/carried/{queue}`: every item of it, open and closed) |
 | drop each item of which a condition holds (over its fields, and `state`, `reason`, `by`, `attempts`), open or closed | `… <queue> drop --where 'kind == "old" && state == "ready"'` | `DELETE /carried/{queue}?where=…` |
 
@@ -11136,7 +11157,9 @@ run waits until a `later` brings it on. It is how a test says which way of a
 has its own (`takes 1m returns … then takes 5m returns …`). `tool fetch takes 5s
 returns …` says it of a tool, whether the program calls it (`call`) or an agent does: a task
 stopped meanwhile leaves the call under way, and `work(draft).log` says `stopped before it
-answered`. `task draft takes 20m so_far "Dear An" returns …` says what
+answered`. The clock of a test stands still but for its `later`s: a test that ends while its run waits says for what (*the answer of `draft` takes 20m:
+a `later 20m` in the test lets that go by*). In a `try` that begins again, and a `run` with a policy, a line goes on where it was: `task look fails "busy" then
+returns "ok"` fails the first go and gives the second its answer, as a `tool`'s line does. `task draft takes 20m so_far "Dear An" returns …` says what
 the model has written while it is waited for, and `task draft so_far "Dear An" fails "529
 overloaded"` what it had when it failed: what `work(draft).so_far` gives then.
 
@@ -12607,7 +12630,7 @@ an input carries the key it was first sent with, whichever run sends it.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
-in model turns and tool calls, not the wait for a person. A passing error from
+in model turns and tool calls, those a `call` makes among them, not the wait for a person; in a test, what a line says it `takes`. A passing error from
 the service (429, 5xx, a dropped connection) is retried by the engine before it
 counts as a failed attempt, waiting as its `Retry-After` says, at most 20
 seconds a try. What is still failing then is a failure of a kind (`transient`
@@ -12782,7 +12805,9 @@ POST /runs/{id}/tell      {as, text, step?, who?}                      (§12)
   (`run.jsonl.told`), and each reading is on the journal: `task.told`, with who
   said it, the text, the attempt and the turn. Played again, the run says the
   same thing at the same turn. An attempt that begins anew is told all of it
-  again; so is each candidate of a `best of`. A word is for the task it was said
+  again; so is each candidate of a `best of`. Where a task changes hands
+  (`handoffs`, `speakers`) it is new to each agent once: one that has the task
+  again later finds it where it was said, before what was learned since. A word is for the task it was said
   to: the same task in the next round of a loop is another. `told` in the run's
   status has each word and who read it.
 - A word is 8,000 characters at most. It is held to the data policy like the rest
@@ -13725,14 +13750,18 @@ events shop {
   source: "https://shop.example"        // what each event says it is from
   send order_placed as "com.example.order.placed"
   send paid, refunded                   // the signal's own name is the type
+  ids: own                              // optional: an event has the id its signal says, and that alone
 }
 ```
 
 Other programs hear this one's signals as CloudEvents 1.0, over HTTP: one `POST` for each. That is what another Leash program (`webhook … from
 cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc and the bridges of most brokers take. The block is at the top of a file. The workflows do not change, and do not know.
 
-- *What is sent.* `type` is the text after `as`, or the signal's name; `source` is the signal's own, or the block's; `data` is the value. `subject`, `time`, `attributes` and `expires` (as
+- *What is sent.* `type` is the one the signal says (`emit placed(o) { type: "order.placed.v2" }`), or the text after `as`, or the signal's name; `source` is the signal's own, or the block's; `data` is the value. `subject`, `time`, `attributes` and `expires` (as
   `expirytime`) are what the signal says of itself. The `id` is `<signal>/<its own id>`, or the run and the step, and is the same each time it is sent.
+  With `ids: own`, it is the signal's own id and nothing else: two signals that say one id are then one event to who hears them.
+  A value that is no JSON says so in its attributes: `attributes: Map { "datacontenttype": "application/xml", "dataschema": "…" }` on a signal of a `Text` sends the
+  text as it is, of that type. The texts of the block are fixed: a `{` in its `source` or a type is refused.
   The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy.
 - *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. `header: "aeg-sas-key"` names the header the
   key goes in, alone, in place of `Authorization: Bearer`.
@@ -13740,7 +13769,7 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
   just after it was said. What has been sent is written in `runs/events/<name>.jsonl`. Any `2xx` is a yes. A `400`, `413`, `415` or `422` says that the event cannot be read: it is written down with the
   reason, and the next one goes. Anything else (no answer, `401`, `404`, `429`, `5xx`) is tried again, after 1, 2, 4 … 60 seconds or when `Retry-After` says, and those after it
   wait. One that a stop leaves in doubt is sent again with the same `id`. An event past its `expires` is not sent.
-- *Who sends.* `leash serve`, as they are said; `leash run`, at its end, with those of that run. What it could not send, it says, and a server over the same folder sends it. Signals said before the block was there are not
+- *Who sends.* `leash serve`, as they are said (those that another process left are looked for every five seconds); `leash run`, at its end, with those of that run. What it could not send, it says, and a server over the same folder sends it. Signals said before the block was there are not
   sent. Tests, `eval`s and replays send nothing.
 - *Whose they are.* A tenant's events carry its name in the attribute `tenant`. In a workspace, each member sends what its own runs say.
 - `policy { egress allow […] }` holds the address as it holds any other, `leash doctor` lists it with its variables, and a server does not begin while one of them is not set.
@@ -14834,7 +14863,7 @@ its `addr`, `path` and `state` (`running`, `retrying`, `waiting`, `done`,
 `turns`, `input_tokens`, `output_tokens`, `ms` (the model's and the tools'),
 `ensures` (`{"ensure", "passed", "why", "attempt"}`, each check made),
 `output` (what it handed in or was answered, its first 500 characters),
-`asks` (the questions open at it), `failure` (`{"kind", "reason"}`) and, for a
+`asks` (the questions open at it), `failure` (`{"kind", "reason"}`, and `code`, `title`, `status`, `tool` and `step` where it has them) and, for a
 `retrying` one that is held back, `next_try` (`{"attempt", "at"}`, the moment in milliseconds). With
 the program named, or the one of the directory, on the version the run is
 on, it adds `graph`: the workflow the run plays, as `leash plan` gives it,

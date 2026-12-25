@@ -1,0 +1,89 @@
+// Resource pattern 30, Stateful Reallocation: the Building Society Audit Plan goes from the senior partner to the junior project manager, begun as it is.
+use roles { owner, partner, manager }
+
+type Plan { society: Text, scope: Text, days: Int }
+type Lead { society: Text, about: Text }
+
+signal followed: Lead
+queue leads: Lead by society for partner, manager
+
+agent senior { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "senior" }
+agent junior { provider: openai  url: "http://127.0.0.1:22410/v1"  key: MADE_UP_KEY  model: "junior" }
+
+workflow audit(society: Text) -> Text {
+  access { run: [owner] }
+  ask partner("sue"), manager -> plan: Plan {
+    label: "Building Society Audit Plan"
+    show:  society
+    suspend up to 5d
+    timeout 20d then abort
+  }
+  return "{plan.scope}, {plan.days} days, by {work(plan).who}"
+}
+
+workflow sign_off(society: Text) -> Text {
+  access { run: [owner] }
+  ask partner(not "jo") -> plan: Text { label: "Sign the audit plan"  show: society }
+  return "{plan}, by {work(plan).who}"
+}
+
+workflow follow_lead(society: Text) -> Text {
+  access { run: [owner] }
+  let l = Lead { society: society, about: "a merger" }
+  add leads l "heard at lunch" then emit followed(l)
+  wait for signal followed where f.society == society timeout 30d -> f
+  let s = leads.status(society)
+  return "{s.reason}, by {s.by}"
+}
+
+// The same for a resource that is an agent: whoever has the task gives it to another, who goes on in the same conversation.
+workflow draft_plan(society: Text) -> Text {
+  agent: senior
+  access { run: [owner] }
+  on fail { notify owner "no plan"  abort }
+  task write -> plan: Text {
+    goal:     "Draft the audit plan of {society}"
+    handoffs: [junior] up to 1
+    ensure plan.words >= 3
+  }
+  return "{plan}, by {work(write).by}"
+}
+
+test "suspended while at work, passed on to a junior of another role: only the new holder ends it" {
+  run audit(society: "Leeds") as owner
+  answer plan with begin as partner who sue
+  answer plan with draft Plan { society: "Leeds", scope: "loans only", days: 9 } as partner who sue
+  answer plan with note "the 2024 books are in box 7" as partner who sue
+  answer plan with suspend as partner who sue
+  answer plan with pass "jo" as partner who sue
+  answer plan with provide Plan { society: "Leeds", scope: "x", days: 1 } as partner who sue refused "jo has this question in hand"
+  answer plan with provide Plan { society: "Leeds", scope: "loans only", days: 12 } as manager who jo
+  expect result == "loans only, 12 days, by jo"
+}
+
+test "one who may not do it is not given it" {
+  run sign_off(society: "Leeds") as owner
+  answer plan with begin as partner who sue
+  answer plan with draft "agreed, but" as partner who sue
+  answer plan with pass "jo" as partner who sue refused "jo"
+  answer plan with pass "max" as partner who sue
+  answer plan with provide "agreed" as partner who max
+  expect result == "agreed, by max"
+}
+
+test "an item of a queue goes the same way" {
+  run follow_lead(society: "Leeds") as owner
+  take leads "Leeds" as partner who sue
+  note leads "Leeds" "called twice" as partner who sue
+  pass leads "Leeds" to "jo" as partner who sue
+  close leads "Leeds" done "x" as partner who sue refused "jo"
+  close leads "Leeds" done "they merge in May" as manager who jo
+  expect result == "they merge in May, by jo"
+}
+
+test "and the task of an agent" {
+  run draft_plan(society: "Leeds") as owner
+  task write hands over to junior "Loans are done, the branches are left" then returns "Loans, then the branches"
+  expect asked junior in write
+  expect result == "Loans, then the branches, by junior"
+}

@@ -1,0 +1,84 @@
+use roles { owner, clerk }
+
+// E44 Selective Consumer
+
+type Job { id: Text, kind: Text, size: Int }             // `kind` and `size` are the selection values
+queue jobs: Job by id expires in 1h to unmatched         // a point-to-point channel
+queue unmatched: Job by id
+
+/// Two competing consumers whose criteria overlap (a small letter fits both), and one for parcels.
+workflow small_letters() -> List<Text> {
+  on ready jobs as clerk skip j when !(j.kind == "letter" && j.size <= 20)
+  got = for j in jobs.ready where j.kind == "letter" && j.size <= 20 { close jobs j done "small"  yield j.id }
+  return got
+}
+workflow any_letters() -> List<Text> {
+  on ready jobs as clerk skip j when j.kind != "letter"
+  got = for j in jobs.ready where j.kind == "letter" { close jobs j done "any"  yield j.id }
+  return got
+}
+workflow parcels() -> List<Text> {
+  on ready jobs as clerk skip j when j.kind != "parcel"
+  got = for j in jobs.ready where j.kind == "parcel" { close jobs j done "parcel"  yield j.id }
+  return got
+}
+
+workflow put(j: Job) -> Text { add jobs j  return j.id }
+
+// The same with a publish-subscribe channel: each hears its copy or ignores it; the value is in the header.
+signal news: Job
+workflow eu(j: Job) -> Text {
+  on signal news as clerk skip j when (received(j).attributes.get("region") ?? "") != "eu"
+  return "eu {j.id}"
+}
+workflow big(j: Job) -> Text {
+  on signal news as clerk skip j when j.size < 100
+  return "big {j.id}"
+}
+/// A run that is under way selects too.
+workflow one_reply(id: Text) -> Text {
+  wait for signal news where n.id == id && (received(n).source ?? "") == "https://bank.example" timeout 1h -> n
+  return n?.kind ?? "none"
+}
+
+test "each takes its own, the rest keeps its place" {
+  given queue jobs has [{ id: "a", kind: "letter", size: 2 }, { id: "b", kind: "parcel", size: 2 }, { id: "c", kind: "letter", size: 90 }, { id: "d", kind: "crate", size: 1 }]
+  run small_letters() as clerk
+  expect result == ["a"]
+  run parcels() as clerk
+  expect result == ["b"]
+  run any_letters() as clerk
+  expect result == ["c"]
+  expect jobs.filter(j => j.id == "d").first.state == "ready"
+  expect jobs.filter(j => j.id == "d").first.attempts == 0
+}
+test "a small letter fits two of them: either may have it"  {
+  given queue jobs has [{ id: "a", kind: "letter", size: 2 }]
+  run any_letters() as clerk
+  expect result == ["a"]
+  run small_letters() as clerk
+  expect result == []
+}
+test "a crate, that nobody selects, is there until it expires" {
+  run put(j: Job { id: "d", kind: "crate", size: 1 }) as clerk
+  run any_letters() as clerk
+  expect result == []
+  later 61m
+  expect jobs.filter(j => j.id == "d").first.reason == "expired"
+  expect unmatched.map(u => u.id) == ["d"]
+}
+test "by a value in the header" {
+  run eu from signal news(Job { id: "1", kind: "x", size: 1 }) { attributes: Map { "region": "eu" } }
+  expect result == "eu 1"
+}
+test "not its region: ignored" {
+  run eu from signal news(Job { id: "1", kind: "x", size: 1 }) { attributes: Map { "region": "us" } }
+  expect refused
+}
+test "a wait that selects by content and by sender" {
+  run one_reply(id: "7") as owner
+  signal news(Job { id: "8", kind: "wrong id", size: 1 }) { source: "https://bank.example" }
+  signal news(Job { id: "7", kind: "wrong sender", size: 1 }) { source: "https://evil.example" }
+  signal news(Job { id: "7", kind: "right", size: 1 }) { source: "https://bank.example" }
+  expect result == "right"
+}

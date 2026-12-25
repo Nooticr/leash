@@ -537,7 +537,10 @@ test "one of them fails" {{
     assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
     for (then, why) in [
         ("{ }", "leave them out, or say what is done when it fails"),
-        ("{ within: 20s }", "within"),
+        (
+            "{ within: 20s }",
+            "beside how long it may take, say what is done",
+        ),
     ] {
         let said = match Program::parse(&src(then)) {
             Ok(_) => panic!("taken: {then}"),

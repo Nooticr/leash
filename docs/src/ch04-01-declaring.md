@@ -309,9 +309,8 @@ test "a voucher takes a tenth off" {
 }
 ```
 
-With no lines the first `return` ends the workflow, and nothing below it is played. In a
-loop, a `return` is refused: `yield` what was found, `break`, and return what the loop gave
-([Control flow](ch03-05-control-flow.md)).
+With no lines the first `return` ends the workflow, and nothing below it is played. A `return` in a
+loop ends the workflow too, at the item it stands at.
 
 **`yield`** is what a block hands out. A `for` loop is a value: the list of
 what each item yields. An `if` or a `match` that holds steps is a value too:
@@ -414,7 +413,7 @@ The settings, one by one:
 | `agents: [a, b]` | Several agents: the first does every task that names none, the others are reached by `by:` or `escalate to`. See [Variants, fallbacks and agent values](ch05-03-variants.md). |
 | `system: "..."` | Added to the system prompt of every task inside. A task's prompt is its agent's `system`, then each workflow's around it, outermost first, then its own. |
 | `autonomy: auto \| notify \| ask` | Whether a person is told, or asked, before each task runs. See [Autonomy rules](ch09-03-autonomy.md). |
-| `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. |
+| `budget { credits: N  time: D }` | A ceiling for this workflow: `credits` counts model turns, `time` the time spent in turns and tool calls. It is work that is counted, and not waiting: for a time by the clock, see [`try within`](ch10-01-on-fail.md#so-long-and-no-longer-try-within). |
 | `access { run: ...  watch: ...  decide: ... }` | Which roles may start the workflow, follow it, and answer its questions; and, where it differs, who may stop it or pass its work on. See [Roles and `ask`](ch09-01-ask.md) and [Who sees it](ch11-08-people.md#who-sees-it-and-who-may-meddle). |
 | `person: clerk(handler)` | Every question to a clerk is for this person, unless it names somebody. So are those of the workflows it plays. See [Work given to people](ch11-08-people.md#who-the-people-are). |
 | `on fail { ... }` | What happens when a task inside runs out of attempts: here, one more try, then the owner is told and the run stops. See [`on fail`](ch10-01-on-fail.md). |

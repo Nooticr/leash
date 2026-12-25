@@ -1,0 +1,5 @@
+workspace shop {
+  goal: "A message is known by where it has been"
+  members: ["a", "b"]
+  outside: [order_placed]
+}

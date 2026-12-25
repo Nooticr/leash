@@ -479,6 +479,8 @@ pub struct Journal {
     by_addr: std::collections::BTreeMap<String, Vec<usize>>,
     /// What the races of the run left behind.
     behind: crate::race::Behind,
+    /// The signals it has taken, and those it waits for.
+    ears: crate::inbox::Ears,
     by_kind: HashMap<String, Vec<usize>>,
     /// The model turns so far, the tokens they read and wrote, and what they
     /// cost in each currency (in millionths).
@@ -539,6 +541,7 @@ impl Journal {
             last_failure: HashMap::new(),
             by_addr: Default::default(),
             behind: Default::default(),
+            ears: Default::default(),
             by_kind: HashMap::new(),
             turns: 0,
             tokens: (0, 0),
@@ -842,6 +845,32 @@ impl Journal {
         sits.iter().map(|i| &self.events[*i])
     }
 
+    /// The signals this run has taken (`inbox::taken`).
+    pub(crate) fn taken(&self) -> std::sync::Arc<HashSet<String>> {
+        self.ears.taken()
+    }
+
+    /// The signals the inbox holds for the waits at some addresses
+    /// (`inbox::heard_by`), each with the address of its wait.
+    pub(crate) fn heard_at(
+        &self,
+        inbox: &dyn crate::inbox::Inbox,
+        now: u64,
+        of: impl Fn(&str) -> bool,
+    ) -> Vec<(String, crate::inbox::Moment)> {
+        if self.over().is_some() {
+            return vec![];
+        }
+        let open = self.ears.open().map(|i| &self.events[i]);
+        let open = open.filter(|e| !self.behind.holds(e));
+        let open: Vec<Value> = open.map(crate::inbox::wait_said).collect();
+        if open.is_empty() {
+            return vec![];
+        }
+        let since = crate::inbox::began(&self.events);
+        crate::inbox::heard_of(open, since, &self.taken(), inbox, now, of)
+    }
+
     /// The last event that says the run is over, if one does.
     pub(crate) fn over(&self) -> Option<&Value> {
         let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
@@ -891,6 +920,7 @@ impl Journal {
         let d = &ev["data"];
         let kind = ev["kind"].as_str().unwrap_or("");
         self.behind.add(ev);
+        self.ears.hear(ev, self.events.len());
         if let ("ask.waiting", Some(id)) = (kind, d["id"].as_str()) {
             let n = d["n"].as_u64().unwrap_or(0) as u32;
             self.asked_for.entry(id.to_string()).or_default().push(n);
@@ -1164,6 +1194,8 @@ impl Journal {
                     ms += d["ms"].as_i64().unwrap_or(0);
                 }
                 Some("tool.returned") => ms += d["ms"].as_i64().unwrap_or(0),
+                // In a test, how long an answer took (`takes 2s`).
+                Some("wait.done") if d["why"] == "answer" => ms += d["ms"].as_i64().unwrap_or(0),
                 _ => {}
             }
             credits += d["credits"].as_i64().unwrap_or(0);
@@ -2328,7 +2360,10 @@ pub fn fmt_event(ev: &Value) -> String {
             "{} {} -> now {} (version {})",
             s(&d["note"]),
             changed(d, ("+=", "-=")),
-            short(&d["now"], 40),
+            match &d["items"] {
+                Value::Number(n) => format!("a list of {n}"),
+                _ => short(&d["now"], 40),
+            },
             d["version"]
         ),
         "memory.read" => format!(
@@ -2540,6 +2575,7 @@ pub fn fmt_event(ev: &Value) -> String {
         },
         "wait.started" => match s(&d["for"]) {
             up_to if up_to.starts_with("until ") => up_to,
+            long if d["limit"] == true => format!("the steps beside it have {long}"),
             long => format!("for {long}"),
         },
         "when.began" => format!(

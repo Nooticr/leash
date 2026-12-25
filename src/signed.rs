@@ -392,15 +392,17 @@ pub fn request(url: &str, header: Option<&str>, form: Option<&str>) -> Answer {
     static FAR: OnceLock<ureq::Agent> = OnceLock::new();
     static NEAR: OnceLock<ureq::Agent> = OnceLock::new();
     let new = |far: bool| {
-        ureq::AgentBuilder::new()
+        let client = ureq::AgentBuilder::new()
             .redirects(0)
-            .timeout(Duration::from_secs(10))
-            .try_proxy_from_env(far)
-            .build()
+            .timeout(Duration::from_secs(10));
+        match far {
+            true => crate::net::proxied(client).build(),
+            false => client.build(),
+        }
     };
-    let agent = match crate::net::is_local(url) {
-        true => NEAR.get_or_init(|| new(false)),
-        false => FAR.get_or_init(|| new(true)),
+    let agent = match crate::net::by_proxy(url) {
+        None => NEAR.get_or_init(|| new(false)),
+        Some(_) => FAR.get_or_init(|| new(true)),
     };
     let r = match form {
         Some(_) => agent.post(url),

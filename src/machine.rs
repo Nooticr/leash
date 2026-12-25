@@ -283,6 +283,21 @@ pub(crate) fn not_started(dir: &Path, program: &str, e: &std::io::Error) -> Stri
     format!("`{program}` could not be started: {e}")
 }
 
+/// What a program that hands its work to a service leaves behind when it is
+/// stopped: the service does not hear of it.
+fn goes_on(program: &str) -> &'static str {
+    let name = Path::new(program).file_name().and_then(|n| n.to_str());
+    match name.unwrap_or(program) {
+        "docker" | "podman" | "nerdctl" => {
+            ". A container it began is no program of its own, and goes on: give it a name (`--name job-7`) and stop it by that name where the call fails"
+        }
+        "kubectl" | "systemctl" | "systemd-run" | "ssh" | "oc" => {
+            ". What it asked another machine or a service to begin goes on there"
+        }
+        _ => "",
+    }
+}
+
 /// Runs one program, waits for it at most `limit`, and answers what it
 /// printed. Ending with code 1 and nothing on its error output is an answer
 /// (`grep` that finds nothing); any other error, or a death by a signal, is
@@ -326,23 +341,26 @@ pub fn run(
             stop_group(&mut child);
             stop_marked(&mark);
             return Err(format!(
-                "`{program}` was stopped, with all it had started: {}",
-                crate::quiet::said(q)
+                "`{program}` was stopped, with the programs it had started: {}{}",
+                crate::quiet::said(q),
+                goes_on(program)
             ));
         }
         if let Some(why) = crate::quiet::overdue() {
             stop_group(&mut child);
             stop_marked(&mark);
             return Err(format!(
-                "`{program}` was stopped, with all it had started: {why}"
+                "`{program}` was stopped, with the programs it had started: {why}{}",
+                goes_on(program)
             ));
         }
         if began.elapsed() > limit {
             stop_group(&mut child);
             stop_marked(&mark);
             return Err(format!(
-                "`{program}` did not finish within {}s and was stopped, with all it had started",
-                limit.as_secs()
+                "`{program}` did not finish within {}s and was stopped, with the programs it had started{}",
+                limit.as_secs(),
+                goes_on(program)
             ));
         }
         std::thread::sleep(Duration::from_millis(20));

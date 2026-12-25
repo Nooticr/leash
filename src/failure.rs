@@ -215,6 +215,9 @@ impl Failure {
         if let Some(c) = code_of(&self.reason) {
             d["code"] = c.into();
         }
+        if let Some(t) = title_of(&self.reason) {
+            d["title"] = t.into();
+        }
         if let Some(w) = self.wait_ms {
             d["wait_ms"] = w.into();
         }
@@ -273,6 +276,11 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
         ),
         ("reason", Type::Text, "why, in words"),
         (
+            "title",
+            maybe(Type::Text),
+            "what it is in a few words, the same each time: the `title` the service, or a `fail ... title \"...\"`, gave it; none without one",
+        ),
+        (
             "status",
             maybe(Type::Int),
             "the HTTP status the service gave; none without one",
@@ -321,7 +329,7 @@ pub fn of_a_step(
     was: &serde_json::Value,
 ) -> serde_json::Value {
     let mut f = d.clone();
-    for k in ["tool", "status", "code", "kind"] {
+    for k in ["tool", "status", "code", "title", "kind"] {
         if f[k].is_null() && was.is_object() {
             f[k] = was[k].clone();
         }
@@ -364,6 +372,24 @@ pub fn code_of(msg: &str) -> Option<String> {
     name(&Value::from(&rest[..rest.find('"')?]))
 }
 
+/// The `title` a service gives an error beside what it says of this one, as
+/// in a problem document (RFC 9457): `{"title": "Out of stock", "detail":
+/// "..."}`.
+pub fn title_of(msg: &str) -> Option<String> {
+    use serde_json::Value;
+    status_of(msg)?;
+    let body = &msg[msg.find('{')?..];
+    let whole = serde_json::Deserializer::from_str(body).into_iter::<Value>();
+    let v = whole.into_iter().next()?.ok()?;
+    let said = |v: &Value| {
+        let t = v.as_str()?.trim();
+        (!t.is_empty() && t.len() <= 200 && !t.contains(char::is_control)).then(|| t.to_string())
+    };
+    (said(&v["title"]))
+        .or_else(|| said(&v["error"]["title"]))
+        .or_else(|| said(&v["errors"][0]["title"]))
+}
+
 /// A failure as the program reads it, from the data a run holds it as.
 pub fn as_value(f: &serde_json::Value) -> serde_json::Value {
     let text = |k: &str| match f[k].as_str() {
@@ -373,11 +399,26 @@ pub fn as_value(f: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "kind": f["kind"].as_str().unwrap_or("other"),
         "reason": f["reason"].as_str().unwrap_or(""),
+        "title": text("title"),
         "status": f["status"],
         "code": text("code"),
         "tool": text("tool"),
         "step": text("step"),
     })
+}
+
+/// A failure as `leash status` and the server tell it: its kind, why, and
+/// what else its event says of it.
+pub fn said(d: &serde_json::Value) -> serde_json::Value {
+    let mut f = serde_json::json!({
+        "kind": d["kind"].as_str().unwrap_or("other"), "reason": d["reason"],
+    });
+    for k in ["code", "title", "status", "tool", "step"] {
+        if !d[k].is_null() && d[k] != "" {
+            f[k] = d[k].clone();
+        }
+    }
+    f
 }
 
 /// Why something failed, or was stopped, as an `on fail` and an `undo` read it.
@@ -389,12 +430,14 @@ pub const STOPPED: &str = "stopped";
 
 /// The names an `on fail` message can read, besides the program's own. They
 /// give way to a program's own name of the same spelling.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 8] = [
     "failure",
     "source",
     "failed_tool",
     "failure_status",
     "failure_code",
+    "failure_title",
+    "failure_step",
     REASON,
 ];
 

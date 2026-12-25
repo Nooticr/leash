@@ -1,0 +1,14 @@
+use roles { owner, clerk }
+use a { order_checked }
+queue packs: Order by id
+workflow keep(o: Order) -> Text { on signal order_checked as clerk  add packs o  return o.id }
+workflow pack() -> Int {
+  on ready packs as clerk
+  n = for p in packs.ready {
+    let past = received(p).trail
+    say past.map(h => "{h.name} ({h.by})").join(" > ")
+    close packs p done
+    yield 1
+  }
+  return n.len
+}

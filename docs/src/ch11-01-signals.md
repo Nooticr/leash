@@ -295,13 +295,15 @@ ok    one for the other side of the sea
 
 - **`id`** makes two of them one: whichever run says `offered` with the id `A7` again, nobody begins twice. Give one whenever the event has a name of its own
   (an order, an invoice). Without it, the id is made of the run and the step.
-- **`expires`** takes a length of time, a date or a moment. After it, nobody hears the signal: no run begins with it, and a run that waits does not take it.
+- **`expires`** takes a length of time (`30m`, or `hours * 1h`), a date or a moment. After it, nobody hears the signal: no run begins with it, and a run that waits does not take it.
+- **`type`** is what such an event is called elsewhere, `order.placed.v2`: [what goes to other programs](ch15-02-serving.md#events-between-programs-cloudevents) goes under it, and
+  `received(o).type` is what the sender of one that came in calls it.
 - **`subject`**, **`source`**, **`time`** and **`attributes`** are for whoever listens. They are [untrusted text](ch08-02-untrusted.md) where they are read, since a signal may come from another
   service.
 - `received(o)` is none for a run that somebody began by hand, so the compiler asks you to say what happens then.
 
 A wait reads them too: `wait for signal paid where p.id == id && (received(p).source ?? "") == "https://bank.example" timeout 2d -> p`. From
-outside they are `--subject`, `--source`, `--time` and `--expires` of `leash emit`, and fields of the same names in the body of `POST /signals`.
+outside they are `--type`, `--subject`, `--source`, `--time` and `--expires` of `leash emit`, and fields of the same names in the body of `POST /signals`.
 
 A signal is kept a week, or as long as its declaration says, for a run that is under way and has not come to its wait yet
 ([Exactly once](ch11-02-waiting.md#exactly-once)). `leash signals` shows those that are kept, and takes back one that was said by mistake:
@@ -314,7 +316,8 @@ $ leash signals . drop paid A2
 1 signal(s) `paid` taken back
 ```
 
-No run hears it after that; a run that it began goes on. `drop paid --where '…'` takes back each of which the
+No run hears it after that; a run that it began goes on. If it was still waiting to go to
+[another program](ch15-02-serving.md#events-between-programs-cloudevents), it does not go; if it had gone, the command says so. `drop paid --where '…'` takes back each of which the
 condition holds. A server does the same at `GET /signals?name=paid&where=…`, `DELETE /signals/paid/A2` and
 `DELETE /signals/paid?where=…`.
 

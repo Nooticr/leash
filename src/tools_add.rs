@@ -44,9 +44,8 @@ pub struct Added {
     pub install: Option<String>,
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .try_proxy_from_env(true)
+fn agent(url: &str) -> ureq::Agent {
+    crate::net::on_its_way(ureq::AgentBuilder::new(), url)
         .timeout(Duration::from_secs(30))
         .user_agent(concat!("leash/", env!("CARGO_PKG_VERSION"), " (tools add)"))
         .build()
@@ -69,12 +68,12 @@ pub fn latest(registry: Registry, package: &str) -> Result<String, String> {
         Registry::Pypi => format!("https://pypi.org/pypi/{package}/json"),
         Registry::Crates => format!("https://crates.io/api/v1/crates/{package}"),
     };
-    let v: Value = agent()
+    let v: Value = agent(&url)
         .get(&url)
         .call()
         .map_err(|e| match e {
             ureq::Error::Status(404, _) => format!("there is no package `{package}` there ({url})"),
-            e => format!("{url}: {e}"),
+            e => format!("{e}{}", crate::net::way(&url)),
         })?
         .into_json()
         .map_err(|e| format!("{url}: not JSON ({e})"))?;

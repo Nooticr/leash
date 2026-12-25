@@ -930,10 +930,10 @@ impl Step {
             }
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
             Step::Fail(f) => match &mut f.why {
-                Why::Words(parts, _, code) => {
+                Why::Words(parts, _, named) => {
                     parts_mut(parts, &mut out);
-                    if let Some(code) = code {
-                        parts_mut(code, &mut out);
+                    for said in named.code.iter_mut().chain(&mut named.title) {
+                        parts_mut(said, &mut out);
                     }
                 }
                 Why::Failure(e) => out.push(e),
@@ -1023,7 +1023,12 @@ impl Step {
                 KeepOp::StopEvery { reason, .. } => out.extend(reason.iter_mut()),
                 KeepOp::Move(m) => out.extend(m.exprs_mut()),
                 KeepOp::Tell { which, text, .. } => out.extend([which, text]),
-                KeepOp::Take { fit, .. } => out.extend(fit.iter_mut().map(|f| &mut f.cond)),
+                KeepOp::Take { fit, limit, .. } => {
+                    out.extend(fit.iter_mut().map(|f| &mut f.cond));
+                    if let Some(Width::Of(e, _)) = limit {
+                        out.push(e);
+                    }
+                }
                 KeepOp::Count { .. } => {}
             },
             Step::Hold(h) => {
@@ -1585,6 +1590,9 @@ pub struct EventsDecl {
     /// `form: headers`: its attributes as headers, and its value as the body;
     /// unsaid (`whole`), all of it is in the body.
     pub by_headers: bool,
+    /// `ids: own`: an event has the id its signal was given, as it is, with
+    /// nothing before it; unsaid (`whole`), `order_placed/A-17`.
+    pub own_ids: bool,
     /// Each signal, and the `type` its events have: its name when unsaid.
     pub sends: Vec<(String, Option<String>, usize)>,
     pub line: usize,
@@ -1884,6 +1892,8 @@ pub struct Wait {
     /// As written: `30s`, `n * 30s`, `until day`.
     pub time: String,
     pub how: Lasts,
+    /// No step of the program: the time that a `try within 10m` has.
+    pub limit: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -2230,11 +2240,8 @@ impl Work {
     pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
         let mut out: Vec<&mut Expr> = vec![];
         out.extend(self.priority.iter_mut());
-        for at in [&mut self.due, &mut self.expires] {
-            if let Some(Due::At(e)) = at {
-                out.push(e);
-            }
-        }
+        let times = [&mut self.due, &mut self.expires].into_iter().flatten();
+        out.extend(times.filter_map(Due::value_mut));
         out.extend(self.assign.iter_mut());
         out.extend(self.stage.iter_mut());
         out.extend(self.next.iter_mut());
@@ -2248,11 +2255,8 @@ impl Work {
     pub fn exprs(&self) -> Vec<&Expr> {
         let mut out: Vec<&Expr> = vec![];
         out.extend(self.priority.iter());
-        for at in [&self.due, &self.expires] {
-            if let Some(Due::At(e)) = at {
-                out.push(e);
-            }
-        }
+        let times = [&self.due, &self.expires].into_iter().flatten();
+        out.extend(times.filter_map(Due::value));
         out.extend(self.assign.iter());
         out.extend(self.stage.iter());
         out.extend(self.next.iter());
@@ -2267,6 +2271,25 @@ impl Work {
 pub enum Due {
     At(Expr),
     In(String),
+    /// `due in n * 1h`: that many times the duration, from when it is said.
+    Times(Expr, String),
+}
+
+impl Due {
+    /// What it is worked out from.
+    pub fn value(&self) -> Option<&Expr> {
+        match self {
+            Due::At(e) | Due::Times(e, _) => Some(e),
+            Due::In(_) => None,
+        }
+    }
+
+    pub fn value_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            Due::At(e) | Due::Times(e, _) => Some(e),
+            Due::In(_) => None,
+        }
+    }
 }
 
 /// The priorities of an item, the most pressing first: what `.ready`
@@ -2420,7 +2443,8 @@ pub enum KeepOp {
     Take {
         queue: String,
         bind: String,
-        limit: Option<i64>,
+        /// `limit 20`, `limit most`.
+        limit: Option<Width>,
         /// `where j.kind == "letter"`: the others stay as they are.
         fit: Option<Fit>,
     },
@@ -4386,6 +4410,9 @@ pub struct Race {
     /// loop is, and the race goes on with the others.
     pub isolated: Option<String>,
     pub isolated_with: Lost,
+    /// `try within 10m { ... }`: the steps of the `try` against a wait that
+    /// ends in a failure. How long it is, as written.
+    pub limit: Option<String>,
     pub line: usize,
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,
@@ -4998,15 +5025,25 @@ pub struct Fail {
     pub line: usize,
 }
 
+/// What a program calls a failure of its own: `code "out-of-stock"`, for who
+/// deals with it; `title "Out of stock"`, for who is shown it.
+#[derive(Debug, Clone, Default)]
+pub struct Named {
+    pub code: Option<Vec<Part>>,
+    pub title: Option<Vec<Part>>,
+}
+
+impl Named {
+    pub fn all(&self) -> impl Iterator<Item = &Vec<Part>> {
+        self.code.iter().chain(&self.title)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Why {
     /// `fail "no stock of {sku}" as validation code "out-of-stock"`: the
     /// words, the kind of failure it is, and the program's own name for it.
-    Words(
-        Vec<Part>,
-        Option<crate::failure::FailKind>,
-        Option<Vec<Part>>,
-    ),
+    Words(Vec<Part>, Option<crate::failure::FailKind>, Named),
     /// `fail work(paid).failure`, `fail out_of_stock(sku)`: a `Failure`, as
     /// it was caught or made.
     Failure(Expr),

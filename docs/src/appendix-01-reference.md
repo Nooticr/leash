@@ -195,7 +195,7 @@ What to notice:
 | `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [race](#race) |
 | `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
 | `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
-| `received(x)` | what the signal of the value `x` says of itself: `id`, `subject`, `source`, `time`, `expires`, `attributes`, and `trail`, all that led to it; none where no signal gave it. Of the item of a loop over `queue.ready` too | [emit](#emit) |
+| `received(x)` | what the signal of the value `x` says of itself: `id`, `subject`, `source`, `type`, `time`, `expires`, `attributes`, and `trail`, all that led to it; none where no signal gave it. Of the item of a loop over `queue.ready` too | [emit](#emit) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -363,7 +363,7 @@ Other words mean something in one place only (`to`, `note`, `notes`,
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
 eval, `worked_out` in a task's checks, and `failure`, `source`,
-`failed_tool`, `failure_status`, `failure_code`, `failure_reason` in an `on fail` message.
+`failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason` in an `on fail` message.
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 
@@ -3262,7 +3262,7 @@ usually come first.
 | `agent:`, `agents:` | the agents of this workflow and those inside it |
 | `system:` | added to the system prompt of every task inside |
 | `autonomy:` | see [autonomy](#autonomy) |
-| `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
+| `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow; not time spent waiting (see [try](#try) `within`) |
 | `access { … }` | see [access](#access) |
 | `person: clerk(handler)` | every question to a `clerk` in it, and in the workflows it plays with `run`, is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
 | `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready`, `on change`, `when` | see their own entries |
@@ -4046,6 +4046,7 @@ main(quantity: Int = 3, unit_cents: Int = 250) {
 run <workflow>(<value>, <input>: <value>, ...) -> <name>
 run <workflow>(<values>) -> <name> { on fail { skip } }
 run <workflow>(<values>) -> <name> { on fail transient { retry 2 backoff 5s }  on fail { skip } }
+run <workflow>(<values>) -> <name> { within: <duration>  on fail { skip } }
 ```
 
 **Meaning.** Plays another workflow of the program inside this run and waits
@@ -4058,7 +4059,7 @@ When it fails, this run fails with it. With `{ on fail { skip } }` it goes on
 without: `<name>` is a `T?`, none when the workflow failed, and
 `work(<name>).failed` is why. What the workflow had done is taken back as its
 `undo`s say, and its own `on fail` is played: whom it tells and what its tasks try
-again is said there. A `retry` in the block plays the whole workflow again, as a [try](#try) does its steps.
+again is said there. A `retry` in the block plays the whole workflow again, as a [try](#try) does its steps, and `within: 10m` gives it so long each time, as `try within` does.
 
 **Example.**
 
@@ -4893,7 +4894,7 @@ workflow pack() -> Text {
 ### try
 
 ```leash,fragment
-[<name> =] try {
+[<name> =] try [within <duration | number * duration>] {
   <steps>
   yield <value>
 } on fail [<kind>, ...] [when <condition>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "..."] [skip | abort] } ...
@@ -4907,6 +4908,8 @@ again (`retry`), or the end, `skip` (the run goes on) or `abort` (it fails, as i
   Without a name, its `yield` is one of the block around it. `work(<name>).failure`, `.failed` and `.attempts` say how it went.
 - A call that failed is sent by the next try under the same `Idempotency-Key`; one of a `once` tool that was answered is not made again,
   unless an `undo` right after it put it right.
+- `within 10m`: each try has so long, by the clock, whatever its steps do or wait for (1 second to 10 years). Then they are stopped where they are, and the try has
+  failed, `transient`, *it was not done within 10m* ([So long, and no longer](ch10-01-on-fail.md#so-long-and-no-longer-try-within)).
 - `return` leaves the workflow. `break` and `continue` out of it, and `ask`, `escalate to` and `in place` in its policy, are refused.
 - Journal: `item.failed` for each try that failed, `wait.started` for each wait, `tries.spent` when the policy gives up.
 
@@ -4940,11 +4943,11 @@ main(sku: Text = "lamp") -> Text {
 ```leash,fragment
 work(<name>).failure            // Failure?
 isolated as <lost> with failure // List<(Int, Failure)>
-Failure { kind: "validation", reason: "...", code: "..." }
+Failure { kind: "validation", reason: "...", code: "...", title: "..." }
 ```
 
 **Meaning.** What is known of a failure: `kind` (a `FailureKind`, one of the [nine](#failure-kinds)), `reason`, and where they are known `status` (an `Int?`),
-`code` (the service's own word, read from its JSON, or the one of a [fail](#fail)), `tool` and `step`. `fail` takes one: the failure goes on up as it was.
+`code` (the service's own word, read from its JSON, or the one of a [fail](#fail)), `title` (what such a failure is called, from the same places), `tool` and `step`. `kind` and `reason` are always given. `fail` takes one: the failure goes on up as it was.
 A program with a type `Failure` of its own keeps that.
 
 [SPEC §6, What failed, as a value](https://github.com/nooticr/leash/blob/main/SPEC.md#what-failed-as-a-value-failure)
@@ -5078,9 +5081,9 @@ main(id: Int = 42) {
 
 ```leash,fragment
 emit <signal>(<value>) [{
-  [id: <Text>] [subject: <Text>] [source: <Text>] [time: <moment>]
+  [id: <Text>] [type: <Text>] [subject: <Text>] [source: <Text>] [time: <moment>]
   [attributes: <Map of texts>]
-  [expires: <30m | a date | a moment>]
+  [expires: <30m | number * 1h | a date | a moment>]
 }]
 ```
 
@@ -5570,7 +5573,7 @@ alone in a `let` of a workflow. It is for a run that goes on for years, to know 
 add <queue> <item> [replacing] ["<reason>"]
 defer <queue> <item> [replacing] until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
 defer <queue> <item> [replacing] for <duration> ["<reason>"]
-for <item> in <queue>.ready [where <condition>] [limit <N>] { ... }
+for <item> in <queue>.ready [where <condition>] [limit <N | a value>] { ... }
 close <queue> <item> done ["<reason>"]
 close <queue> <item> blocked "<why>"
 close ... anyway
@@ -5584,7 +5587,7 @@ close ... anyway
 | `defer q item until 2027-01-04` | ready on that date, or a moment |
 | `defer q item for 1d` | ready this long after the step |
 | `defer q item until connected(item.store)` | ready when the rule holds, asked each time a run looks |
-| `for f in q.ready limit 20 { … }` | takes what is ready (the urgent first, then the first due, then the oldest), and loops over it |
+| `for f in q.ready limit 20 { … }` | takes what is ready (the urgent first, then the first due, then the oldest), and loops over it; `limit most` takes as many as a value says, none where it is 0 |
 | `for f in q.ready where f.kind == "letter" { … }` | takes those for which the condition holds; the others [keep their place](ch12-03-notes.md#only-some-of-them-where) |
 | `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
 | `close q f done "why" anyway` | though a person has it in hand; without `anyway` the step fails |
@@ -5698,9 +5701,9 @@ test "the managers have it now" {
 ### Work items: mark, hand, refuse
 
 ```leash,fragment
-add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
+add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration | number * duration>]
     [else emit <signal>(<value>)] [then emit <signal>(<value>)]
-    [expires <date> | expires in <duration> [else [notify <role> "<message>"] [emit <signal>(<value>)]]]
+    [expires <date> | expires in <duration | number * duration> [else [notify <role> "<message>"] [emit <signal>(<value>)]]]
     [assign <agent | role | "<name>">] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
 close <queue> <item> done ["<reason>"] [evidence <value>] [...]
 mark <queue> <item> [priority ...] [due ...] [expires ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]
@@ -5719,7 +5722,7 @@ hands. The clauses go on the same line as the step, in any order.
 | `due in 2d`, `due "2026-12-20"` | the date it is due; past it, the item is `overdue` |
 | `due in 2d else emit late(f)` | said once, if it is still open when it is due |
 | `then emit mended(f)` | said once it is closed, by a run or by a person |
-| `expires in 30m else emit gone(f)` | nobody takes it after that: still in nobody's hands, it is closed `blocked`, its reason `expired`, and the `else` said [once](ch12-03-notes.md#until-when-expires) |
+| `expires in 30m else emit gone(f)` | (or `expires in n * 1m`, as `due in n * 1h`) nobody takes it after that: still in nobody's hands, it is closed `blocked`, its reason `expired`, and the `else` said [once](ch12-03-notes.md#until-when-expires) |
 | `assign ops`, `stage "…"`, `next "…"` | who is to do it (written on it, and held to by nobody: an agent, a role, or a name as a text), where it is, what is to be done next |
 | `evidence "…"` | what proves it; added to the item's list |
 | `comment "…"` | a line in the item's history |
@@ -5958,7 +5961,7 @@ is refused.
 - Levels are read nearest first. A level with a section for the kind plays
   it; a level with only a plain `on fail` plays that, and stops there.
 - In the messages: `failure` (the kind), `source` (the tool set or provider),
-  `failed_tool`, `failure_status`, `failure_code`, `failure_reason`.
+  `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason`.
 
 **Example.**
 
@@ -6072,6 +6075,7 @@ main(item: Text = "lamp") -> Int {
 | `log <word>` | any hook but `on fail` | a line on the journal |
 | `notify <role> ["<message>"]` | any hook | tell the people of a role |
 | `call <handler>` | any hook but `on fail` | POST to a [handler](#handlers) |
+| `emit <signal>(<value>)` | any hook of a workflow but `on fail` and `on cancel` | says a [signal](#signal) |
 | `retry [N]` | `on fail` | N more attempts (one if no number) |
 | `retry [N] for <duration>` | `on fail <kind>` | as many as begin within so long |
 | `backoff <duration> [by <N> \| plus <duration>]` | `on fail <kind>` | wait before each retry, doubled each time, `N` times as long, or so much longer |
@@ -6081,7 +6085,7 @@ main(item: Text = "lamp") -> Int {
 | `abort` | `on fail`, an `ask` timeout | stop: the task fails |
 | `then` | anywhere between actions | optional, for reading |
 
-**Meaning.** A hook's message may name anything the workflow reads or makes;
+**Meaning.** A hook's message may name anything the workflow that says it reads or makes, also while a workflow it runs is played;
 what is not there yet shows as `{?}`. A name nothing bears is refused, with
 the closest one.
 
@@ -8143,6 +8147,7 @@ events <name> {
   [header: "<header>"]
   source: "<address>"
   [form: <whole | headers>]
+  [ids: <whole | own>]
   send <signal> [as "<type>"] [, <signal> [as "<type>"]]
   ...
 }
@@ -8151,7 +8156,8 @@ events <name> {
 **Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
 the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
 `header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
-not sent again. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
+not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
+[taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 
 **Example.**
 
@@ -9149,8 +9155,8 @@ no program, `leash run` uses the current directory.
 | `leash serve <program-or-workspace> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes] [--max-runs N] [--max-connections 1024] [--drain-timeout 25] [--log text\|json] [--metrics token\|open\|off] [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s] [--rate-burst N]` | the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at `/members/<name>/` with its own folder `<runs>/<name>/`. SIGTERM drains it; `GET /metrics` for Prometheus; `--log json` one JSON object a line; connections are kept open between requests (`--keep-alive` seconds idle); `--rate-limit` caps each caller of the owner's routes (429 + `Retry-After`) |
 | `leash schedule <program>` | when each scheduled workflow begins next |
 | `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |
-| `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened (to every member that hears it, for a workspace) |
-| `leash signals <program> [NAME \| drop NAME [ID]] [--where CONDITION]` | the signals kept for runs under way that wait for one, or have not come to their wait; `drop`: taken back |
+| `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID] [--type T] [--subject S] [--source S] [--time MOMENT] [--expires 30m]` | says from outside that something happened (to every member that hears it, for a workspace) |
+| `leash signals <program> [NAME \| drop NAME [ID]] [--where CONDITION]` | the signals kept for runs under way that wait for one, or have not come to their wait; `drop`: taken back, and not sent on where it had not gone yet |
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
 | `leash carried <program> [queue [state]] [--figures]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close`; `drop --where …`: each item that is so; `--figures`: work figures |

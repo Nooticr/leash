@@ -297,7 +297,7 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
     let d = with(
         "looser",
         "s.json",
-        r#"{"type":"object","required":["a"],"minProperties":2,"properties":{"a":{"type":"string","pattern":"(?=x)y"},"b-c":{"type":"string"}}}"#,
+        r#"{"type":"object","required":["a"],"minProperties":2,"additionalProperties":false,"properties":{"a":{"type":"string","pattern":"(?=x)y","format":"email"},"b-c":{"type":"string"},"n":{"type":"integer","format":"int64"}}}"#,
     );
     let (ok, said) = leash(&d, &["analyze", "main.leash"]);
     assert!(ok, "{said}");
@@ -306,6 +306,8 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
         "of `a`, the pattern (?=x)y is not one that can be read here",
         "the field \"b-c\", which is no name a field has",
         "what `minProperties` says of T",
+        "that T has no other fields (`additionalProperties: false`): one more is let through",
+        "the `format` of `a` (email): any text is taken there",
         "main.leash:2:",
     ] {
         assert!(said.contains(w), "no `{w}` in: {said}");
@@ -329,6 +331,12 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
             "s.json#/$defs/No",
             r#"{"$defs":{}}"#,
             "there is nothing at `/$defs/No`",
+        ),
+        (
+            "short",
+            "s.json",
+            r#"{"type":"string","maxLength":5}"#,
+            "write `Text` where `T` is meant; what it is held to besides (has at most 5 characters) goes in a `require`",
         ),
         (
             "list",

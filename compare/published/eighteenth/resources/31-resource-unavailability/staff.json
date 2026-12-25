@@ -1,0 +1,5 @@
+[
+  {"name": "ana", "role": "surveyor", "can": ["roof"], "under": "mia"},
+  {"name": "bo",  "role": "surveyor", "can": ["roof", "cellar"], "under": "mia"},
+  {"name": "mia", "role": "manager", "can": [], "under": null}
+]

@@ -1,0 +1,59 @@
+use roles { owner }
+
+/// Over HTTP.
+tools far {
+  url: MCP_URL
+  key: MCP_KEY
+  headers { "X-Team": "r1" }
+  timeout: 5s
+  tool add(a: Int, b: Int) -> Int reads "Adds two numbers."
+  tool doc(name: Text) -> Text resource "docs://{name}" "Reads one document."
+}
+
+/// Over stdio, with arguments and an environment.
+tools near {
+  command: "python3"
+  args: ["mcpsrv.py", "stdio", "stdio.log"]
+  env: [PLACE]
+  timeout: 5s
+  tool where() -> Text reads "Where it runs."
+  tool near_doc(name: Text) -> Text resource "docs://{name}" "Reads one document."
+}
+
+main(a: Int, b: Int) -> Text {
+  call add(a: a, b: b) -> sum: Int
+  call doc(name: "intro") -> d: Text
+  call where() -> w: Text
+  call near_doc(name: "near") -> n: Text
+  return "{sum}; {d}; {w}; {n}"
+}
+
+/// tools/list, prompts/list, prompts/get, resources/list, resources/templates/list: by hand, over HTTP, where a server keeps no session.
+type Call { jsonrpc: Text, id: Int, method: Text, params: Json }
+api raw {
+  url: MCP_URL
+  key: MCP_KEY
+  headers { "Accept": "application/json, text/event-stream" }
+  tool rpc(message: Call) -> Json post "" body message "One JSON-RPC request."
+}
+
+workflow by_hand(method: Text, params: Json) -> Json {
+  call rpc(message: Call { jsonrpc: "2.0", id: 1, method: method, params: params }) -> r: Json
+  if r.at("error") != none { fail "{r.at("error.message")?.text ?? "error"}" }
+  return r.at("result") ?? {}
+}
+
+test "tools and resources" {
+  run main(a: 1, b: 2) as owner
+  tool add returns 3
+  tool doc returns "about it"
+  tool where returns "here"
+  tool near_doc returns "near"
+  expect result == "3; about it; here; near"
+}
+
+test "a tool that fails" {
+  run main(a: 1, b: 2) as owner
+  tool add fails "422 no"
+  expect failed "no"
+}

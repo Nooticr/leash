@@ -603,6 +603,11 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
 - **An event the other side cannot read** (it answers `400`, `413`, `415` or `422`) is not sent again. The server says why, and `runs/events/parcels.jsonl` keeps it.
 - `leash run` sends what its run said before it ends, and says what it could not send.
 - `form: headers` puts the attributes in `ce-` headers. `header: "aeg-sas-key"` puts the key in a header of the service's own.
+- **`type`** may be said with the signal, for one event: `emit parcel_sent(p) { type: "com.example.parcel.sent.v2" }`.
+- **`ids: own`** gives each event the id its signal says and nothing before it, `A7`. Two signals of two sorts with one id are then one event to the other side.
+- **What is no JSON** says so: `emit label(xml) { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://…" } }`, of a `signal label: Text`, sends the text as it is.
+  Of an event you hear, `received(o).attributes` has the same two.
+- A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
 
 Kafka, AMQP, MQTT and gRPC are not spoken. Put a bridge that takes CloudEvents over HTTP before them.
 
@@ -954,7 +959,7 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   too, in both forms (`run failed`): its id, the step and the [kind](ch10-02-kinds.md) of the failure. Why is on its journal.
   `--says yes`: what the runs `say` is written there too, each line with the id of its run, and why one failed.
 - **A proxy, a certificate of your own.** Where the machine reaches the internet through a proxy, the engine reads
-  `HTTPS_PROXY` and `NO_PROXY`. Where that proxy or a service signs with a certificate authority of your own,
+  `HTTPS_PROXY`, and `NO_PROXY` for the addresses it reaches without it; a variable that is empty names none. Where that proxy or a service signs with a certificate authority of your own,
   `SSL_CERT_FILE=/etc/ssl/company.pem` names a PEM file that holds it. That file takes the place of the machine's
   list: put both in it if the engine is to reach the web as well.
 - **Replicas.** Several servers may share one folder of runs: a run is

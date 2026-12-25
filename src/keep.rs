@@ -819,13 +819,27 @@ pub fn apply(doc: &mut Value, key: &str, op: &Op, now: u64) -> Result<Value, Str
             .as_array()
             .and_then(|r| r.iter().find(|p| p[0] == key))
         {
+            if done[1]["as_now"] == true {
+                if let Op::Write { workflow, name, .. } = op {
+                    let now = &m["notes"][workflow][name];
+                    return Ok(json!({"value": now["value"], "version": now["version"]}));
+                }
+            }
             return Ok(done[1].clone());
         }
     }
     let out = run(m, op, now)?;
     if !key.is_empty() {
+        // A list that is added to is not kept whole again for each addition:
+        // whoever asks a second time is told how it stands then.
+        let long = |v: &Value| v.as_array().is_some_and(|a| a.len() > 32);
+        let grows = matches!(op, Op::Write { add: true, .. }) && long(&out["value"]);
+        let answer = match grows {
+            true => json!({"as_now": true}),
+            false => out.clone(),
+        };
         let r = m["results"].as_array_mut().unwrap();
-        r.push(json!([key, out]));
+        r.push(json!([key, answer]));
         if r.len() > RESULTS {
             let extra = r.len() - RESULTS;
             r.drain(..extra);
@@ -1057,6 +1071,22 @@ fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
         unsaid["trail"] = json!(crate::attributes::joined(all));
     }
     it["unsaid"].as_array_mut().unwrap().push(unsaid);
+}
+
+/// What the queue says of every item that is carried to it, whoever carries
+/// it: how long it is for anybody, and where it goes then.
+pub(crate) fn as_the_queue_says(q: &crate::ast::QueueDecl, work: &mut Value) {
+    let Some((long, to)) = &q.expires else { return };
+    if !work.is_object() {
+        *work = json!({});
+    }
+    work["lasts"] = json!(crate::expr::duration_ms(long).unwrap_or(0).max(0));
+    if let Some(to) = to {
+        if !work["gone"].is_object() {
+            work["gone"] = json!({});
+        }
+        work["gone"]["to"] = json!(to);
+    }
 }
 
 /// Sets what a step says of an item as work; a comment and evidence are
@@ -1303,18 +1333,12 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 .unwrap()
                 .entry(workflow)
                 .or_insert_with(|| json!({}));
-            let held = notes.get(name).cloned();
-            let version = held
-                .as_ref()
-                .map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            let held = notes.get(name);
+            let version = held.map_or(0, |h| h["version"].as_u64().unwrap_or(0));
             if let (false, Some(seen)) = (*add, expect) {
                 if *seen != version {
-                    let by = held
-                        .as_ref()
-                        .and_then(|h| h["by"].as_str())
-                        .unwrap_or("a person");
+                    let by = held.and_then(|h| h["by"].as_str()).unwrap_or("a person");
                     let at = held
-                        .as_ref()
                         .and_then(|h| h["at"].as_u64())
                         .map(show)
                         .unwrap_or_default();
@@ -1329,8 +1353,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                 }
             }
             let now_value = if *add {
-                let base = held.as_ref().map(|h| &h["value"]).unwrap_or(start);
-                added(base, value)?
+                added(held.map(|h| &h["value"]).unwrap_or(start), value)?
             } else {
                 value.clone()
             };
@@ -1340,8 +1363,12 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                     NOTE_LIMIT / 1024
                 ));
             }
-            notes[name] = json!({"value": now_value, "version": version + 1, "at": now, "by": run});
-            Ok(json!({"value": now_value, "version": version + 1}))
+            let mut kept = json!({"version": version + 1, "at": now, "by": run});
+            kept["value"] = now_value.clone();
+            notes[name] = kept;
+            let mut out = json!({"version": version + 1});
+            out["value"] = now_value;
+            Ok(out)
         }
         Op::Items { queue } => {
             let mut all: Vec<Value> = items(m, queue).values().cloned().collect();

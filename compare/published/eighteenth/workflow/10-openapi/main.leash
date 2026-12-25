@@ -1,0 +1,29 @@
+use roles { owner }
+
+main -> Text {
+  call find_pets_by_status(status: ["available"]) -> found: List<Pet>
+  return found.map(p => p.name).join(", ")
+}
+
+workflow add(name: Text) -> Pet {
+  call add_pet(name: name, status: "pending") -> p: Pet
+  return p
+}
+
+workflow picture() -> Text {
+  call photo(petId: 7) -> p: Json
+  return "{p.kind} of {p.text?.len ?? 0}"
+}
+
+test "findPetsByStatus" {
+  run main() as owner
+  tool find_pets_by_status returns [Pet { name: "tom" }, Pet { name: "ada" }]
+  expect result == "tom, ada"
+  expect called find_pets_by_status(status: ["available"])
+}
+
+test "a status it does not know" {
+  run main() as owner
+  tool find_pets_by_status fails "400 Invalid status value"
+  expect failed "400"
+}

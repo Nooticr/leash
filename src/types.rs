@@ -2023,12 +2023,18 @@ impl<'a> Typer<'a> {
             );
         }
         for (word, at) in [("due", &w.due), ("expires", &w.expires)] {
-            let Some(crate::ast::Due::At(e)) = at else {
-                continue;
-            };
-            let got = self.expr(e, scopes, &mut vec![], line);
-            let what = format!("`{word}`, a date or a moment written as a text,");
-            self.fits(&got, &Type::Text, line, &what);
+            match at {
+                Some(Due::At(e)) => {
+                    let got = self.expr(e, scopes, &mut vec![], line);
+                    let what = format!("`{word}`, a date or a moment written as a text,");
+                    self.fits(&got, &Type::Text, line, &what);
+                }
+                Some(Due::Times(e, unit)) => {
+                    let how = Lasts::Times(e.clone(), unit.clone());
+                    self.lasts(&how, scopes, line, &format!("`{word}` is from now"));
+                }
+                _ => {}
+            }
         }
     }
 
@@ -5869,6 +5875,11 @@ impl<'a> Typer<'a> {
         line: usize,
     ) {
         for (name, x) in said.exprs() {
+            if let ("expires", Some(Due::Times(_, unit))) = (name, &said.expires) {
+                let how = Lasts::Times(x.clone(), unit.clone());
+                self.lasts(&how, scopes, line, "`expires` is from now");
+                continue;
+            }
             let got = self.expr(x, scopes, &mut vec![], line);
             let what = format!("`{name}` of `emit {signal}`");
             let want = Type::Optional(Box::new(Type::Text));
@@ -5977,14 +5988,25 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// A program's own type `Failure` says why in a `reason`.
+    fn says_why(&mut self, line: usize) {
+        let own = |t: &&crate::ast::TypeDecl| t.name == crate::failure::FAILURE;
+        let says = |t: &crate::ast::TypeDecl| {
+            (t.fields.iter()).any(|(n, t)| n == "reason" && *t == Type::Text)
+        };
+        if self.f.types.iter().find(own).is_some_and(|t| !says(t)) {
+            self.err(line, "this program has a type `Failure` of its own, with no `reason: Text`: a run that failed with one would not say why. Give it that field, or give the type another name and write `fail \"...\" as other code \"...\" title \"...\"`".to_string());
+        }
+    }
+
     /// `fail "..."`, `fail <a failure>`.
     fn fails(&mut self, x: &crate::ast::Fail, scopes: &Scopes) {
         use crate::ast::Why;
         match &x.why {
-            Why::Words(words, _, code) => {
+            Why::Words(words, _, named) => {
                 self.parts(words, scopes, x.line);
-                if let Some(code) = code {
-                    self.parts(code, scopes, x.line);
+                for said in named.all() {
+                    self.parts(said, scopes, x.line);
                 }
             }
             Why::Failure(e) => {
@@ -5996,6 +6018,7 @@ impl<'a> Typer<'a> {
                     None => true,
                 };
                 if ok {
+                    self.says_why(x.line);
                     return;
                 }
                 let got = got.as_ref().map(crate::expr::type_name).unwrap_or_default();
@@ -7869,8 +7892,13 @@ impl<'a> Typer<'a> {
                         queue,
                         bind: name,
                         fit,
-                        ..
+                        limit,
                     } => {
+                        if let Some(Width::Of(e, _)) = limit {
+                            let got = self.expr(e, scopes, &mut vec![], k.line);
+                            let what = format!("`limit`, how many items of `{queue}` are taken,");
+                            self.fits(&got, &Type::Int, k.line, &what);
+                        }
                         if let Some(q) = self.f.queue(queue) {
                             if let Some(f) = fit {
                                 let item = Some(Type::Named(q.item_type()));

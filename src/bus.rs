@@ -25,7 +25,7 @@
 
 use crate::ast::{EventsDecl, File};
 use crate::cloudevents::Sent;
-use crate::transport::{emitted, Envelope};
+use crate::transport::{emitted, own_id, Envelope};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -172,6 +172,17 @@ pub fn all(
     file.events.iter().map(of).collect()
 }
 
+/// The signals (by their ids) that this block has sent and that were taken.
+pub fn sent(runs: &Path, block: &str) -> HashSet<String> {
+    let text = std::fs::read_to_string(folder(runs).join(format!("{block}.jsonl")));
+    let text = text.unwrap_or_default();
+    let lines = (text.lines()).filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    lines
+        .filter(|l| l["code"].is_u64())
+        .filter_map(|l| Some(own_id(l["id"].as_str()?).to_string()))
+        .collect()
+}
+
 /// The value of a variable, or none where it is empty.
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
@@ -282,9 +293,18 @@ impl Bus {
             }
         }
         out.sort_by_key(|e| e.at);
+        let kept = crate::inbox::FileInbox(self.runs.join("signals"));
         for env in out {
             let mut line = json!({"id": env.id, "signal": env.signal, "run": env.run,
                                   "step": env.step, "at": crate::inbox::now_ms()});
+            // Taken back while it waited: it does not go. That is written
+            // down, for it is not remembered for ever that it was.
+            if kept.is_back(env.own_id()) {
+                line["back"] = json!(true);
+                self.ledger.add(line).map_err(|m| (m, None))?;
+                self.ledger.done.insert(env.id);
+                continue;
+            }
             match self.one(&env) {
                 Ok(code) => {
                     line["code"] = json!(code);
@@ -363,26 +383,27 @@ impl Bus {
                 .or_insert_with(|| self.tenant.clone());
         }
         // The member and the tenant are in it: two of them may give one id.
-        let id = match self.tenant.as_str() {
-            crate::tenant::DEFAULT => env.id.trim_start_matches(':').to_string(),
-            t => format!("{t}~{}", env.id.trim_start_matches(':')),
+        let id = match (&env.about.id, self.tenant.as_str()) {
+            // `ids: own`: as the program says it, whose matter it then is.
+            (Some(own), _) if self.decl.own_ids => own.clone(),
+            (_, crate::tenant::DEFAULT) => env.id.trim_start_matches(':').to_string(),
+            (_, t) => format!("{t}~{}", env.id.trim_start_matches(':')),
         };
         let sent = Sent {
             id: &id,
             source: &self.decl.source,
-            kind: self.decl.kind_of(&env.signal).unwrap_or(&env.signal),
+            // (The signal says which, where one line sends several sorts.)
+            kind: (env.about.kind.as_deref())
+                .or(self.decl.kind_of(&env.signal))
+                .unwrap_or(&env.signal),
             at: env.at,
             about: &about,
             data: &env.value,
         };
         let (mut headers, body) = match self.decl.by_headers {
-            true => {
-                let (mut heads, body) = sent.by_headers();
-                heads.push(("content-type".into(), "application/json".into()));
-                (heads, body)
-            }
+            true => sent.by_headers().map_err(Not::Refused)?,
             false => {
-                let (kind, body) = sent.whole();
+                let (kind, body) = sent.whole().map_err(Not::Refused)?;
                 (vec![("content-type".into(), kind.to_string())], body)
             }
         };

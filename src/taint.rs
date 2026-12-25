@@ -2317,10 +2317,10 @@ impl<'f> Taint<'f> {
                     self.line = x.line;
                     let mut t = T::default();
                     match &x.why {
-                        crate::ast::Why::Words(words, _, code) => {
+                        crate::ast::Why::Words(words, _, named) => {
                             self.reads(words, &mut t);
-                            if let Some(code) = code {
-                                self.reads(code, &mut t);
+                            for said in named.all() {
+                                self.reads(said, &mut t);
                             }
                         }
                         crate::ast::Why::Failure(e) => t = self.ev(e, &mut vec![]).t,
@@ -3282,6 +3282,32 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// What is untrusted of a value that is given: all of it, or a field of a
+    /// record that is written there.
+    fn marked_as(&mut self, e: &Expr) -> String {
+        if let Expr::Struct(_, items) = e {
+            let mut fields = vec![];
+            for item in items {
+                if let crate::ast::StructItem::Field(name, x) = item {
+                    let v = self.ev(x, &mut vec![]);
+                    if self.whole(&v).origin().is_some() {
+                        fields.push(format!("`{name}`"));
+                    }
+                }
+            }
+            if let Some(last) = fields.pop() {
+                return match fields.is_empty() {
+                    true => format!("untrusted in its field {last}"),
+                    false => format!("untrusted in its fields {} and {last}", fields.join(", ")),
+                };
+            }
+        }
+        match self.ev(e, &mut vec![]).ty {
+            Some(Type::Int | Type::Number) => "an untrusted number".into(),
+            _ => "untrusted text".into(),
+        }
+    }
+
     /// The values the program gives a tool: in a `call`, or as inputs of a
     /// tool it offers an agent.
     fn given_args(
@@ -3337,6 +3363,8 @@ impl<'f> Taint<'f> {
             } else {
                 String::new()
             };
+            let given = args.iter().find(|(name, _)| name == arg);
+            let what = given.map_or("untrusted text".into(), |(_, e)| self.marked_as(e));
             let undescribed = if info.said {
                 self.only_reads(&info.full)
             } else {
@@ -3348,7 +3376,7 @@ impl<'f> Taint<'f> {
             self.err(
                 line,
                 format!(
-                    "{said} acts, and its input `{arg}` is untrusted text{more}: {why}. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch(\"...\")`, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
+                    "{said} acts, and its input `{arg}` is {what}{more}: {why}. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch(\"...\")`, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
                     info.full
                 ),
             );

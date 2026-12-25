@@ -1,0 +1,5 @@
+use roles { owner, clerk }
+public type Order { id: Text }
+public signal order_placed: Order
+public signal order_checked: Order
+workflow check(o: Order) -> Text { on signal order_placed as clerk  emit order_checked(o) { id: o.id }  return o.id }

@@ -1,0 +1,44 @@
+use roles { owner, clerk }
+
+// E51 Message History. (a) within the program the engine keeps it; (b) to and from other applications it is
+// carried by hand, in an attribute of the event.
+
+type Order { id: Text untrusted }
+signal order_in: Order
+signal order_out: Order
+queue parcels: Order by id
+
+webhook "/in" from cloudevents key BUS_KEY as clerk { on "order" o: Order emit order_in(o) }
+events bus { url: BUS_URL  key: BUS_KEY  source: "https://check.example"  send order_out as "order" }
+
+/// The history that came with a message, and this application's own entry.
+fn with_entry(history: Text, at: Text) -> Text = "{history}{if history == "" { "" } else { " > " }}check.example {at}"
+
+workflow check(o: Order) -> Text {
+  on signal order_in as clerk
+  let t = now()
+  let before = received(o)?.attributes?.get("history") ?? ""
+  emit order_out(o) { id: o.id  attributes: Map { "history": with_entry(before, t) } }
+  add parcels o
+  return before
+}
+workflow pack() -> List<Text> {
+  got = for p in parcels.ready {
+    close parcels p done
+    yield received(p).trail.map(h => "{h.name} by {h.by}").join(" > ")
+  }
+  return got
+}
+
+test "the engine's own: every signal and queue on the way" {
+  run check from signal order_in(Order { id: "A7" })
+  run pack() as clerk
+  expect result.len == 1
+  expect result.at(1).ends_with("order_in by test > parcels by check")
+}
+test "by hand: what came is kept, and one entry is added" {
+  run check from signal order_in(Order { id: "A7" }) { attributes: Map { "history": "till.example 09:00 > bank.example 09:01" } }
+  clock "2027-01-04T09:02:00Z"
+  expect emitted order_out(id: "A7") 1 times
+  expect result == "till.example 09:00 > bank.example 09:01"
+}

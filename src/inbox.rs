@@ -221,6 +221,25 @@ pub trait Inbox: Send + Sync {
         until: u64,
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String>;
+
+    /// The same, one after the other, until `see` has seen enough and says
+    /// `false`: a run that takes thousands one by one does not read each of
+    /// them thousands of times.
+    fn look(
+        &self,
+        name: &str,
+        since: u64,
+        until: u64,
+        taken: &HashSet<String>,
+        see: &mut dyn FnMut(&Signal) -> bool,
+    ) -> Result<(), String> {
+        for s in self.list(name, since, until, taken)? {
+            if !see(&s) {
+                break;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<T: Inbox + ?Sized> Inbox for std::sync::Arc<T> {
@@ -238,6 +257,16 @@ impl<T: Inbox + ?Sized> Inbox for std::sync::Arc<T> {
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String> {
         (**self).list(name, since, until, taken)
+    }
+    fn look(
+        &self,
+        name: &str,
+        since: u64,
+        until: u64,
+        taken: &HashSet<String>,
+        see: &mut dyn FnMut(&Signal) -> bool,
+    ) -> Result<(), String> {
+        (**self).look(name, since, until, taken, see)
     }
 }
 
@@ -358,55 +387,37 @@ impl FileInbox {
         self.0.join(format!("{hash}.json"))
     }
 
-    /// The signals kept, each by its file. One is written whole and once,
-    /// so what a file says is read the first time it is met and remembered:
-    /// a week of signals is not read again for each that comes.
-    fn all(&self) -> Vec<(PathBuf, Arc<Head>)> {
-        type Heads = HashMap<OsString, Arc<Head>>;
-        static KNOWN: Mutex<Option<HashMap<PathBuf, Heads>>> = Mutex::new(None);
-        let Ok(dir) = std::fs::read_dir(&self.0) else {
-            return vec![];
-        };
-        let names: Vec<OsString> = dir
-            .flatten()
-            .map(|e| e.file_name())
-            .filter(|n| std::path::Path::new(n).extension() == Some("json".as_ref()))
-            .collect();
+    /// What `of` makes of the folder as it stands. A signal is written whole
+    /// and once, so what a file says is read the first time it is met and
+    /// remembered: a week of signals is not read again for each that comes.
+    fn folder<T>(&self, of: impl FnOnce(&Folder) -> T) -> Option<T> {
+        static KNOWN: Mutex<Option<HashMap<PathBuf, Folder>>> = Mutex::new(None);
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-        let here = known
-            .get_or_insert_with(HashMap::new)
-            .entry(self.0.clone())
-            .or_default();
-        if here.len() > names.len() {
-            let there: HashSet<&OsString> = names.iter().collect();
-            here.retain(|n, _| there.contains(n));
+        let known = known.get_or_insert_with(HashMap::new);
+        if !known.contains_key(&self.0) {
+            known.insert(self.0.clone(), Folder::default());
         }
-        let mut out = Vec::with_capacity(names.len());
-        for n in names {
-            let path = self.0.join(&n);
-            let head = match here.get(&n) {
-                Some(h) => h.clone(),
-                None => {
-                    let Some(s) = read(&path) else { continue };
-                    let h = Arc::new(Head {
-                        name: s.name,
-                        id: s.id,
-                        at: s.at,
-                        until: s.at + s.kept.unwrap_or(KEPT_MS).max(KNOWN_MS),
-                    });
-                    here.insert(n, h.clone());
-                    h
-                }
-            };
-            out.push((path, head));
+        let here = known.get_mut(&self.0)?;
+        here.read(&self.0)?;
+        Some(of(here))
+    }
+
+    fn all(&self) -> Vec<Arc<Head>> {
+        self.folder(|f| f.heads.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn whole(&self, h: &Head) -> Option<Arc<Signal>> {
+        match &h.whole {
+            Some(s) => Some(s.clone()),
+            None => read(&self.0.join(&h.file)).map(Arc::new),
         }
-        out
     }
 
     /// Every signal that is kept, in no order.
     pub fn every(&self) -> Vec<Signal> {
         let all = self.all().into_iter();
-        all.filter_map(|(path, _)| read(&path)).collect()
+        all.filter_map(|h| read(&self.0.join(&h.file))).collect()
     }
 
     /// Takes one back: from now on it is for nobody. Its id is known still,
@@ -419,15 +430,26 @@ impl FileInbox {
         let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
         crate::private::write(&tmp, gone.to_json().to_string())
             .and_then(|()| std::fs::rename(&tmp, &target))
+            // For who remembers what the file said.
+            .and_then(|()| crate::private::write(target.with_extension(BACK), ""))
             .map_err(|e| format!("{}: {e}", target.display()))
+    }
+
+    /// Whether the one of this id was taken back.
+    pub fn is_back(&self, id: &str) -> bool {
+        self.file_of(id).with_extension(BACK).exists()
     }
 
     /// What has been kept as long as it is to be is let go of.
     pub fn forget_old(&self) {
         let now = now_ms();
-        for (path, s) in self.all() {
-            if s.until < now {
-                let _ = std::fs::remove_file(path);
+        for h in self.all() {
+            if h.until < now {
+                let path = self.0.join(&h.file);
+                let _ = std::fs::remove_file(&path);
+                if h.back {
+                    let _ = std::fs::remove_file(path.with_extension(BACK));
+                }
             }
         }
     }
@@ -451,13 +473,126 @@ impl FileInbox {
     }
 }
 
-/// What is remembered of a signal: enough to know whether it is asked for.
+/// Beside a signal that was taken back: an empty file of this kind.
+const BACK: &str = "back";
+/// A signal of so much text is remembered whole, as long as all of them are
+/// not more than `REMEMBERED` together; a larger one is read when it is
+/// asked for.
+const SMALL: usize = 4096;
+const REMEMBERED: usize = 64 << 20;
+static REMEMBERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What is remembered of a signal.
 struct Head {
+    file: OsString,
     name: String,
-    id: String,
-    at: u64,
+    moment: Moment,
     /// The moment it is let go of.
     until: u64,
+    /// It was taken back.
+    back: bool,
+    whole: Option<Arc<Signal>>,
+    size: usize,
+}
+
+impl Drop for Head {
+    fn drop(&mut self) {
+        if self.whole.is_some() {
+            REMEMBERS.fetch_sub(self.size, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+impl Head {
+    fn of(dir: &std::path::Path, file: &OsString, back: bool) -> Option<Head> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let text = std::fs::read_to_string(dir.join(file)).ok()?;
+        let s = Signal::from_json(&serde_json::from_str(&text).ok()?)?;
+        let size = text.len();
+        let small = size <= SMALL && REMEMBERS.load(SeqCst) + size <= REMEMBERED;
+        if small {
+            REMEMBERS.fetch_add(size, SeqCst);
+        }
+        Some(Head {
+            file: file.clone(),
+            name: s.name.clone(),
+            moment: s.moment(),
+            until: s.at + s.kept.unwrap_or(KEPT_MS).max(KNOWN_MS),
+            back,
+            whole: small.then(|| Arc::new(s)),
+            size,
+        })
+    }
+}
+
+/// A folder of signals as this process knows it.
+#[derive(Default)]
+struct Folder {
+    heads: HashMap<OsString, Arc<Head>>,
+    /// Those of a name, the earliest first.
+    named: HashMap<String, std::collections::BTreeMap<Moment, Arc<Head>>>,
+    /// When the folder had last changed as it was read, and when that was.
+    read: Option<(std::time::SystemTime, std::time::Instant)>,
+}
+
+impl Folder {
+    /// Reads what is new in it. `None`: there is no such folder.
+    fn read(&mut self, dir: &std::path::Path) -> Option<()> {
+        // It is as it was, if its own time is and that was long past then:
+        // two changes in one tick of the disk's clock have one time. And
+        // it is read now and then whatever its time says.
+        const TICK: std::time::Duration = std::time::Duration::from_secs(1);
+        let changed = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        if let (Some(at), Some((had, when))) = (changed, self.read) {
+            if at == had && when.elapsed() < 2 * TICK {
+                return Some(());
+            }
+        }
+        self.read = None;
+        let now = std::time::SystemTime::now();
+        let all = std::fs::read_dir(dir).ok()?;
+        let mut names: HashSet<OsString> = HashSet::new();
+        let mut backs: HashSet<OsString> = HashSet::new();
+        for n in all.flatten().map(|e| e.file_name()) {
+            let path = std::path::Path::new(&n);
+            if path.extension() == Some("json".as_ref()) {
+                names.insert(n);
+            } else if path.extension() == Some(BACK.as_ref()) {
+                backs.insert(path.with_extension("json").into_os_string());
+            }
+        }
+        let stale = |h: &Head| !names.contains(&h.file) || h.back != backs.contains(&h.file);
+        let gone: Vec<OsString> = self
+            .heads
+            .values()
+            .filter(|h| stale(h))
+            .map(|h| h.file.clone())
+            .collect();
+        for n in gone {
+            if let Some(h) = self.heads.remove(&n) {
+                if let Some(its) = self.named.get_mut(&h.name) {
+                    its.remove(&h.moment);
+                }
+            }
+        }
+        for n in names {
+            if self.heads.contains_key(&n) {
+                continue;
+            }
+            let back = backs.contains(&n);
+            let Some(h) = Head::of(dir, &n, back).map(Arc::new) else {
+                continue;
+            };
+            let its = self.named.entry(h.name.clone()).or_default();
+            its.insert(h.moment.clone(), h.clone());
+            self.heads.insert(n, h);
+        }
+        let old = |at: std::time::SystemTime| now.duration_since(at).is_ok_and(|d| d > TICK);
+        self.read = changed
+            .filter(|at| old(*at))
+            .map(|at| (at, std::time::Instant::now()));
+        Some(())
+    }
 }
 
 fn read(path: &std::path::Path) -> Option<Signal> {
@@ -505,46 +640,110 @@ impl Inbox for FileInbox {
         until: u64,
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String> {
+        let mut all = vec![];
+        self.look(name, since, until, taken, &mut |s| {
+            all.push(s.clone());
+            true
+        })?;
+        Ok(all)
+    }
+
+    fn look(
+        &self,
+        name: &str,
+        since: u64,
+        until: u64,
+        taken: &HashSet<String>,
+        see: &mut dyn FnMut(&Signal) -> bool,
+    ) -> Result<(), String> {
         self.tidy();
-        // Only those asked for are read.
-        let asked = self.all().into_iter().filter(|(_, s)| {
-            s.name == name && s.at >= since && s.at <= until && !taken.contains(&s.id)
-        });
-        Ok(earliest(
-            asked.filter_map(|(path, _)| read(&path)),
-            name,
-            since,
-            until,
-            taken,
-        ))
+        let asked: Vec<Arc<Head>> = self
+            .folder(|f| {
+                let its = f.named.get(name).into_iter();
+                its.flat_map(|its| its.range((since, 0, String::new())..))
+                    .take_while(|((at, _, _), _)| *at <= until)
+                    .filter(|((_, _, id), _)| !taken.contains(id))
+                    .map(|(_, h)| h.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for h in asked {
+            // (One larger is read only now.)
+            let Some(s) = self.whole(&h) else { continue };
+            if !see(&s) {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
 /// The signals a run has taken, by id: but those a way of a race heard, did
 /// nothing with, and gave back as it lost (`race.settled`, `back`).
 pub fn taken(events: &[Value]) -> HashSet<String> {
-    // Those the runs before it took, in whose place this one goes on
-    // (`begin again`).
-    let mut taken: HashSet<String> = before(events)
-        .and_then(|o| o["taken"].as_object())
-        .map(|t| t.keys().cloned().collect())
-        .unwrap_or_default();
-    // And those it was begun with: it has them as its input.
-    if let Some(first) = events.first() {
-        let with = first["data"]["origin"]["signals"].as_array();
+    let mut taken = HashSet::new();
+    for (i, e) in events.iter().enumerate() {
+        take(&mut taken, e, i == 0);
+    }
+    taken
+}
+
+/// What one more line of a run says of those it has taken.
+fn take(taken: &mut HashSet<String>, e: &Value, first: bool) {
+    if first {
+        // Those the runs before it took, in whose place this one goes on
+        // (`begin again`).
+        let had = before(std::slice::from_ref(e)).and_then(|o| o["taken"].as_object());
+        taken.extend(had.into_iter().flat_map(|t| t.keys().cloned()));
+        // And those it was begun with: it has them as its input.
+        let with = e["data"]["origin"]["signals"].as_array();
         let with = with.into_iter().flatten().filter_map(|s| s["id"].as_str());
         taken.extend(with.map(String::from));
     }
-    for e in events {
-        if e["kind"] == "signal.received" {
-            taken.extend(e["data"]["id"].as_str().map(String::from));
-        } else if e["kind"] == "race.settled" || e["kind"] == "branch.settled" {
-            for id in e["data"]["back"].as_array().into_iter().flatten() {
-                taken.remove(id.as_str().unwrap_or(""));
-            }
+    if e["kind"] == "signal.received" {
+        taken.extend(e["data"]["id"].as_str().map(String::from));
+    } else if e["kind"] == "race.settled" || e["kind"] == "branch.settled" {
+        for id in e["data"]["back"].as_array().into_iter().flatten() {
+            taken.remove(id.as_str().unwrap_or(""));
         }
     }
-    taken
+}
+
+/// What a run knows of its signals by heart, line by line: those it has
+/// taken, and which lines are waits that nothing has ended yet.
+#[derive(Default)]
+pub(crate) struct Ears {
+    taken: Arc<HashSet<String>>,
+    open: Vec<(usize, String, Option<u64>)>,
+}
+
+impl Ears {
+    /// One more line of the run, its number `at` in it.
+    pub(crate) fn hear(&mut self, e: &Value, at: usize) {
+        let kind = e["kind"].as_str().unwrap_or("");
+        if at == 0 || matches!(kind, "signal.received" | "race.settled" | "branch.settled") {
+            take(Arc::make_mut(&mut self.taken), e, at == 0);
+        }
+        let addr = e["addr"].as_str().unwrap_or("");
+        let round = e["data"]["round"].as_u64();
+        match kind {
+            "signal.waiting" => self.open.push((at, addr.to_string(), round)),
+            "signal.received" | "signal.timeout" => {
+                self.open.retain(|(_, a, r)| a != addr || *r != round)
+            }
+            // A `follow` that came to its end leaves the pause it was in.
+            "follow.done" => self.open.retain(|(_, a, _)| a != addr),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn taken(&self) -> Arc<HashSet<String>> {
+        self.taken.clone()
+    }
+
+    pub(crate) fn open(&self) -> impl Iterator<Item = usize> + '_ {
+        self.open.iter().map(|(i, _, _)| *i)
+    }
 }
 
 /// The waits a run has not yet ended, each as `{addr, step, round, signal,
@@ -586,23 +785,26 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .filter(|e| e["kind"] == "signal.waiting" && !over.contains(&place(e)))
         .filter(|e| !followed.contains(e["addr"].as_str().unwrap_or("")))
         .filter(|e| !behind.holds(e))
-        .map(|w| {
-            let mut said = json!({
-                "addr": w["addr"], "step": w["path"], "round": w["data"]["round"],
-                "signal": w["data"]["signal"], "match": w["data"]["match"],
-                "until": w["data"]["until"], "follow": w["data"]["follow"],
-            });
-            if w["data"]["from"].is_array() {
-                said["from"] = w["data"]["from"].clone();
-            }
-            // A way of a race with no `timeout` of its own: its time is a
-            // bound of the engine's, and nobody's deadline.
-            if w["data"]["for"] == NO_END {
-                said["open"] = true.into();
-            }
-            said
-        })
+        .map(wait_said)
         .collect()
+}
+
+/// What `open_waits` says of one, by the line that began it.
+pub(crate) fn wait_said(w: &Value) -> Value {
+    let mut said = json!({
+        "addr": w["addr"], "step": w["path"], "round": w["data"]["round"],
+        "signal": w["data"]["signal"], "match": w["data"]["match"],
+        "until": w["data"]["until"], "follow": w["data"]["follow"],
+    });
+    if w["data"]["from"].is_array() {
+        said["from"] = w["data"]["from"].clone();
+    }
+    // A way of a race with no `timeout` of its own: its time is a
+    // bound of the engine's, and nobody's deadline.
+    if w["data"]["for"] == NO_END {
+        said["open"] = true.into();
+    }
+    said
 }
 
 /// How long a way of a race waits that says no `timeout`: until another way
@@ -694,16 +896,34 @@ pub fn heard_by(
 }
 
 /// The same, each with the address of the wait it is for.
-pub fn heard_at(
+fn heard_at(
     events: &[Value],
     inbox: &dyn Inbox,
     now: u64,
     of: impl Fn(&str) -> bool,
 ) -> Vec<(String, Moment)> {
-    let since = began(events);
-    let taken = taken(events);
+    heard_of(
+        open_waits(events),
+        began(events),
+        &taken(events),
+        inbox,
+        now,
+        of,
+    )
+}
+
+/// What the inbox holds for these waits (`wait_said`) of a run that began at
+/// `since` and has taken `taken`.
+pub(crate) fn heard_of(
+    waits: Vec<Value>,
+    since: u64,
+    taken: &HashSet<String>,
+    inbox: &dyn Inbox,
+    now: u64,
+    of: impl Fn(&str) -> bool,
+) -> Vec<(String, Moment)> {
     let mut ids = vec![];
-    for w in open_waits(events) {
+    for w in waits {
         let addr = w["addr"].as_str().unwrap_or("");
         if !of(addr) {
             continue;
@@ -712,12 +932,12 @@ pub fn heard_at(
             continue;
         };
         let until = w["until"].as_u64().unwrap_or(u64::MAX);
-        let came = inbox.list(name, since, until, &taken).unwrap_or_default();
-        ids.extend(
-            came.into_iter()
-                .filter(|s| s.fits(&w["match"]) && s.since(&w["from"]) && !s.gone(now))
-                .map(|s| (addr.to_string(), s.moment())),
-        );
+        let _ = inbox.look(name, since, until, taken, &mut |s| {
+            if s.fits(&w["match"]) && s.since(&w["from"]) && !s.gone(now) {
+                ids.push((addr.to_string(), s.moment()));
+            }
+            true
+        });
     }
     ids
 }
@@ -725,11 +945,10 @@ pub fn heard_at(
 /// The journals in `dir` whose runs wait for this signal and have not taken
 /// it: each is to be played now.
 pub fn waiting_for(dir: &std::path::Path, s: &Signal) -> Vec<PathBuf> {
-    /// A journal as it was last read: its length and moment then, and what
-    /// its run waits for, if anything. A run that has ended says nothing
-    /// more, and is not read again for each signal that comes.
-    type Read = (u64, Option<std::time::SystemTime>, Option<Arc<Asleep>>);
-    static KNOWN: Mutex<Option<HashMap<PathBuf, Read>>> = Mutex::new(None);
+    /// A journal as far as it was read. What is written there later is added
+    /// to that: a long run is not read from its first line again for each of
+    /// the thousands of signals that come to it.
+    static KNOWN: Mutex<Option<HashMap<PathBuf, Arc<Mutex<Asleep>>>>> = Mutex::new(None);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return vec![];
     };
@@ -739,35 +958,15 @@ pub fn waiting_for(dir: &std::path::Path, s: &Signal) -> Vec<PathBuf> {
         if path.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        let Ok(m) = std::fs::metadata(&path) else {
-            continue;
-        };
-        let (len, at) = (m.len(), m.modified().ok());
         let known = KNOWN
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(HashMap::new)
-            .get(&path)
-            .filter(|(l, a, _)| *l == len && *a == at)
-            .map(|(_, _, w)| w.clone());
-        let asleep = match known {
-            Some(w) => w,
-            None => {
-                let Ok(text) = std::fs::read_to_string(&path) else {
-                    continue;
-                };
-                let w = Asleep::read(&text).map(Arc::new);
-                // Read longer than it was measured, it is measured again
-                // the next time.
-                KNOWN
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_or_insert_with(HashMap::new)
-                    .insert(path.clone(), (len, at, w.clone()));
-                w
-            }
-        };
-        if asleep.is_some_and(|w| w.hears(s)) {
+            .entry(path.clone())
+            .or_default()
+            .clone();
+        let mut asleep = known.lock().unwrap_or_else(|e| e.into_inner());
+        if asleep.read_on(&path).is_some() && asleep.hears(s) {
             out.push(path);
         }
     }
@@ -775,40 +974,109 @@ pub fn waiting_for(dir: &std::path::Path, s: &Signal) -> Vec<PathBuf> {
     out
 }
 
-/// What a run that is not over waits for.
+/// What a run waits for, as far as its journal was read.
+#[derive(Default)]
 struct Asleep {
-    waits: Vec<Value>,
+    /// The whole lines read, in bytes and in number, and the file's time then.
+    upto: u64,
+    lines: usize,
+    at: Option<std::time::SystemTime>,
+    over: bool,
     since: u64,
-    taken: HashSet<String>,
+    ears: Ears,
+    /// What it said as it began to wait, by the number of the line.
+    waits: HashMap<usize, Value>,
+    behind: crate::race::Behind,
 }
 
+/// What a line says that changes what a run waits for. (Most lines do not:
+/// they are not worth parsing.)
+const HEARD_OF: [&str; 14] = [
+    "signal.waiting",
+    "signal.received",
+    "signal.timeout",
+    "follow.done",
+    "race.",
+    "branch.",
+    "loop.enough",
+    "block.left",
+    "item.failed",
+    "way.failed",
+    "workflow.failed",
+    "run.done",
+    "run.failed",
+    "run.cancelled",
+];
+
 impl Asleep {
-    fn read(journal: &str) -> Option<Asleep> {
-        // Most journals never waited for a signal: not worth parsing.
-        if !journal.contains("\"signal.waiting\"") {
-            return None;
+    fn read_on(&mut self, path: &std::path::Path) -> Option<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let m = std::fs::metadata(path).ok()?;
+        let at = m.modified().ok();
+        if m.len() < self.upto || m.len() == self.upto && at != self.at {
+            // Another file than it was: one restored, or scrubbed.
+            *self = Asleep::default();
         }
-        let events: Vec<Value> = journal
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        let waits = open_waits(&events);
-        (!waits.is_empty()).then(|| Asleep {
-            waits,
-            since: began(&events),
-            taken: taken(&events),
-        })
+        if m.len() == self.upto || self.over && self.at == at {
+            return Some(());
+        }
+        let mut f = std::fs::File::open(path).ok()?;
+        f.seek(SeekFrom::Start(self.upto)).ok()?;
+        let mut new = vec![];
+        f.read_to_end(&mut new).ok()?;
+        // Half a line is read when it is whole.
+        let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        for line in String::from_utf8_lossy(&new[..whole]).lines() {
+            self.add(line);
+        }
+        self.upto += whole as u64;
+        self.at = at;
+        if self.over {
+            self.waits.clear();
+            self.ears = Ears::default();
+            self.behind = Default::default();
+        }
+        Some(())
+    }
+
+    fn add(&mut self, line: &str) {
+        let i = self.lines;
+        if i > 0 && !HEARD_OF.iter().any(|k| line.contains(k)) {
+            return;
+        }
+        let Ok(e) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        self.lines += 1;
+        if i == 0 {
+            self.since = began(std::slice::from_ref(&e));
+        }
+        self.ears.hear(&e, i);
+        self.behind.add(&e);
+        match e["kind"].as_str().unwrap_or("") {
+            "signal.waiting" => {
+                let open: HashSet<usize> = self.ears.open().collect();
+                self.waits.retain(|i, _| open.contains(i));
+                self.waits.insert(i, e);
+            }
+            "run.done" | "run.failed" | "run.cancelled" => self.over = true,
+            _ => {}
+        }
     }
 
     fn hears(&self, s: &Signal) -> bool {
-        s.at >= self.since
-            && !self.taken.contains(&s.id)
-            && self.waits.iter().any(|w| {
-                w["signal"] == s.name.as_str()
-                    && s.fits(&w["match"])
-                    && s.since(&w["from"])
-                    && s.at <= w["until"].as_u64().unwrap_or(u64::MAX)
+        let mut open = self.ears.open().filter_map(|i| self.waits.get(&i));
+        !self.over
+            && s.at >= self.since
+            && open.any(|w| {
+                let d = &w["data"];
+                d["signal"] == s.name.as_str()
+                    && s.fits(&d["match"])
+                    && s.since(&d["from"])
+                    && s.at <= d["until"].as_u64().unwrap_or(u64::MAX)
+                    && !self.behind.holds(w)
             })
+            && !self.ears.taken().contains(&s.id)
     }
 }
 

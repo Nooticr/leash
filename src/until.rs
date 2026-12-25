@@ -115,6 +115,67 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// How long a list of a run's own notes is written out whole at each addition.
+const WHOLE: usize = 32;
+
+/// What the line of an addition to a note of the run's own (`notes claim per
+/// run`) says the note became, `now`: the whole of it, or, of a long list,
+/// how many are in it and how many were when it was last written whole. A
+/// list that grows by one a thousand times is not written a thousand times.
+pub(crate) fn said_whole<'e>(
+    mut before: impl Iterator<Item = &'e Value>,
+    note: &str,
+    now: &Value,
+) -> Option<(usize, usize)> {
+    let len = now.as_array().map(Vec::len).filter(|n| *n > WHOLE)?;
+    let last = before.find(|e| e["data"]["note"] == note)?;
+    let d = &last["data"];
+    let whole = match d.get("now") {
+        Some(had) => had.as_array()?.len(),
+        None => d["whole"].as_u64()? as usize,
+    };
+    (whole > 0 && len < 2 * whole).then_some((len, whole))
+}
+
+/// What a note became by a line of the run: what it says, or what the lines
+/// of the same note `before` it (the latest first) add up to.
+pub(crate) fn became<'e>(before: impl Iterator<Item = &'e Value>, line: &'e Value) -> Value {
+    let d = &line["data"];
+    if let Some(now) = d.get("now") {
+        return now.clone();
+    }
+    let mut more = vec![&d["value"]];
+    let mut next = d["version"].as_u64().unwrap_or(0);
+    let mut out = json!([]);
+    for e in before {
+        let e = &e["data"];
+        if e["note"] != d["note"] || e["version"].as_u64() != next.checked_sub(1) {
+            continue;
+        }
+        next -= 1;
+        if let Some(now) = e.get("now") {
+            out = now.clone();
+            break;
+        }
+        more.push(&e["value"]);
+    }
+    for v in more.into_iter().rev() {
+        grow(&mut out, v);
+    }
+    out
+}
+
+/// One more addition to a list, as `keep::added` makes it.
+pub(crate) fn grow(list: &mut Value, value: &Value) {
+    let Some(all) = list.as_array_mut() else {
+        return;
+    };
+    match value {
+        Value::Array(some) => all.extend(some.iter().cloned()),
+        one => all.push(one.clone()),
+    }
+}
+
 /// What the run has in the notes that are its alone (`notes claim per run`),
 /// by set and name, as the board would keep them. `only`: of these sets.
 pub fn case(events: &[Value], only: Option<&Value>) -> Value {
@@ -130,8 +191,18 @@ pub fn case(events: &[Value], only: Option<&Value>) -> Value {
         let version = d["version"].as_u64().unwrap_or(0);
         if out[set][name]["version"].as_u64().unwrap_or(0) < version {
             let by = &events[0]["data"]["id"];
-            out[set][name] =
-                json!({"value": d["now"], "version": version, "at": e["ts"], "by": by});
+            let value = match d.get("now") {
+                Some(now) => now.clone(),
+                None => {
+                    let mut had = out[set][name]["value"].take();
+                    grow(&mut had, &d["value"]);
+                    had
+                }
+            };
+            let mut held = json!({"version": version, "at": e["ts"], "by": by});
+            // (Moved there: `json!` would copy a long list at each line.)
+            held["value"] = value;
+            out[set][name] = held;
         }
     }
     out

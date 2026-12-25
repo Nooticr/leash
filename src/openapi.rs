@@ -36,8 +36,7 @@ pub struct Written {
 /// The document, from an address or a file, as one value.
 pub fn read(from: &str) -> Result<Value, String> {
     let text = if from.starts_with("http://") || from.starts_with("https://") {
-        let answer = ureq::AgentBuilder::new()
-            .try_proxy_from_env(true)
+        let answer = crate::net::on_its_way(ureq::AgentBuilder::new(), from)
             .timeout(Duration::from_secs(60))
             .user_agent(concat!("leash/", env!("CARGO_PKG_VERSION"), " (tools add)"))
             .build()
@@ -47,7 +46,10 @@ pub fn read(from: &str) -> Result<Value, String> {
                 "application/json, application/yaml, text/yaml, */*",
             )
             .call()
-            .map_err(|e| format!("{from}: {e}"))?;
+            .map_err(|e| match e {
+                ureq::Error::Status(..) => format!("{e}"),
+                e => format!("{e}{}", crate::net::way(from)),
+            })?;
         let mut raw = vec![];
         use std::io::Read;
         (answer.into_reader().take(LARGEST as u64 + 1))
@@ -202,6 +204,19 @@ fn of_two(doc: &Value) -> Value {
         let mut out = json!({"description": r["description"]});
         if r["schema"].is_object() {
             let mut all = Map::new();
+            // `type: file`: the answer is the file, of whichever kind.
+            let file = follow(&whole, &r["schema"]).is_some_and(|(v, _)| v["type"] == "file");
+            let gives: Vec<String> = match file {
+                false => gives.to_vec(),
+                true => {
+                    let all = gives.iter().filter(|k| !is_json(k));
+                    let all: Vec<String> = all.cloned().collect();
+                    match all.is_empty() {
+                        true => vec!["application/octet-stream".into()],
+                        false => all,
+                    }
+                }
+            };
             let json_first = gives.is_empty() || gives.iter().any(|k| is_json(k));
             let kinds = match json_first {
                 true => vec!["application/json".to_string()],

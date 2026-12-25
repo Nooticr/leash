@@ -17,6 +17,9 @@ pub struct About {
     /// The sender's own id for it, where the one it is kept under says more
     /// (which signal it is, which service sent it).
     pub id: Option<String>,
+    /// What its sender calls such an event: the `type` of a CloudEvent,
+    /// `issues` of GitHub.
+    pub kind: Option<String>,
     pub subject: Option<String>,
     pub source: Option<String>,
     /// When it happened, where the sender says: in ms since 1970.
@@ -46,7 +49,13 @@ impl About {
     /// Writes it beside the id of a signal.
     pub fn write(&self, v: &mut Value) {
         let own = ("own", &self.id);
-        for (k, x) in [own, ("subject", &self.subject), ("source", &self.source)] {
+        let all = [
+            own,
+            ("type", &self.kind),
+            ("subject", &self.subject),
+            ("source", &self.source),
+        ];
+        for (k, x) in all {
             if let Some(x) = x {
                 v[k] = json!(x);
             }
@@ -68,6 +77,7 @@ impl About {
         let text = |k: &str| v[k].as_str().map(String::from);
         About {
             id: text("own"),
+            kind: text("type"),
             subject: text("subject"),
             source: text("source"),
             time: v["time"].as_u64(),
@@ -101,6 +111,7 @@ impl About {
         let time = text("time")?.map(|s| moment("time", &s)).transpose()?;
         let about = About {
             id: None,
+            kind: text("type")?,
             subject: text("subject")?,
             source: text("source")?,
             time,
@@ -121,6 +132,7 @@ impl About {
         more.extend(self.more);
         About {
             id: self.id.or(other.id),
+            kind: self.kind.or(other.kind),
             subject: self.subject.or(other.subject),
             source: self.source.or(other.source),
             time: self.time.or(other.time),
@@ -138,6 +150,7 @@ impl About {
         let at = |t: &Option<u64>| t.map(crate::keep::stamp);
         let all = [
             ("id", self.id.clone()),
+            ("type", self.kind.clone()),
             ("subject", self.subject.clone()),
             ("source", self.source.clone()),
             ("time", at(&self.time)),
@@ -175,6 +188,7 @@ impl About {
             let e = Some(Expr::Lit(json!(v)));
             match k {
                 "id" => said.id = e,
+                "type" => said.kind = e,
                 "subject" => said.subject = e,
                 "source" => said.source = e,
                 "time" => said.time = e,
@@ -187,7 +201,11 @@ impl About {
 
     /// Whether what it says can be kept, and read back in a line.
     pub fn check(&self) -> Result<(), String> {
-        for (k, x) in [("subject", &self.subject), ("source", &self.source)] {
+        for (k, x) in [
+            ("type", &self.kind),
+            ("subject", &self.subject),
+            ("source", &self.source),
+        ] {
             let Some(x) = x else { continue };
             if x.len() > LONGEST || x.chars().any(char::is_control) {
                 return Err(format!(
@@ -233,6 +251,7 @@ fn texts(v: &Value) -> Option<BTreeMap<String, String>> {
 #[derive(Debug, Clone, Default)]
 pub struct Said {
     pub id: Option<Expr>,
+    pub kind: Option<Expr>,
     pub subject: Option<Expr>,
     pub source: Option<Expr>,
     pub time: Option<Expr>,
@@ -241,23 +260,29 @@ pub struct Said {
 }
 
 /// The names that stand in it.
-pub const NAMES: [&str; 6] = ["id", "subject", "source", "time", "attributes", "expires"];
+pub const NAMES: [&str; 7] = [
+    "id",
+    "type",
+    "subject",
+    "source",
+    "time",
+    "attributes",
+    "expires",
+];
 
 impl Said {
     /// What is worked out as the signal is said, each with its name.
     pub fn exprs(&self) -> impl Iterator<Item = (&'static str, &Expr)> {
-        let expires = match &self.expires {
-            Some(Due::At(e)) => Some(e),
-            _ => None,
-        };
-        let five = [
+        let expires = self.expires.as_ref().and_then(Due::value);
+        let six = [
             &self.id,
+            &self.kind,
             &self.subject,
             &self.source,
             &self.time,
             &self.attributes,
         ];
-        let all = five.into_iter().map(Option::as_ref).chain([expires]);
+        let all = six.into_iter().map(Option::as_ref).chain([expires]);
         NAMES
             .into_iter()
             .zip(all)
@@ -265,13 +290,10 @@ impl Said {
     }
 
     pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
-        let expires = match &mut self.expires {
-            Some(Due::At(e)) => Some(e),
-            _ => None,
-        };
-        let (a, b) = (&mut self.id, &mut self.subject);
+        let expires = self.expires.as_mut().and_then(Due::value_mut);
+        let (a, k, b) = (&mut self.id, &mut self.kind, &mut self.subject);
         let (c, d) = (&mut self.source, &mut self.time);
-        [a, b, c, d, &mut self.attributes]
+        [a, k, b, c, d, &mut self.attributes]
             .into_iter()
             .filter_map(Option::as_mut)
             .chain(expires)
@@ -324,6 +346,12 @@ impl Said {
                 about.more = texts(&v).ok_or("`attributes` holds texts, each by its name")?;
                 continue;
             }
+            if let ("expires", Some(Due::Times(_, unit))) = (name, &self.expires) {
+                let long =
+                    crate::number::times(&v, unit).map_err(|why| format!("`{name}`: {why}"))?;
+                about.until = Some(now + long);
+                continue;
+            }
             let text = crate::expr::text(&v);
             // `none`, and an empty text, say nothing.
             if v.is_null() || text.is_empty() {
@@ -339,6 +367,7 @@ impl Said {
                     id = Some(format!("{signal}/{text}"));
                     about.id = Some(text);
                 }
+                "type" => about.kind = Some(text),
                 "subject" => about.subject = Some(text),
                 "source" => about.source = Some(text),
                 "time" => about.time = Some(moment(&text)?),
@@ -420,7 +449,7 @@ pub fn hop(name: &str, id: &str, by: &str, run: Option<&str>, at: u64, after: &[
 }
 
 /// What of it the sender chose the words of, or whoever wrote to them.
-pub const OF_THE_SENDER: [&str; 3] = ["subject", "source", "attributes"];
+pub const OF_THE_SENDER: [&str; 4] = ["type", "subject", "source", "attributes"];
 
 /// The name the engine keeps it under, beside `order`: what the parser makes
 /// of `received(order)`.
@@ -552,6 +581,11 @@ pub fn declared(trail: bool) -> TypeDecl {
             "whether `urgent` let it begin a run at once",
         ),
         (
+            "type",
+            maybe(),
+            "what its sender calls such an event: the `type` of a CloudEvent, `issues` of GitHub",
+        ),
+        (
             "subject",
             maybe(),
             "what it is about, in the sender's words",
@@ -604,7 +638,7 @@ pub fn record(file: &File, signal: &str, brief: &Value, urgent: bool) -> Value {
         "at": at.map(crate::keep::stamp).unwrap_or_default(),
         "by": brief["by"].as_str().unwrap_or(""),
         "priority": priority.unwrap_or_else(|| "normal".into()), "urgent": urgent,
-        "subject": about.subject, "source": about.source,
+        "type": about.kind, "subject": about.subject, "source": about.source,
         "time": about.time.or(at).map(crate::keep::stamp).unwrap_or_default(),
         "expires": about.until.map(crate::keep::stamp),
         "attributes": about.more,
@@ -636,7 +670,7 @@ pub fn of_item(file: &File, queue: &str, item: &Value) -> Value {
     let mut it = json!({
         "id": id, "signal": queue, "at": crate::keep::stamp(at), "by": by,
         "priority": item["priority"].as_str().unwrap_or("normal"), "urgent": false,
-        "subject": null, "source": null, "time": crate::keep::stamp(at),
+        "type": null, "subject": null, "source": null, "time": crate::keep::stamp(at),
         "expires": item["expires"].as_u64().map(crate::keep::stamp), "attributes": {},
     });
     if hands_on(file) {

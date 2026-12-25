@@ -340,19 +340,10 @@ pub fn pinned(url: &str) -> Option<Vec<SocketAddr>> {
     PINS.with(|p| p.borrow().get(&netloc(url)).cloned())
 }
 
-/// Whether a proxy stands between this machine and the network: a request
+/// Whether a proxy stands between this machine and that address: a request
 /// then goes to the proxy, which resolves the name, and cannot be pinned.
-pub fn proxied() -> bool {
-    [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ]
-    .iter()
-    .any(|v| std::env::var(v).is_ok_and(|x| !x.trim().is_empty()))
+pub fn proxied(url: &str) -> bool {
+    crate::net::by_proxy(url).is_some()
 }
 
 // ---- what the program speaks to ----

@@ -424,6 +424,29 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>) -> Vec<Leg> {
     out
 }
 
+/// The words of people (by their place among the run's) that stand in what
+/// `me` reads of these stretches: those told to whoever had the task then,
+/// or in a talk that one leads, to `me` itself.
+pub fn stands<'e>(events: impl IntoIterator<Item = &'e Value>, me: &str, led: bool) -> Vec<u64> {
+    let (mut all, mut now) = (vec![], vec![]);
+    for e in events {
+        let d = &e["data"];
+        match e["kind"].as_str().unwrap_or("") {
+            "task.escalated" => all.clear(),
+            "task.told" => now.extend(d["n"].as_u64().map(|n| (n, d["attempt"].clone()))),
+            "task.handed" => {
+                if !led || d["from"] == me {
+                    let its = now.iter().filter(|(_, at)| *at == d["attempt"]);
+                    all.extend(its.map(|(n, _)| *n));
+                }
+                now.clear();
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
 /// Adds what one side said: two messages of the same side running are more
 /// than some models are made to read.
 fn say(out: &mut Vec<Msg>, theirs: bool, said: &str) {

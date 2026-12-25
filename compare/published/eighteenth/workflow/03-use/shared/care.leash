@@ -1,0 +1,21 @@
+//! What the workflows of this program share, each thing said once and by name.
+
+/// A named retry policy.
+public failures patient {
+  on fail transient { retry 3 backoff 2s up to 1m jitter }
+  on fail quota     { retry for 1h backoff 1m }
+  on fail           { notify owner "{failed_tool}: {failure_reason}"  abort }
+}
+
+/// A named error.
+public fn sold_out(sku: Text) -> Failure {
+  Failure { kind: "validation", reason: "no {sku} left", code: "out_of_stock" }
+}
+
+/// A named function: steps, run from anywhere.
+public workflow reserve(sku: Text) -> Text {
+  call left(sku: sku) -> n: Int { on fail as patient }
+  if n == 0 { fail sold_out(sku) }
+  call hold_one(sku: sku) -> number: Text { on fail as patient }
+  return number
+}

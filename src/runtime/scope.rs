@@ -63,6 +63,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     pub(super) fn gate_for(&mut self, full: &str, agent: Option<&str>) -> Option<String> {
         // A gate may be about the team's figures: those of this moment.
         self.refresh_figures();
+        let held = self.hooks.len();
         let mut all: Vec<&'a Hook> = self.hooks.clone();
         let file: &'a File = self.file;
         if let Some(who) = agent {
@@ -70,7 +71,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 all.extend(ap.gates.iter().map(|(h, _)| h));
             }
         }
-        for h in all {
+        for (i, h) in all.into_iter().enumerate() {
             if let Hook::Gate(pattern, cond, src) = h {
                 if !tool_matches(pattern, full) {
                     continue;
@@ -80,7 +81,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let open = ps::open_at(&name, at).unwrap_or(false);
                     self.globals.insert(name, Value::Bool(open));
                 }
-                if !matches!(self.eval(cond), Ok(Value::Bool(true))) {
+                // Of a workflow around this one, it reads that one's names.
+                let of = Some(i).filter(|i| *i < held);
+                if !matches!(
+                    self.in_names_of(of, |me| me.eval(cond)),
+                    Ok(Value::Bool(true))
+                ) {
                     return Some(src.clone());
                 }
             }

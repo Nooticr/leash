@@ -1,0 +1,54 @@
+// E28 again, with nobody in the middle: the slip is a list of addresses, carried by the message.
+// Each component does its work and passes the letter on to the next address on its slip.
+use roles { owner, robot }
+policy { egress allow ["http://127.0.0.1", "*.example"] }
+
+type Order { id: Text, cents: Int }
+type Letter { order: Order, slip: List<Url>, seen: List<Text> }
+
+queue arrived: Order by id
+queue rejects: Order by id
+
+api post {
+  tool pass_on(to: Url, letter: Letter) -> Json once post "{to}" body letter "Hands the letter to the next on its slip."
+}
+
+/// the router that wraps each component: the next address on the slip, or the end of the way
+workflow go_on(l: Letter, did: Text) -> Text {
+  let seen = l.seen + [did]
+  if l.slip.is_empty { add arrived l.order "{seen.join(" > ")}"  return "arrived" }
+  call pass_on(to: l.slip.at(1), letter: Letter { order: l.order, slip: l.slip.skip(1), seen: seen }) { on fail transient { retry 3 backoff 1s } }
+  return "passed on"
+}
+
+workflow start(order: Order, slip: List<Url>) -> Text {
+  access { run: [owner] }
+  run go_on(l: Letter { order: order, slip: slip, seen: [] }, did: "slip written") -> how
+  return how
+}
+workflow decrypt(l: Letter) -> Text {
+  route post "/decrypt" as robot { open: yes  body: l  wait: 0s }
+  run go_on(l: l, did: "decrypt") -> how
+  return how
+}
+workflow credit(l: Letter) -> Text {
+  route post "/credit" as robot { open: yes  body: l  wait: 0s }
+  if l.order.cents > 1000 { add rejects l.order "too much for a card"  return "refused" }
+  run go_on(l: l, did: "credit") -> how
+  return how
+}
+workflow stock(l: Letter) -> Text {
+  route post "/stock" as robot { open: yes  body: l  wait: 0s }
+  run go_on(l: l, did: "stock") -> how
+  return how
+}
+
+test "goes on to the next on its slip, which is then shorter" {
+  run decrypt(l: { order: { id: "a", cents: 5 }, slip: ["https://s.example/stock", "https://s.example/credit"], seen: ["x"] }) as robot
+  tool pass_on returns {}
+  expect called pass_on(to: "https://s.example/stock", letter: { order: { id: "a", cents: 5 }, slip: ["https://s.example/credit"], seen: ["x", "decrypt"] })
+}
+test "the last on the slip" {
+  run stock(l: { order: { id: "a", cents: 5 }, slip: [], seen: ["decrypt"] }) as robot
+  expect arrived.first.reason == "decrypt > stock"
+}

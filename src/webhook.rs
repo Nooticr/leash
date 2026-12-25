@@ -496,11 +496,15 @@ fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, String>
             hook.id.as_deref().and_then(head),
         ),
     };
+    let name = name.unwrap_or_default();
     Ok(Event {
-        name: name.unwrap_or_default(),
         id,
         body,
-        about: About::default(),
+        about: About {
+            kind: Some(name.clone()).filter(|n| !n.is_empty()),
+            ..About::default()
+        },
+        name,
     })
 }
 
