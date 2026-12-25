@@ -452,6 +452,7 @@ pub fn seal(file: &mut File) {
                 Step::Hold(_)
                 | Step::Race(_)
                 | Step::Listen(_)
+                | Step::Stages(_)
                 | Step::Branches(_)
                 | Step::Undo(_) => {
                     for b in s.blocks_mut() {
@@ -701,6 +702,12 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                 );
                 places(file, &r.steps, addr, &format!("{idx}[]"), out);
             }
+            Step::Stages(g) => {
+                out.insert(format!("{addr}{idx}#{}", g.seq), (g.called(), g.def));
+                for s in &g.list {
+                    places(file, &s.steps, addr, &format!("{idx}[][]"), out);
+                }
+            }
             Step::Listen(l) => {
                 out.insert(format!("{addr}{idx}#{}", l.seq), (l.called(), l.def));
                 for ear in &l.ears {
@@ -854,6 +861,11 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
             Step::Race(r) => {
                 for b in &r.ways {
                     points(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
+            Step::Stages(g) => {
+                for s in &g.list {
+                    points(file, &s.steps, addr, &format!("{idx}[][]"), out);
                 }
             }
             Step::Listen(l) => {

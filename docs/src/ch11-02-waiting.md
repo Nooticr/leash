@@ -483,6 +483,101 @@ test "nothing for half a day" {
 
 Between two signals the run is parked, for days if need be. Stopped in the middle and picked up, it goes on with the signal it was at and takes none twice.
 
+## Going from one state to another: `stages`
+
+An order is checked, waits to be paid, is sent. It may also be refused, for one reason or another, and it is reminded of twice before that. A drawing
+of this has boxes, and arrows that lead back. `stages` writes it as drawn: steps under names, one of them played at a time, and `go to` for each arrow.
+
+*Listing 11-61: an order that goes from state to state (main.leash)*
+
+```leash
+use roles { shop, clerk }
+
+signal paid: Text
+
+workflow order(id: Text, total: Int) -> Text {
+  ended = stages {
+    check {
+      ask clerk -> stock: Bool { label: "Do we have all of it?"  show: id }
+      if stock { go to pay }
+      go to refused(why: "not in stock")
+    }
+    pay(reminders: Int = 0) {
+      wait for signal paid where p == id timeout 2d -> p
+      if p != none { go to ship }
+      if reminders == 2 { go to refused(why: "never paid") }
+      say "{id}: {total.to_money} is still to be paid"
+      go to pay(reminders: reminders + 1)
+    }
+    ship {
+      ask clerk -> parcel: Text { label: "The number on the parcel?"  show: id }
+      yield "sent as {parcel}"
+    }
+    refused(why: Text) { yield "refused: {why}" }
+  }
+  return ended
+}
+
+test "paid after a reminder" {
+  run order(id: "A7", total: 4200) as shop
+  answer stock with provide true
+  later 2d
+  expect said "A7: 42.00 is still to be paid"
+  signal paid("A7")
+  answer parcel with provide "FR-118"
+  expect result == "sent as FR-118"
+}
+
+test "never paid" {
+  run order(id: "A7", total: 4200) as shop
+  answer stock with provide true
+  later 6d
+  expect result == "refused: never paid"
+}
+```
+
+- **It begins with the first**, `check`. Another one is named with `from`: `stages from pay(reminders: 1) { … }`.
+- **`go to` ends the stage** and goes on at the one it names, forwards, back, or the same one anew. One that comes to its end without it is the last, as `ship` and
+  `refused` are here.
+- **A stage reads what it is given.** `pay` takes `reminders`, which has a value of its own the first time, and each `go to pay` gives the next. Two arrows lead to
+  `refused`, and each says why. A name made in one stage is not known in another. What the workflow made before the `stages` is known in all of them.
+- **What it gives** is what the last stage yields: `ended`. Without a name before it, no stage yields.
+- `round` is how many stages have begun, this one included, and `stages at most 20 { … }` says how many there may be. Without it the policy's `limit rounds` holds them, as it does a
+  [`repeat until`](ch03-05-control-flow.md#repeat-until-no-ceiling-of-its-own-and-the-limits). A person can take any time; an order cannot go round for ever.
+
+The compiler follows the arrows. It refuses one that leads nowhere, one that forgets what the stage takes, a stage that no arrow leads to, and stages in which every
+one goes on to another:
+
+*Listing 11-62: an arrow that forgets why (main.leash)*
+
+```leash,fails
+main(stock: Bool = false) -> Text {
+  ended = stages {
+    check { if stock { go to ship }  go to refused }
+    ship { yield "sent" }
+    refused(why: Text) { yield "refused: {why}" }
+  }
+  return ended
+}
+```
+
+```text
+main.leash:3:38: `go to refused` does not give `why`, which stage `refused` takes: `go to refused(why: ...)`, or give it a value of its own where the stage is written, `refused(why: Text = ...)`
+       3 |     check { if stock { go to ship }  go to refused }
+         |                                      ^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
+A `go to` stands in the stage, or in an `if`, a `match` or a `hold` of it. A loop, a `race`, a `parallel` and a `try` are played for themselves and end as they end:
+they `yield` what they found, and the `if` after them goes on by it.
+
+The run is parked where it waits, in whichever stage that is. Its journal says how it went, `check` goes to `pay`, `pay` goes to `pay`, and `leash test --coverage yes`
+names each stage that no test came to.
+
+For three tasks in a row, write three tasks in a row. For a draft that is written until it is good, a `repeat` says more, and tells the writer what was wrong with the last one:
+a task in a stage knows what its goal says, from what the stage was given.
+
 ## Waiting until something holds: `wait until`
 
 What a run waits for is not always told. Often it is there to be read: the stock is no longer

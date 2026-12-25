@@ -724,6 +724,10 @@ policy has more limits of this kind (on model turns, on money, on the depth
 of recursion you met in [Functions](ch03-03-functions.md#recursion)); the
 [Reference](appendix-01-reference.md#policy) lists them.
 
+A `repeat` plays the same steps each time. Where a run goes between steps that differ, and may come back to one of
+them from several places (an order that is checked, waits to be paid, is checked again), they stand under names in
+[`stages`](ch11-02-waiting.md#going-from-one-state-to-another-stages), and `go to` says which comes next.
+
 ## Why there is no `while`
 
 Leash has no `while` loop, and the compiler answers one with the two loops

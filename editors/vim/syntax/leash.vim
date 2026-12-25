@@ -52,6 +52,9 @@ syn match   leashStatement   "\<\%(try\|together\)\>\ze\s*\%({\|within\>\)"
 " `listen from now timeout 7d quiet 1h { on order -> o { ... } until signal closed }`
 syn match   leashStatement   "\<listen\>\ze\s*\%({\|\%(from\s\+now\|timeout\|quiet\)\>\)"
 syn match   leashKeyword     "\%(\<listen\>.*\)\@<=\<quiet\>"
+" `text = stages from draft at most 6 { draft { ... go to review(text: t) } ... }`
+syn match   leashStatement   "\<stages\>\ze\s*\%({\|\%(from\|at\s\+most\)\>\)"
+syn match   leashStatement   "\<go\s\+to\>\ze\s\+\k"
 " `connect calendar for user`, and `given calendar not connected` in a test.
 syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
 syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"

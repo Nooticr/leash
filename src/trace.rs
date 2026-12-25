@@ -737,7 +737,8 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             | "budget.exceeded" | "handler.failed" | "run.spawned" | "branch.taken"
             | "loop.broke" | "loop.tripped" | "race.won" | "race.failed" | "loop.enough"
             | "way.failed" | "block.left" | "branch.begun" | "branch.skipped"
-            | "branch.stopped" | "loop.grew" | "loop.closed" | "listen.over" | "tries.spent" => {
+            | "branch.stopped" | "loop.grew" | "loop.closed" | "listen.over" | "stage.begun"
+            | "tries.spent" => {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
@@ -776,6 +777,13 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         ],
                     ),
                     "loop.grew" => ("leash.loop.grew", vec![("leash.of", d["count"].clone())]),
+                    "stage.begun" => (
+                        "leash.stage.begun",
+                        vec![
+                            ("leash.stage", d["stage"].clone()),
+                            ("leash.round", d["round"].clone()),
+                        ],
+                    ),
                     "listen.over" => (
                         "leash.listen.over",
                         vec![

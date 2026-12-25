@@ -507,6 +507,8 @@ pub fn at_once(file: &File, workflow: &Workflow) -> bool {
                     ..
                 })
                 | Step::Repeat(_)
+                | Step::Stages(_)
+                | Step::Go(_)
                 | Step::Parallel(..)
                 | Step::Branches(_)
                 | Step::Stop(_)

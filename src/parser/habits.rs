@@ -36,10 +36,11 @@ pub(super) fn nobody_answered(word: &str, after: &str) -> String {
 }
 
 /// The first words of the steps, for one that is a letter or two away.
-pub(super) const STEPS: [&str; 31] = [
+pub(super) const STEPS: [&str; 33] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
     "fail", "workflow", "post", "hold", "race", "undo", "stop", "together", "connect", "listen",
+    "stages", "go",
 ];
 
 /// The first words of what a file declares, for the same.
@@ -535,6 +536,17 @@ impl Parser<'_> {
             {
                 self.a_typed_name(w)
             }
+            // `x = stages draft { ... }`, `x = listen until ... { ... }`.
+            _ if matches!(next, Tok::Sym("="))
+                && matches!(self.peek_n(2), Tok::Ident(k) if k == "stages") =>
+            {
+                format!("after `stages` stand its first (`from draft`), how many are played in all (`at most 12`), and the braces: `{w} = {}`", super::STAGES)
+            }
+            _ if matches!(next, Tok::Sym("="))
+                && matches!(self.peek_n(2), Tok::Ident(k) if k == "listen") =>
+            {
+                format!("after `listen` stand `from now`, its times (`timeout 7d`, `quiet 1h`), and the braces, in which the kinds of signal and the `until` that ends it are written: `{w} = listen timeout 7d {{ on order -> o {{ ... }}  until {w}.len >= 3 }}`")
+            }
             // Whatever the word, it names a value, or something declared.
             _ if matches!(next, Tok::Sym("=")) && !STEPS.contains(&w) => format!(
                 "`{w} = ...` is no step: a name is made by `let {w} = ...`, once, and is never given another value"
@@ -566,6 +578,13 @@ impl Parser<'_> {
                 "there is no `{w}`: `together {{ close jobs j done  add bills b  emit billed(b) }}` keeps and says all of it, or nothing"
             ),
             "listen" => "`listen` is followed by how long it goes on, and by what it hears: `listen timeout 7d { on order -> o { ... }  until signal closed -> c }`; one signal is `wait for signal order timeout 3d -> o`".into(),
+            "stages" => format!("`stages` are written between braces, each under its name: `{}`; how many are played in all stands before them, `stages at most 12 {{ ... }}`", super::STAGES),
+            "go" | "goto" | "jump" => format!("a run goes on at a step that has a name with `go to`, inside `stages`: `{}`", super::STAGES),
+            "stage" | "state" | "states" | "node" | "nodes" | "graph" | "transition"
+                if matches!(next, Tok::Ident(_) | Tok::Str(_) | Tok::Sym("{")) =>
+            {
+                format!("there is no `{w}`: steps a run goes between, forwards or back, stand under names in `stages`: `{}`", super::STAGES)
+            }
             "together" => "`together` is followed by its steps: `together { close jobs j done  add bills b  emit billed(b) }`: all of it is kept and said, or nothing".into(),
             "rollback" | "compensate" | "revert" => format!(
                 "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"

@@ -31,6 +31,7 @@ mod listen;
 mod looks;
 mod moves;
 mod nap;
+mod stages;
 pub(crate) use nap::spelled;
 mod notes;
 mod once;
@@ -883,6 +884,9 @@ enum Flow {
     Break,
     /// `continue`: this item or round ends here; the loop goes on.
     Continue,
+    /// `go to review(text: text)`: the stage it stands in ends here, and that
+    /// one is played next, with this.
+    Go(Box<(String, HashMap<String, Value>)>),
 }
 
 type R<T> = Result<T, Stop>;
@@ -1070,7 +1074,7 @@ pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
     for s in steps {
         match s {
             Step::Yield(e, _) => expr::reads(e, &mut vec![], out),
-            Step::For(_) | Step::Repeat(_) => {}
+            Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Stages(_) => {}
             other => {
                 for b in other.blocks() {
                     yields_read(b, out);
@@ -5231,8 +5235,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return Ok(Value::Null);
                 }
                 // A `break` or a `continue` stands inside a loop of its own
-                // workflow (the compiler sees to it): it never reaches here.
-                Flow::Next | Flow::Break | Flow::Continue => {
+                // workflow, and a `go to` in one of its stages (the compiler
+                // sees to it): none ever reaches here.
+                Flow::Next | Flow::Break | Flow::Continue | Flow::Go(_) => {
                     let name = wf.out_name.as_deref().unwrap_or("");
                     self.scopes
                         .last()
@@ -5884,6 +5889,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
                 Step::Listen(l) => match self.listen(l, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
+                Step::Stages(g) => match self.stages(g, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),
                 },
@@ -6882,6 +6891,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Return(e, _) => return Ok(Flow::Return(self.ev(e)?)),
                 Step::Break(_) => return Ok(Flow::Break),
                 Step::Continue(_) => return Ok(Flow::Continue),
+                Step::Go(g) => {
+                    let mut given = HashMap::new();
+                    for (name, e) in &g.args {
+                        given.insert(name.clone(), self.ev(e)?);
+                    }
+                    return Ok(Flow::Go(Box::new((g.to.clone(), given))));
+                }
                 Step::Yield(e, _) => {
                     let v = self.ev(e)?;
                     self.yields.last_mut().unwrap().push(v);
@@ -17779,6 +17795,9 @@ fn endless_spending(file: &File) -> bool {
     fn within(steps: &[Step]) -> bool {
         steps.iter().any(|s| match s {
             Step::Repeat(r) if r.unbounded && spends(&r.steps) => true,
+            Step::Stages(g) if g.most.is_none() && g.circles() => {
+                g.list.iter().any(|s| spends(&s.steps))
+            }
             Step::Workflow(w) => within(&w.body.steps),
             other => other.blocks().iter().any(|b| within(b)),
         })

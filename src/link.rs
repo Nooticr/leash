@@ -185,6 +185,7 @@ impl Linker {
                 Step::Hold(_)
                 | Step::Race(_)
                 | Step::Listen(_)
+                | Step::Stages(_)
                 | Step::Branches(_)
                 | Step::Undo(_) => {
                     for b in s.blocks_mut() {
@@ -250,6 +251,7 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             }
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
             Step::Listen(l) => out.extend(l.bind.clone().map(|n| (n, None))),
+            Step::Stages(g) => out.extend(g.bind.clone().map(|n| (n, None))),
             Step::WaitSignal(w) => out.extend(w.each().map(|(_, n)| (n.to_string(), None))),
             Step::WaitHeld(w) => out.extend(w.out_name.clone().map(|n| (n, None))),
             Step::Follow(f) => loop_names(&f.look, out),
@@ -328,6 +330,11 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             }
             Step::Repeat(r) => out.extend(r.bind.clone()),
             Step::Listen(l) => out.extend(l.bind.clone()),
+            Step::Stages(g) => {
+                out.extend(g.bind.clone());
+                let inputs = g.list.iter().flat_map(|s| &s.params);
+                out.extend(inputs.map(|p| p.name.clone()));
+            }
             Step::Hold(h) => {
                 out.extend(h.bind.clone());
                 out.extend(h.who.clone());

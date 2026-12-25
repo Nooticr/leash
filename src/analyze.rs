@@ -1624,14 +1624,24 @@ fn lints(f: &ast::File, report: &mut Report) {
         )
     });
     if !said_limit {
-        fn open<'a>(steps: &'a [ast::Step], out: &mut Vec<&'a ast::Repeat>) {
+        // Which of the two it is, its line and its steps.
+        type Open<'a> = (bool, usize, Vec<&'a [ast::Step]>);
+        fn open<'a>(steps: &'a [ast::Step], out: &mut Vec<Open<'a>>) {
             for s in steps {
                 match s {
                     ast::Step::Repeat(r) => {
                         if r.unbounded {
-                            out.push(r);
+                            out.push((false, r.line, vec![r.steps.as_slice()]));
                         }
                         open(&r.steps, out);
+                    }
+                    ast::Step::Stages(g) => {
+                        if g.most.is_none() && g.circles() {
+                            out.push((true, g.line, s.blocks()));
+                        }
+                        for one in &g.list {
+                            open(&one.steps, out);
+                        }
                     }
                     ast::Step::Workflow(w) => open(&w.body.steps, out),
                     other => {
@@ -1655,14 +1665,19 @@ fn lints(f: &ast::File, report: &mut Report) {
         for w in f.workflows.iter().filter(|w| !w.from_task) {
             let mut all = vec![];
             open(&w.body.steps, &mut all);
-            for r in all {
-                if spends(&r.steps) && w.body.budget.is_none() {
+            for (stages, line, steps) in all {
+                if steps.iter().any(|s| spends(s)) && w.body.budget.is_none() {
+                    let (what, n) = match stages {
+                        true => ("these `stages` can come back to one another with no `at most`, and call", "at most"),
+                        false => ("this `repeat until` has no `up to` and calls", "up to"),
+                    };
+                    let rounds = if stages { "stages" } else { "rounds" };
                     out.push((
-                        r.line,
+                        line,
                         None,
                         Severity::Hint,
                         "unbounded",
-                        "this `repeat until` has no `up to` and calls a model, a tool or a person: the engine stops it at 1000 rounds and 1000 model turns; say what you want with `limit rounds`, `limit turns` or `limit money` in the policy, or `up to` here".to_string(),
+                        format!("{what} a model, a tool or a person: the engine stops it at 1000 {rounds} and 1000 model turns; say what you want with `limit rounds`, `limit turns` or `limit money` in the policy, or `{n}` here"),
                     ));
                 }
             }

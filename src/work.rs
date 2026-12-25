@@ -119,7 +119,10 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
             Step::Call(c) => (c.out_name == name).then_some(looped),
             Step::Ask(a) => (a.out_name == name).then_some(looped),
             _ => {
-                let rounds = matches!(s, Step::For(_) | Step::Repeat(_) | Step::Listen(_));
+                let rounds = matches!(
+                    s,
+                    Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Stages(_)
+                );
                 let looped = looped || rounds;
                 s.blocks().iter().find_map(|b| find(b, name, looped))
             }

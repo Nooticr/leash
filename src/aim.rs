@@ -134,6 +134,7 @@ impl Trace<'_> {
                         Step::Repeat(x) => &x.bind,
                         Step::Race(x) => &x.bind,
                         Step::Listen(x) => &x.bind,
+                        Step::Stages(x) => &x.bind,
                         Step::Hold(x) => &x.bind,
                         _ => &None,
                     };
@@ -150,7 +151,7 @@ impl Trace<'_> {
         for s in steps {
             match s {
                 Step::Yield(e, _) => out.extend(self.leaves(e)),
-                Step::For(_) | Step::Repeat(_) | Step::Listen(_) => {}
+                Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Stages(_) => {}
                 other => other
                     .blocks()
                     .into_iter()

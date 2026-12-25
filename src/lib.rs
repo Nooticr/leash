@@ -479,7 +479,7 @@ fn with_texts(
         let path = path.replace([lexer::OPEN, lexer::CLOSE], "");
         if path.ends_with(".leash") {
             return Err(vec![format!(
-                "{at}: `as {name}(...)` is for text files; an .leash file is imported whole"
+                "{at}: `as {name}(...)` is for text files; a `.leash` file is imported whole"
             )]);
         }
         let target = dir.join(&path);
@@ -1452,7 +1452,7 @@ fn merge_read(
                 Some(name) => {
                     if import.path.ends_with(".leash") {
                         return Err(vec![format!(
-                            "{at}: `as {name}` is for text files; an .leash file is imported whole"
+                            "{at}: `as {name}` is for text files; a `.leash` file is imported whole"
                         )]);
                     }
                     let content = std::fs::read_to_string(&target)

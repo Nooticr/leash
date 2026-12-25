@@ -274,6 +274,23 @@ fn steps<'a>(
                     flush(depth + 1, &mut inner, out);
                 }
             }
+            Step::Stages(g) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}{}", g.called()));
+                out.push(format!(
+                    "{pad}    one at a time, beginning with `{}`, each as a `go to` names it{}; the one that comes to its end is the last",
+                    g.list[g.first()].name,
+                    match &g.most {
+                        Some((_, n)) => format!(", {n} in all at most"),
+                        None => String::new(),
+                    }
+                ));
+                for s in &g.list {
+                    let mut inner = vec![];
+                    steps(file, &s.steps, agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
+            }
             Step::Race(r) => {
                 flush(depth, notes, out);
                 out.push(format!("{pad}race"));
@@ -432,6 +449,7 @@ fn heard_afresh(steps: &[Step]) -> Vec<String> {
                         Step::Repeat(x) => &x.bind,
                         Step::Race(x) => &x.bind,
                         Step::Listen(x) => &x.bind,
+                        Step::Stages(x) => &x.bind,
                         Step::Hold(x) => &x.bind,
                         _ => &None,
                     };

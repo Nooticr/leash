@@ -120,12 +120,9 @@ fn lanes(steps: &[Step], num: usize, base: &str, rounds: &[usize], deep: usize) 
     }
     // One deeper in a loop or a race: its steps have a round of their own.
     let deeper = match s {
-        Step::For(_)
-        | Step::Repeat(_)
-        | Step::Race(_)
-        | Step::Listen(_)
-        | Step::Follow(_)
-        | Step::Watch(_) => 1,
+        Step::For(_) | Step::Repeat(_) | Step::Race(_) | Step::Follow(_) | Step::Watch(_) => 1,
+        // Which round it is, and which of its kinds of signal, or its stages.
+        Step::Listen(_) | Step::Stages(_) => 2,
         _ => 0,
     };
     let Some(inner) = s.blocks().into_iter().find(|b| holds(b, num)) else {

@@ -198,6 +198,10 @@ has a `version:`, `tags:` and `metadata:` of its own, a task `metadata:`. A run 
 **Several kinds of signal, one after the other, until it is over: `chart = listen timeout 30d quiet 12h { on temperature -> t { … }  on pulse -> p { … }  until signal discharged -> d }`.** ([listen](docs/src/ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen))
 Each signal is taken in the order it came, whatever its kind, and what its steps yield makes a list. It is over with a signal, a condition over what was heard (`until chart.len >= 100`), a time, or a silence.
 
+**A run goes between steps that have a name, forwards or back: `text = stages at most 9 { draft(notes: Text = "") { … go to review(text: text) }  review(text: Text) { … } }`.** ([Going from one state to another](docs/src/ch11-02-waiting.md#going-from-one-state-to-another-stages))
+A state machine, or a graph, is written as it is drawn. Each stage says what it takes and each `go to` gives it, so the compiler refuses an arrow that leads nowhere or forgets something, a stage no arrow
+leads to, and a circle with no way out. The coverage of the tests names the stages none of them came to.
+
 **Signals that belong together, inside a run: `wait for signal order and payment where p.order == o.id timeout 3d -> o, p`.** ([Two signals that belong together](docs/src/ch11-02-waiting.md#two-signals-that-belong-together))
 One of each, whichever comes first, and all of them or none. Only a run's beginning could ask for that before (`on signal order and payment where …`).
 

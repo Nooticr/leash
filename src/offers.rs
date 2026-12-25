@@ -94,12 +94,12 @@ const TOP: [&str; 46] = [
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 48] = [
+const STEPS: [&str; 49] = [
     "undo", "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail",
     "emit", "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield",
     "agent", "agents", "access", "budget", "schedule", "expose", "route", "before", "after", "on",
-    "break", "continue", "hold", "race", "listen", "calls", "stop", "try", "together", "note",
-    "add", "close", "version", "tags", "metadata", "connect",
+    "break", "continue", "hold", "race", "listen", "stages", "calls", "stop", "try", "together",
+    "note", "add", "close", "version", "tags", "metadata", "connect",
 ];
 
 /// The words that begin a line of a test.

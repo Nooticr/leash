@@ -243,6 +243,22 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.children = steps(f, &l.steps, addr, &format!("{idx}[{c}]"), depth);
                 out.push(n);
             }
+            Step::Stages(g) => {
+                let c = letter(addr, idx);
+                let mut n = Node::new(format!("{addr}{idx}"), "stages", Kind::Workflow);
+                n.is_loop = Some(Loop {
+                    def: g.def,
+                    letter: c,
+                    parallel: None,
+                    what: g.called(),
+                    repeat: true,
+                });
+                for (k, s) in g.list.iter().enumerate() {
+                    let at = format!("{idx}[{c}][{k}]");
+                    n.children.extend(steps(f, &s.steps, addr, &at, depth));
+                }
+                out.push(n);
+            }
             Step::Listen(l) => {
                 let c = letter(addr, idx);
                 let mut n = Node::new(format!("{addr}{idx}"), "listen", Kind::Workflow);

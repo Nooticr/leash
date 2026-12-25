@@ -5,14 +5,25 @@
 type Order { order: Text }
 signal order_withdrawn: Order
 
-// 10. Arbitrary cycles: from any desk to any other, and back. A loop has one
-// way in and one way out here; where to go next is a value, and each round
-// goes there.
+// 10. Arbitrary cycles: a circle with two ways in and two ways out. The desks
+// stand under their names, and each says where the order goes next.
 workflow p10_arbitrary_cycles(order: Text) -> Text {
-  let last = repeat up to 20 until next == "done" {
-    let at = previous(next) ?? "sales"
-    call look(order: order, at: at) -> next: Text
-    yield "{round}: {at}"
+  last = stages at most 20 {
+    sales {
+      call look(order: order, at: "sales") -> next: Text
+      if next == "stock" { go to stock }
+      go to legal
+    }
+    legal {
+      call look(order: order, at: "legal") -> next: Text
+      if next == "stock" { go to stock }
+      yield "{round}: legal"
+    }
+    stock {
+      call look(order: order, at: "stock") -> next: Text
+      if next == "legal" { go to legal }
+      yield "{round}: stock"
+    }
   }
   return last
 }
@@ -124,9 +135,17 @@ test "10. Arbitrary cycles: back to a desk it has been to" {
   run p10_arbitrary_cycles(order: "A-1")
   tool look when at == "sales" returns "legal"
   tool look when at == "legal" returns "stock"
-  tool look when at == "stock" returns "done"
+  tool look when at == "stock" returns "legal" then returns "done"
   expect done
-  expect result == "3: stock"
+  expect result == "5: stock"
+}
+
+test "10. Arbitrary cycles: in by the other way, and out by the other" {
+  run p10_arbitrary_cycles(order: "A-1")
+  tool look when at == "sales" returns "stock"
+  tool look when at == "stock" returns "legal"
+  tool look when at == "legal" returns "done"
+  expect result == "3: legal"
 }
 
 test "11. Implicit termination" {

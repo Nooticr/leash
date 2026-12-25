@@ -2741,6 +2741,7 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "listen.begun" | "listen.round" | "listen.over" => listen_told(ev),
+        "stage.begun" | "stages.over" => stages_told(ev),
         "repeat.round" => format!(
             "round {} of {}: {}",
             d["round"],
@@ -3066,6 +3067,27 @@ pub fn left_early(d: &Value, how: &str) -> String {
     match d["item"].as_u64() {
         Some(i) => format!("{word} in item {} of {}", i + 1, d["of"]),
         None => format!("{word} in round {}", d["round"]),
+    }
+}
+
+/// Where `stages` stand, in words.
+pub fn stages_told(ev: &Value) -> String {
+    let d = &ev["data"];
+    let stage = d["stage"].as_str().unwrap_or("");
+    let round = d["round"].as_u64().unwrap_or(0);
+    match (ev["kind"].as_str(), d["after"].as_str()) {
+        (Some("stage.begun"), None) => format!("begins with `{stage}`"),
+        (Some("stage.begun"), Some(was)) => format!("`{was}` goes to `{stage}` ({round})"),
+        _ => {
+            let n = match round {
+                1 => "1 stage was played".to_string(),
+                n => format!("{n} stages were played"),
+            };
+            match d["why"].as_str() {
+                Some("return") => format!("{n}; the workflow returned in `{stage}`"),
+                _ => format!("{n}; `{stage}` was the last"),
+            }
+        }
     }
 }
 

@@ -53,6 +53,9 @@ struct Checker<'a> {
     /// for a `for` or a `repeat` it may leave, or why it may not (a
     /// `parallel` block, a `for ... parallel`, a `follow`).
     leave: Vec<Option<&'static str>>,
+    /// The `stages` whose steps are looked at, and how much of `leave` is
+    /// around them: a `go to` stands in no block of its own.
+    stands_in: Vec<(&'a Stages, usize)>,
     /// What gives up on steps it has begun, around the step looked at (a
     /// way of a `race` that did not come in): an `undo` has no place there.
     given_up: Option<&'static str>,
@@ -162,7 +165,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 189] = [
+pub const EVENT_KINDS: [&str; 191] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -329,6 +332,8 @@ pub const EVENT_KINDS: [&str; 189] = [
     "listen.begun",
     "listen.round",
     "listen.over",
+    "stage.begun",
+    "stages.over",
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
@@ -367,6 +372,7 @@ pub fn check(f: &File) -> Vec<String> {
         handed: HashSet::new(),
         loops: vec![],
         leave: vec![],
+        stands_in: vec![],
         given_up: None,
         looking: 0,
         undoing: false,
@@ -4643,6 +4649,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::Repeat(r) => out.extend(r.bind.clone()),
                 Step::Listen(l) => out.extend(l.bind.clone()),
+                Step::Stages(g) => out.extend(g.bind.clone()),
                 Step::Hold(h) => {
                     out.extend(h.bind.clone());
                     out.extend(h.who.clone());
@@ -5365,6 +5372,7 @@ impl<'a> Checker<'a> {
                     | Step::Branches(_)
                     | Step::Race(_)
                     | Step::Listen(_)
+                    | Step::Stages(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -5410,6 +5418,7 @@ impl<'a> Checker<'a> {
                     | Step::Branches(_)
                     | Step::Race(_)
                     | Step::Listen(_)
+                    | Step::Stages(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -6403,6 +6412,14 @@ impl<'a> Checker<'a> {
                         both
                     }
                     Step::Hold(h) => within(&h.steps, name, kind),
+                    Step::Stages(g) => {
+                        let own = |s: &Stage| s.params.iter().any(|p| p.name == name);
+                        let made = |s: &'s Stage| within(&s.steps, name, "stage");
+                        g.list.iter().find_map(|s| match own(s) {
+                            true => Some("stage"),
+                            false => made(s),
+                        })
+                    }
                     Step::Seq(l) => within(l, name, kind),
                     Step::Parallel(l, _) => within(l, name, "branch"),
                     Step::Branches(b) => {
@@ -6421,6 +6438,9 @@ impl<'a> Checker<'a> {
         Some(match within(&w.body.steps, name, "")? {
             "branch" => format!(
                 ": another branch of this `parallel` makes `{name}`, and goes on beside this one. A branch that reads it begins after that one: `parallel first {{ ... }} and then_this after first {{ ... }}`"
+            ),
+            "stage" => format!(
+                ": `{name}` is made in a stage, and stays there. Another stage is given it as the run goes there, `go to review({name}: {name})` for `review({name}: ...) {{ ... }}`; after the `stages` stands what the last one yields, `done = stages ...`"
             ),
             "once" => format!(
                 ": `{name}` is what the first items gave, for the `once` block alone. What it hands on is given a name there: `let first = {name}`"
@@ -6803,6 +6823,202 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a `go to`, or the `from` of `stages`, gives the stage it names.
+    fn goes_with(&mut self, to: &Stage, args: &[(String, Expr)], line: usize, said: &str) {
+        let known = to.params.iter().map(|p| p.name.as_str());
+        let mut seen = HashSet::new();
+        for (name, _) in args {
+            if !to.params.iter().any(|p| &p.name == name) {
+                let takes: Vec<&str> = known.clone().collect();
+                let hint = match takes.is_empty() {
+                    true => ", which is given nothing".to_string(),
+                    false => match near(name, known.clone()) {
+                        h if h.is_empty() => format!(": it takes `{}`", takes.join("`, `")),
+                        h => h,
+                    },
+                };
+                self.err(
+                    line,
+                    format!(
+                        "`{said}` gives `{name}`, which is no input of stage `{}`{hint}",
+                        to.name
+                    ),
+                );
+            } else if !seen.insert(name.as_str()) {
+                self.err(line, format!("`{said}` gives `{name}` twice"));
+            }
+        }
+        for p in &to.params {
+            let given = args.iter().any(|(n, _)| n == &p.name);
+            if !given && p.default.is_none() {
+                self.err(
+                    line,
+                    format!("`{said}` does not give `{}`, which stage `{}` takes: `{said}({}: ...)`, or give it a value of its own where the stage is written, `{}({}: {} = ...)`", p.name, to.name, p.name, to.name, p.name, crate::expr::type_name(&p.ty)),
+                );
+            }
+        }
+    }
+
+    /// `essay = stages at most 12 { draft(notes: Text = "") { ... } ... }`.
+    fn stages(&mut self, g: &'a Stages, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        for (_, e) in &g.args {
+            self.names(e, scopes, &mut vec![], g.line);
+        }
+        if let Some((most, src)) = &g.most {
+            self.names(most, scopes, &mut vec![], g.line);
+            if matches!(most, Expr::Lit(v) if v.as_i64().is_some_and(|n| n < 1)) {
+                self.err(
+                    g.line,
+                    format!("`stages at most {src}`: at least 1 is played"),
+                );
+            }
+        }
+        if (scopes.iter()).any(|sc| sc.contains("round") && !sc.contains(ROUND_COUNTER)) {
+            self.err(g.line, "`round` is already a name here: inside `stages` it is how many were begun, this one included, so rename the other".into());
+        }
+        let names = || g.list.iter().map(|s| s.name.as_str());
+        for (i, s) in g.list.iter().enumerate() {
+            if g.at(&s.name) != Some(i) {
+                self.err(
+                    s.line,
+                    format!(
+                        "these `stages` have two named `{}`: a `go to` names one",
+                        s.name
+                    ),
+                );
+            }
+            let mut own = HashSet::new();
+            for p in &s.params {
+                self.ty(&p.ty, s.line);
+                self.not_a_global(&p.name, s.line);
+                if crate::expr::holds_agent(&p.ty, self.f) {
+                    self.err(s.line, format!("`{}`, an input of stage `{}`, holds an agent: which agent works at a stage is written in it (`by:`), with a `match` or a stage of its own for each", p.name, s.name));
+                }
+                if let Some(d) = &p.default {
+                    self.names(d, scopes, &mut vec![], s.line);
+                }
+                if !own.insert(p.name.as_str()) {
+                    self.err(
+                        s.line,
+                        format!("stage `{}` has two inputs named `{}`", s.name, p.name),
+                    );
+                }
+            }
+        }
+        let first = &g.list[g.first()];
+        match &g.from {
+            Some(n) if g.at(n).is_none() => {
+                let hint = near(n, names());
+                self.err(
+                    g.line,
+                    format!("`stages from {n}`: none of them has that name{hint}"),
+                );
+            }
+            Some(n) => self.goes_with(first, &g.args, g.line, &format!("stages from {n}")),
+            None => {
+                if let Some(p) = first.params.iter().find(|p| p.default.is_none()) {
+                    self.err(g.line, format!("these `stages` begin with `{}`, which takes `{}`: say what it is given as they begin, `stages from {}({}: ...) {{ ... }}`", first.name, p.name, first.name, p.name));
+                }
+            }
+        }
+        for s in &g.list {
+            let gone_to = |x: &Stage| crate::ast::goes(&x.steps).iter().any(|go| go.to == s.name);
+            if !std::ptr::eq(s, first) && !g.list.iter().any(gone_to) {
+                self.err(s.line, format!("no stage goes to `{}`: write `go to {}` where it is to be played, or take it out", s.name, s.name));
+            }
+            let mut own: HashSet<String> = s.params.iter().map(|p| p.name.clone()).collect();
+            own.extend(["round".to_string(), ROUND_COUNTER.to_string()]);
+            scopes.push(own);
+            scopes.push(HashSet::new());
+            self.loops.push((HashSet::new(), false));
+            self.leave.push(Some("a stage: it is over when it comes to its end, or with a `go to`; the loop around the `stages` is left after them, by what they gave"));
+            self.stands_in.push((g, self.leave.len()));
+            self.steps(&s.steps, scopes, inh, true);
+            self.stands_in.pop();
+            self.leave.pop();
+            self.loops.pop();
+            scopes.pop();
+            scopes.pop();
+        }
+        // Each goes on at another, and none is ever the last.
+        fn goes_on(steps: &[Step]) -> bool {
+            match steps.last() {
+                Some(Step::Go(_)) => true,
+                Some(Step::If(i)) => goes_on(&i.then) && goes_on(&i.els),
+                Some(Step::Hold(h)) => {
+                    goes_on(&h.steps) && h.els.as_ref().is_none_or(|e| goes_on(e))
+                }
+                Some(Step::Seq(list)) => goes_on(list),
+                _ => false,
+            }
+        }
+        fn leaves(steps: &[Step]) -> bool {
+            steps.iter().any(|s| match s {
+                Step::Return(..) | Step::Fail(..) => true,
+                Step::Run(r) if r.again => true,
+                Step::Workflow(_) => false,
+                _ => s.blocks().into_iter().any(leaves),
+            })
+        }
+        if g.list
+            .iter()
+            .all(|s| goes_on(&s.steps) && !leaves(&s.steps))
+        {
+            self.err(g.line, "each of these `stages` goes on at another, and none is the last: the run would go round until it fails. One of them comes to its end with no `go to`, or leaves with a `return`, or with `begin again` for a run that never ends".into());
+        }
+        match &g.bind {
+            Some(b) => {
+                if !g.list.iter().any(|s| yields(&s.steps, false)) {
+                    self.err(g.line, format!("`{b} = stages ...` never yields: `{b}` is what the last stage hands out, `yield text`"));
+                } else {
+                    for s in g.list.iter().filter(|s| !yields(&s.steps, true)) {
+                        self.err(s.line, format!("stage `{}` can come to its end without a `yield`, and `{b}` is what the last stage yields: end it with a `yield` or a `go to`, whichever way it goes", s.name));
+                    }
+                }
+                self.bind(scopes, b, g.line);
+            }
+            None if g.list.iter().any(|s| yields(&s.steps, false)) => self.err(
+                g.line,
+                "a stage yields a value: give the whole a name (`essay = stages ...`)".into(),
+            ),
+            None => {}
+        }
+    }
+
+    /// `go to review(text: text)`.
+    fn go(&mut self, go: &'a Go, scopes: &Scopes) {
+        for (_, e) in &go.args {
+            self.names(e, scopes, &mut vec![], go.line);
+        }
+        let said = format!("go to {}", go.to);
+        let Some((of, deep)) = self.stands_in.last().copied() else {
+            self.err(go.line, format!("`{said}` stands outside any `stages`: a run goes on at a step that has a name, among others that have one, `{}`", crate::parser::STAGES));
+            return;
+        };
+        if self.leave.len() != deep {
+            self.err(go.line, format!("`{said}` inside a block that is played for itself (a loop, a `race`, a `parallel`, a `try`): `yield` what it found, and go on after the block, by what it gave"));
+        }
+        match of.at(&go.to) {
+            Some(k) => self.goes_with(&of.list[k], &go.args, go.line, &said),
+            None => {
+                let around = self
+                    .stands_in
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .any(|(g, _)| g.at(&go.to).is_some());
+                let hint = match around {
+                    true => ": it is one of the `stages` around these, which are left by coming to an end".to_string(),
+                    false => near(&go.to, of.list.iter().map(|s| s.name.as_str())),
+                };
+                self.err(
+                    go.line,
+                    format!("`{said}`: none of these `stages` has that name{hint}"),
+                );
+            }
+        }
+    }
+
     /// `heard = listen timeout 7d { on order -> o { ... } ... }`.
     fn listen(&mut self, l: &'a crate::ast::Hearing, scopes: &mut Scopes, inh: &Inherited<'a>) {
         for (t, _) in l.timeout.iter().chain(&l.quiet) {
@@ -7000,10 +7216,12 @@ impl<'a> Checker<'a> {
         // A workflow is a world of its own: a loop around it is not one its
         // `break` leaves.
         let leave = std::mem::take(&mut self.leave);
+        let stands_in = std::mem::take(&mut self.stands_in);
         let given_up = self.given_up.take();
         let undoing = std::mem::take(&mut self.undoing);
         self.workflow_body(w, scopes, inh);
         self.leave = leave;
+        self.stands_in = stands_in;
         self.given_up = given_up;
         self.undoing = undoing;
     }
@@ -7194,6 +7412,7 @@ impl<'a> Checker<'a> {
                     | Step::Branches(_)
                     | Step::Race(_)
                     | Step::Listen(_)
+                    | Step::Stages(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -7629,7 +7848,15 @@ impl<'a> Checker<'a> {
         // A `return` ends the workflow wherever it stands: a loop goes no
         // further, and what is played beside it is told to stop.
         let own = word == "return";
-        match self.leave.last() {
+        // A stage is played alone: a run begins again from one as it does
+        // from the steps around the `stages`.
+        let mut around = self.leave.len();
+        for (_, at) in self.stands_in.iter().rev() {
+            if *at == around {
+                around -= 1;
+            }
+        }
+        match self.leave[..around].last() {
             None => {}
             _ if self.undoing => self.err(line, format!("`{word}` inside an `undo`: its steps are played once the workflow has failed or was stopped, and it has nothing to {word} any more")),
             _ if own && self.looking > 0 => self.err(line, "`return` inside a `follow` or a `watch`: it ends on its `until`, and what it last saw is read after it".into()),
@@ -7647,12 +7874,13 @@ impl<'a> Checker<'a> {
         in_block: bool,
     ) {
         // Every step written is a step played: nothing may sit after the end.
-        let last = steps
-            .iter()
-            .position(|s| matches!(s, Step::Return(..)) || matches!(s, Step::Run(r) if r.again));
+        let last = steps.iter().position(|s| {
+            matches!(s, Step::Return(..) | Step::Go(_)) || matches!(s, Step::Run(r) if r.again)
+        });
         if let Some(i) = last.filter(|i| i + 1 < steps.len()) {
             let what = match &steps[i] {
                 Step::Run(_) => "`begin again` ends the run",
+                Step::Go(_) => "`go to` ends the stage",
                 _ => "`return` ends the workflow",
             };
             self.err(
@@ -7663,7 +7891,12 @@ impl<'a> Checker<'a> {
         if let Some(i) = steps.iter().position(|s| {
             matches!(
                 s,
-                Step::If(_) | Step::Hold(_) | Step::Seq(_) | Step::Race(_) | Step::Branches(_)
+                Step::If(_)
+                    | Step::Hold(_)
+                    | Step::Seq(_)
+                    | Step::Race(_)
+                    | Step::Stages(_)
+                    | Step::Branches(_)
             ) && crate::ast::ends(std::slice::from_ref(s))
         }) {
             // (What the later arms of a `match` hand on is no step of the
@@ -7676,10 +7909,22 @@ impl<'a> Checker<'a> {
                     Step::Hold(_) => "the `hold` ahead of it",
                     Step::Seq(_) => "each arm of the `match` ahead of it",
                     Step::Race(_) => "each way of the `race` ahead of it",
+                    Step::Stages(_) => "each of the `stages` ahead of it",
                     Step::Branches(_) => "a branch of the `parallel` ahead of it",
                     _ => "each side of the `if` ahead of it",
                 };
-                self.err(next.line(), format!("{what} returns, or fails: this step, and what follows it, would never be played"));
+                let goes = !crate::ast::goes(std::slice::from_ref(&steps[i])).is_empty();
+                let how = if matches!(&steps[i], Step::Stages(_)) {
+                    "goes on at another, returns, or fails"
+                } else if goes {
+                    "returns, fails or goes on elsewhere"
+                } else {
+                    "returns, or fails"
+                };
+                self.err(
+                    next.line(),
+                    format!("{what} {how}: this step, and what follows it, would never be played"),
+                );
             }
         }
         if let Some(i) = steps
@@ -8621,6 +8866,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Listen(l) => self.listen(l, scopes, inh),
+                Step::Stages(g) => self.stages(g, scopes, inh),
+                Step::Go(g) => self.go(g, scopes),
                 Step::Repeat(r) => {
                     match &r.max {
                         Width::Fixed(n) if !r.unbounded && *n < 1 => {

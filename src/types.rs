@@ -30,6 +30,8 @@ struct Typer<'a> {
     performers: Vec<Option<String>>,
     /// What the `yield`s of each open block hand out.
     yields: Vec<Vec<Ty>>,
+    /// The `stages` whose steps are looked at, the innermost last.
+    stands_in: Vec<&'a Stages>,
     /// Beside each open `yields`: whether anything yielded there holds two
     /// kinds of choice, so the name the block binds carries the mark.
     yield_mix: Vec<Option<String>>,
@@ -470,6 +472,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         of_runs: HashMap::new(),
         performers: vec![],
         yields: vec![],
+        stands_in: vec![],
         yield_mix: vec![],
         surely: HashSet::new(),
         lit: None,
@@ -2937,6 +2940,8 @@ impl<'a> Typer<'a> {
     fn leaves(steps: &[Step]) -> bool {
         match steps.last() {
             Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
+            Some(Step::Go(_)) => true,
+            Some(Step::Stages(g)) => g.list.iter().all(|s| Self::leaves(&s.steps)),
             Some(Step::Run(r)) => r.again,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
             // A `match`: what it looks at, and the `if`s it stands for.
@@ -6447,7 +6452,7 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn workflow(&mut self, w: &Workflow, scopes: &mut Scopes) {
+    fn workflow(&mut self, w: &'a Workflow, scopes: &mut Scopes) {
         // Who performs the tasks below: the first agent named here, or
         // whoever does around it. An agent held as a value is not known.
         let performer = match w.body.agents.first() {
@@ -6643,7 +6648,7 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn workflow_inner(&mut self, w: &Workflow, scopes: &mut Scopes) {
+    fn workflow_inner(&mut self, w: &'a Workflow, scopes: &mut Scopes) {
         for r in &w.body.agents {
             self.agent_ref(r, scopes);
         }
@@ -6850,7 +6855,7 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn hold(&mut self, h: &Hold, scopes: &mut Scopes, out: &Type, wf: &str) {
+    fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, out: &Type, wf: &str) {
         for on in &h.on {
             self.held(on, scopes, h.line);
         }
@@ -6965,7 +6970,7 @@ impl<'a> Typer<'a> {
     }
 
     /// What a task requires that fails the step, or that is waited for.
-    fn needs(&mut self, needs: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
+    fn needs(&mut self, needs: &'a [Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in needs {
             match s {
                 Step::Ensure(Ensure::Expr(on, src, says), line, ..) => {
@@ -7010,7 +7015,7 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
+    fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
             self.wf = wf.to_string();
             self.step(s, scopes, out, wf);
@@ -7081,7 +7086,7 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn step(&mut self, s: &Step, scopes: &mut Scopes, out: &Type, wf: &str) {
+    fn step(&mut self, s: &'a Step, scopes: &mut Scopes, out: &Type, wf: &str) {
         match s {
             Step::Task(t) => {
                 if let Some(places) = self.stands.get_mut(&t.name) {
@@ -7393,6 +7398,13 @@ impl<'a> Typer<'a> {
                 }
                 if let Some(b) = &r.isolated {
                     bind(scopes, b, Some(set_aside(r.isolated_with)), None);
+                }
+            }
+            Step::Stages(g) => self.stages(g, scopes, out, wf),
+            Step::Go(go) => {
+                if let Some(g) = self.stands_in.last().copied() {
+                    let said = format!("go to {}", go.to);
+                    self.goes_with(g, &go.to, &go.args, scopes, go.line, &said);
                 }
             }
             Step::Listen(l) => {
@@ -8317,6 +8329,72 @@ impl<'a> Typer<'a> {
                 }
             }
             Step::Break(_) | Step::Continue(_) | Step::Stop(_) => {}
+        }
+    }
+
+    /// `essay = stages { draft(notes: Text = "") { ... } ... }`.
+    fn stages(&mut self, g: &'a Stages, scopes: &mut Scopes, out: &Type, wf: &str) {
+        if let Some((most, src)) = &g.most {
+            let got = self.expr(most, scopes, &mut vec![], g.line);
+            self.fits(&got, &Type::Int, g.line, &format!("`at most {src}`"));
+        }
+        if let Some(from) = &g.from {
+            self.goes_with(
+                g,
+                from,
+                &g.args,
+                scopes,
+                g.line,
+                &format!("stages from {from}"),
+            );
+        }
+        self.yields.push(vec![]);
+        self.yield_mix.push(None);
+        self.stands_in.push(g);
+        for s in &g.list {
+            let mut own = HashMap::from([("round".to_string(), Some(Type::Int))]);
+            for p in &s.params {
+                if let Some(d) = &p.default {
+                    self.member(d, &Some(p.ty.clone()), s.line);
+                    let got = self.expr(d, scopes, &mut vec![], s.line);
+                    let what = format!("`{}`, an input of stage `{}`,", p.name, s.name);
+                    self.fits(&got, &p.ty, s.line, &what);
+                }
+                own.insert(p.name.clone(), Some(p.ty.clone()));
+            }
+            scopes.push(own);
+            scopes.push(HashMap::new());
+            self.steps(&s.steps, scopes, out, wf);
+            scopes.pop();
+            scopes.pop();
+        }
+        self.stands_in.pop();
+        let types = self.yields.pop().unwrap_or_default();
+        let mix = self.yield_mix.pop().flatten();
+        let mix = self.alike(&types, g.line, "one of these `stages`", &g.bind, mix);
+        if let Some(b) = &g.bind {
+            bind(scopes, b, Self::yielded(types), mix);
+        }
+    }
+
+    /// What a stage is given fits what it takes.
+    fn goes_with(
+        &mut self,
+        g: &'a Stages,
+        to: &str,
+        args: &'a [(String, Expr)],
+        scopes: &mut Scopes,
+        line: usize,
+        said: &str,
+    ) {
+        let stage = g.at(to).map(|k| &g.list[k]);
+        for (name, e) in args {
+            let got = self.expr(e, scopes, &mut vec![], line);
+            let p = stage.and_then(|s| s.params.iter().find(|p| &p.name == name));
+            if let Some(p) = p {
+                self.member(e, &Some(p.ty.clone()), line);
+                self.fits(&got, &p.ty, line, &format!("`{name}`, given to `{said}`,"));
+            }
         }
     }
 }

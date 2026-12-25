@@ -217,6 +217,8 @@ struct Taint<'f> {
     /// The same, of the steps gone through so far in what is being read.
     met: T,
     changed: bool,
+    /// The `stages` whose steps are looked at, the innermost last.
+    stands_in: Vec<&'f Stages>,
     /// The last round says what is wrong; the rounds before only learn.
     report: bool,
     errs: Vec<String>,
@@ -426,6 +428,7 @@ fn run_as(f: &File, private: bool, chooses: bool) -> (Vec<String>, Vec<Fact>) {
         fails: HashMap::new(),
         met: T::default(),
         changed: false,
+        stands_in: vec![],
         report: false,
         errs: vec![],
         wf: String::new(),
@@ -2020,7 +2023,7 @@ impl<'f> Taint<'f> {
     /// it failed, for `work(...)`.
     fn again(
         &mut self,
-        f: &crate::ast::For,
+        f: &'f crate::ast::For,
         a: &crate::ast::Again,
         ret: &mut T,
         yields: &mut Option<V>,
@@ -2052,7 +2055,7 @@ impl<'f> Taint<'f> {
         }
     }
 
-    fn body(&mut self, b: &Body, ret: &mut T, yields: &mut Option<V>) {
+    fn body(&mut self, b: &'f Body, ret: &mut T, yields: &mut Option<V>) {
         let mark = self.ambient.len();
         let performer = match b.agents.first() {
             Some(r) if !r.handed => Some(r.name.clone()),
@@ -2101,7 +2104,7 @@ impl<'f> Taint<'f> {
         }
     }
 
-    fn steps(&mut self, steps: &[Step], ret: &mut T, yields: &mut Option<V>) {
+    fn steps(&mut self, steps: &'f [Step], ret: &mut T, yields: &mut Option<V>) {
         for s in steps {
             match s {
                 Step::Task(t) => {
@@ -2292,6 +2295,52 @@ impl<'f> Taint<'f> {
                     self.steps(&r.steps, ret, &mut acc);
                     if let (Some(name), Some(acc)) = (&r.bind, acc) {
                         self.bind(name, acc);
+                    }
+                }
+                Step::Stages(g) => {
+                    self.line = g.line;
+                    if let Some((most, _)) = &g.most {
+                        self.ev(most, &mut vec![]);
+                    }
+                    if let Some(from) = &g.from {
+                        self.goes_with(g, from, &g.args);
+                    }
+                    let mut acc = g.bind.as_ref().map(|_| V::default());
+                    self.stands_in.push(g);
+                    for s in &g.list {
+                        // Its inputs may hide values of the same name, which
+                        // are read again after it.
+                        let names = s.params.iter().map(|p| p.name.clone());
+                        let hidden: Vec<(String, Option<V>)> = names
+                            .map(|n| (n.clone(), self.vars.get(&n).cloned()))
+                            .collect();
+                        for p in &s.params {
+                            self.line = s.line;
+                            let own = p.default.as_ref().map(|d| self.ev(d, &mut vec![]));
+                            let mut t = own.map(|v| self.as_said(&p.ty, &v)).unwrap_or_default();
+                            if let Some(given) = self.params.get(&stage_input(g, s, &p.name)) {
+                                t.join(given);
+                            }
+                            let ty = Some(p.ty.clone());
+                            self.bind(&p.name, V { t, ty });
+                        }
+                        self.steps(&s.steps, ret, &mut acc);
+                        for (name, was) in hidden {
+                            match was {
+                                Some(v) => self.vars.insert(name, v),
+                                None => self.vars.remove(&name),
+                            };
+                        }
+                    }
+                    self.stands_in.pop();
+                    if let (Some(name), Some(acc)) = (&g.bind, acc) {
+                        self.bind(name, acc);
+                    }
+                }
+                Step::Go(go) => {
+                    self.line = go.line;
+                    if let Some(g) = self.stands_in.last().copied() {
+                        self.goes_with(g, &go.to, &go.args);
                     }
                 }
                 Step::Listen(l) => {
@@ -2489,6 +2538,21 @@ impl<'f> Taint<'f> {
         slot.join(t);
         if *slot != before {
             self.changed = true;
+        }
+    }
+
+    /// What a stage is given, wherever a `go to` stands: a run may come back
+    /// to it, so it is as trusted as the least of what it is ever given.
+    fn goes_with(&mut self, g: &Stages, to: &str, args: &[(String, Expr)]) {
+        let stage = g.at(to).map(|k| &g.list[k]);
+        for (name, e) in args {
+            let v = self.ev(e, &mut vec![]);
+            let p = stage.and_then(|s| Some((s, s.params.iter().find(|p| &p.name == name)?)));
+            if let Some((s, p)) = p {
+                let t = self.as_said(&p.ty, &v);
+                let (of, input) = stage_input(g, s, &p.name);
+                self.give(&of, &input, &t);
+            }
         }
     }
 
@@ -3584,6 +3648,15 @@ pub fn vouched(f: &File) -> Vec<(usize, String)> {
     }
     out.sort();
     out
+}
+
+/// The name an input of a stage has among those of the workflows: one that no
+/// program can write.
+fn stage_input(g: &Stages, s: &Stage, input: &str) -> (String, String) {
+    (
+        format!("\u{b7}stage {}.{}.{}", g.line, g.seq, s.name),
+        input.to_string(),
+    )
 }
 
 /// What is said of a list or a map as a whole, and not of what it holds: how

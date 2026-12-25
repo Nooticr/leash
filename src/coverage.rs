@@ -235,6 +235,10 @@ impl Index {
                 "loop.expanded" if ev["data"]["count"].as_u64().unwrap_or(0) > 0 => {
                     ix.entered.insert(at);
                 }
+                "stage.begun" => {
+                    let stage = ev["data"]["stage"].as_str().unwrap_or("").to_string();
+                    ix.taken.entry(at).or_default().insert(stage);
+                }
                 "repeat.round" | "listen.round" => {
                     ix.entered.insert(at);
                 }
@@ -497,7 +501,19 @@ impl<'a> Marker<'a> {
                     };
                     self.mark(key(s, STEP), entered && hit);
                 }
-                Step::Let(..) | Step::Fail(..) | Step::Return(..) | Step::Yield(..) => {}
+                Step::Stages(g) => {
+                    let went = self.ix.taken.get(&(addr.to_string(), g.seq as u64));
+                    for s in &g.list {
+                        let begun = went.is_some_and(|w| w.contains(&s.name));
+                        self.mark(key(&s.steps, THEN), begun);
+                        self.steps(&s.steps, addr, entered && begun, None);
+                    }
+                }
+                Step::Go(_)
+                | Step::Let(..)
+                | Step::Fail(..)
+                | Step::Return(..)
+                | Step::Yield(..) => {}
             }
         }
     }
@@ -831,6 +847,13 @@ impl<'a> Lister<'a, '_> {
                         self.steps(&ear.steps, policy, true);
                     }
                 }
+                Step::Stages(g) => {
+                    for s in &g.list {
+                        let what = format!("stage `{}`: the run never went there", s.name);
+                        self.push(key(&s.steps, THEN), true, what, s.line);
+                        self.steps(&s.steps, policy, false);
+                    }
+                }
                 Step::Ensure(en, line, _, _) => {
                     self.push(key(s, STEP), false, format!("ensure {}", en.src()), *line)
                 }
@@ -842,6 +865,7 @@ impl<'a> Lister<'a, '_> {
                 }
                 Step::Break(_)
                 | Step::Continue(_)
+                | Step::Go(_)
                 | Step::Let(..)
                 | Step::Fail(..)
                 | Step::Return(..)

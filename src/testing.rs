@@ -966,6 +966,24 @@ fn lateness(
     failed.map_or(Ok(()), Err)
 }
 
+/// Whether a task of this name stands in a `repeat`, a `listen` or `stages`:
+/// it may be done several times, and `round` says which this is.
+fn in_rounds(file: &File, name: &str) -> bool {
+    use crate::ast::Step;
+    fn within(steps: &[Step], name: &str, round: bool) -> bool {
+        steps.iter().any(|s| {
+            let round = round || matches!(s, Step::Repeat(_) | Step::Listen(_) | Step::Stages(_));
+            match s {
+                Step::Task(t) => round && t.name == name,
+                Step::Workflow(w) => within(&w.body.steps, name, round),
+                _ => (s.blocks().into_iter()).any(|b| within(b, name, round)),
+            }
+        })
+    }
+    let mut all = file.workflows.iter();
+    all.any(|w| within(&w.body.steps, name, false))
+}
+
 /// Whether these two are asked in two ways of one race, and never in one.
 fn are_rivals(races: &[Vec<HashSet<&str>>], a: &str, b: &str) -> bool {
     races.iter().any(|ways| {
@@ -4093,8 +4111,12 @@ fn play_run<'f>(
                     1 => "its first answer was taken".to_string(),
                     k => format!("its first {k} answers were enough"),
                 };
+                let round = match in_rounds(file, n) {
+                    false => String::new(),
+                    true => format!(". It is done anew in each round it stands in, and each begins with the first answer again: one for the second is `task {n} when round == 2 returns ...`"),
+                };
                 report.failures.push(format!(
-                    "`task {n}` has {} answers in turn (`then`), and {} never asked for: {what}",
+                    "`task {n}` has {} answers in turn (`then`), and {} never asked for: {what}{round}",
                     says.len(),
                     match says.len() - got {
                         1 => "the last was".to_string(),

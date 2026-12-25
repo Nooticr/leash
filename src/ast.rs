@@ -998,6 +998,13 @@ impl Step {
                 let times = l.timeout.iter_mut().chain(&mut l.quiet);
                 out.extend(times.filter_map(|(t, _)| t.value_mut()));
             }
+            Step::Stages(g) => {
+                out.extend(g.args.iter_mut().map(|(_, e)| e));
+                out.extend(g.most.iter_mut().map(|(e, _)| e));
+                let inputs = g.list.iter_mut().flat_map(|s| &mut s.params);
+                out.extend(inputs.filter_map(|p| p.default.as_mut()));
+            }
+            Step::Go(g) => out.extend(g.args.iter_mut().map(|(_, e)| e)),
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
             Step::Call(c) => {
@@ -1151,6 +1158,7 @@ impl Step {
             Step::Branches(b) => b.list.iter_mut().map(|b| &mut b.steps).collect(),
             Step::Race(r) => r.ways.iter_mut().collect(),
             Step::Listen(l) => l.ears.iter_mut().map(|e| &mut e.steps).collect(),
+            Step::Stages(g) => g.list.iter_mut().map(|s| &mut s.steps).collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             Step::Undo(u) => vec![&mut u.steps],
             Step::Task(t) if !t.needs.is_empty() => vec![&mut t.needs],
@@ -5126,6 +5134,11 @@ pub enum Step {
     WaitHeld(Box<WaitHeld>),
     /// `listen timeout 7d { on order -> o { ... } until signal closed }`
     Listen(Box<Hearing>),
+    /// `stages at most 12 { draft { ... go to review(text: text) } ... }`
+    Stages(Box<Stages>),
+    /// `go to review(text: text)`: the stage around ends here, and the run
+    /// goes on at another.
+    Go(Go),
     /// `follow tool(...) -> now: T every 30m for 2d until ... { ... }`
     Follow(Follow),
     /// What a top-level `watch` plays, on its schedule.
@@ -5146,6 +5159,98 @@ pub enum Step {
     Seq(Vec<Step>),
 }
 
+/// `essay = stages at most 12 { draft(notes: Text = "") { ... go to
+/// review(text: text) }  review(text: Text) { ... } }`: steps under names, of
+/// which one is played at a time. Each says where the run goes on (`go to`),
+/// forwards or back, and with what; one that comes to its end is the last.
+#[derive(Debug, Clone)]
+pub struct Stages {
+    /// What the last one yielded.
+    pub bind: Option<String>,
+    pub list: Vec<Stage>,
+    /// Where it begins, and what that one is given: `stages from review(text:
+    /// given)`. The first written, where nothing is said.
+    pub from: Option<String>,
+    pub args: Vec<(String, Expr)>,
+    /// `at most 12`: how many stages are played in all.
+    pub most: Option<(Expr, String)>,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    /// Its head alone: a stage may change while another is played.
+    pub def: u32,
+}
+
+/// `review(text: Text) { ... }`
+#[derive(Debug, Clone)]
+pub struct Stage {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub steps: Vec<Step>,
+    pub line: usize,
+}
+
+/// `go to review(text: text)`: this stage is over, and that one begins.
+#[derive(Debug, Clone)]
+pub struct Go {
+    pub to: String,
+    pub args: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
+impl Stages {
+    /// The place of a stage among the others.
+    pub fn at(&self, name: &str) -> Option<usize> {
+        self.list.iter().position(|s| s.name == name)
+    }
+
+    /// Whether a run may come back to a stage it was in.
+    pub fn circles(&self) -> bool {
+        (0..self.list.len()).any(|k| {
+            let (mut seen, mut next) = (vec![], vec![k]);
+            while let Some(i) = next.pop() {
+                let to = goes(&self.list[i].steps);
+                for j in to.iter().filter_map(|go| self.at(&go.to)) {
+                    if j == k {
+                        return true;
+                    }
+                    if !seen.contains(&j) {
+                        seen.push(j);
+                        next.push(j);
+                    }
+                }
+            }
+            false
+        })
+    }
+
+    /// Where it begins.
+    pub fn first(&self) -> usize {
+        let from = self.from.as_deref().and_then(|n| self.at(n));
+        from.unwrap_or(0)
+    }
+
+    /// `stages draft, review, ship`.
+    pub fn called(&self) -> String {
+        let names: Vec<&str> = self.list.iter().map(|s| s.name.as_str()).collect();
+        format!("stages {}", names.join(", "))
+    }
+}
+
+/// Every `go to` among these steps that is one of the stages they stand in,
+/// not of others written inside.
+pub fn goes(steps: &[Step]) -> Vec<&Go> {
+    let mut out = vec![];
+    for s in steps {
+        match s {
+            Step::Go(g) => out.push(g),
+            Step::Stages(_) => {}
+            _ => out.extend(s.blocks().into_iter().flat_map(goes)),
+        }
+    }
+    out
+}
+
 impl Step {
     /// The lists of steps this step holds in its own workflow (a nested
     /// workflow is a world of its own and is not one of them).
@@ -5160,6 +5265,7 @@ impl Step {
             Step::Branches(b) => b.list.iter().map(|b| b.steps.as_slice()).collect(),
             Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
             Step::Listen(l) => l.ears.iter().map(|e| e.steps.as_slice()).collect(),
+            Step::Stages(g) => g.list.iter().map(|s| s.steps.as_slice()).collect(),
             Step::Undo(u) => vec![&u.steps],
             Step::Task(t) if !t.needs.is_empty() => vec![&t.needs],
             Step::Hold(h) => std::iter::once(&h.steps)
@@ -5239,6 +5345,8 @@ impl Step {
             | Step::Branches(_)
             | Step::Race(_)
             | Step::Listen(_)
+            | Step::Stages(_)
+            | Step::Go(_)
             | Step::Ensure(..)
             | Step::Return(..)
             | Step::Yield(..)
@@ -5263,6 +5371,8 @@ impl Step {
             Step::Repeat(r) => r.line,
             Step::Race(r) => r.line,
             Step::Listen(l) => l.line,
+            Step::Stages(g) => g.line,
+            Step::Go(g) => g.line,
             Step::Branches(b) => b.line,
             Step::Parallel(_, l)
             | Step::Ensure(_, l, _, _)
@@ -5307,6 +5417,8 @@ impl Step {
             Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
             Step::Race(_) => "race".into(),
             Step::Listen(l) => l.called(),
+            Step::Stages(g) => g.called(),
+            Step::Go(g) => format!("go to {}", g.to),
             Step::Ensure(e, ..) => format!("ensure {}", e.src()),
             Step::Return(..) => "return".into(),
             Step::Yield(..) => "yield".into(),
@@ -5388,6 +5500,7 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
         Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
+        Step::Go(_) => always,
         Step::Run(r) if r.again => always,
         s if !s.hands_on() => false,
         // One that is gone on without gave nothing.
@@ -5398,10 +5511,12 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
 }
 
 /// Whether these steps never come to their end: whatever is true, they
-/// return, or fail.
+/// return, or fail, or go on at another stage.
 pub fn ends(steps: &[Step]) -> bool {
     match steps.last() {
-        Some(Step::Return(..) | Step::Fail(..)) => true,
+        Some(Step::Return(..) | Step::Fail(..) | Step::Go(_)) => true,
+        // A stage that comes to its end is the last.
+        Some(Step::Stages(g)) => g.list.iter().all(|s| ends(&s.steps)),
         Some(Step::Run(r)) => r.again,
         Some(Step::If(i)) => ends(&i.then) && ends(&i.els),
         Some(Step::Hold(h)) => ends(&h.steps) && h.els.as_ref().is_none_or(|e| ends(e)),

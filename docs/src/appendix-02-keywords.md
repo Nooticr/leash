@@ -238,6 +238,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `where` | `wait for signal … where`: only signals that match | [Waiting](ch11-02-waiting.md) |
 | `and` | `wait for signal order and payment`: one of each, that belong together | [Waiting](ch11-02-waiting.md#two-signals-that-belong-together) |
 | `listen`, `quiet` | hears several kinds of signal, one after the other, until one that ends it, a condition, a time or a silence | [Waiting](ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen) |
+| `stages`, `go to`, `at most` | steps under names, one played at a time, and which comes next | [Waiting](ch11-02-waiting.md#going-from-one-state-to-another-stages) |
 | `begin again` | ends the run and begins a fresh one of the same workflow in its place | [A run that lives for years](ch11-06-long-lives.md) |
 | `one per` | one run at a time for each account, file or conversation | [One run for each](ch11-07-one-for-each.md) |
 | `shows`, `show` | what others see of a run while it goes on | [One run for each](ch11-07-one-for-each.md) |
@@ -312,7 +313,7 @@ the places listed.
 |---|---|---|
 | `today` | the day the run began, `YYYY-MM-DD`, in the program's `zone` (UTC if none) | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
 | `started` | the moment the run began | anywhere in a workflow |
-| `round` | the round of a `repeat`, or which signal of a `listen` this is, from 1 | inside a `repeat` or a `listen` |
+| `round` | the round of a `repeat`, which signal of a `listen` this is, or which of the `stages` gone through, from 1 | inside a `repeat`, a `listen` or `stages` |
 | `result` | what the run handed back | in a test's `expect`, an eval |
 | `case` | the case being played | in an eval |
 | `worked_out` | what a task's tools answered | in a task's checks |

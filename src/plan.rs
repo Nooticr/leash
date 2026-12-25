@@ -825,6 +825,60 @@ fn steps(
                 }
                 out.push(n);
             }
+            Step::Stages(g) => {
+                let letter = letter(addr, idx);
+                let begins = &g.list[g.first()].name;
+                let says = match &g.most {
+                    Some((_, n)) => format!("begins with {begins}, at most {n}"),
+                    None => format!("begins with {begins}"),
+                };
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
+                    &g.called(),
+                    "stages",
+                    "",
+                    says,
+                    depth,
+                    g.line,
+                )
+                .with("begins", json!(begins))
+                .with("seq", json!(g.seq));
+                for (k, s) in g.list.iter().enumerate() {
+                    let at = format!("{idx}[{letter}][{k}]");
+                    let mut to: Vec<&str> = vec![];
+                    for go in crate::ast::goes(&s.steps) {
+                        if !to.contains(&go.to.as_str()) {
+                            to.push(&go.to);
+                        }
+                    }
+                    let says = match to.is_empty() {
+                        true => String::new(),
+                        false => format!("goes to {}", to.join(", ")),
+                    };
+                    let mut one = Node::new(
+                        format!("{addr}{at}"),
+                        &format!("stage {}", s.name),
+                        "stage",
+                        "",
+                        says,
+                        depth + 1,
+                        s.line,
+                    )
+                    .with("to", json!(to));
+                    one.children = steps(f, &s.steps, addr, depth + 2, &at, agent);
+                    n.children.push(one);
+                }
+                out.push(n);
+            }
+            Step::Go(g) => out.push(Node::new(
+                format!("{addr}{idx}"),
+                &format!("go to {}", g.to),
+                "go",
+                "",
+                String::new(),
+                depth,
+                g.line,
+            )),
             Step::Listen(l) => {
                 let letter = letter(addr, idx);
                 let mut n = Node::new(
@@ -1120,6 +1174,9 @@ fn mark(
             | "for"
             | "repeat"
             | "listen"
+            | "stages"
+            | "stage"
+            | "go"
             | "parallel"
             | "race"
             | "way"

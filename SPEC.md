@@ -6607,6 +6607,42 @@ There is no `while`: a loop has no variable to change, so the only thing a
 with `previous` is a `while` that can end, and an `fn` that calls itself is a
 loop in pure code.
 
+### Steps a run goes between: `stages` and `go to`
+
+```
+text = stages at most 9 {
+  draft(notes: Text = "") {
+    task write -> text: Text { goal: "Write about {topic}. {notes}"  ensure text.words <= 200 else "200 words" }
+    go to review(text: text)
+  }
+  review(text: Text) {
+    ask editor -> good: Bool { show: text  label: "Can it go out?" }
+    if good { go to send(text: text) }
+    go to draft(notes: "The last one could not go out: {text}")
+  }
+  send(text: Text) { yield text }
+}
+```
+
+- **One stage at a time.** The run begins with the first one written, or with the one after `from` (`stages from review(text: given) { … }`), and
+  goes on where a `go to` says: forwards, back, to the stage it stands in, from as many places as there are. A stage that comes to its end is the last, and the
+  run goes on after the `stages`. So a stage with no `go to` is an end, and there may be several.
+- **What a stage reads** is what it is given. Its inputs have a type and may have a default (worked out as it begins, from what the workflow has made before the
+  `stages`). `go to` gives them by name; all but those with a default. A name made in one stage is not known in another. What was made before the `stages` is known in all.
+- **What it gives**: `text = stages …` is what the last stage yielded. Then every stage that can be the last yields, whichever way it goes. Without a name there is no `yield`.
+- `round` is how many stages have begun, this one included. `previous(…)` is a loop's word, and is not for `stages`: what the next one needs is given to it.
+- **How many**: `at most N` (a number from 1, or worked out as they begin) is how many are played in all. One more fails the run, and says between which two. Without it, `limit rounds` holds
+  them (§8), as it does a `repeat until`.
+- **Leaving early**: `return` ends the workflow, `fail` fails it, and `begin again` begins a fresh run in its place, for a state machine that goes on for years. `break` and `continue` have nothing to leave.
+- **Where `go to` stands**: in a stage, or in an `if`, a `match` or a `hold` of it. In a loop, a `race`, a `parallel` or a `try` it is refused: the block yields what it found, and an `if` after it goes on by that.
+  Nothing may follow it in its block. A stage of the `stages` around cannot be gone to from the inner ones.
+- **Marks** (§8): an input is as trusted as the least of what any `go to` gives it. A mark is not written on it, and no input holds an agent: `by:` in a stage says who works there.
+- **Refused at check** too: a `go to` that names no stage, one that forgets or invents an input, a stage no `go to` names, two of one name, and `stages` in which every one goes on at another, so that none is ever the last.
+- A task in a stage is told nothing of the stages before: what it should know is in its goal, from the inputs.
+- **On record**: `stage.begun` each time (`stage`, `round`, and `after`, the one it came from), and `stages.over` (`why`: `end` or `return`). Each visit has addresses of its own:
+  `1.2[4][1]` is step 2 in the fifth stage played, which is the second one written. A run picked up goes the same way again and does nothing twice.
+- In a test, `round` tells one visit from another: `task write when round == 1 returns "a"`. `leash test --coverage yes` names each stage no test came to.
+
 ### Several steps as one piece of work: `try`
 
 A `call` and a task each have an `on fail` of their own. Where two steps are
@@ -7048,9 +7084,9 @@ stood for, and each limit says so when it is reached:
 | `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
-| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
+| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
-| `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
+| `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to`, or `stages` that can come back with no `at most`, that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
 | `budget` | credits and time of one workflow | none | the workflow's own `budget` |
 | a stop | the owner telling the run to stop | | `leash cancel` (§11) |
@@ -14985,7 +15021,7 @@ characters of the line it is about.
 | hint | `undescribed` | an endpoint with no `describe` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
-| hint | `unbounded` | a `repeat until` with no `up to` that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |
+| hint | `unbounded` | a `repeat until` with no `up to`, or `stages` that can come back to one another with no `at most`, that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |
 
 A name that begins with `_` is never said to be unused. An error's code is
 the pass that spoke; when one pass refuses a program, the later ones are
@@ -15219,6 +15255,7 @@ what its kind holds:
 | `if`, `match arm` | `condition`, `seq`, and for the arm before the last, `last_arm`; `children`: a `branch` named by the condition, then, if there is one, a `branch` named `else` |
 | `for` | `var`, `parallel`, `seq`; `repeat`: `until`, `max`, `seq` |
 | `parallel`, `start`, `follow` | their steps as `children` |
+| `stages` | `begins`, `seq`; `children`: a `stage` each, with `to` (the stages it goes to) and its steps |
 | `wait` | `time`, or `signal` and `timeout` |
 | `emit`, `watch` | `signal`; `emit` also `listeners` |
 | `say`, `keep`, `post`, `break`, `continue` | `post`: `metric` |

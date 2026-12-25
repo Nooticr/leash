@@ -15,6 +15,8 @@ pub use recover::parse_whole;
 /// there.
 const AWAITS_NONE: &str = "`await` with nothing started";
 const LISTEN: &str = "listen timeout 7d { on order_placed -> o { ... }  until signal closed -> c }";
+pub(crate) const STAGES: &str =
+    "stages { draft { ... go to review(text: text) }  review(text: Text) { ... } }";
 const CALLS_NONE: &str = "`calls` is what every `call` of this workflow does, and it has none";
 
 pub type PResult<T> = Result<T, String>;
@@ -12503,6 +12505,10 @@ impl<'s> Parser<'s> {
             self.race(None, n)
         } else if self.listens(self.pos) {
             self.listen(None, n)
+        } else if self.staged(self.pos) {
+            self.stages(None, n)
+        } else if self.is_kw("go") && matches!(self.peek_n(1), Tok::Ident(k) if k == "to") {
+            self.step_go(line)
         } else if self.tries(self.pos) {
             self.step_try(None, n)
         } else if self.is_kw("parallel") && self.a_branch_follows() {
@@ -12513,6 +12519,7 @@ impl<'s> Parser<'s> {
                 || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
                 || self.races(self.pos + 2)
                 || self.listens(self.pos + 2)
+                || self.staged(self.pos + 2)
                 || self.tries(self.pos + 2))
         {
             self.step_bound(n, line)
@@ -12633,6 +12640,9 @@ impl<'s> Parser<'s> {
         }
         if self.is_kw("listen") {
             return self.listen(Some(bind), n);
+        }
+        if self.is_kw("stages") {
+            return self.stages(Some(bind), n);
         }
         if self.is_kw("try") {
             return self.step_try(Some(bind), n);
@@ -13197,6 +13207,7 @@ impl<'s> Parser<'s> {
                     && self.holds_steps(self.pos + 2))
                 || self.holds_a_lock(self.pos + 2)
                 || self.listens(self.pos + 2)
+                || self.staged(self.pos + 2)
                 || self.races(self.pos + 2))
         {
             return self.step(n);
@@ -14604,7 +14615,7 @@ impl<'s> Parser<'s> {
     /// `return race { ... }`: what a block of steps gives has a name first.
     fn a_name_first(&self) -> PResult<()> {
         match (self.peek(), self.peek_n(1)) {
-            (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat" | "listen") => {
+            (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat" | "listen" | "stages") => {
                 self.stop(&format!(
                     "what a `{w}` gives has a name first, and the name is returned: `done = {w} {{ ... }}`, then `return done`"
                 ))
@@ -15386,6 +15397,118 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(Ear { steps, ends })
+    }
+
+    /// Whether `stages` begin here, and not a value of that name.
+    fn staged(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(s), Some(next))
+            if matches!(&s.tok, Tok::Ident(k) if k == "stages")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if matches!(k.as_str(), "from" | "at")) && s.line == next.line)))
+    }
+
+    /// `stages from review(text: given) at most 12 { draft(notes: Text = "")
+    /// { ... }  review(text: Text) { ... } }`.
+    #[inline(never)]
+    fn stages(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("stages")?;
+        let (mut from, mut args, mut most) = (None, vec![], None);
+        loop {
+            if from.is_none() && self.eat_kw("from") {
+                from = Some(self.ident()?);
+                if self.is_sym("(") {
+                    args = self.named_args()?;
+                }
+            } else if most.is_none()
+                && self.is_kw("at")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "most")
+            {
+                self.bump();
+                self.bump();
+                most = Some(self.head(Self::expr_src)?);
+            } else {
+                break;
+            }
+        }
+        let def = self.fingerprint(start);
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "`stages` are written between braces, each under its name: `{STAGES}`; before the braces may stand where it begins, `from review(text: given)`, and how many are played in all, `at most 12`"
+            ));
+        }
+        self.bump();
+        let mut list = vec![];
+        while !self.eat_sym("}") {
+            list.push(self.stage(n)?);
+            self.eat_sym(",");
+        }
+        if list.is_empty() {
+            return Err(format!("line {line}: `stages` with none in it: `{STAGES}`"));
+        }
+        Ok(Step::Stages(Box::new(Stages {
+            bind,
+            list,
+            from,
+            args,
+            most,
+            line,
+            seq,
+            def,
+        })))
+    }
+
+    /// `review(text: Text, tries: Int = 0) { ... }`.
+    fn stage(&mut self, n: &mut usize) -> PResult<Stage> {
+        let line = self.line();
+        let named =
+            matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym("(" | "{"));
+        if !named {
+            return self.stop(&format!(
+                "a stage is its name, what it is given, and its steps: `{STAGES}`"
+            ));
+        }
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                let p = self.input()?;
+                if p.untrusted || !p.labels.is_empty() {
+                    return Err(format!(
+                        "line {line}: stage `{name}`: `{}` is as trusted as what `go to {name}(...)` gives it: a mark stands where a text comes in, on an input of the workflow or on a tool",
+                        p.name
+                    ));
+                }
+                params.push(p);
+            }
+            self.expect_sym(")")?;
+        }
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "the steps of stage `{name}` stand between braces: `{name} {{ ... }}`"
+            ));
+        }
+        let steps = self.block(n)?;
+        Ok(Stage {
+            name,
+            params,
+            steps,
+            line,
+        })
+    }
+
+    /// `go to review(text: text)`.
+    fn step_go(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        self.bump();
+        let to = self.ident()?;
+        let args = match self.is_sym("(") {
+            true => self.named_args()?,
+            false => vec![],
+        };
+        Ok(Step::Go(Go { to, args, line }))
     }
 
     /// `isolated as lost`, `isolated as lost with kind`: what fails is set

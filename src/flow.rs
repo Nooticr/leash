@@ -481,6 +481,15 @@ impl<'f> Walk<'f> {
                     inner.yields = r.bind.clone();
                     self.steps(&r.steps, &inner);
                 }
+                Step::Stages(g) => {
+                    let mut inner = at.clone();
+                    inner.yields = g.bind.clone();
+                    for s in &g.list {
+                        self.steps(&s.steps, &inner);
+                    }
+                }
+                // (No stage is handed an agent.)
+                Step::Go(_) => {}
                 Step::Listen(l) => {
                     let mut inner = at.clone();
                     inner.yields = l.bind.clone();

@@ -40,6 +40,8 @@ struct Walker<'a> {
     /// hears; and those that are over.
     heard: HashMap<(String, u64), Vec<usize>>,
     over: HashSet<(String, u64)>,
+    /// The stages a run went through, by their names.
+    staged: HashMap<(String, u64), Vec<String>>,
     /// (address, step number) -> for each look a `follow` made, whether its
     /// steps were played after it.
     looks: HashMap<(String, u64), Vec<bool>>,
@@ -66,6 +68,8 @@ enum Left {
     Break,
     /// Nor is what follows in the workflow.
     Return,
+    /// The run went on at another stage.
+    Go,
 }
 
 pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
@@ -102,6 +106,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         rounds: HashMap::new(),
         heard: HashMap::new(),
         over: HashSet::new(),
+        staged: HashMap::new(),
         looks: HashMap::new(),
         began: HashMap::new(),
         stopped: HashSet::new(),
@@ -182,7 +187,11 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 .entry(at_line)
                 .or_default()
                 .push(ev["data"]["way"].as_u64().unwrap_or(0) as usize),
-            "listen.over" => {
+            "stage.begun" => {
+                let stage = ev["data"]["stage"].as_str().unwrap_or("").to_string();
+                w.staged.entry(at_line).or_default().push(stage);
+            }
+            "listen.over" | "stages.over" => {
                 w.over.insert(at_line);
             }
             _ => {}
@@ -703,6 +712,26 @@ impl Walker<'_> {
                     }
                 }
                 Step::Yield(..) => {}
+                Step::Stages(g) => {
+                    let key = (format!("{addr}{idx}"), g.seq as u64);
+                    let went = self.staged.get(&key).cloned().unwrap_or_default();
+                    let mut left = None;
+                    for (i, name) in went.iter().enumerate() {
+                        let Some(k) = g.at(name) else { continue };
+                        let at = format!("{idx}[{i}][{k}]");
+                        after = self.steps(&g.list[k].steps, addr, &at, after);
+                        left = self.left.take();
+                    }
+                    self.left = left.filter(|l| *l == Left::Return);
+                    // Between two of them, or before the first.
+                    if went.is_empty() || (left == Some(Left::Go) && !self.over.contains(&key)) {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} {} (it goes on)", g.called()));
+                    }
+                }
+                Step::Go(_) => self.left = Some(Left::Go),
                 Step::Return(..) => self.left = Some(Left::Return),
                 Step::Break(_) => self.left = Some(Left::Break),
                 Step::Continue(_) => self.left = Some(Left::Continue),

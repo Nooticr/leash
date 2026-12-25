@@ -4814,6 +4814,56 @@ main(text: Text = "A first draft that is a good deal too long for its purpose.")
 
 [SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, Computing without a bound](https://github.com/nooticr/leash/blob/main/SPEC.md#computing-without-a-bound)
 
+### stages and go to
+
+```leash,fragment
+[<name> =] stages [from <stage>[(<input>: <value>, ...)]] [at most <N | expression>] {
+  <stage>[(<input>: <Type> [= <default>], ...)] { <steps> }
+  ...
+}
+
+go to <stage>[(<input>: <value>, ...)]
+```
+
+**Meaning.** Steps under names, one of them played at a time. `go to` ends the stage it
+stands in and goes on at the one it names, forwards or back. A stage that comes to its end is the last.
+
+- They begin with the first one written, or with the one after `from`.
+- A stage reads its inputs, which `go to` gives by name, and what the workflow made before the `stages`; nothing made in another stage.
+- `<name>` is what the last stage yielded. Then each stage that can be the last yields.
+- `at most N`: how many are played in all; one more fails the run. Without it, `limit rounds` holds them (1 000 if they call a model, a tool or a person, 1 000 000 if they only compute).
+- `round` is how many stages have begun, from 1.
+- `go to` stands in a stage, or in an `if`, a `match` or a `hold` of it, and nothing follows it there. In a loop, a `race`, a `parallel` or a `try` it is refused.
+- `return` ends the workflow, and `begin again` a run in favour of a fresh one. `break` and `continue` are refused.
+- An input is as trusted as the least of what is given to it, and holds no agent.
+
+**Example.**
+
+```leash
+use roles { editor }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(topic: Text = "a mug") {
+  agent: writer
+  text = stages at most 9 {
+    draft(notes: Text = "") {
+      task write -> text: Text { goal: "Write about {topic}. {notes}"  ensure text.words <= 200 else "200 words" }
+      go to review(text: text)
+    }
+    review(text: Text) {
+      ask editor -> good: Bool { label: "Can it go out?"  show: text }
+      if !good { go to draft(notes: "The last one could not go out: {text}") }
+      yield text
+    }
+  }
+  return text
+}
+```
+
+See [Going from one state to another](ch11-02-waiting.md#going-from-one-state-to-another-stages).
+[SPEC §6, Steps a run goes between](https://github.com/nooticr/leash/blob/main/SPEC.md#steps-a-run-goes-between-stages-and-go-to)
+
 ### break and continue
 
 ```leash,fragment
@@ -6730,7 +6780,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `limit turns 300` | model turns per run |
 | `limit tokens input 200000`, `limit tokens output 20000`, `limit tokens 250000` | tokens the models of a run read, write, or both; counted from the journal, looked at before each turn |
 | `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
-| `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
+| `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, signals of a `listen`, `stages` gone through, expressions per evaluation, `fn` calls open at once |
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `retries idempotent only` | a task that can be tried again (an `on fail`, the engine's own retries, a crash) is offered no tool that acts unless it is `once` (see [once](#once)) |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |

@@ -17,13 +17,12 @@ A workflow is named by the numbers it is for: `p16_deferred_choice`,
 leash test examples/patterns
 ```
 
-The tables below are ours: 40 of the forty-three are called *yes*, written as they are described, and 3 *another
-way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
-a pattern that leads from anywhere to anywhere becomes a loop.
+The tables below are ours: 41 of the forty-three are called *yes*, written as they are described, and 2 *another
+way*, where the work comes out the same but the program is not a drawing of the pattern.
 
 **Somebody else rates it lower.** Four times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
 (without this page) and the compiler. The last of them to rate these gave direct support to 36 of these forty-three and partial support to 7: the multi-merge (8), arbitrary cycles (10), cancelling
-a region (25), what is begun again while it is still under way (28, 31, 33) and the general synchronizing merge (38). In the first of the three rounds it had been 23, 19, and
+a region (25), what is begun again while it is still under way (28, 31, 33) and the general synchronizing merge (38). [`go to`](ch11-02-waiting.md#going-from-one-state-to-another-stages), which writes 10, came after them. In the first of the three rounds it had been 23, 19, and
 one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
 has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
@@ -99,7 +98,7 @@ the others are stopped (29, 32, 35: `race` and `first`), or they go on and are f
 
 | No. | Pattern | Fits | In Leash |
 |---|---|---|---|
-| 10 | Arbitrary Cycles | another way | a `repeat` whose value says where to go next |
+| 10 | Arbitrary Cycles | yes | `stages { … go to legal … }`: from any of them to any other, forwards or back |
 | 11 | Implicit Termination | yes | a run ends when its last step has |
 | 19 | Cancel Task | yes | a `race` of the task and a signal |
 | 20 | Cancel Case | yes | `leash cancel`, and the workflow's `on cancel` |
@@ -137,6 +136,7 @@ agents that talk.
 | Query, and update | `show` in the run, [`account.status(user)`](ch11-07-one-for-each.md) in the one that asks: answered while the run is busy. A signal changes it |
 | Cancel or hurry a child | [`cancel report(id) "why"`, `tell report(id) "..."`](ch11-07-one-for-each.md) |
 | Continue as new | `begin again(input: value)` |
+| State machine, or graph of nodes | [`stages { draft { … go to review(text: text) }  review(text: Text) { … } }`](ch11-02-waiting.md#going-from-one-state-to-another-stages): each says which comes next, and what it is given |
 | A schedule for each person | `wait until`, then `begin again(day: day.add_days(1))` |
 | Person in the loop, who may say no and why | [`approve … refused skip`](ch09-02-approvals.md): the agent hears the reason and goes on |
 | Pipeline over a stream | [`for s in reply.sentences as it comes`](ch03-05-control-flow.md#an-answer-as-it-is-written): each sentence is spoken, sent or translated while the next is written |

@@ -235,6 +235,7 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
                 Step::Hold(_)
                 | Step::Race(_)
                 | Step::Listen(_)
+                | Step::Stages(_)
                 | Step::Branches(_)
                 | Step::Undo(_) => {
                     for b in s.blocks() {
