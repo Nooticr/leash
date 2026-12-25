@@ -2325,6 +2325,13 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
             "{what}, gathered: {} signal(s){span}",
             o.get("gathered").and_then(|v| v.as_u64()).unwrap_or(0)
         )
+    } else if text("from") == "joined" {
+        let ids: Vec<&str> = (o.get("signals").and_then(|s| s.as_array()))
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["id"].as_str())
+            .collect();
+        format!("{what} ({})", ids.join(", "))
     } else {
         format!("{what}, from run {} at step {}", text("run"), text("step"))
     }
@@ -2800,7 +2807,12 @@ fn tell_of(
                 line.signal
             );
             for (w, l) in file.listeners(&line.signal) {
-                println!("  begins {} as {}", w.name, l.role);
+                let with: Vec<&str> = l.signals().filter(|s| *s != line.signal).collect();
+                let with = match with.is_empty() {
+                    true => String::new(),
+                    false => format!(", once {} has come too", with.join(" and ")),
+                };
+                println!("  begins {} as {}{with}", w.name, l.role);
             }
             let waits =
                 |h: &leash::workspace::Hears| h.signal == line.signal && h.how != "on signal";
@@ -2978,6 +2990,11 @@ fn emit_into(
             println!(
                 "{w}: urgent, its `urgent` holds for this signal: a run of its own begins at once"
             );
+        } else if let Some(l) = heard_with(program, w) {
+            println!(
+                "{w}: kept until the others are there too (`on signal {}`)",
+                l.said()
+            );
         } else {
             println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
         }
@@ -3013,6 +3030,12 @@ fn emit_into(
     // A gathering listener whose window is already over begins now.
     tick_now(program, path, dir, env_file)?;
     Ok(())
+}
+
+/// The listener of several signals of a workflow, if it is one.
+fn heard_with<'p>(program: &'p Program, workflow: &str) -> Option<&'p leash::ast::Listen> {
+    let w = program.file.workflow(workflow)?;
+    w.body.listens.iter().find(|l| !l.and.is_empty())
 }
 
 fn tick_now(
@@ -3109,7 +3132,10 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             .file
             .listeners(&sig.name)
             .iter()
-            .map(|(w, l)| format!("{} (as {})", w.name, l.role))
+            .map(|(w, l)| match l.and.is_empty() {
+                true => format!("{} (as {})", w.name, l.role),
+                false => format!("{} (as {}, on {})", w.name, l.role, l.said()),
+            })
             .collect();
         let who = if who.is_empty() {
             "nobody listens".to_string()

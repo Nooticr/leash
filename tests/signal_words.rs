@@ -848,3 +848,186 @@ fn what_is_left_over_is_listed_and_taken_back() {
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const BOTH: &str = r#"
+use roles { owner, warehouse }
+type Order { id: Text, what: Text }
+type Payment { order: Text, cents: Int }
+signal order_placed: Order
+signal order_paid: Payment
+
+workflow ship(o: Order, p: Payment) -> Text {
+  access { run: [warehouse] }
+  on signal order_placed and order_paid where p.order == o.id && p.cents > 100 within 2d as warehouse
+  return "{o.what} for {p.cents} ({received(o)?.id ?? "-"}, {received(p)?.id ?? "-"}, {received.len})"
+}
+
+workflow shop(id: Text) -> Text {
+  access { run: [owner] }
+  emit order_placed(Order { id: id, what: "tea" }) { id: "o-{id}" }
+  emit order_paid(Payment { order: id, cents: 900 }) { id: "p-{id}" }
+  return "sold"
+}
+
+test "both" {
+  run ship from signal order_placed(Order { id: "a", what: "mug" }) { id: "A" } and order_paid(Payment { order: "a", cents: 300 })
+  expect result == "mug for 300 (A, order_paid-test-1, 2)"
+}
+
+test "not of one order" {
+  run ship from signal order_placed(Order { id: "a", what: "mug" }) and order_paid(Payment { order: "b", cents: 300 })
+  expect refused
+}
+
+test "by its inputs" {
+  run ship(o: Order { id: "a", what: "mug" }, p: Payment { order: "a", cents: 300 }) as warehouse
+  expect result == "mug for 300 (order_placed-test-1, order_paid-test-1, 2)"
+}
+"#;
+
+/// `on signal a and b where ...`: one run for one of each that belong
+/// together, whichever comes first and whoever says them; and no signal is in
+/// two runs.
+#[test]
+fn a_run_begins_once_several_signals_have_come() {
+    let program = Program::parse(BOTH).unwrap();
+    for t in &program.file.tests {
+        let r = leash::testing::run_test(&program.file, &program.plan, t);
+        assert!(r.failures.is_empty(), "{}: {:?}", t.name, r.failures);
+    }
+    let dir = folder("both", BOTH);
+    let say = |signal: &str, value: &str, id: &str| {
+        let args = [
+            "emit", ".", signal, "--as", "owner", "--value", value, "--id", id,
+        ];
+        let (code, said) = leash(&dir, &args, &[]);
+        assert_eq!(code, 0, "{said}");
+        said
+    };
+    let order = |id: &str| format!(r#"{{"id":"{id}","what":"mug {id}"}}"#);
+    let paid = |id: &str, cents: i64| format!(r#"{{"order":"{id}","cents":{cents}}}"#);
+    assert!(say("order_paid", &paid("a", 300), "pa").contains("until the others are there"));
+    assert!(say("order_placed", &order("b"), "ob").contains("until the others are there"));
+    assert!(say("order_placed", &order("a"), "oa").contains("began ship as warehouse"));
+    assert!(!say("order_placed", &order("a"), "oa").contains("began ship"));
+    // Too little is paid; then enough.
+    assert!(!say("order_paid", &paid("b", 5), "pb").contains("began ship"));
+    assert!(say("order_paid", &paid("b", 500), "pb2").contains("began ship"));
+
+    // Many said at once, at a server and beside it, by services and by runs.
+    let server = serve(&dir, &[("LEASH_TOKEN", "k")]);
+    let heads = [
+        ("authorization", "Bearer k"),
+        ("content-type", "application/json"),
+    ];
+    let post = |at: &str, body: Value| {
+        let (code, _, v) = call(server.port, "POST", at, &heads, &body.to_string());
+        assert!(code < 300, "{code} {v}");
+    };
+    std::thread::scope(|s| {
+        let post = &post;
+        for t in 0..4 {
+            s.spawn(move || {
+                for i in 0..5 {
+                    let id = format!("t{t}-{i}");
+                    let one = json!({"signal": "order_placed", "as": "owner", "id": format!("o{id}"),
+                        "value": {"id": id, "what": "cup"}});
+                    let two = json!({"signal": "order_paid", "as": "owner", "id": format!("p{id}"),
+                        "value": {"order": id, "cents": 500}});
+                    let (a, b) = if t % 2 == 0 { (one, two) } else { (two, one) };
+                    post("/signals", a);
+                    post("/signals", b);
+                }
+            });
+        }
+        s.spawn(move || {
+            for i in 0..3 {
+                post(
+                    "/runs",
+                    json!({"workflow": "shop", "as": "owner", "inputs": {"id": format!("s{i}")}}),
+                );
+            }
+        });
+    });
+    // Two of `a` and `b`, twenty of services, three of runs, and those runs.
+    let mut all = results(&dir, 2 + 20 + 3 + 3);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(results(&dir, 28).len(), 28);
+    all.retain(|r| r != "sold");
+    let whole = all.clone();
+    all.dedup();
+    assert_eq!((all.len(), whole.len()), (25, 25), "{all:?}");
+    assert!(
+        all.contains(&"mug a for 300 (oa, pa, 2)".to_string()),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(&"mug b for 500 (ob, pb2, 2)".to_string()),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(&"cup for 500 (ot3-4, pt3-4, 2)".to_string()),
+        "{all:?}"
+    );
+    // What has met nobody yet is said.
+    let follows = call(server.port, "GET", "/follows", &heads, "").2;
+    let of = &follows["gathering"][0];
+    assert_eq!(
+        of["waiting_of"],
+        json!({"order_placed": 0, "order_paid": 1}),
+        "{follows}"
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn several_signals_are_the_inputs_in_their_order() {
+    let with = |old: &str, new: &str| {
+        assert!(BOTH.contains(old), "{old}");
+        let src = BOTH.replacen(old, new, 1);
+        Program::parse(&src).err().unwrap_or_default().join("\n")
+    };
+    let line = "where p.order == o.id && p.cents > 100 within 2d as warehouse";
+    for (old, new, why) in [
+        (
+            "order_placed and order_paid where",
+            "order_paid and order_placed where",
+            "the inputs are the signals, in the order they are named",
+        ),
+        (
+            "order_placed and order_paid where",
+            "order_placed and order_payed where",
+            "did you mean `order_paid`",
+        ),
+        (
+            line,
+            "where p.cents > 100 as warehouse",
+            "does not read `o`",
+        ),
+        (
+            line,
+            "as warehouse skip x when x.id == \"\"",
+            "say in its `where` which of them belong together",
+        ),
+        (line, "as warehouse gather 2m", "takes no `gather`"),
+        (
+            line,
+            "where p.cents + o.what.len as warehouse",
+            "it must be true or false",
+        ),
+        (
+            "access { run: [warehouse] }",
+            "access { run: [warehouse] }\n  one per o.id",
+            "`spawn` a workflow that is `one per o.id`",
+        ),
+        (
+            ") and order_paid(Payment { order: \"b\", cents: 300 })",
+            ")",
+            "from signal order_placed(...) and order_paid(...)",
+        ),
+    ] {
+        let said = with(old, new);
+        assert!(said.contains(why), "not said `{why}` for `{new}`:\n{said}");
+    }
+}

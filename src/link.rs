@@ -480,7 +480,8 @@ pub fn link(file: &mut File) -> Vec<String> {
             for (_, value) in &mut t.args {
                 bare(value, &agents, &nothing, &mut vec![]);
             }
-            for e in t.said.iter_mut().flat_map(|s| s.exprs_mut()) {
+            let told = t.said.iter_mut().chain(&mut t.also);
+            for e in told.flat_map(|s| s.exprs_mut()) {
                 bare(e, &agents, &nothing, &mut vec![]);
             }
             if let Some(body) = t.hook.as_mut().and_then(|h| h.said_mut()) {

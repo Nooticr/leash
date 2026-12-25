@@ -5837,6 +5837,7 @@ impl<'s> Parser<'s> {
             who: None,
             hook: None,
             said: None,
+            also: vec![],
             steps: vec![],
             own: 0..0,
             line,
@@ -5880,6 +5881,7 @@ impl<'s> Parser<'s> {
                         who: None,
                         hook: None,
                         said: None,
+                        also: vec![],
                         steps: given,
                         own: 0..0,
                         line: l,
@@ -5912,6 +5914,9 @@ impl<'s> Parser<'s> {
                 {
                     self.bump();
                     t.said = Some(self.signal_said(l)?);
+                    while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                        t.also.push(self.signal_said(l)?);
+                    }
                     if self.is_kw("as") {
                         return self.stop(
                             "a run that a signal begins has the role that listens for it: leave the `as` out",
@@ -9915,6 +9920,30 @@ impl<'s> Parser<'s> {
                     });
                 } else if self.eat_kw("signal") {
                     let signal = self.ident()?;
+                    // `and order_paid where p.order == o.id within 3d`: one run
+                    // for one of each.
+                    let (mut and, mut joins, mut within) = (vec![], None, None);
+                    while self.eat_kw("and") {
+                        and.push(self.ident()?);
+                    }
+                    loop {
+                        if self.is_kw("where") && joins.is_none() && !and.is_empty() {
+                            self.bump();
+                            joins = Some(self.expr_src()?);
+                        } else if self.is_kw("within")
+                            && matches!(self.peek_n(1), Tok::Dur(_))
+                            && within.is_none()
+                            && !and.is_empty()
+                        {
+                            self.bump();
+                            let Tok::Dur(d) = self.bump() else {
+                                continue;
+                            };
+                            within = Some(d);
+                        } else {
+                            break;
+                        }
+                    }
                     if !self.is_kw("as") {
                         return self.stop(&format!(
                             "`on signal {signal}` says as whom the run is begun, and what it does not hear: `on signal {signal} as owner skip s when s.amount < 10`"
@@ -9975,6 +10004,9 @@ impl<'s> Parser<'s> {
                     }
                     b.listens.push(Listen {
                         signal,
+                        and,
+                        joins,
+                        within,
                         role,
                         gather,
                         cap,

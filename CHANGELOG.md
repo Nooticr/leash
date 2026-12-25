@@ -151,6 +151,9 @@ places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 brokers speak. They are heard whole, by their headers, or several at once. What runs say is sent from their journals, at least once and in order, and waits while the other side is down. Seven of the seventeenth round's readers' lines
 came down to an envelope written by hand.
 
+**A run that several signals begin.** `on signal order_placed and order_paid where p.order == o.id within 3d as warehouse` begins one run once both have come, in either order, and
+gives it both ([A run that several signals begin](docs/src/ch11-01-signals.md#a-run-that-several-signals-begin-and)).
+
 **Part of a queue cleared, and signals taken back.** `leash carried . jobs drop --where 'kind == "old"'` drops each item that is so, and
 `leash signals . paid` lists the signals that are kept for runs under way; `leash signals . drop paid A2` takes one back ([What a signal says of
 itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)). The server does the same: `DELETE /carried/jobs?where=…`, `GET /signals`, `DELETE /signals/paid/A2`.

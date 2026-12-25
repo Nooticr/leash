@@ -707,7 +707,7 @@ pub(crate) fn begins(
     workflow: &str,
     call: &crate::ast::HookCall,
     now: u64,
-) -> Result<(Value, Signal), String> {
+) -> Result<(Value, Vec<Signal>), String> {
     let path = &call.path;
     let mut all = played(file, call, now)?;
     if all.len() > 1 {
@@ -722,18 +722,30 @@ pub(crate) fn begins(
     let id = told.id.unwrap_or_default();
     let mut s = Signal::told(&signal, &told.value, &id, now, &told.about);
     s.by = by;
-    let given = given_by(file, workflow, &s)
+    let all = vec![s];
+    let given = given_by(file, workflow, &all)
         .map_err(|m| format!("webhook \"{path}\" says `{signal}`, and {m}"))?;
-    Ok((given, s))
+    Ok((given, all))
 }
 
-/// The inputs of the run that a signal said in a test begins.
-pub(crate) fn begun_by(
+/// The inputs of the run that a signal said in a test begins, or several of
+/// them together.
+pub(crate) fn begun_by<'e>(
     file: &File,
     workflow: &str,
-    said: &crate::ast::Emit,
+    said: impl Iterator<Item = &'e crate::ast::Emit>,
     now: u64,
-) -> Result<(Value, Signal), String> {
+) -> Result<(Value, Vec<Signal>), String> {
+    let all = said
+        .map(|s| said_in_test(file, s, now))
+        .collect::<Result<Vec<_>, _>>()?;
+    let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+    let given = given_by(file, workflow, &all)
+        .map_err(|m| format!("signal `{}`: {m}", names.join(" and ")))?;
+    Ok((given, all))
+}
+
+fn said_in_test(file: &File, said: &crate::ast::Emit, now: u64) -> Result<Signal, String> {
     let of = &mut |e: &crate::ast::Expr| crate::testing::eval_in(file, e, &Value::Null);
     let name = &said.signal;
     let at = |m: String| format!("signal `{name}`: {m}");
@@ -745,19 +757,19 @@ pub(crate) fn begun_by(
     let id = id.unwrap_or_else(|| format!("{name}-test-1"));
     let mut s = Signal::told(name, &value, &id, now, &about);
     s.by = "test".into();
-    let given = given_by(file, workflow, &s).map_err(at)?;
-    Ok((given, s))
+    Ok(s)
 }
 
 /// The inputs of the run of a workflow that a signal begins; or why it begins
 /// none.
-fn given_by(file: &File, workflow: &str, s: &Signal) -> Result<Value, String> {
+fn given_by(file: &File, workflow: &str, all: &[Signal]) -> Result<Value, String> {
+    let s = &all[0];
     let (w, l) = file
         .listeners(&s.name)
         .into_iter()
         .find(|(w, _)| w.name == workflow)
         .ok_or_else(|| format!("`{workflow}` does not listen for it"))?;
-    if s.gone(s.at) {
+    if all.iter().any(|s| s.gone(s.at)) {
         return Err(format!(
             "it is past the moment it `expires`: `{workflow}` does not begin"
         ));
@@ -766,6 +778,29 @@ fn given_by(file: &File, workflow: &str, s: &Signal) -> Result<Value, String> {
         if crate::events::skips(file, bound, cond, src, s)? {
             return Err(format!("`{workflow}` skips it: `{src}`"));
         }
+    }
+    if !l.and.is_empty() {
+        let of = |name: &str| all.iter().find(|s| s.name == name).cloned();
+        let each: Vec<Vec<Signal>> = l.signals().map(|n| of(n).into_iter().collect()).collect();
+        if let Some(n) = l.signals().zip(&each).find(|(_, s)| s.is_empty()) {
+            return Err(format!(
+                "`{workflow}` begins once `{}` has come too (`on signal {}`)",
+                n.0,
+                l.said()
+            ));
+        }
+        if crate::events::joined(file, w, l, &each)?.is_empty() {
+            return Err(format!(
+                "they do not belong together (`on signal {}`): `{workflow}` does not begin",
+                l.said()
+            ));
+        }
+        let given = w.params.iter().zip(&each);
+        return Ok(Value::Object(
+            given
+                .map(|(p, s)| (p.name.clone(), s[0].value.clone()))
+                .collect(),
+        ));
     }
     let given = match l.gather.is_some() {
         true => json!([s.value]),
@@ -780,7 +815,8 @@ pub(crate) fn give_roles(file: &mut File) {
     let mut tests = std::mem::take(&mut file.tests);
     for t in &mut tests {
         t.plays_mut(&mut |t| {
-            let mut says: Vec<&str> = t.said.iter().map(|s| s.signal.as_str()).collect();
+            let all = t.said.iter().chain(&t.also);
+            let mut says: Vec<&str> = all.map(|s| s.signal.as_str()).collect();
             if let Some(h) = t.hook.as_ref().and_then(|call| find(file, &call.path)) {
                 says.extend(h.lines.iter().map(|l| l.signal.as_str()));
             }

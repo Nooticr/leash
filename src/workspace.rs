@@ -2085,9 +2085,10 @@ pub fn facts(file: &File) -> Facts {
         }
     }
     for w in &file.workflows {
-        for l in &w.body.listens {
+        let all = w.body.listens.iter();
+        for (l, signal) in all.flat_map(|l| l.signals().map(move |s| (l, s))) {
             f.hears.push(Hears {
-                signal: l.signal.clone(),
+                signal: signal.to_string(),
                 workflow: w.name.clone(),
                 how: "on signal",
                 role: Some(l.role.clone()),

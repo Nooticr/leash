@@ -2575,20 +2575,23 @@ fn play_run<'f>(
     // A call that begins nothing is a run refused, as a launch is.
     let mut unheard = None;
     // The signal that the call at a webhook says.
-    let mut by = None;
+    let mut by = vec![];
     let now = clock_of(test)
         .or(world.clock)
         .unwrap_or_else(crate::inbox::now_ms);
     let begun = match (&test.hook, &test.said) {
         (Some(call), _) => Some(crate::webhook::begins(file, &wf.name, call, now)),
-        (None, Some(said)) => Some(crate::webhook::begun_by(file, &wf.name, said, now)),
+        (None, Some(said)) => {
+            let all = std::iter::once(said).chain(&test.also);
+            Some(crate::webhook::begun_by(file, &wf.name, all, now))
+        }
         (None, None) => None,
     };
     let given = match (&forked, begun) {
         (Some(events), _) => Ok(events[0]["data"]["inputs"].clone()),
         (None, Some(begun)) => match begun {
             Ok((inputs, signal)) => {
-                by = Some(signal);
+                by = signal;
                 Ok(inputs)
             }
             Err(m) => {
@@ -2916,6 +2919,28 @@ fn play_run<'f>(
     // A workflow begun by a signal, played by a test, reads `received` as
     // if each signal it is given had come in as the run began: `<signal>-test-1`, ...
     let test_origin = match wf.body.listens.first() {
+        Some(l) if !l.and.is_empty() => {
+            let at = frozen.unwrap_or_else(crate::inbox::now_ms);
+            let nth = match world.nth {
+                0 => String::new(),
+                nth => format!("{}-", nth + 1),
+            };
+            let given: Vec<Value> = match by.is_empty() {
+                false => (by.iter().map(|s| (s.brief(), s.name.as_str())))
+                    .map(|(mut b, name)| {
+                        b["signal"] = json!(name);
+                        b
+                    })
+                    .collect(),
+                true => (l.signals())
+                    .map(|name| {
+                        json!({"signal": name, "id": format!("{name}-test-{nth}1"),
+                            "at": at, "by": test.role})
+                    })
+                    .collect(),
+            };
+            json!({"signal": l.signals().collect::<Vec<_>>().join(" and "), "from": "test", "signals": given})
+        }
         Some(l) => {
             let first = wf
                 .params
@@ -2939,9 +2964,9 @@ fn play_run<'f>(
                            "at": at, "by": test.role})
                 })
                 .collect();
-            let signals = match by {
-                Some(s) => vec![s.brief()],
-                None => signals,
+            let signals = match by.is_empty() {
+                false => by.iter().map(|s| s.brief()).collect(),
+                true => signals,
             };
             json!({"signal": l.signal, "from": "test", "signals": signals})
         }

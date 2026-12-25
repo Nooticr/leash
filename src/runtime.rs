@@ -398,7 +398,8 @@ fn received_of(file: &File, origin: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| crate::attributes::record(file, name, s, urgent))
+        // One of several says which signal it is.
+        .map(|s| crate::attributes::record(file, s["signal"].as_str().unwrap_or(name), s, urgent))
         .collect();
     Value::Array(list)
 }
@@ -2424,8 +2425,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let came = received_of(self.file, &origin);
             // With the input that is the signal, `received(order)`. A run
             // that nobody's signal began has none.
-            if let Some(p) = crate::attributes::given(wf) {
-                let with = came.get(0).cloned().unwrap_or(Value::Null);
+            for (i, p) in crate::attributes::given(wf).into_iter().enumerate() {
+                let with = came.get(i).cloned().unwrap_or(Value::Null);
                 self.globals.insert(crate::attributes::key(p), with);
             }
             self.globals.insert("received".into(), came);
@@ -15667,8 +15668,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
             }
-            if listen.gather.is_some() {
-                gathered.push(w.name.clone());
+            if listen.gathers() {
+                // The last of several that are heard together: their run
+                // begins now, and not at the next look.
+                let Some(dir) = self.folder().filter(|_| !listen.and.is_empty()) else {
+                    gathered.push(w.name.clone());
+                    continue;
+                };
+                match crate::events::join(self.file, &dir, w, listen, self.clock()) {
+                    Ok(due) if due.is_empty() => gathered.push(w.name.clone()),
+                    Ok(due) => ready.extend(due),
+                    Err(m) => refuse(w, m),
+                }
                 continue;
             }
             let wname: String = w

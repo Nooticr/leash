@@ -327,8 +327,8 @@ impl<'f> Walk<'f> {
     /// What a signal sends goes to each workflow it begins.
     fn said(&mut self, em: &'f crate::ast::Emit, top: &str) {
         let from = self.from(&em.value, top, em.line);
-        for (listener, _) in self.f.listeners(&em.signal) {
-            if let Some(p) = listener.params.first() {
+        for (listener, how) in self.f.listeners(&em.signal) {
+            if let Some(p) = how.input(listener, &em.signal) {
                 self.give((listener.name.clone(), p.name.clone()), from.clone());
             }
         }
@@ -402,8 +402,8 @@ impl<'f> Walk<'f> {
                 Step::Keep(k) if k.later_signals().next().is_some() => {
                     for (signal, value) in k.later_signals() {
                         let from = self.from(value, top, k.line);
-                        for (listener, _) in self.f.listeners(signal) {
-                            if let Some(p) = listener.params.first() {
+                        for (listener, how) in self.f.listeners(signal) {
+                            if let Some(p) = how.input(listener, signal) {
                                 self.give((listener.name.clone(), p.name.clone()), from.clone());
                             }
                         }

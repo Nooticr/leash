@@ -523,7 +523,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// on record: it finds this run at work, and the signal is seen here; or
     /// it finds the next, which hears it.
     pub(super) fn follow_on(&mut self, wf: &Workflow) -> Option<others::Turn> {
-        if self.next_run.is_some() || !wf.body.listens.iter().any(|l| l.gather.is_none()) {
+        if self.next_run.is_some() || !wf.body.listens.iter().any(|l| !l.gathers()) {
             return None;
         }
         let first = self.journal.with(|j| j.events.first().cloned())?;
@@ -564,7 +564,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             )
         });
         let mut left = vec![];
-        for l in wf.body.listens.iter().filter(|l| l.gather.is_none()) {
+        for l in wf.body.listens.iter().filter(|l| !l.gathers()) {
             for s in inbox.list(&l.signal, began, now, &had)? {
                 if s.gone(now) {
                     continue;

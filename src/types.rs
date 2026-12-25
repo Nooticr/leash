@@ -805,7 +805,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.when_listen(w, l, &scopes);
         }
         for l in &w.body.listens {
-            t.on_signal(l, &scopes);
+            t.on_signal(w, l, &scopes);
         }
         for l in &w.body.ready_listens {
             t.on_ready(l, &scopes);
@@ -819,7 +819,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             bind(&mut scopes, &p.name, Some(p.ty.clone()), None);
         }
         // Begun by a person, or by another workflow, nothing came with it.
-        if let Some(p) = crate::attributes::given(w) {
+        for p in crate::attributes::given(w) {
             let ty = Some(crate::attributes::ty(false));
             bind(&mut scopes, &crate::attributes::key(p), ty, None);
         }
@@ -871,7 +871,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         if let Some(e) = test.hook.as_ref().and_then(HookCall::said) {
             read(e, test.line, &mut t);
         }
-        if let Some(s) = &test.said {
+        for s in test.said.iter().chain(&test.also) {
             if let Some(sig) = f.signal(&s.signal) {
                 t.mix_for(&s.value, &sig.ty);
             }
@@ -5856,7 +5856,16 @@ impl<'a> Typer<'a> {
     }
 
     /// A condition on a signal, by the name it has there: `skip r when ...`.
-    fn on_signal(&mut self, l: &crate::ast::Listen, scopes: &Scopes) {
+    fn on_signal(&mut self, w: &Workflow, l: &crate::ast::Listen, scopes: &Scopes) {
+        // Which of several belong together, by the inputs they are given as.
+        if let Some((cond, src)) = &l.joins {
+            let mut inner = scopes.clone();
+            for (p, _) in w.params.iter().zip(l.signals()) {
+                inner.push(came(&p.name, Some(p.ty.clone())));
+            }
+            let got = self.expr(cond, &inner, &mut vec![], l.line);
+            self.boolean(&got, l.line, &format!("`where {src}`"));
+        }
         let sig = self.f.signal(&l.signal).map(|s| s.ty.clone());
         for (word, on) in [("skip", &l.skip), ("urgent", &l.urgent)] {
             let Some((bound, cond, src)) = on else {

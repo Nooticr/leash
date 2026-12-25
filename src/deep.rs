@@ -38,7 +38,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     let offered = crate::offered::offered(file);
     fn heard(file: &File, signal: &str, out: &mut Leads) {
         for (l, how) in file.listeners(signal) {
-            match how.gather.is_some() {
+            match how.gathers() {
                 true => out.gathers.push(l.name.clone()),
                 false => out.told.push(l.name.clone()),
             }

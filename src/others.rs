@@ -322,7 +322,7 @@ thread_local! {
 pub struct Turn(PathBuf, std::fs::File);
 
 impl Turn {
-    fn at(lock: PathBuf) -> Result<Turn, String> {
+    pub(crate) fn at(lock: PathBuf) -> Result<Turn, String> {
         let file = crate::durable::hold(&lock, Duration::from_secs(30), "the runs of one")?;
         TURNS.with(|t| t.borrow_mut().push(lock.clone()));
         Ok(Turn(lock, file))
@@ -344,7 +344,7 @@ impl Drop for Turn {
 pub fn turns_of(file: &File, signal: &str, value: &Value, dir: &Path) -> Result<Vec<Turn>, String> {
     let mut locks = vec![];
     for (w, l) in file.listeners(signal) {
-        if l.gather.is_some() || w.body.one_per.is_none() {
+        if l.gathers() || w.body.one_per.is_none() {
             continue;
         }
         let inputs = json!({w.params[0].name.clone(): value});

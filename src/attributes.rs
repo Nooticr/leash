@@ -499,13 +499,18 @@ pub fn record(file: &File, signal: &str, brief: &Value, urgent: bool) -> Value {
 /// The input of a workflow that is a signal, where one begins it: what came
 /// with it is `received(order)`. (Of several that were gathered, `received`
 /// is the list.)
-pub fn given(w: &crate::ast::Workflow) -> Option<&str> {
+pub fn given(w: &crate::ast::Workflow) -> Vec<&str> {
     let listens = &w.body.listens;
-    let one = !listens.is_empty() && listens.iter().all(|l| l.gather.is_none());
-    w.params.first().filter(|_| one).map(|p| p.name.as_str())
+    if listens.iter().any(|l| l.gather.is_some()) {
+        return vec![];
+    }
+    // Of a listener of several, each is an input.
+    let most = listens.iter().map(|l| 1 + l.and.len()).max().unwrap_or(0);
+    let all = w.params.iter().take(most);
+    all.map(|p| p.name.as_str()).collect()
 }
 
 /// Why `received(name)` cannot be read where it stands.
 pub fn refused(name: &str) -> String {
-    format!("`received({name})` is what came with a signal (its id, who said it, what it is about): `{name}` is no signal here. It is read of the name after `->` in a `wait for signal`, in its `where` and after it; of the name that a `skip` or an `urgent` gives the signal; and of the first input of a workflow that listens with `on signal`")
+    format!("`received({name})` is what came with a signal (its id, who said it, what it is about): `{name}` is no signal here. It is read of the name after `->` in a `wait for signal`, in its `where` and after it; of the name that a `skip` or an `urgent` gives the signal; and of the input that is the signal, in a workflow that listens with `on signal`")
 }

@@ -7416,6 +7416,30 @@ workflow triage(batch: List<Review>) -> Text {
   what each gathering workflow holds (and, with `urgent`, the urgent runs of
   the last hour).
 
+### One run for several signals: `and`
+
+```
+workflow ship(o: Order, p: Payment) -> Text {
+  on signal order_placed and order_paid where p.order == o.id within 3d as warehouse
+  …
+}
+```
+
+- One run begins for **one of each**, as soon as the last of them has come, whatever their order and whoever says them. Its first inputs are the signals, in the
+  order they are named, each of its signal's type.
+- **`where`** is a condition over those inputs (and `received(o)`, `received(p)`), read by the engine with the program's own values: no model, tool or
+  person is asked. It must read every one of them. Each signal of the first name, the earliest first, is given the earliest of the others that fit it. Two texts or whole numbers held to be the
+  same (`p.order == o.id`, joined to the rest by `&&`) are looked up and not compared one by one: say it so where thousands wait.
+- **`within 3d`** is the time from the first to the last of them, a second at least. Unset, each waits for as long as its signal is kept (`kept`, 7 days unless
+  the declaration says otherwise). One that `expires` first is for nobody.
+- **A signal is in one run** of the workflow at most. The set is written whole and once (`signals/batches/joined-….json`) before its run begins, under a lock, and
+  the run's id is made of the signals': a process that dies between the two leaves it for the next look (`leash serve` every five seconds, `leash tick`,
+  `leash emit`), and two that look at once begin one run.
+- `emit` and `POST /signals` list the workflow under `gathered` while others are missing, and the run under `begun` when the signal is the last.
+  `GET /follows` gives how many of each wait (`waiting_of`). The run's origin says `"from": "joined"` with the signals.
+- Beside it a workflow has no other `on signal`, and it takes no `gather`, `at most`, `skip`, `urgent` nor `one per`.
+- **In a test**: `run ship from signal order_placed(Order { … }) and order_paid(Payment { … })`, `refused` where they do not belong together; or the inputs, as for any run.
+
 ### Watchers that cost no model: `watch`
 
 ```

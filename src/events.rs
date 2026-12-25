@@ -17,11 +17,15 @@
 //! signal the condition holds for, as soon as anyone looks: it waits for no
 //! window, is not counted by `at most`, and is never in another batch.
 //!
+//! A listener of several, `on signal order_placed and order_paid where ...`,
+//! makes a batch of one of each that belong together, as soon as the last of
+//! them is there; what has not met its others yet is what waits.
+//!
 //! Who looks: `leash serve` every few seconds, `leash tick` when asked, and
 //! `leash emit` after it has kept a signal. A signal waits at most a day to be
 //! gathered.
 
-use crate::ast::{Expr, File, Listen, Workflow};
+use crate::ast::{Expr, File, Listen, Type, Workflow};
 use crate::inbox::{FileInbox, Inbox, Signal};
 use crate::runtime::Spawn;
 use crate::Program;
@@ -188,7 +192,7 @@ pub fn gatherers(file: &File) -> Vec<(&Workflow, &Listen)> {
     file.workflows
         .iter()
         .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
-        .filter(|(_, l)| l.gather.is_some())
+        .filter(|(_, l)| l.gathers())
         .collect()
 }
 
@@ -274,6 +278,252 @@ fn waiting(
     Ok(keep)
 }
 
+/// Two inputs that a `where` holds to be the same: `p.order == o.id`, each
+/// side a path from one of them to a text or a whole number.
+struct Same {
+    a: (usize, Vec<String>),
+    b: (usize, Vec<String>),
+}
+
+/// Those of a condition whose parts must all hold.
+fn sames(file: &File, w: &Workflow, cond: &Expr, out: &mut Vec<Same>) {
+    let Expr::Binary(x, op, y) = cond else { return };
+    if *op == "&&" {
+        sames(file, w, x, out);
+        sames(file, w, y, out);
+        return;
+    }
+    if *op != "==" {
+        return;
+    }
+    if let (Some((a, s)), Some((b, t))) = (path(file, w, x), path(file, w, y)) {
+        // What reads alike is alike only where the two are of one type.
+        if a.0 != b.0 && s == t && matches!(s, Type::Text | Type::Int) {
+            out.push(Same { a, b });
+        }
+    }
+}
+
+/// `o.customer.id`: which input it starts from, the fields it goes through,
+/// and the type it ends at.
+fn path(file: &File, w: &Workflow, e: &Expr) -> Option<((usize, Vec<String>), Type)> {
+    match e {
+        Expr::Var(name) => {
+            let i = w.params.iter().position(|p| &p.name == name)?;
+            Some(((i, vec![]), w.params[i].ty.clone()))
+        }
+        Expr::Field(of, name) => {
+            let ((i, mut at), ty) = path(file, w, of)?;
+            let fields = crate::expr::fields_of(&ty, file)?;
+            let (_, ty) = fields.iter().find(|(n, _)| n == name)?;
+            at.push(name.clone());
+            Some(((i, at), ty.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the inputs belong together, by the listener's `where`.
+fn together(file: &File, w: &Workflow, l: &Listen, of: &[&Signal]) -> Result<bool, String> {
+    let Some((cond, src)) = &l.joins else {
+        return Ok(true);
+    };
+    let mut names = serde_json::Map::new();
+    for (p, s) in w.params.iter().zip(of) {
+        if let Value::Object(more) = bound_to(file, &p.name, s, false) {
+            names.extend(more);
+        }
+    }
+    match crate::testing::eval_in(file, cond, &Value::Object(names)) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => Err(format!("`where {src}` is {v}, not true or false")),
+        Err(m) => Err(format!("`where {src}`: {m}")),
+    }
+}
+
+/// `on signal a and b`: one of each that belong together, for as many runs as
+/// there are. `waiting` holds those of each signal, the first that came first:
+/// each of the first signal is given the earliest of the others that fit it,
+/// and none is given twice.
+pub fn joined(
+    file: &File,
+    w: &Workflow,
+    l: &Listen,
+    waiting: &[Vec<Signal>],
+) -> Result<Vec<Vec<Signal>>, String> {
+    let mut same = vec![];
+    if let Some((cond, _)) = &l.joins {
+        sames(file, w, cond, &mut same);
+    }
+    let within = l.within.as_deref().and_then(crate::expr::duration_ms);
+    let read = |s: &Signal, at: &[String]| -> String {
+        let v = at.iter().fold(&s.value, |v, k| &v[k.as_str()]);
+        v.to_string()
+    };
+    // For each signal but the first: by what it is found, where an earlier
+    // one says it, and those that have each value.
+    type Found = ((usize, Vec<String>), BTreeMap<String, Vec<usize>>);
+    let found: Vec<Option<Found>> = (0..waiting.len())
+        .map(|k| {
+            let (mine, theirs) = same.iter().find_map(|s| match (s.a.0, s.b.0) {
+                (a, b) if a == k && b < k => Some((&s.a.1, &s.b)),
+                (a, b) if b == k && a < k => Some((&s.b.1, &s.a)),
+                _ => None,
+            })?;
+            let mut by: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (n, s) in waiting[k].iter().enumerate() {
+                by.entry(read(s, mine)).or_default().push(n);
+            }
+            Some((theirs.clone(), by))
+        })
+        .collect();
+    struct Search<'s> {
+        waiting: &'s [Vec<Signal>],
+        found: &'s [Option<Found>],
+        used: Vec<HashSet<usize>>,
+        read: &'s dyn Fn(&Signal, &[String]) -> String,
+        fits: &'s dyn Fn(&[&Signal]) -> Result<bool, String>,
+    }
+    impl<'s> Search<'s> {
+        fn go(&self, with: &mut Vec<usize>) -> Result<bool, String> {
+            let k = with.len();
+            let of = |with: &[usize]| -> Vec<&'s Signal> {
+                with.iter()
+                    .enumerate()
+                    .map(|(i, n)| &self.waiting[i][*n])
+                    .collect()
+            };
+            if k == self.waiting.len() {
+                return (self.fits)(&of(with));
+            }
+            let all: Vec<usize> = match &self.found[k] {
+                Some(((i, at), by)) => {
+                    let key = (self.read)(&self.waiting[*i][with[*i]], at);
+                    by.get(&key).cloned().unwrap_or_default()
+                }
+                None => (0..self.waiting[k].len()).collect(),
+            };
+            for n in all {
+                if self.used[k].contains(&n) {
+                    continue;
+                }
+                with.push(n);
+                if self.go(with)? {
+                    return Ok(true);
+                }
+                with.pop();
+            }
+            Ok(false)
+        }
+    }
+    let fits = |of: &[&Signal]| {
+        let (first, last) = (
+            of.iter().map(|s| s.at).min().unwrap_or(0),
+            of.iter().map(|s| s.at).max().unwrap_or(0),
+        );
+        if within.is_some_and(|ms| last - first > ms as u64) {
+            return Ok(false);
+        }
+        together(file, w, l, of)
+    };
+    let mut search = Search {
+        waiting,
+        found: &found,
+        used: vec![HashSet::new(); waiting.len()],
+        read: &read,
+        fits: &fits,
+    };
+    let mut out = vec![];
+    for n in 0..waiting.first().map_or(0, Vec::len) {
+        let mut with = vec![n];
+        if search.go(&mut with)? {
+            for (k, n) in with.iter().enumerate() {
+                search.used[k].insert(*n);
+            }
+            let of = with.iter().enumerate();
+            out.push(of.map(|(k, n)| waiting[k][*n].clone()).collect());
+        }
+    }
+    Ok(out)
+}
+
+/// The signals that no run of a listener of several was given yet, of each.
+fn apart(
+    file: &File,
+    runs: &Path,
+    w: &Workflow,
+    l: &Listen,
+    now: u64,
+) -> Result<Vec<Vec<Signal>>, String> {
+    let given: HashSet<String> = batches_of(runs, &w.name)
+        .iter()
+        .flat_map(|(_, b)| b["ids"].as_array().cloned().unwrap_or_default())
+        .filter_map(|i| i.as_str().map(String::from))
+        .collect();
+    let inbox = FileInbox(runs.join("signals"));
+    l.signals()
+        .map(|name| {
+            let kept = file.signal(name).map_or(0, |s| s.kept_ms());
+            let mut all = inbox.list(name, now.saturating_sub(kept), now, &given)?;
+            all.retain(|s| !s.gone(now));
+            Ok(all)
+        })
+        .collect()
+}
+
+/// The batches of a listener of several that can be made now are: the run of
+/// each. Two processes that look at once make each of them once.
+pub fn join(
+    file: &File,
+    runs: &Path,
+    w: &Workflow,
+    l: &Listen,
+    now: u64,
+) -> Result<Vec<Spawn>, String> {
+    if l.and.is_empty() {
+        return Ok(vec![]);
+    }
+    let dir = batches_dir(runs);
+    crate::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _turn = crate::others::Turn::at(dir.join(format!(".{}.lock", plain(&w.name))))?;
+    let mut out = vec![];
+    for of in joined(file, w, l, &apart(file, runs, w, l, now)?)? {
+        let ids: Vec<&str> = of.iter().map(|s| s.id.as_str()).collect();
+        let id = format!("joined-{}-{}", plain(&w.name), hash_of(&json!(ids)));
+        let inputs: serde_json::Map<String, Value> = (w.params.iter().zip(&of))
+            .map(|(p, s)| (p.name.clone(), s.value.clone()))
+            .collect();
+        let briefs: Vec<Value> = (of.iter())
+            .map(|s| {
+                let mut b = s.brief();
+                b["signal"] = json!(s.name);
+                b
+            })
+            .collect();
+        let batch = json!({
+            "id": id, "workflow": w.name, "role": l.role, "signal": l.signal,
+            "ids": ids, "at": now, "inputs": inputs,
+            "origin": {"signal": l.signals().collect::<Vec<_>>().join(" and "), "from": "joined",
+                       "signals": briefs},
+        });
+        create_once(&dir.join(format!("{id}.json")), &batch.to_string())?;
+        out.push(spawn_of(&batch));
+    }
+    Ok(out)
+}
+
+/// The run of a batch.
+fn spawn_of(b: &Value) -> Spawn {
+    Spawn {
+        id: b["id"].as_str().unwrap_or("").to_string(),
+        workflow: b["workflow"].as_str().unwrap_or("").to_string(),
+        inputs: b["inputs"].clone(),
+        context: json!({}),
+        role: b["role"].as_str().unwrap_or("").to_string(),
+        origin: b["origin"].clone(),
+    }
+}
+
 /// One look: the batches that are due are made, and every batch whose run has
 /// not begun is begun. `begin` is given each run to begin (the server starts a
 /// thread, the command line a process); it is told of a run that may be begun
@@ -287,9 +537,13 @@ pub fn tick(
 ) -> Result<Vec<String>, String> {
     let mut asked = vec![];
     for (w, l) in gatherers(&program.file) {
+        join(&program.file, runs, w, l, now)?;
         let window =
             crate::expr::duration_ms(l.gather.as_deref().unwrap_or("0s")).unwrap_or(0) as u64;
-        let mut pending = waiting(program, runs, w, l, now)?;
+        let mut pending = match l.and.is_empty() {
+            true => waiting(program, runs, w, l, now)?,
+            false => vec![],
+        };
         // An urgent signal is a batch of its own, made now, named by the
         // signal: it waits for no window and no `at most`, and it is never
         // in a batch of the others, which are made from what is left.
@@ -341,10 +595,12 @@ pub fn tick(
         // Every batch of the workflow whose run has not begun, begins.
         for (path, b) in batches_of(runs, &w.name) {
             let at = b["at"].as_u64().unwrap_or(0);
-            let kept = program.file.signal(b["signal"].as_str().unwrap_or(""));
+            // As long as the longest of them.
+            let kept = l.signals().filter_map(|s| program.file.signal(s));
+            let kept = kept.map(|s| s.kept_ms()).max();
             // Remembered for as long as what it holds may be there, so that
             // it is not gathered again.
-            if at + kept.map_or(crate::inbox::KEPT_MS, |s| s.kept_ms()) < now {
+            if at + kept.unwrap_or(crate::inbox::KEPT_MS) < now {
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
@@ -353,15 +609,7 @@ pub fn tick(
             if id.is_empty() || std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
                 continue;
             }
-            let req = Spawn {
-                id: id.clone(),
-                workflow: w.name.clone(),
-                inputs: b["inputs"].clone(),
-                context: json!({}),
-                role: b["role"].as_str().unwrap_or("").to_string(),
-                origin: b["origin"].clone(),
-            };
-            begin(&req)?;
+            begin(&spawn_of(&b))?;
             asked.push(id);
         }
     }
@@ -374,6 +622,17 @@ pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
     gatherers(&program.file)
         .into_iter()
         .filter_map(|(w, l)| {
+            if !l.and.is_empty() {
+                let apart = apart(&program.file, runs, w, l, now).ok()?;
+                let first = apart.iter().filter_map(|a| a.first().map(|s| s.at)).min();
+                let each: serde_json::Map<String, Value> = (l.signals().zip(&apart))
+                    .map(|(s, a)| (s.to_string(), json!(a.len())))
+                    .collect();
+                return Some(json!({
+                    "workflow": w.name, "signal": l.said(), "since": first,
+                    "waiting": apart.iter().map(Vec::len).sum::<usize>(), "waiting_of": each,
+                }));
+            }
             let pending = waiting(program, runs, w, l, now).ok()?;
             let made = counted(runs, &w.name, now);
             let urgent = batches_of(runs, &w.name)

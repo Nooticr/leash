@@ -4943,7 +4943,7 @@ pub fn signal_from_outside(
         .listeners(signal)
         .into_iter()
         // What gathers is begun from the inbox, and what skips is not begun.
-        .filter(|(_, l)| l.gather.is_none())
+        .filter(|(_, l)| !l.gathers())
         .filter(|(_, l)| {
             !l.skip.as_ref().is_some_and(|(bound, cond, src)| {
                 events::skips(&program.file, bound, cond, src, &said).unwrap_or(false)
@@ -5176,6 +5176,17 @@ pub(crate) fn received(
                     continue;
                 }
             }
+        }
+        if !listen.and.is_empty() {
+            // The last of several that are heard together: their run begins now.
+            match events::join(&program.file, runs, w, listen, inbox::now_ms()) {
+                // One that came before may have its run already.
+                Ok(due) if due.is_empty() && !kept => {}
+                Ok(due) if due.is_empty() => gathered.push(w.name.clone()),
+                Ok(due) => begun.extend(due),
+                Err(m) => refuse(w, m),
+            }
+            continue;
         }
         if listen.gather.is_some() {
             if let Some((bound, cond, src)) = &listen.urgent {

@@ -225,7 +225,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         for l in &w.body.listens {
             it.facts.push((
                 "begins on".into(),
-                format!("signal {} as {}", l.signal, l.role),
+                format!("signal {} as {}", l.said(), l.role),
             ));
         }
         for l in &w.body.when_listens {
@@ -238,7 +238,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         // Whom a signal it hears comes from, outside the program.
         for h in &f.webhooks {
             for l in &h.lines {
-                if w.body.listens.iter().any(|x| x.signal == l.signal) {
+                if w.body
+                    .listens
+                    .iter()
+                    .any(|x| x.signals().any(|s| s == l.signal))
+                {
                     let what = if l.events.is_empty() {
                         "any event".to_string()
                     } else {

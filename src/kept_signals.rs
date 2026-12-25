@@ -101,7 +101,7 @@ pub fn command(
             }
             said
         }
-        name @ ([] | [_]) if name != &["drop"] => {
+        name @ ([] | [_]) if *name != ["drop"] => {
             let which = Which {
                 name: name.first().copied(),
                 only,

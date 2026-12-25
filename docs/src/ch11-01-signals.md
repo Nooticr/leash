@@ -321,6 +321,48 @@ condition holds. A server does the same at `GET /signals?name=paid&where=…`, `
 Another program can hear your signals, and you its, in a format that is not of Leash: see
 [events between programs](ch15-02-serving.md#events-between-programs-cloudevents).
 
+## A run that several signals begin: `and`
+
+Goods leave once the order is there and has been paid, and the two are said by different services, in either order. A listener that
+names several signals begins one run when it has one of each:
+
+*Listing 11-57: a run that begins once two signals have come (both/main.leash)*
+
+```leash
+use roles { warehouse }
+
+type Order { id: Text, what: Text }
+type Payment { order: Text, cents: Int }
+signal order_placed: Order
+signal order_paid: Payment
+
+workflow ship(o: Order, p: Payment) -> Text {
+  access { run: [warehouse] }
+  on signal order_placed and order_paid where p.order == o.id within 3d as warehouse
+  return "{o.what}, paid {p.cents}"
+}
+
+test "the payment of that order" {
+  run ship from signal order_placed(Order { id: "a1", what: "a mug" }) and order_paid(Payment { order: "a1", cents: 1200 })
+  expect result == "a mug, paid 1200"
+}
+
+test "the payment of another" {
+  run ship from signal order_placed(Order { id: "a1", what: "a mug" }) and order_paid(Payment { order: "b2", cents: 900 })
+  expect refused
+}
+```
+
+- The **inputs** are the signals, in the order they are named.
+- **`where`** says which of them belong together, by the names of the inputs. It reads each of them; without it, the first of each go together.
+- **`within 3d`** is how far apart the first and the last may come. Without it, each waits for as long as its signal is kept.
+
+What comes first is kept until the others are there, and the run begins with the last of them. A signal is given to one run of the workflow at most. What
+is still waiting for its others is in `GET /follows`, by signal, and `received(o)` and `received(p)` are what came with each.
+
+Where the run has something to do as soon as the first one is there, begin it with that signal and
+[wait](ch11-02-waiting.md) for the other in it.
+
 ## What the compiler refuses
 
 Signals are checked at both ends, so a listener never receives what it cannot

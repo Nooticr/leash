@@ -532,7 +532,7 @@ pub fn check(f: &File) -> Vec<String> {
             .chain((!w.body.listens.is_empty()).then(|| "received".to_string()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
-        if let Some(p) = crate::attributes::given(w) {
+        for p in crate::attributes::given(w) {
             scopes[1].insert(crate::attributes::key(p));
         }
         let mut params = HashSet::new();
@@ -2216,6 +2216,10 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+                if !l.and.is_empty() {
+                    self.on_several(w, l);
+                    continue;
+                }
                 // The signal is what the workflow is given: one, or the list of
                 // those gathered in a window.
                 let given = if l.gather.is_some() {
@@ -2278,6 +2282,99 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+        }
+    }
+
+    /// `on signal a and b where ... within 3d`: one run for one of each, which
+    /// is given them in that order.
+    fn on_several(&mut self, w: &Workflow, l: &Listen) {
+        let what = format!("`on signal {}`", l.said());
+        let mut seen: Vec<&str> = vec![];
+        for (i, name) in l.signals().enumerate() {
+            let Some(sig) = self.f.signal(name) else {
+                let hint = near(name, self.f.signals.iter().map(|s| s.name.as_str()));
+                self.err(l.line, format!("{what}: no signal `{name}`{hint}"));
+                continue;
+            };
+            if seen.contains(&name) {
+                self.err(l.line, format!("{what}: `{name}` is there twice: a run is given one of each. For several of one signal in one run: `on signal {name} as {} gather 2m`", l.role));
+            }
+            seen.push(name);
+            let ty = crate::expr::type_name(&sig.ty);
+            match w.params.get(i) {
+                Some(p) if p.ty == sig.ty => {}
+                Some(p) => self.err(l.line, format!(
+                    "{what}: `{}` is given `{name}` as its input {} (`{}`), which must be a {ty}: the inputs are the signals, in the order they are named",
+                    w.name, i + 1, p.name)),
+                None => self.err(l.line, format!(
+                    "{what}: `{}` has no input for `{name}`: the inputs are the signals, in the order they are named, this one a {ty}",
+                    w.name)),
+            }
+        }
+        if let Some(p) = w
+            .params
+            .iter()
+            .skip(seen.len())
+            .find(|p| p.default.is_none())
+        {
+            self.err(
+                l.line,
+                format!(
+                    "`{}` is begun by signals: nobody is there to give `{}`, give it a default",
+                    w.name, p.name
+                ),
+            );
+        }
+        if w.body.listens.len() > 1 {
+            self.err(l.line, format!(
+                "{what}: a workflow that begins with several signals listens once: put what the others begin in a workflow of its own"));
+        }
+        let beside = [
+            ("gather", l.gather.is_some()),
+            ("at most", l.cap.is_some()),
+            ("skip", l.skip.is_some()),
+            ("urgent", l.urgent.is_some()),
+        ];
+        if let Some((word, _)) = beside.iter().find(|(_, there)| *there) {
+            let instead = match *word {
+                "skip" => ": say in its `where` which of them belong together",
+                _ => ": each run is begun by one of each, as soon as they are there",
+            };
+            self.err(l.line, format!("{what} takes no `{word}`{instead}"));
+        }
+        if let Some(d) = &l.within {
+            if !crate::expr::duration_ms(d).is_some_and(|ms| ms >= 1000) {
+                self.err(l.line, format!("{what}: `within {d}` is a second at least"));
+            }
+        }
+        if let Some((cond, src)) = &l.joins {
+            let mut known = HashSet::new();
+            for (p, _) in w.params.iter().zip(l.signals()) {
+                known.extend(with_it(&p.name));
+            }
+            self.names(cond, &vec![known], &mut vec![], l.line);
+            // One of them that it does not read goes with any of the others.
+            let mut read = vec![];
+            crate::expr::reads(cond, &mut vec![], &mut read);
+            for (p, name) in w.params.iter().zip(l.signals()) {
+                if !read
+                    .iter()
+                    .any(|r| r == &p.name || *r == crate::attributes::key(&p.name))
+                {
+                    self.err(l.line, format!(
+                        "{what}: `where {src}` does not read `{}`: which `{name}` belongs to the others is not said, and any would do",
+                        p.name));
+                }
+            }
+        }
+        if !self.f.context.is_empty() {
+            self.err(
+                l.line,
+                format!(
+                    "a run begun by a signal is given no context, and this program uses `{}`",
+                    self.f.context.join(", ")
+                ),
+            );
         }
     }
 
@@ -2503,7 +2600,11 @@ impl<'a> Checker<'a> {
 
     /// The signal that begins the run of a test: one its workflow listens for.
     fn begun_by_signal(&mut self, t: &TestDecl, s: &crate::ast::Emit) {
-        let hears = |w: &Workflow| w.body.listens.iter().any(|l| l.signal == s.signal);
+        let of = |w: &Workflow, s: &crate::ast::Emit| {
+            let mut all = w.body.listens.iter();
+            all.any(|l| l.signals().any(|x| x == s.signal))
+        };
+        let hears = |w: &Workflow| of(w, s);
         if self.f.signal(&s.signal).is_none() {
             let near = near(&s.signal, self.f.signals.iter().map(|x| x.name.as_str()));
             let m = format!("test \"{}\": no signal `{}`{near}", t.name, s.signal);
@@ -2514,6 +2615,32 @@ impl<'a> Checker<'a> {
                 t.name, t.workflow, s.signal, s.signal
             );
             self.err(s.line, m);
+        }
+    }
+
+    /// A run that begins with several signals is given each of them.
+    fn all_said(&mut self, t: &TestDecl, w: &Workflow) {
+        let Some(first) = &t.said else { return };
+        let said: Vec<&str> = std::iter::once(first)
+            .chain(&t.also)
+            .map(|s| s.signal.as_str())
+            .collect();
+        let several = w.body.listens.iter().find(|l| !l.and.is_empty());
+        let wanted: Vec<&str> = several.map(|l| l.signals().collect()).unwrap_or_default();
+        let form = |all: &[&str]| {
+            all.iter()
+                .map(|s| format!("{s}(...)"))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        if several.is_none() && said.len() > 1 {
+            self.err(t.line, format!(
+                "test \"{}\": a run of `{}` begins with one signal: write a `run` for each, with `then` before the second",
+                t.name, w.name));
+        } else if let Some(l) = several.filter(|_| wanted != said) {
+            self.err(t.line, format!(
+                "test \"{}\": `{}` begins once all of them have come, `on signal {}`: `run {} from signal {}`",
+                t.name, w.name, l.said(), w.name, form(&wanted)));
         }
     }
 
@@ -4990,9 +5117,10 @@ impl<'a> Checker<'a> {
                     if let Some(call) = &t.hook {
                         self.hook_of_test(t, call);
                     }
-                    if let Some(s) = &t.said {
+                    for s in t.said.iter().chain(&t.also) {
                         self.begun_by_signal(t, s);
                     }
+                    self.all_said(t, w);
                     for (arg, value) in &t.args {
                         match w.params.iter().find(|p| &p.name == arg) {
                             None => self.err(
@@ -5531,7 +5659,7 @@ impl<'a> Checker<'a> {
             for call in t.hook.iter().chain(calls) {
                 values.extend(call.said().map(|e| (e, call.line)));
             }
-            if let Some(s) = &t.said {
+            for s in t.said.iter().chain(&t.also) {
                 values.extend(s.exprs().map(|e| (e, s.line)));
             }
             for s in &t.steps {
@@ -10109,10 +10237,15 @@ impl<'a> Checker<'a> {
                         one.src, w.name, w.name, w.name));
                 }
                 self.names(&one.on, &vec![known], &mut vec![], one.line);
-                if let Some(l) = w.body.listens.iter().find(|l| l.gather.is_some()) {
-                    self.err(one.line, format!(
-                        "`one per {}`: `on signal {} gather ...` gives a run many signals at once, and those may be of several: without `gather`, each goes to the run of what it is of",
-                        one.src, l.signal));
+                if let Some(l) = w.body.listens.iter().find(|l| l.gathers()) {
+                    self.err(one.line, match l.and.is_empty() {
+                        true => format!(
+                            "`one per {}`: `on signal {} gather ...` gives a run many signals at once, and those may be of several: without `gather`, each goes to the run of what it is of",
+                            one.src, l.signal),
+                        false => format!(
+                            "`one per {}`: `on signal {}` begins a run for each set that has come, whether one lives for it or not: have it `spawn` a workflow that is `one per {}`",
+                            one.src, l.said(), one.src),
+                    });
                 }
             }
             let mut played = vec![];

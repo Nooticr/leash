@@ -797,6 +797,7 @@ impl Body {
         for l in &mut self.listens {
             let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
             out.extend(on.map(|(_, cond, _)| cond));
+            out.extend(l.joins.iter_mut().map(|(cond, _)| cond));
         }
         for l in &mut self.ready_listens {
             out.extend(l.skip.iter_mut().map(|(_, cond, _)| cond));
@@ -1657,6 +1658,15 @@ impl SignalDecl {
 #[derive(Debug, Clone)]
 pub struct Listen {
     pub signal: String,
+    /// `on signal order_placed and order_paid`: the others there must be, one
+    /// of each, for one run to begin. It is given each, in this order.
+    pub and: Vec<String>,
+    /// `where p.order == o.id`: which of them belong together, read of the
+    /// inputs they are given as, and its text.
+    pub joins: Option<(Expr, String)>,
+    /// `within 3d`: how far apart the first and the last of them may come. As
+    /// long as they are kept if unset.
+    pub within: Option<String>,
     pub role: String,
     /// `gather 2m`: the signals that arrive within this window of the first
     /// one begin one run, which is given the list. As written.
@@ -1673,6 +1683,36 @@ pub struct Listen {
     /// counted by `at most`. As `skip`: the name, the condition, its text.
     pub urgent: Option<(String, Expr, String)>,
     pub line: usize,
+}
+
+impl Listen {
+    /// The signals it hears, in the order of the inputs they are given as.
+    pub fn signals(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.signal)
+            .chain(&self.and)
+            .map(String::as_str)
+    }
+
+    /// Whether what comes is kept until there is enough for a run: a run is
+    /// not begun by each.
+    pub fn gathers(&self) -> bool {
+        self.gather.is_some() || !self.and.is_empty()
+    }
+
+    /// The input of the workflow that this signal is given as.
+    pub fn input<'w>(&self, w: &'w Workflow, signal: &str) -> Option<&'w Param> {
+        w.params.get(self.signals().position(|s| s == signal)?)
+    }
+
+    /// As it is written, after `on signal`.
+    pub fn said(&self) -> String {
+        let joins = self.joins.as_ref();
+        let joins = joins.map_or(String::new(), |(_, src)| format!(" where {src}"));
+        let within = self.within.as_ref();
+        let within = within.map_or(String::new(), |d| format!(" within {d}"));
+        let all: Vec<&str> = self.signals().collect();
+        format!("{}{joins}{within}", all.join(" and "))
+    }
 }
 
 /// The `team` block: what every workflow of the program works towards, and
@@ -6399,6 +6439,9 @@ pub struct TestDecl {
     /// `run ship from signal order_placed(Order { ... }) { source: "..." }`:
     /// the signal that begins it, in the place of its inputs.
     pub said: Option<Emit>,
+    /// `... and order_paid(Payment { ... })`: the others, where one run begins
+    /// with several.
+    pub also: Vec<Emit>,
     pub steps: Vec<TestStep>,
     /// Which of the steps stand under its own `run`, where those of the runs
     /// beside it are there too: they answer before the others.
@@ -6883,7 +6926,7 @@ impl File {
         self.workflows
             .iter()
             .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
-            .filter(|(_, l)| l.signal == signal)
+            .filter(|(_, l)| l.signals().any(|s| s == signal))
             .collect()
     }
 

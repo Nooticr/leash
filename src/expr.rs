@@ -1808,7 +1808,7 @@ fn by_name(name: &str, t: &Type, f: &File) -> Option<Value> {
 }
 
 /// The fields of a record type; `None` for any other.
-fn fields_of<'f>(t: &Type, f: &'f File) -> Option<&'f [(String, Type)]> {
+pub(crate) fn fields_of<'f>(t: &Type, f: &'f File) -> Option<&'f [(String, Type)]> {
     let Type::Named(name) = t else { return None };
     let d = f.type_decl(name)?;
     (d.variants.is_empty() && d.choices.is_empty() && !d.fields.is_empty())

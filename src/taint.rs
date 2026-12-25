@@ -634,8 +634,8 @@ impl<'f> Taint<'f> {
                 }
                 let v = self.ev(&l.value, &mut vec![]);
                 self.give_signal(&l.signal, &v.t);
-                for (w, _) in self.f.listeners(&l.signal) {
-                    if let Some(p) = w.params.first() {
+                for (w, how) in self.f.listeners(&l.signal) {
+                    if let Some(p) = how.input(w, &l.signal) {
                         self.give(&w.name, &p.name, &v.t);
                     }
                 }
@@ -672,8 +672,9 @@ impl<'f> Taint<'f> {
             }
             // What came with the signals that begin it.
             if !w.body.listens.is_empty() {
-                let one = self.comes_with(&mut w.body.listens.iter().map(|l| &l.signal), true);
-                if let Some(p) = crate::attributes::given(w) {
+                let one =
+                    self.comes_with(&mut w.body.listens.iter().flat_map(|l| l.signals()), true);
+                for p in crate::attributes::given(w) {
                     let ty = Some(crate::attributes::ty(false));
                     let with = V {
                         t: one.t.clone(),
@@ -2090,7 +2091,7 @@ impl<'f> Taint<'f> {
                         false => Type::Optional(Box::new(s.ty.clone())),
                     });
                     self.bind(&w.out_name, V { t, ty });
-                    let with = self.comes_with(&mut [&w.signal].into_iter(), w.open);
+                    let with = self.comes_with(&mut [w.signal.as_str()].into_iter(), w.open);
                     self.bind(&crate::attributes::key(&w.out_name), with);
                 }
                 Step::Follow(f) => {
@@ -2107,8 +2108,8 @@ impl<'f> Taint<'f> {
                     self.bind(&w.item, one);
                     let v = self.ev(&w.value, &mut loc);
                     self.give_signal(&w.signal, &v.t);
-                    for (l, _) in self.f.listeners(&w.signal) {
-                        if let Some(p) = l.params.first() {
+                    for (l, how) in self.f.listeners(&w.signal) {
+                        if let Some(p) = how.input(l, &w.signal) {
                             self.give(&l.name, &p.name, &v.t);
                         }
                     }
@@ -2327,8 +2328,8 @@ impl<'f> Taint<'f> {
     /// A signal said with this value, by a step or for one: whoever hears it.
     fn emitted(&mut self, signal: &str, v: &V) {
         self.give_signal(signal, &v.t);
-        for (l, _) in self.f.listeners(signal) {
-            if let Some(p) = l.params.first() {
+        for (l, how) in self.f.listeners(signal) {
+            if let Some(p) = how.input(l, signal) {
                 self.give(&l.name, &p.name, &v.t);
             }
         }
@@ -2358,7 +2359,7 @@ impl<'f> Taint<'f> {
     }
 
     /// What comes with a signal of one of these names.
-    fn comes_with(&self, signals: &mut dyn Iterator<Item = &String>, sure: bool) -> V {
+    fn comes_with(&self, signals: &mut dyn Iterator<Item = &str>, sure: bool) -> V {
         let mut t = T::default();
         for s in signals {
             if let Some(its) = self.signals.get(&crate::attributes::key(s)) {

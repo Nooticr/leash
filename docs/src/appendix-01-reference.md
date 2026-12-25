@@ -6902,6 +6902,7 @@ workflow celebrate(spike: Spike) -> Text {
 
 ```leash,fragment
 on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
+on signal <signal> and <signal> ... [where <condition>] [within <duration>] as <role>
 ```
 
 **Meaning.** In a workflow: each time the signal is emitted, a run of this
@@ -6918,6 +6919,11 @@ have the signal's type). The other inputs need defaults.
   begins a run of its own at once (a list of one), with no window, neither
   held back nor counted by `at most`, and on record as urgent. It needs
   `gather`.
+- `on signal a and b where …`: one run for one of each, as soon as the last of
+  them has come. Its first inputs are the signals, in the order they are named;
+  `where` says by those inputs which belong together, `within 3d` how far apart
+  they may come. No signal is in two runs of the workflow. It takes none of the
+  words above.
 
 The run reads `received`, a `List<Received>`: for each signal that began
 it, its `id`, the moment it `at` arrived, who emitted it (`by`) and the
