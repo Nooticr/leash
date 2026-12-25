@@ -197,6 +197,12 @@ pub(crate) fn called(name: &str) -> Option<String> {
         | (_, "random" | "randint" | "randrange" | "nextInt") => {
             return Some(format!(": {A_NUMBER}"))
         }
+        (_, "encrypt" | "decrypt" | "hmac" | "hmac_sha256" | "encrypted" | "verify_signature") => {
+            return Some(
+                ": a text is sealed for who holds a key by a step of its own, `let sealed = seal(text, key: BOX_KEY)`, and read again with `unseal`; `sign(text, key: BOX_KEY)` makes a mark (HMAC-SHA256, or a private key's), and `signed(text, mark, key: BOX_KEY)` checks one"
+                    .into(),
+            )
+        }
         (_, "run_id" | "runId" | "workflow_id") => {
             return Some(
                 ": the run's own id is read by a step of its own, `let me = run_id()`".into(),

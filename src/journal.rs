@@ -2427,10 +2427,12 @@ pub fn fmt_event(ev: &Value) -> String {
             let all: Vec<String> = all.map(|(k, v)| format!("{k} = {v}")).collect();
             all.join(", ")
         }
-        "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
+        "uuid.made" | "now.read" | "run.named" | "env.read" | "text.sealed" | "text.signed" => {
+            s(&d["value"])
+        }
         "version.read" => s(&d["value"]).chars().take(12).collect(),
         "events.counted" | "random.drawn" | "turn.given" | "least.given" | "worked.counted"
-        | "present.read" => match &d["value"] {
+        | "present.read" | "text.unsealed" | "mark.checked" => match &d["value"] {
             Value::String(s) => s.clone(),
             Value::Array(all) => format!("of {}", all.len()),
             v => v.to_string(),

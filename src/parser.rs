@@ -12440,6 +12440,7 @@ impl<'s> Parser<'s> {
                 name,
                 what: Making::Moment,
                 args: vec![Expr::Lit(Value::from("ms"))],
+                keys: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -12510,6 +12511,81 @@ impl<'s> Parser<'s> {
                 name,
                 what,
                 args,
+                keys: vec![],
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let s = seal(text, key: BOX_KEY)`: made with a key.
+        let with_a_key = crate::ast::WITH_A_KEY.into_iter().find(|w| {
+            self.is_kw(w.word())
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && !self.has_fn(w.word())
+        });
+        if let Some(what) = with_a_key {
+            let word = what.word();
+            self.bump();
+            self.bump();
+            let named = |p: &Self| p.is_kw("key") && matches!(p.peek_n(1), Tok::Sym(":"));
+            let mut args = vec![];
+            while !self.is_sym(")") && !named(self) {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            let mut keys = vec![];
+            if named(self) {
+                self.bump();
+                self.bump();
+                match self.eat_sym("[") {
+                    false => keys.push(self.key_var()?),
+                    true => {
+                        while !self.eat_sym("]") {
+                            keys.push(self.key_var()?);
+                            if !self.eat_sym(",") {
+                                self.expect_sym("]")?;
+                                break;
+                            }
+                        }
+                    }
+                }
+                self.eat_sym(",");
+            }
+            let closed = self.eat_sym(")");
+            let (wants, form) = match what {
+                Making::Seal => (1, format!("let {name} = seal(text, key: BOX_KEY)")),
+                Making::Unseal => (1, format!("let {name} = unseal(sealed, key: BOX_KEY)")),
+                Making::Sign => (1, format!("let {name} = sign(text, key: BOX_KEY)")),
+                _ => (2, format!("let {name} = signed(text, mark, key: BOX_KEY)")),
+            };
+            if !closed
+                || args.len() != wants
+                || keys.is_empty()
+                || self.goes_on(0)
+                || ty.as_ref().is_some_and(|t| *t != what.ty())
+            {
+                return Err(format!(
+                    "line {line}: `{word}` is a step of its own, and names the variable of the machine that holds the key: `{form}`; what is made of it is on the next line"
+                ));
+            }
+            if let Some(k) = keys.iter().find(|k| !crate::ast::is_variable(&k.var)) {
+                return Err(format!(
+                    "line {line}: `key: {}`: a variable of the machine is written in capitals, digits and `_` (BOX_KEY). The key itself is never in a program",
+                    k.var
+                ));
+            }
+            if keys.len() > 1 && matches!(what, Making::Seal | Making::Sign) {
+                return Err(format!(
+                    "line {line}: `{word}` makes one, with one key: `{form}`. Several keys are for reading, while one is changed for another: `unseal(sealed, key: [NEW_KEY, OLD_KEY])`"
+                ));
+            }
+            return some(Step::Made(Made {
+                name,
+                what,
+                args,
+                keys,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -12558,13 +12634,14 @@ impl<'s> Parser<'s> {
             ];
             if secret.iter().any(|w| var.ends_with(w)) {
                 return Err(format!(
-                    "line {line}: `env(\"{var}\")`: what a workflow reads stands on its record, where a key must not be. A key is named where it is used and read by nobody else: `key: {var}` in an `api`, an `agent` or a `tools` set"
+                    "line {line}: `env(\"{var}\")`: what a workflow reads stands on its record, where a key must not be. A key is named where it is used and read by nobody else: `key: {var}` in an `api`, an `agent` or a `tools` set, or in `seal(text, key: {var})` and `sign(text, key: {var})`"
                 ));
             }
             return some(Step::Made(Made {
                 name,
                 what: Making::Setting,
                 args,
+                keys: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -12592,6 +12669,7 @@ impl<'s> Parser<'s> {
                 name,
                 what,
                 args: vec![],
+                keys: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),

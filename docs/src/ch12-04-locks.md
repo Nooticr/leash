@@ -607,6 +607,79 @@ name that ends in `KEY`, `TOKEN` or `SECRET`. A key is named where it is used,
 `key: SHOP_KEY`. An address and a model are named in their places too:
 `url: SHOP_URL`, `model: SUPPORT_MODEL`.
 
+### Text that only you can read, or only you wrote
+
+A program that hands a text to somebody else's system, to have it back later,
+may want two things: that nobody there reads it, and that nobody changes it.
+`seal` and `sign` do that with a key that the machine holds. Here a link in a
+mail carries the order it is for:
+
+*Listing 12-38: an order inside a link (main.leash)*
+
+```leash
+use roles { owner }
+
+type Order { id: Text  email: Text }
+
+workflow link_for(o: Order) -> Text {
+  let ticket = seal(o.to_json, key: TICKET_KEY)
+  return "https://shop.example/back/{ticket}"
+}
+
+workflow come_back(ticket: Text) -> Text {
+  let said = unseal(ticket, key: [NEW_TICKET_KEY, TICKET_KEY])
+  match said {
+    none => { return "This link is not one of ours." }
+    text => { return "Welcome back, {Order.from_json(text).email}." }
+  }
+}
+
+test "a link somebody changed" {
+  run come_back(ticket: "eyJhbGciOiJkaXIi.changed") as owner
+  expect result == "This link is not one of ours."
+}
+
+test "a link of ours" {
+  given said = "\{ \"id\": \"A7\", \"email\": \"ana@shop.example\" \}"
+  run come_back(ticket: "as it came") as owner
+  expect result == "Welcome back, ana@shop.example."
+}
+```
+
+`openssl rand -base64 32` makes such a key. Each of the two is a step of its
+own, and names the variable; the key is never a value of the program. While
+you change one key for another, `unseal` takes both, and opens what either
+sealed. A sealed text is a JWE, which other languages have libraries for.
+
+Where the text may be read and must only be *true*, sign it:
+
+*Listing 12-39: a mark beside a text (main.leash)*
+
+```leash
+workflow send(text: Text) -> Text {
+  let mark = sign(text, key: PARTNER_KEY)
+  return "{text}#{mark}"
+}
+
+workflow take(text: Text, mark: Text) -> Text {
+  let theirs = signed(text, mark, key: PARTNER_KEY)
+  if !theirs { fail "not from our partner" }
+  return text
+}
+
+test "a text nobody signed" {
+  run take(text: "send 100", mark: "00ff")
+  expect failed "not from our partner"
+}
+```
+
+The mark is HMAC-SHA256, the one most services put on what they send. If
+`PARTNER_KEY` holds a private key instead, the mark is its signature, and your
+partner checks it with the public half.
+
+What `unseal` gives is written on the run's record, as every value is. Sealing
+protects a text where you send it, not where your runs are kept.
+
 ## Testing
 
 `given account("A") held` says that another run holds the lock as the test

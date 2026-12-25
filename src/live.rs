@@ -4211,6 +4211,11 @@ impl LiveHost {
         var: &str,
         per_tenant: bool,
     ) -> Result<Option<String>, String> {
+        self.key_in(&format!("tools `{}`", ep.name), var, per_tenant)
+    }
+
+    /// The key in a variable, for whoever this copy of the engine works for.
+    fn key_in(&self, what: &str, var: &str, per_tenant: bool) -> Result<Option<String>, String> {
         if !per_tenant || self.tenant == crate::tenant::DEFAULT {
             return Ok(key_of(&Some(var.to_string()), ""));
         }
@@ -4220,8 +4225,7 @@ impl LiveHost {
                 Ok(Some(k))
             }
             None => Err(format!(
-                "tools `{}`: tenant `{}` has no key of its own for {var} (`{var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}{}; the shared {var} is never used for a tenant",
-                ep.name,
+                "{what}: tenant `{}` has no key of its own for {var} (`{var} per tenant`): give it one with PUT /tenants/{}, {{\"keys\": {{\"{var}\": ...}}}}{}; the shared {var} is never used for a tenant",
                 self.tenant,
                 self.tenant,
                 crate::tenant::key_var(
@@ -4328,6 +4332,10 @@ impl LiveHost {
 impl Host for LiveHost {
     fn live(&self) -> bool {
         true
+    }
+    fn key(&mut self, k: &KeyVar) -> Result<String, String> {
+        self.key_in("the program", &k.var, k.per_tenant)?
+            .ok_or_else(|| format!("{} is not set", k.var))
     }
     fn no_sleep(&mut self) {
         self.quick = true;

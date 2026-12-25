@@ -558,16 +558,16 @@ pub fn one_of(f: &File, wanted: impl Fn(&crate::ast::Hold) -> bool) -> Option<&c
 pub fn made<'a>(f: &'a File, name: &str) -> Option<&'a crate::ast::Made> {
     use crate::ast::Making::{Chance, Id, Least, Present, Run, Setting, Turn, Version, Worked};
     fn walk<'a>(steps: &'a [Step], name: &str) -> Option<&'a crate::ast::Made> {
+        let said = |u: &crate::ast::Made| {
+            !u.keys.is_empty()
+                || matches!(
+                    u.what,
+                    Id | Chance | Turn | Least | Worked | Present | Run | Version | Setting
+                )
+        };
         steps.iter().find_map(|s| {
             match s {
-                Step::Made(u)
-                    if matches!(
-                        u.what,
-                        Id | Chance | Turn | Least | Worked | Present | Run | Version | Setting
-                    ) && u.name == name =>
-                {
-                    return Some(u)
-                }
+                Step::Made(u) if u.name == name && said(u) => return Some(u),
                 Step::Workflow(w) => return walk(&w.body.steps, name),
                 _ => {}
             }

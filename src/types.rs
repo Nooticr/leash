@@ -7372,6 +7372,13 @@ impl<'a> Typer<'a> {
                     Making::Chance => &u.args[..],
                     _ => &[],
                 };
+                if !u.keys.is_empty() {
+                    for (e, what) in u.args.iter().zip(["the text", "the mark"]) {
+                        let got = self.expr(e, scopes, &mut vec![], u.line);
+                        let what = format!("{what} that `{}` is given", u.what.word());
+                        self.fits(&got, &Type::Text, u.line, &what);
+                    }
+                }
                 if let (Making::Setting, Some(e)) = (u.what, u.args.get(1)) {
                     let got = self.expr(e, scopes, &mut vec![], u.line);
                     let what = "what stands for a variable that is not set";

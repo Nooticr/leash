@@ -1897,6 +1897,10 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
                     | "run.named"
                     | "version.read"
                     | "env.read"
+                    | "text.sealed"
+                    | "text.unsealed"
+                    | "text.signed"
+                    | "mark.checked"
             )
         )
     };

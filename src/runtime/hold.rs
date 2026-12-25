@@ -689,6 +689,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         })?)
                     }
                     _ if u.of_list().is_some() => self.one_of_list(u, &a)?,
+                    Making::Seal | Making::Unseal | Making::Sign | Making::Signed => {
+                        match self.host.id_given(&u.name) {
+                            Some(said) => said,
+                            None => self.with_a_key(u, &a)?,
+                        }
+                    }
                     Making::Turn | Making::Least => unreachable!("it is given one list"),
                     Making::Worked => match self.host.given_whole(&u.name) {
                         Some(said) => said,
@@ -751,6 +757,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.bind(&u.name, made);
         Ok(())
+    }
+
+    /// `seal(text, key: BOX_KEY)`, `unseal`, `sign` and `signed`.
+    fn with_a_key(&mut self, u: &'a Made, a: &str) -> R<Value> {
+        let word = u.what.word();
+        let fail = |m: String| Stop::Failed(format!("`let {} = {word}(...)`: {m}", u.name));
+        let mut given = vec![];
+        for e in &u.args {
+            given.push(expr::text(&self.eval(e).map_err(Stop::Failed)?));
+        }
+        let mut keys = vec![];
+        for k in &u.keys {
+            keys.push(crate::seals::Held {
+                var: k.var.clone(),
+                text: self.host.key(k).map_err(fail)?,
+            });
+        }
+        let text = &given[0];
+        match u.what {
+            Making::Seal => {
+                let place = match self.no_sleep {
+                    true => self.seed(a),
+                    false => format!("{} {a}", self.own_id()),
+                };
+                crate::seals::seal(text, &keys[0], &place).map(Value::from)
+            }
+            Making::Unseal => crate::seals::unseal(text, &keys).map(Value::from),
+            Making::Sign => crate::seals::sign(text, &keys[0]).map(Value::from),
+            _ => crate::seals::signed(text, &given[1], &keys).map(Value::from),
+        }
+        .map_err(fail)
     }
 
     /// `worked(team)`: how much each of them has open, and has done.

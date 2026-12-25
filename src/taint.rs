@@ -2291,6 +2291,10 @@ impl<'f> Taint<'f> {
                     let v = match u.of_list() {
                         Some(_) => self.item(&of),
                         None if u.some_of().is_some() => of,
+                        // Sealed, it is still what it was, and is read again.
+                        None if matches!(u.what, Making::Seal | Making::Unseal) => {
+                            V { ty: u.ty(), ..of }
+                        }
                         None => V {
                             t: T::default(),
                             ty: u.ty(),

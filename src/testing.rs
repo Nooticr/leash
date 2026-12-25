@@ -239,7 +239,10 @@ fn made_by_a_step(file: &File, wf: &Workflow, name: &str) -> bool {
     file.metric(name).is_none()
         && !wf.body.notes.iter().any(|n| n.name == name)
         && match crate::memory::made(file, name) {
-            Some(u) => matches!(u.what, Id | Chance | Turn | Least | Worked | Run | Version),
+            Some(u) => {
+                !u.keys.is_empty()
+                    || matches!(u.what, Id | Chance | Turn | Least | Worked | Run | Version)
+            }
             None => crate::memory::given_by(file, name).is_some(),
         }
 }
@@ -1181,6 +1184,10 @@ impl Host for TestHost<'_> {
             v if *n == 1 => Some(v),
             _ => None,
         }
+    }
+
+    fn key(&mut self, k: &crate::ast::KeyVar) -> Result<String, String> {
+        Ok(crate::seals::of_a_test(&k.var))
     }
 
     fn given_whole(&mut self, name: &str) -> Option<Value> {
@@ -2683,6 +2690,16 @@ fn play_run<'f>(
                             }
                             None => crate::memory::given_by(file, name).is_some(),
                         };
+                        // What is made with a key is of the type it makes.
+                        let its = made.filter(|u| !u.keys.is_empty()).and_then(|u| u.ty());
+                        let of = |v: &Value| match &its {
+                            Some(t) => crate::expr::conform(v, t, file).err(),
+                            None => None,
+                        };
+                        if let Some(m) = texts.iter().find_map(|v| of(v)) {
+                            fail(&mut report, format!("given `{name}`: {m}"));
+                        }
+                        let any = any || its.is_some();
                         let fits = |v: &&Value| match drawn {
                             _ if any => true,
                             true => v.is_i64(),

@@ -571,6 +571,13 @@ pub trait Host: Send {
         let held = std::env::var(var).ok().filter(|v| !v.is_empty());
         held.or(other)
     }
+    /// The key in a variable of the machine, or the tenant's own, for a step
+    /// that seals or signs with it. It is given to no program, and written
+    /// nowhere. A test reads none of the machine's: it has one of its own.
+    fn key(&mut self, k: &crate::ast::KeyVar) -> Result<String, String> {
+        let held = std::env::var(&k.var).ok().filter(|v| !v.trim().is_empty());
+        held.ok_or_else(|| format!("{} is not set", k.var))
+    }
     /// In a test: a call that was not waited for to its end was made all the
     /// same, and the next has the next answer of its line.
     fn tool_was_late(&mut self, _full: &str, _args: &Value) {}

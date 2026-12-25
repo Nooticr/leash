@@ -10373,6 +10373,37 @@ journal (`env.read`), so a run taken up on another machine goes on with what it 
 `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIALS` is refused, and is named where it is used (`key: NAME`). A test reads
 nothing of the machine: the value is what `given bucket = "b"` says, else the second text, else the variable's name.
 
+#### Sealed and signed: `seal`, `unseal`, `sign`, `signed`
+
+Text goes through places that should not read it (a shop's database, a queue of another company, an address in a mail), or comes back from
+them and may have been changed on the way. Four steps use a key, and name the variable that holds it; the key itself is no value, and stands on no record.
+
+```leash,fragment
+let sealed = seal(order.to_json, key: BOX_KEY)                 // Text: only who holds the key reads it
+let said   = unseal(sealed, key: [NEW_BOX_KEY, BOX_KEY])       // Text?: none where it was changed, or sealed with another key
+let mark   = sign(sealed, key: MARK_KEY)                       // Text: only who holds the key can make it
+let ours   = signed(sealed, mark, key: MARK_KEY)               // Bool: whether it is that mark
+```
+
+- **`seal`** writes a JWE in its compact form (RFC 7516), `alg` `dir` and `enc` `A256GCM`, which libraries of other languages read. The variable holds 32 bytes, in base64 or as 64 hexadecimal
+  characters (`openssl rand -base64 32`); anything else fails the step, which says so and never what it holds. The number a text is sealed with is worked out from the key, the
+  run, the step and the text: a run played again gives the same, and no two texts share one.
+- **`unseal`** reads what any program sealed that way, whatever else its header says. `none` is all it says of a text it cannot open: not which key was wrong, nor that it was changed.
+- **`sign`** gives HMAC-SHA256 in hexadecimal where the variable holds a word both sides know. Where it holds a private key in PEM (`BEGIN PRIVATE KEY`), it gives that key's own signature
+  in base64url: Ed25519, ECDSA on P-256 (`ES256`, 64 bytes), or RSA of 2048 bits or more (`RS256`).
+- **`signed`** takes a mark in hexadecimal, base64 or base64url, with or without `sha256=` before it, and compares in a time that says nothing of how near it was. Its key may be the public half
+  (`BEGIN PUBLIC KEY`), which `sign` refuses.
+- **Several keys** stand in brackets for `unseal` and `signed`, while one is changed for another: one that fits is enough. `seal` and `sign` take one.
+- **`BOX_KEY per tenant`** is each tenant's own, as in an `api`.
+
+Each is a step of its own, on the journal with what it gave (`text.sealed`, `text.unsealed`, `text.signed`, `mark.checked`). **What `unseal` gives is on the run's record in clear**, as any value is: seal
+what leaves, and keep the runs folder where the text itself may be. `leash run`, `leash serve` and `leash doctor` ask for the variables as for any key.
+
+What is sealed keeps its marks: a stranger's text, sealed and read again, is still a stranger's. The masks and rules on personal data look at what is written, and see nothing in a sealed text.
+That a mark is right says who wrote a text, and does not make it the program's own: `.vouch` does, where a line of the program says why.
+
+A test reads no key of the machine. Each variable holds one made up from its name, the same everywhere, so that what one step seals the next one reads; `given said = none` or `given ours = false` says what a step gives.
+
 To name a thing by what it *is*, so that two runs come to the same name, use
 its key (`"{store}-{day}"`) and not an id.
 

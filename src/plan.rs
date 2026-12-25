@@ -561,6 +561,10 @@ fn steps(
                     Making::Run => "run_id  ",
                     Making::Version => "version ",
                     Making::Setting => "env     ",
+                    Making::Seal => "seal    ",
+                    Making::Unseal => "unseal  ",
+                    Making::Sign => "sign    ",
+                    Making::Signed => "signed  ",
                 },
                 match u.what {
                     Making::Id => "a name nothing else has, made once",
@@ -575,6 +579,10 @@ fn steps(
                     Making::Run => "the name the run goes by",
                     Making::Version => "the plan of the program it is of",
                     Making::Setting => "a setting of the machine, read once",
+                    Making::Seal => "a text only who holds the key can read",
+                    Making::Unseal => "what was sealed, read again, or none",
+                    Making::Sign => "a mark only who holds the key can make",
+                    Making::Signed => "whether it is the mark of the text",
                 }
                 .into(),
                 depth,
@@ -935,7 +943,8 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
             | "now.read" | "events.counted" | "random.drawn" | "turn.given" | "least.given"
             | "worked.counted" | "run.named" | "version.read" | "branch.stopped" | "env.read"
-            | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped" | "run.spoken" => "done",
+            | "text.sealed" | "text.unsealed" | "text.signed" | "mark.checked" | "run.shown"
+            | "run.looked" | "run.stopped" | "runs.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

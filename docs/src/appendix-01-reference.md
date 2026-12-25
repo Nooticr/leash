@@ -239,6 +239,8 @@ What to notice:
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
 | `env("NAME")` | a setting of the machine, read once and kept on the run's record | [env()](#env) |
+| `seal(text, key: BOX_KEY)`, `unseal(sealed, key: BOX_KEY)` | a text only who holds the key can read, and the text again, or `none` | [seal(), unseal()](#seal-unseal) |
+| `sign(text, key: BOX_KEY)`, `signed(text, mark, key: BOX_KEY)` | a mark only who holds the key can make, and whether it is that mark | [sign(), signed()](#sign-signed) |
 | `events()` | how much the run has on its record so far | [events()](#events) |
 | `now()` | the moment a step is reached, the same when the run is played again | [now()](#now) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
@@ -5463,6 +5465,61 @@ workflow kept_at(name: Text) -> Text {
 ```
 
 [SPEC §8, A name nobody else has](https://github.com/nooticr/leash/blob/main/SPEC.md#a-name-nobody-else-has-uuid)
+
+### seal(), unseal()
+
+```leash,fragment
+let <name> = seal(<text>, key: <VARIABLE> [per tenant])
+let <name> = unseal(<text>, key: <VARIABLE> | [<VARIABLE>, ...])
+```
+
+**Meaning.** `seal` gives a text that only who holds the key can read: a JWE in
+its compact form (`dir`, `A256GCM`). `unseal` gives what was sealed, as a
+`Text?`: `none` where it was changed, sealed with another key, or is no sealed
+text. The variable holds 32 bytes, in base64 or hexadecimal
+(`openssl rand -base64 32`). Each is a step of its own (`text.sealed`,
+`text.unsealed`) and stands on the run's record with what it gave; the key
+never does. A test has a key of its own for each variable, and
+`given said = none` says what `unseal` gives.
+
+**Example.**
+
+```leash
+workflow there_and_back(text: Text) -> Text {
+  let sealed = seal(text, key: BOX_KEY)
+  let said = unseal(sealed, key: [NEW_BOX_KEY, BOX_KEY])
+  return said ?? "not ours"
+}
+```
+
+[SPEC §8, Sealed and signed](https://github.com/nooticr/leash/blob/main/SPEC.md#sealed-and-signed-seal-unseal-sign-signed)
+
+### sign(), signed()
+
+```leash,fragment
+let <name> = sign(<text>, key: <VARIABLE> [per tenant])
+let <name> = signed(<text>, <mark>, key: <VARIABLE> | [<VARIABLE>, ...])
+```
+
+**Meaning.** `sign` gives a mark of the text that only who holds the key can
+make: HMAC-SHA256 in hexadecimal, or, where the variable holds a private key in
+PEM, that key's signature in base64url (Ed25519, ES256, RS256). `signed` is
+whether a mark is that of the text: in hexadecimal or base64, with `sha256=`
+before it or not; its key may be the public half. Steps of their own
+(`text.signed`, `mark.checked`). In a test `given ours = false` says what
+`signed` gives.
+
+**Example.**
+
+```leash
+workflow take(text: Text, mark: Text) -> Text {
+  let ours = signed(text, mark, key: PARTNER_KEY)
+  if !ours { fail "not from our partner" }
+  return text
+}
+```
+
+[SPEC §8, Sealed and signed](https://github.com/nooticr/leash/blob/main/SPEC.md#sealed-and-signed-seal-unseal-sign-signed)
 
 ### now()
 

@@ -4622,7 +4622,18 @@ pub enum Making {
     Version,
     /// `env("CLAIMS_BUCKET", "claims")`: a setting of the machine it runs on.
     Setting,
+    /// `seal(text, key: BOX_KEY)`: the text, for who holds the key.
+    Seal,
+    /// `unseal(sealed, key: BOX_KEY)`: the text again, or none.
+    Unseal,
+    /// `sign(text, key: BOX_KEY)`: a mark only who holds the key can make.
+    Sign,
+    /// `signed(text, mark, key: BOX_KEY)`: whether it is that mark.
+    Signed,
 }
+
+/// Those a step makes with a key (`crate::seals`).
+pub const WITH_A_KEY: [Making; 4] = [Making::Seal, Making::Unseal, Making::Sign, Making::Signed];
 
 impl Making {
     pub fn word(self) -> &'static str {
@@ -4638,6 +4649,10 @@ impl Making {
             Making::Run => "run_id",
             Making::Version => "run_version",
             Making::Setting => "env",
+            Making::Seal => "seal",
+            Making::Unseal => "unseal",
+            Making::Sign => "sign",
+            Making::Signed => "signed",
         }
     }
 
@@ -4654,12 +4669,18 @@ impl Making {
             Making::Run => "run.named",
             Making::Version => "version.read",
             Making::Setting => "env.read",
+            Making::Seal => "text.sealed",
+            Making::Unseal => "text.unsealed",
+            Making::Sign => "text.signed",
+            Making::Signed => "mark.checked",
         }
     }
 
     pub fn ty(self) -> Type {
         match self {
             Making::Length | Making::Chance => Type::Int,
+            Making::Unseal => Type::Optional(Box::new(Type::Text)),
+            Making::Signed => Type::Bool,
             Making::Worked => {
                 let one = Type::Named(crate::staff::WORKED.to_string());
                 Type::List(Box::new(one))
@@ -4677,6 +4698,9 @@ pub struct Made {
     /// What it is given: the two ends of a `random`; the variable an `env`
     /// reads, and what stands for it where it is not set.
     pub args: Vec<Expr>,
+    /// The variables whose keys it is made with: more than one while a key is
+    /// being changed for another.
+    pub keys: Vec<KeyVar>,
     pub line: usize,
     pub num: usize,
     pub def: u32,

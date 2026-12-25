@@ -44,19 +44,59 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 36] = [
-    "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
-    "db", "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public",
-    "private", "let", "skill", "rubric", "lessons", "tenant", "quota", "zone", "sandbox",
-    "package", "lock", "shift", "trial", "webhook", "failures",
+const TOP: [&str; 43] = [
+    "workflow",
+    "task",
+    "agent",
+    "type",
+    "enum",
+    "fn",
+    "trait",
+    "impl",
+    "rule",
+    "tools",
+    "api",
+    "db",
+    "handlers",
+    "signal",
+    "policy",
+    "team",
+    "test",
+    "eval",
+    "use",
+    "import",
+    "public",
+    "private",
+    "let",
+    "skill",
+    "rubric",
+    "lessons",
+    "tenant",
+    "quota",
+    "zone",
+    "sandbox",
+    "package",
+    "lock",
+    "shift",
+    "trial",
+    "webhook",
+    "failures",
+    "program",
+    "queue",
+    "notes",
+    "memory",
+    "knowledge",
+    "session",
+    "main",
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 38] = [
+const STEPS: [&str; 46] = [
     "undo", "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail",
     "emit", "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield",
     "agent", "agents", "access", "budget", "schedule", "expose", "route", "before", "after", "on",
-    "break", "continue", "hold", "race", "calls", "stop",
+    "break", "continue", "hold", "race", "calls", "stop", "try", "together", "note", "add",
+    "close", "version", "tags", "metadata",
 ];
 
 /// The words that begin a line of a test.
@@ -111,7 +151,7 @@ const AGENT: [&str; 41] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 25] = [
+const TASK: [&str; 26] = [
     "label",
     "by",
     "system",
@@ -136,6 +176,7 @@ const TASK: [&str; 25] = [
     "within",
     "quiet",
     "reuse",
+    "metadata",
     "on",
 ];
 

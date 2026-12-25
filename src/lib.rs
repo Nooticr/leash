@@ -143,6 +143,7 @@ pub mod runtime;
 pub mod sampling;
 pub mod schedule;
 pub mod scoring;
+pub mod seals;
 pub mod seen;
 pub mod sent;
 pub mod serve;
@@ -4402,8 +4403,8 @@ pub struct Need {
     pub required: bool,
 }
 
-/// The variables its workflows read as values: which workflow, the name, and
-/// whether nothing stands in for it.
+/// The variables its workflows read as values, or seal and sign with: which
+/// workflow, the name, and whether nothing stands in for it.
 fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
     fn walk(w: &str, steps: &[ast::Step], out: &mut Vec<(String, String, bool)>) {
         for s in steps {
@@ -4411,6 +4412,9 @@ fn settings(f: &ast::File) -> Vec<(String, String, bool)> {
                 if let (ast::Making::Setting, Some(ast::Expr::Lit(v))) = (u.what, u.args.first()) {
                     let var = v.as_str().unwrap_or_default().to_string();
                     out.push((w.to_string(), var, u.args.len() == 1));
+                }
+                for k in &u.keys {
+                    out.push((w.to_string(), k.var.clone(), !k.per_tenant));
                 }
             }
             if let ast::Step::Workflow(inner) = s {

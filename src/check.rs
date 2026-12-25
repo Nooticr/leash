@@ -162,7 +162,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 179] = [
+pub const EVENT_KINDS: [&str; 183] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -222,6 +222,10 @@ pub const EVENT_KINDS: [&str; 179] = [
     "run.named",
     "version.read",
     "env.read",
+    "text.sealed",
+    "text.unsealed",
+    "text.signed",
+    "mark.checked",
     "payment.signed",
     "mandate.signed",
     "lock.waiting",
@@ -5245,7 +5249,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `in_turn(team)`, `run_id()`, `env(\"NAME\")`) or is given (`hold desk(one of team) -> {n}`){}",
+                                "test \"{}\": `{n}` is neither in `use context`, nor one of the team's metrics, nor something the program makes (`let {n} = uuid()`, `random(1, 6)`, `in_turn(team)`, `run_id()`, `env(\"NAME\")`, `unseal(text, key: BOX_KEY)`) or is given (`hold desk(one of team) -> {n}`){}",
                                 t.name,
                                 if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
                                     format!(" (nor a note of `{}`)", t.workflow)
@@ -9217,6 +9221,10 @@ impl<'a> Checker<'a> {
             ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),
+            ("seal", "let sealed = seal(text, key: BOX_KEY)"),
+            ("unseal", "let text = unseal(sealed, key: BOX_KEY)"),
+            ("sign", "let mark = sign(text, key: BOX_KEY)"),
+            ("signed", "let ours = signed(text, mark, key: BOX_KEY)"),
             ("run_version", "let version = run_version()"),
             ("run_id", "let id = run_id()"),
         ];
