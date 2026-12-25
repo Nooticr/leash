@@ -240,9 +240,9 @@ pub(crate) fn command(
     cmd.args(&argv)
         .current_dir(dir)
         .env_clear()
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::reply::opens(&mut cmd, args);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -257,6 +257,8 @@ pub(crate) fn command(
             cmd.env(name, v);
         }
     }
+    // What this call gives it, with the values.
+    cmd.envs(crate::reply::variables(args)?);
     cmd.env("LEASH_CALL_KEY", key);
     // This call's own mark, unique to it, which whatever it starts inherits.
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -295,6 +297,8 @@ pub fn run(
 ) -> Result<Value, String> {
     let (mut cmd, mark) = command(dir, program, args, key, set)?;
     let mut child = cmd.spawn().map_err(|e| not_started(dir, program, &e))?;
+    crate::reply::feed(&mut child, args);
+    let all = crate::reply::wanted();
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     // Read on threads that report back, so that output held open by
@@ -370,13 +374,20 @@ pub fn run(
     let second = read_err
         .recv_timeout(Duration::from_secs(1))
         .map_err(|_| held)?;
-    if whole && first.1 {
+    if whole && (first.1 || all && second.1) {
         return Err(crate::amount::too_much(
             &format!("`{program}` printed"),
             "have it write a file, or print less",
         ));
     }
     let (stdout, stderr) = (text(first), text(second));
+    if all {
+        return Ok(crate::reply::made(
+            crate::reply::code(&status),
+            &stdout,
+            &stderr,
+        ));
+    }
     // `diff`, a linter and a test runner end with 1 to say what they found, and
     // print it; `grep` says so of having found nothing. Any other that ends with
     // 1 and prints nothing has said no (`test -f`, `false`, a script's `exit 1`).

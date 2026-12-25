@@ -115,6 +115,7 @@ pub mod parts;
 mod pass;
 pub mod pause;
 pub mod people;
+mod pipe;
 pub mod plan;
 pub mod policy_scope;
 pub mod private;
@@ -125,6 +126,7 @@ pub mod recorded;
 pub mod redact;
 pub mod repl;
 mod repl_line;
+mod reply;
 mod required;
 pub mod rest;
 pub mod retention;
@@ -271,24 +273,23 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     errs
 }
 
-fn verify_as_written(file: &mut ast::File) -> Vec<String> {
+/// What every pass takes for done: the types the engine gives, the names
+/// linked, what is said once for many steps written into each. One place, for
+/// the compiler and for the analyzer, which reads a program that has errors.
+/// What is refused on the way and leaves the rest readable goes to `aside`;
+/// past what is given back, nothing else can be read.
+pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<String> {
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
-    let errs = code::settle(file);
-    if !errs.is_empty() {
-        return errs;
-    }
+    aside.extend(code::settle(file));
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     // What begins at a shift's own moments is given them first.
-    let mut errs = shift::settle(file);
-    errs.extend(choice::check(file));
-    if !errs.is_empty() {
-        return errs;
-    }
+    aside.extend(shift::settle(file));
+    aside.extend(choice::check(file));
     if let Some((z, _)) = file.zone.clone().filter(|(z, _)| zone::parse(z).is_ok()) {
         for w in &mut file.workflows {
             for s in &mut w.body.schedules {
@@ -303,6 +304,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     errs.extend(staff::derive_types(file));
     errs.extend(endpoint::derive_types(file));
     errs.extend(others::derive_types(file));
+    errs.extend(reply::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
     errs.extend(generic::prepare(file));
@@ -318,6 +320,15 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     desks::apply(file);
     webhook::give_roles(file);
     staff::of_the_case(file);
+    errs
+}
+
+fn verify_as_written(file: &mut ast::File) -> Vec<String> {
+    let mut aside = vec![];
+    let mut errs = prepared(file, &mut aside);
+    if !aside.is_empty() {
+        return aside;
+    }
     if errs.is_empty() {
         about::begin();
         errs = check::check(file);

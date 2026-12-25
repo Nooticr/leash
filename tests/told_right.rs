@@ -180,7 +180,7 @@ fn a_message_names_what_the_program_holds() {
 use roles { owner }
 workflow play(n: Int) -> Int { ensure n > 0  return n }
 main {
-  run play(0) { on fail { notify owner "not played"  skip } }
+  run play(0) { within: 20s }
 }
 "#,
     );

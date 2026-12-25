@@ -1277,7 +1277,13 @@ impl Host for TestHost<'_> {
                             false => Err(why),
                         }
                     }
-                    said => eval_in(self.file, said.expr(), &Value::Null),
+                    said => {
+                        let v = eval_in(self.file, said.expr(), &Value::Null)?;
+                        match crate::reply::ends(self.file, full) {
+                            true => crate::reply::as_read(short, v),
+                            false => Ok(v),
+                        }
+                    }
                 }
             }
             // The run hears of it as of any tool that failed, and may well go

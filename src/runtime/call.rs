@@ -492,6 +492,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         let began = Instant::now();
         let whole = crate::amount::Whole::when(true);
+        // `-> r: ProcessReply`: however it ends is its answer.
+        let all = crate::reply::Wanted::when(crate::reply::is(&c.out_type));
         // From here: what a person took to say yes is not of it.
         let due = crate::quiet::Due::of(limit);
         let own = if self.host.answers_for(&full) {
@@ -511,7 +513,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => self.tool_from(a, None, &full, &args, &key),
         };
         drop(due);
-        drop(whole);
+        drop((whole, all));
         // What the tool's own declaration says of its failures,
         // and the kind the failure is of.
         let rules: Vec<failure::FailRule> = self

@@ -254,7 +254,10 @@ fn a_program_with_many_mistakes_has_them_all_said_at_their_places() {
         ("main.leash:10:7", "(line 9 seems to lack its end)"),
         ("main.leash:16:1", "an `fn` ends on the value it gives"),
         ("main.leash:21:3", "`a = ...` is no step"),
-        ("main.leash:22:3", "there is no `try`"),
+        (
+            "main.leash:22:3",
+            "a `try` is followed by what is done when one of its steps fails",
+        ),
         ("main.leash:26:3", "the `[` of line 25 is still open"),
         ("main.leash:27:3", "there is no `while`"),
         ("main.leash:31:14", "expected a value"),

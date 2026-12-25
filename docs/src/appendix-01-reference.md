@@ -2837,8 +2837,8 @@ speaks of them as `leash.<tool>`.
 | `contains` | `text: Text, part: Text` | `Bool` |
 | `pass` | `run: Text`, `at: Text`; `minutes: Int` if wanted | `Text`: a key to look at one run for a few minutes ([A pass to one run](ch15-02-serving.md#a-pass-to-one-run)) |
 | `count` | `name: Text`; `by: Int`, `labels: Map<Text, Text>`, `describe: Text` if wanted | how much was added: a counter of yours on the server's `/metrics` |
-| `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
-| `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
+| `run_python`, `run_js` | `code: Text`; from the program alone, `args: List<Text>`, `stdin: Text`, `env: Map<Text, Text>`, `folder: Text` | `Text`: what the code printed, run in the sandbox; or a [`ProcessReply`](#programs-of-the-machine) |
+| `run_shell` | `script: Text`; the same four | `Text`: what the bash script printed, then its error output; or a `ProcessReply` |
 | `read_file` | `path`; `from_line`, `lines` if wanted | the file's text, or the lines asked for |
 | `list_files`, `file_exists` | `path` | its names; `Bool` |
 | `write_file` | `path`, `text` | what was written (never `*.leash`, `.env`, a journal) |
@@ -3060,7 +3060,9 @@ test "the answer names its page" {
 ### Programs of the machine
 
 ```leash,fragment
-tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]
+               [reads: [<program>, ...] | all]  [untrusted: [<program>, ...] | all]  [timeout: <duration>] }
+call <program>(args: [<text>, ...]  [, stdin: <text>]  [, env: <Map<Text, Text>>]) -> <name>: Text | ProcessReply
 ```
 
 **Meaning.** Each program listed is a tool that takes `args: List<Text>` and
@@ -3069,7 +3071,9 @@ answers what it printed. `redis-cli` is called as `redis_cli`; `"clang++" as cla
 links are refused (`v1..v2`, two names, is not a path). Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
 environment are passed, and the variables `env` names. `paths: any` lets arguments name places outside `root`. A program that ends with an
 error fails the call; one that ends with 1 and prints nothing does too, but for those that look for something (`grep`, `rg`, `diff`…), for which
-that is the answer "none". A set with `allow` has no `url`, `use` or `tool`.
+that is the answer "none". Read as a `ProcessReply { code: Int, output: Text, errors: Text }`, a type every program has, however it ended is an answer. `stdin` and
+`env` are given by the program, in a `call` or in a task's `tools: [jq(stdin: doc)]`, and never by an agent.
+A program acts unless the set `reads` it, and what it prints is as untrusted as what it was given. A set with `allow` has no `url`, `use` or `tool`.
 This keeps mistakes inside the directory; it is not a sandbox.
 `start_process` runs a listed program that keeps running (a dev server);
 `process_output`, `wait_process` and `stop_process` follow it, and every

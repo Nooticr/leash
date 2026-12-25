@@ -1345,6 +1345,11 @@ fn told_apart(groups: &[Vec<&Value>], loops: &HashSet<String>) -> Option<Vec<Str
         match v {
             Value::String(s) => s.chars().count() <= 120 && !s.contains('\n'),
             Value::Number(_) | Value::Bool(_) => true,
+            // The arguments of a program, the words of a search.
+            Value::Array(items) => {
+                let short = |x: &Value| x.as_str().is_some_and(|s| !s.contains('\n'));
+                items.iter().all(short) && v.to_string().chars().count() <= 160
+            }
             _ => false,
         }
     }
@@ -1404,6 +1409,10 @@ fn told_apart(groups: &[Vec<&Value>], loops: &HashSet<String>) -> Option<Vec<Str
     };
     let written = |v: &Value| match v {
         Value::String(s) => quoted(s),
+        Value::Array(items) => {
+            let each = items.iter().filter_map(Value::as_str).map(quoted);
+            format!("[{}]", each.collect::<Vec<_>>().join(", "))
+        }
         other => other.to_string(),
     };
     let apart = |sets: &[Vec<Vec<Value>>]| {
@@ -1669,12 +1678,23 @@ impl Writer<'_> {
         }
         for name in names {
             let ty = self.file.contract(name).and_then(|c| c.output.clone());
+            // All that a program gave back stands in the run as JSON.
+            let whole = self.file.asked.contains(crate::reply::REPLY)
+                && crate::reply::ends(
+                    self.file,
+                    &self.file.full_tool(name).unwrap_or_else(|| name.clone()),
+                );
             let places: Vec<(&Value, Vec<Says>)> = tape
                 .tools
                 .iter()
                 .filter(|(n, _, _)| n == name)
                 .map(|(_, args, says)| {
                     let mut says = says.clone();
+                    for s in says.iter_mut().filter(|_| whole) {
+                        if let Says::Returns(v) = s {
+                            *v = crate::reply::kept(v).unwrap_or(v.take());
+                        }
+                    }
                     once_over(&mut says);
                     (args, says)
                 })
@@ -1694,7 +1714,14 @@ impl Writer<'_> {
                 let what = format!("tool `{name}`");
                 let parts: Vec<String> = says
                     .iter()
-                    .filter_map(|s| self.says(s, ty.as_ref(), &what))
+                    .filter_map(|s| match s {
+                        Says::Returns(v) if whole && v.is_object() => {
+                            let reply = Type::Named(crate::reply::REPLY.into());
+                            let said = lit(v, Some(&reply), self.file, 4).ok()?;
+                            Some(format!("returns {} {said}", crate::reply::REPLY))
+                        }
+                        s => self.says(s, ty.as_ref(), &what),
+                    })
                     .enumerate()
                     .map(|(i, s)| match i {
                         0 => s,

@@ -712,28 +712,9 @@ fn read(path: &str) -> Report {
     // What a value is given to is settled first: past a refusal there,
     // nothing else can be read.
     let mut found: Vec<(&'static str, String)> = vec![];
-    // A schedule at a shift has its moments from there, as in the compiler.
-    found.extend(
-        crate::shift::settle(&mut file)
-            .into_iter()
-            .map(|e| ("rules", e)),
-    );
-    // The type of a turn of each session, before anything reads a type.
-    let mut linked = crate::memory::derive_types(&mut file);
-    linked.extend(crate::failure::derive_types(&mut file));
-    linked.extend(crate::work::derive_types(&mut file));
-    linked.extend(crate::endpoint::derive_types(&mut file));
-    linked.extend(crate::others::derive_types(&mut file));
-    linked.extend(crate::generic::prepare(&mut file));
-    if linked.is_empty() {
-        linked = crate::link::link(&mut file);
-    }
-    // What each agent holds its tasks to is written into them first, as the
-    // compiler does.
-    if linked.is_empty() {
-        linked = crate::house::apply(&mut file);
-    }
-    crate::desks::apply(&mut file);
+    let mut aside = vec![];
+    let linked = crate::prepared(&mut file, &mut aside);
+    found.extend(aside.into_iter().map(|e| ("rules", e)));
     let mut broke = false;
     if linked.is_empty() {
         crate::about::begin();

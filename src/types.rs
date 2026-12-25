@@ -7362,7 +7362,12 @@ impl<'a> Typer<'a> {
                         }
                         t => t,
                     };
-                    if out != read && out != &c.out_type {
+                    // A program that ends may be read as all it gives back.
+                    let all = crate::reply::is(read)
+                        && self.f.asked.contains(crate::reply::REPLY)
+                        && (self.f.full_tool(&c.tool))
+                            .is_some_and(|full| crate::reply::ends(self.f, &full));
+                    if out != read && out != &c.out_type && !all {
                         self.err(
                                 c.line,
                                 format!(

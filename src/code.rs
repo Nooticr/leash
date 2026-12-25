@@ -182,11 +182,16 @@ pub fn call(
         let way = sandbox
             .filter(|s| !s.network.is_empty())
             .map(|s| Way::new(&s.network, s.egress.clone(), !writes));
-        let out = run_by(lang, code, reads, folder.as_deref(), limits, way.as_ref());
+        let start = Start {
+            limits,
+            given: args,
+            way: way.as_ref(),
+        };
+        let out = run_by(lang, code, reads, folder.as_deref(), start);
         if let Some(way) = way {
             REACHED.with(|r| *r.borrow_mut() = way.reached());
         }
-        out.map(Value::String)
+        out
     })())
 }
 
@@ -406,18 +411,33 @@ pub fn run(
     folder: Option<&Path>,
     limits: Limits,
 ) -> Result<String, String> {
-    run_by(lang, code, inputs, folder, limits, None)
+    let start = Start {
+        limits,
+        given: &Value::Null,
+        way: None,
+    };
+    let said = run_by(lang, code, inputs, folder, start)?;
+    Ok(said.as_str().unwrap_or("").to_string())
 }
 
-/// The same, with a way out to the hosts the program names.
+/// How a piece of code is started: what it may take, what the program gives
+/// it (`args`, `stdin`, `env`), and a way out to the hosts it names.
+#[derive(Clone, Copy)]
+struct Start<'a> {
+    limits: Limits,
+    given: &'a Value,
+    way: Option<&'a Way>,
+}
+
+/// Runs it as `start` says, and answers what it printed, or all that came
+/// back where the call is read as a `ProcessReply`.
 fn run_by(
     lang: Lang,
     code: &str,
     inputs: &Value,
     folder: Option<&Path>,
-    limits: Limits,
-    way: Option<&Way>,
-) -> Result<String, String> {
+    start: Start,
+) -> Result<Value, String> {
     if code.trim().is_empty() {
         return Err(format!(
             "nothing was given: write {} to run in `{}`",
@@ -432,8 +452,8 @@ fn run_by(
     let own = std::env::temp_dir().join(format!("{OWN}{}-{}", std::process::id(), stamp()));
     std::fs::create_dir_all(&own).map_err(|e| format!("cannot make a folder to run in: {e}"))?;
     let had = folder.is_some_and(|f| f.join(".git").is_dir());
-    let out = run_in(lang, &own, folder, code, inputs, limits, way);
-    let out = out.map_err(|why| why + &way.map(Way::note).unwrap_or_default());
+    let out = run_in(lang, &own, folder, code, inputs, start);
+    let out = out.map_err(|why| why + &start.way.map(Way::note).unwrap_or_default());
     let _ = std::fs::remove_dir_all(&own);
     let gone = folder.map_or(vec![], |f| unmake_repositories(f, had));
     if gone.is_empty() {
@@ -447,7 +467,12 @@ fn run_by(
             .join(", ")
     );
     match out {
-        Ok(said) => Ok(said + &note),
+        Ok(Value::String(said)) => Ok(Value::String(said + &note)),
+        Ok(mut all) => {
+            let errors = all["errors"].as_str().unwrap_or("").to_string();
+            all["errors"] = Value::String(errors + &note);
+            Ok(all)
+        }
         Err(why) => Err(why + &note),
     }
 }
@@ -574,9 +599,10 @@ fn run_in(
     folder: Option<&Path>,
     code: &str,
     inputs: &Value,
-    limits: Limits,
-    way: Option<&Way>,
-) -> Result<String, String> {
+    start: Start,
+) -> Result<Value, String> {
+    let Start { limits, given, way } = start;
+    let all = crate::reply::wanted();
     let limit = limits.time;
     let inputs = if inputs.is_object() {
         inputs.clone()
@@ -613,6 +639,13 @@ fn run_in(
             cmd.arg(own.join("run.js"));
         }
     }
+    let with = given[crate::reply::ARGS].as_array().into_iter().flatten();
+    for a in with.filter_map(Value::as_str) {
+        if a.contains('\0') {
+            return Err("`args`: one of them holds a zero byte".into());
+        }
+        cmd.arg(a);
+    }
     let mark = format!("{MARK}{}-{}", engine(), stamp());
     cmd.current_dir(folder.unwrap_or(own))
         .env_clear()
@@ -626,10 +659,11 @@ fn run_in(
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_PAGER", "cat")
+        .envs(crate::reply::variables(given)?)
         .env("LEASH_CALL", &mark)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::reply::opens(&mut cmd, given);
     // Packages installed in the folder it starts in are found, as Python's
     // are (`PRELUDE_PY`).
     if let Some(folder) = folder {
@@ -655,6 +689,7 @@ fn run_in(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("{} could not be started: {e}", lang.what()))?;
+    crate::reply::feed(&mut child, given);
     // The way out is open while the code runs, and shut when this ends.
     let _open = match way {
         Some(way) => Some(held.open(way).inspect_err(|_| kill_group(&mut child))?),
@@ -665,7 +700,7 @@ fn run_in(
     let mut se = child.stderr.take().unwrap();
     let whole = crate::amount::whole();
     let ro = std::thread::spawn(move || read_most(&mut so, whole));
-    let re = std::thread::spawn(move || read_most(&mut se, false));
+    let re = std::thread::spawn(move || read_most(&mut se, all && whole));
     let began = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -682,7 +717,7 @@ fn run_in(
     // the call and its output pipes close.
     stop_all(&mut child, &mark, space.as_deref());
     let (out, more) = ro.join().unwrap_or_default();
-    let (err, _) = re.join().unwrap_or_default();
+    let (err, more_err) = re.join().unwrap_or_default();
     let Some(status) = status else {
         return Err(format!(
             "{} ran past its {} seconds and was stopped",
@@ -690,7 +725,11 @@ fn run_in(
             limit.as_secs()
         ));
     };
-    if !status.success() {
+    let too_much = whole && (more || all && more_err);
+    if all && !too_much {
+        return Ok(crate::reply::made(crate::reply::code(&status), &out, &err));
+    }
+    if !all && !status.success() {
         let why = match status.code() {
             Some(c) => format!("{} ended with {c}", lang.what()),
             None => format!(
@@ -709,7 +748,7 @@ fn run_in(
         }
         return Err(said);
     }
-    if whole && more {
+    if too_much {
         return Err(crate::amount::too_much(
             &format!("{} printed", lang.what()),
             "print less, or write a file",
@@ -722,7 +761,7 @@ fn run_in(
     if answer.trim().is_empty() {
         return Ok("(it printed nothing: print what you want to see)".into());
     }
-    Ok(answer)
+    Ok(Value::String(answer))
 }
 
 /// Everything the code began, stopped: its group, whatever still carries

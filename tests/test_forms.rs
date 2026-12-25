@@ -321,7 +321,7 @@ fn the_words_for_what_is_written_another_way() {
         ),
         (
             "workflow w(why: Text) -> Text { if why != \"\" { fail why } return \"a\" }",
-            "or `fail \"{why}\"` for a value",
+            "a text stands between quotes: `fail \"{why}\"`",
         ),
         (
             "api s { url: \"https://x.example\" tool undo(id: Text) -> Text post \"/u/{id}\" \"Undo.\" }\nworkflow w(id: Text) -> Text { on cancel { call undo(id: id) } return id }",
@@ -357,7 +357,7 @@ fn the_words_for_what_is_written_another_way() {
         ),
         (
             "workflow w() -> Text { try { say \"a\" } return \"a\" }",
-            "`undo { ... }` after it",
+            "a `try` is followed by what is done when one of its steps fails",
         ),
         (
             "workflow w() -> Text { rollback { say \"a\" } return \"a\" }",

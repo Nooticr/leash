@@ -1150,8 +1150,8 @@ use tools { calc, word_count, read_file }
 | `word_count`, `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
-| `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
-| `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
+| `run_python`, `run_js` | `code: Text`; `args`, `stdin`, `env` if wanted | `Text`: what the code printed, run in the sandbox; or a [`ProcessReply`](#programs-of-the-machine) |
+| `run_shell` | `script: Text`; `args`, `stdin`, `env` if wanted | `Text`: what the bash script printed, then its error output; or a `ProcessReply` |
 | `read_file` | `path: Text`; `from_line: Int`, `lines: Int` if wanted | the file's text, or the lines asked for |
 | `list_files`, `file_exists` | `path: Text` | its names; `Bool` |
 | `write_file` | `path: Text, text: Text` | what was written |
@@ -1239,7 +1239,8 @@ sandbox the next time you use git there. Let the program make the commit, with
 A `tools` block with `allow` makes programs of the machine into tools:
 
 ```leash,fragment
-tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]  [timeout: <duration>] }
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]
+               [reads: [<program>, ...] | all]  [untrusted: [<program>, ...] | all]  [timeout: <duration>] }
 ```
 
 Each program listed is a tool that takes `args: List<Text>` and answers what
@@ -1256,6 +1257,45 @@ everything the engine can do.
 
 A program that ends with an error fails the call, with what it printed. Ending with `1` and printing nothing is a failure as well,
 except for a program that looks for something (`grep`, `rg`, `diff`, …): there it means that nothing was found.
+
+A `call` may give a program its standard input and variables of its own, and read all that came back:
+its code, what it printed, and its error output, each apart. Listing 8-9a counts the lines of a text that hold a word,
+and goes on from what a linter says, whichever way it ends:
+
+*Listing 8-9a: a program given its input, and read as a `ProcessReply` (main.leash)*
+
+```leash
+use roles { owner }
+
+tools box { allow: [grep, make]  reads: [grep] }
+
+main(letter: Text, word: Text) -> Text {
+  call grep(args: ["-c", word], stdin: letter) -> r: ProcessReply
+  if r.code > 1 { return "grep: {r.errors.trim}" }
+
+  call make(args: ["lint"], env: Map { "FORMAT": "short" }) -> lint: ProcessReply
+  if lint.code != 0 { return "{r.output.trim} lines, and to mend first: {lint.errors.trim}" }
+  return "{r.output.trim} lines, and nothing to mend"
+}
+
+test "the linter has something to say" {
+  run main(letter: "To be\nor not to be", word: "be") as owner
+  tool grep returns "2\n"
+  tool make returns ProcessReply { code: 2, output: "", errors: "page.md: no title\n" }
+  expect result == "2 lines, and to mend first: page.md: no title"
+  expect called make(args: ["lint"], env: Map { "FORMAT": "short" }) 1 times
+}
+```
+
+`ProcessReply` is a type every program has: `code: Int`, `output: Text`, `errors: Text`. Read so, a bad ending is an answer;
+one that was stopped at its time, or could not be started, is a failure still. In a test, a text is what the program printed, ending well.
+The scripts take the same: `call run_shell(script: "wc -w $1", args: [name], stdin: "", env: Map {}) -> r: ProcessReply`, and
+`args` is then `$1`, `$2` in bash and `sys.argv[1:]` in Python. An agent never writes `stdin` or `env`: the program
+gives them, in a `call` or in the task's list, `tools: [jq(stdin: doc)]`.
+
+**What a program may be given.** It may do anything, so it is taken to act: in a program that marks
+[text from outside](ch08-02-untrusted.md), none reaches it. `reads: [grep]` says of a program that it only reads what it is
+given and prints. What it prints is then as untrusted as what it was given; `untrusted: [gh]` says so of one that prints what others wrote.
 
 A listed program can also keep running while the agent works: a dev
 server, a watcher. `start_process(program: "npm", args: ["run", "dev"])`

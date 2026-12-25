@@ -2734,6 +2734,31 @@ Node.js where the machine has it.
 | `run_shell` | `script: Text` | `Text`: what the script printed, then its error output if it wrote any |
 | `run_js` | `code: Text` | `Text`: what the code printed (`console.log`) |
 
+**What a program gives them, and what comes back.** Three more inputs, which only the
+program gives (an agent is not told of them, and a call in which it writes
+one is refused), in a `call` or where a task offers the tool (`tools: [run_python(stdin: doc)]`):
+
+| Input | Is |
+|---|---|
+| `args: List<Text>` | the arguments of the script: `$1`, `$2` and `"$@"` in bash, `sys.argv[1:]` in Python, `process.argv.slice(2)` in JavaScript |
+| `stdin: Text` | its standard input. Without it, there is none: a script that reads finds the end at once |
+| `env: Map<Text, Text>` | variables of its environment, beside those it has |
+
+A script that ends badly is a failure, with what it printed. Where its ending is
+an answer to go on from, the call is read as a `ProcessReply`, a type every program has:
+
+```
+type ProcessReply { code: Int, output: Text, errors: Text }
+
+call run_shell(script: "grep -c \"$1\" | tee count.txt", args: [word], stdin: letter) -> r: ProcessReply
+if r.code != 0 { say "none: {r.errors}" }
+```
+
+However it ended is then an answer: `code` is what it ended with (128 and the number of the signal, where one
+stopped it: 137), `output` what it printed, and `errors` what it wrote on its error output, apart. What
+never ended by itself is a failure still: one stopped at its time, one that could not be started. The same
+holds of the programs a set lists (*Programs of the machine*, below).
+
 The three run the same way, in a sandbox. The code runs in a folder of its
 own, removed afterwards: `python3 -I` (no site packages of the user, nothing
 read from where it stands), `bash --noprofile --norc`, or `node`. The
@@ -2957,7 +2982,9 @@ tools cli { allow: [git, cargo] root: "." timeout: 30s }
 ```
 
 Each one is a tool that takes `args: List<Text>` and answers what it
-printed. A program whose name is none of the language's is written as it is, and called with `_` for what a name cannot have:
+printed. The program may give it `stdin: Text` and `env: Map<Text, Text>` as well, and read all that came back, `-> r: ProcessReply`, as with a
+script (*Code the model writes*, above): `call jq(args: ["-r", ".id"], stdin: doc) -> id: Text`. A name in `env` has letters, digits and `_`; `LEASH_CALL` and
+`LEASH_CALL_KEY` are the engine's. A program whose name is none of the language's is written as it is, and called with `_` for what a name cannot have:
 `allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`. Any other goes between quotes, with a name of your own where the engine's would not do:
 `allow: ["clang++" as clang]`. It is a name found on the `PATH`, never a path. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
@@ -2984,6 +3011,17 @@ a failure: `test -f`, `false` and a script's `exit 1` that says nothing ended "w
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
 
+For the rules on text from outside, a program listed may do anything: it **acts**, and is given no
+untrusted text, unless its set says that it only reads what it is given and prints:
+
+```
+tools box { allow: [jq, pandoc, gh]  reads: [jq, pandoc]  untrusted: [gh] }
+```
+
+`reads: all` is every one of them. What a program or a script prints is made of what it was given: given
+untrusted text (in `args`, `stdin`, `env`, or the script), what it answers is untrusted as well. `untrusted: [gh]` says of one that
+it prints what others wrote, whatever it is given.
+
 **Programs that keep running**, among those listed:
 
 ```
@@ -2993,7 +3031,7 @@ tools dev { allow: [npm] root: "site" }
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `start_process` | `program: Text, args: List<Text>` | `Text`: its id, `p1` |
+| `start_process` | `program: Text, args: List<Text>`; `env: Map<Text, Text>`, which only the program gives | `Text`: its id, `p1` |
 | `process_output` | `id: Text`, `since: Int` (may be left out) | `Text`: what it printed from `since` bytes on, then a line: running or how it ended, and the `since` to give next |
 | `wait_process` | `id: Text, seconds: Int` | `Text`: how it ended, or that it still runs after that long (600 at most), and the end of what it printed |
 | `stop_process` | `id: Text` | `Text`: that it was stopped, and the end of what it printed |

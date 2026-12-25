@@ -536,19 +536,8 @@ test "one of them fails" {{
     let reports = program.test();
     assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
     for (then, why) in [
-        (
-            "{ on fail { retry 2 skip } }",
-            "what an agent in it tries again and whom it tells is said in `review` itself",
-        ),
-        (
-            "{ on fail transient { skip } }",
-            "is `skip`, to go on without it",
-        ),
-        ("{ }", "is `skip`, to go on without it"),
-        (
-            "{ within: 20s }",
-            "`run review(...) -> first { on fail { skip } }`",
-        ),
+        ("{ }", "leave them out, or say what is done when it fails"),
+        ("{ within: 20s }", "within"),
     ] {
         let said = match Program::parse(&src(then)) {
             Ok(_) => panic!("taken: {then}"),

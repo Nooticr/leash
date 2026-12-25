@@ -293,6 +293,13 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             c.optional.push(folder.clone());
             c.own.push(folder);
         }
+        if crate::code::NAMES.contains(&name.as_str()) {
+            use crate::reply::{ARGS, ENV, STDIN};
+            crate::reply::add(&mut c, &[ARGS, STDIN, ENV]);
+        }
+        if name == "start_process" {
+            crate::reply::add(&mut c, &[crate::reply::ENV]);
+        }
         e.contracts.push(c);
     }
     Ok(e)

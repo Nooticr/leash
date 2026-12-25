@@ -4924,7 +4924,7 @@ impl<'s> Parser<'s> {
                             continue;
                         }
                         e.names.push(tool.clone());
-                        e.contracts.push(ApiTool {
+                        let mut c = ApiTool {
                             describe: format!(
                                 "Run the `{program}` program on this machine, with these arguments, in the directory it is given; answers what it printed. Paths are inside that directory."
                             ),
@@ -4934,7 +4934,9 @@ impl<'s> Parser<'s> {
                             line: e.line,
                             name: tool,
                             ..Default::default()
-                        });
+                        };
+                        crate::reply::add(&mut c, &[crate::reply::STDIN, crate::reply::ENV]);
+                        e.contracts.push(c);
                     }
                     self.expect_sym("]")?;
                 }
@@ -5147,13 +5149,41 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.cli && (e.reads.is_some() || !e.untrusted.is_empty() || !e.once.is_empty()) {
+        if e.cli && (!e.once.is_empty() || !e.pending.is_empty()) {
             return Err(format!(
-                "line {short_line}: `tools {}` lists programs with `allow`: each one is described by the engine, not by `reads:`, `untrusted:` or `once:`",
+                "line {short_line}: `tools {}` lists programs with `allow`: `once:` and `pending:` are for the tools of a server; of a program, `reads: [...]` says that it only reads, and `untrusted: [...]` that it prints what others wrote",
                 e.name
             ));
         }
-        if e.reads.is_none() && !e.untrusted.is_empty() {
+        // A program may do anything, and is taken to act, unless the set says
+        // that it only reads.
+        if e.cli {
+            let (reads, untrusted) = (
+                e.reads.take().unwrap_or_default(),
+                std::mem::take(&mut e.untrusted),
+            );
+            for (key, list) in [("reads", &reads), ("untrusted", &untrusted)] {
+                if let Some(n) = list.iter().find(|n| *n != EVERY && !e.names.contains(n)) {
+                    let hint = e
+                        .remote
+                        .iter()
+                        .find(|(_, r)| r == n)
+                        .map(|(p, _)| format!(": it is called as `{p}` here"))
+                        .unwrap_or_else(|| ", which lists its programs in `allow: [...]`".into());
+                    return Err(format!(
+                        "line {short_line}: `{key}: [{n}]`: tools `{}` has no program `{n}`{hint}",
+                        e.name
+                    ));
+                }
+            }
+            let of = |list: &[String], n: &String| list.iter().any(|w| w == n || w == EVERY);
+            for c in &mut e.contracts {
+                c.reads = of(&reads, &c.name);
+                c.acts = !c.reads;
+                c.untrusted = of(&untrusted, &c.name);
+            }
+        }
+        if !e.cli && e.reads.is_none() && !e.untrusted.is_empty() {
             return Err(format!(
                 "line {short_line}: tools `{}` says which tools answer untrusted text, and not which only read: write `reads: [...]` beside it (`reads: []` when every tool acts)",
                 e.name
@@ -8199,7 +8229,8 @@ impl<'s> Parser<'s> {
             | crate::work::WORK
             | crate::work::ANSWER
             | crate::failure::FAILURE
-            | crate::failure::KIND => {
+            | crate::failure::KIND
+            | crate::reply::REPLY => {
                 self.asked.borrow_mut().insert(name.clone());
                 Type::Named(name)
             }

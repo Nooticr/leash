@@ -140,6 +140,16 @@ work](docs/src/ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try))
 places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 - `retry for 1h backoff 1m` goes on for an hour and no longer. `backoff 2s plus 5s` waits five seconds longer each time, and `jitter 1s to 5s` adds a part between the two.
 
+**A program of the machine, and a script, is given its input and read whole: `call jq(args: [".id"], stdin: doc) -> id: Text`.** ([Programs of the machine](docs/src/ch08-01-declaring.md#programs-of-the-machine))
+- `stdin: Text` and `env: Map { "FORMAT": "short" }`, for the programs a set lists with `allow` and for `run_shell`, `run_python` and `run_js`, which take `args: [...]` too.
+  The program gives them, in a `call` or in `tools: [jq(stdin: doc)]`; an agent never writes them. `start_process` takes `env` as well.
+- `-> r: ProcessReply` reads all that came back, `code`, `output` and `errors`, however it ended: a bad ending is then an answer to go on from, and not a failure.
+- **Security: a listed program acts.** Text marked `untrusted` could be given to a program of `allow: [...]`, and what the program printed of it was read as the program's own words.
+  Such a program is now taken to act, as a script on the program's files is, unless its set says `reads: [jq]`; and what a program or a script prints is as untrusted as what it was given.
+  Where a program of yours is refused for it, say which of the programs it lists only read.
+- An MCP server started with `command:` that stopped reading ended the engine when it was spoken to again, with every run it was playing and with nothing said (2.8.0 too). That is a failure of the one call.
+- `leash test --from` tells the calls of a program apart by their arguments: `tool sh when args == ["-c", "ls"] returns …`.
+
 **A program reads a workbook: `Client.from_csv(sheet("clients.xlsx", "Clients"))`**, `.xlsx` and `.ods`, each cell in its own column and by what it holds: a day is `2026-03-14`.
 `sheets(path)` names its sheets, and `read(path)` gives the one of a workbook that has no other. ([Files of the program](docs/src/std/functions.md#files-of-the-program))
 - **A spreadsheet shown to a model had its cells moved**: an empty cell was left out, so what followed stood under the wrong heading, and a day was a number (`46095`). **2.8.0 has this**: an agent

@@ -1176,6 +1176,29 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// A program of the machine is taken to act until its set says that it
+    /// does not: the words for that, where one is refused.
+    fn only_reads(&self, full: &str) -> String {
+        let (set, name) = full.rsplit_once('.').unwrap_or(("", full));
+        match self.f.tools.iter().any(|e| e.cli && e.name == set) {
+            true => format!(
+                ". A program listed with `allow` may do anything, and is taken to act: where `{name}` only reads what it is given and prints, say so in `tools {set}`: `reads: [{name}]`"
+            ),
+            false => String::new(),
+        }
+    }
+
+    /// What the answer of a tool is made of, beside what the tool says of
+    /// it. A program of the machine and a script work on what they are given:
+    /// what they print is as much from outside as that was. (The answer of a
+    /// service is the service's, whatever it was asked.)
+    fn made_of(&self, info: &Info, given: &T) -> T {
+        match crate::reply::ends(self.f, &info.full) {
+            true => given.clone(),
+            false => T::default(),
+        }
+    }
+
     /// What a tool answered, for an agent to read.
     fn answered(&self, tool: &str) -> V {
         let info = self.info(tool);
@@ -1369,13 +1392,15 @@ impl<'f> Taint<'f> {
                 self.side_by_side(parts)
             }
             Expr::Check(tool, args) => {
-                for (_, x) in args {
-                    self.ev(x, loc);
-                }
                 let info = self.info(tool);
+                let mut given = T::default();
+                for (_, x) in args {
+                    let v = self.ev(x, loc);
+                    given.join(&self.whole(&v));
+                }
                 let ty = self.f.contract(&info.full).and_then(|c| c.output.clone());
                 V {
-                    t: self.answer(&info),
+                    t: self.answer(&info).joined(&self.made_of(&info, &given)),
                     ty,
                 }
             }
@@ -2627,6 +2652,15 @@ impl<'f> Taint<'f> {
             let v = self.ev(a, &mut vec![]);
             read.join(&self.whole(&v));
         }
+        // A program given a value by the task prints what it made of it.
+        for x in &t.fixed {
+            let info = self.info(&x.tool);
+            for (_, e) in &x.args {
+                let v = self.ev(e, &mut vec![]);
+                let given = self.whole(&v);
+                read.join(&self.made_of(&info, &given));
+            }
+        }
         let mut origin = read.origin();
         // What a tool answers is read as well.
         let mut tools = vec![];
@@ -2733,7 +2767,11 @@ impl<'f> Taint<'f> {
                     .map(|i| format!("`{}`", i.full))
                     .collect::<Vec<_>>();
                 let undescribed = if describe.is_empty() {
-                    String::new()
+                    loose
+                        .iter()
+                        .map(|i| self.only_reads(&i.full))
+                        .find(|s| !s.is_empty())
+                        .unwrap_or_default()
                 } else {
                     format!(
                         ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`, or say which tools of the set only read in its `reads: [...]`{}",
@@ -3169,8 +3207,8 @@ impl<'f> Taint<'f> {
         handler: bool,
         args: &[(String, Expr)],
         line: usize,
-    ) {
-        let mut bad = vec![];
+    ) -> T {
+        let (mut bad, mut all) = (vec![], T::default());
         let denied = if self.private {
             crate::data_policy::denied_to_tool(self.f, None, &info.full)
         } else {
@@ -3179,6 +3217,7 @@ impl<'f> Taint<'f> {
         for (name, e) in args {
             let v = self.ev(e, &mut vec![]);
             let t = self.whole(&v);
+            all.join(&t);
             if let Some(o) = t.origin() {
                 // Private data goes to a tool the policy shuts it out of.
                 let hit: Vec<&str> = denied
@@ -3215,7 +3254,7 @@ impl<'f> Taint<'f> {
                 String::new()
             };
             let undescribed = if info.said {
-                String::new()
+                self.only_reads(&info.full)
             } else {
                 format!(
                     ". The program does not say what `{}` does: give it a contract that says `reads` or `acts`, or say which tools of its set only read in the set's `reads: [...]`",
@@ -3230,13 +3269,14 @@ impl<'f> Taint<'f> {
                 ),
             );
         }
+        all
     }
 
     fn call_step(&mut self, c: &CallStep) {
         self.line = c.line;
         let info = self.info(&c.tool);
         let handler = self.f.handlers.contains(&c.tool);
-        self.given_args(
+        let given = self.given_args(
             &format!("`call {}`", c.tool),
             &info,
             handler,
@@ -3246,7 +3286,7 @@ impl<'f> Taint<'f> {
         let t = if handler {
             T::default()
         } else {
-            self.answer(&info)
+            self.answer(&info).joined(&self.made_of(&info, &given))
         };
         self.may_fail_with(&t);
         if self.f.asked.contains(&c.out_name) {
