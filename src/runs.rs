@@ -147,10 +147,10 @@ fn why(s: &Value) -> String {
     match s["state"].as_str().unwrap_or("") {
         // What it says of itself comes first, where it says something.
         "running" | "starting" if !s["shown"].is_null() => said(&s["shown"]),
-        "done" => match s["goes_on"].as_str() {
-            Some(next) => format!("goes on as {next}"),
-            None => said(&s["output"]),
-        },
+        "done" | "cancelled" if s["goes_on"].is_string() => {
+            format!("goes on as {}", s["goes_on"].as_str().unwrap_or(""))
+        }
+        "done" => said(&s["output"]),
         "cancelled" => {
             let by = s["cancelled"]["by"].as_str().unwrap_or("");
             match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {

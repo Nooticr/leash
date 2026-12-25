@@ -1,8 +1,9 @@
 //! What the readers of the fourteenth outside round still called missing in
 //! what a program does with its data and its cases: a condition on a task, a
 //! run that begins when something changes, a signal kept for longer than two
-//! days, values of the whole program with their types, and a step that stops
-//! every run of a workflow.
+//! days, values of the whole program with their types, a step that stops
+//! every run of a workflow, a lock that says what it is for, what a run has so
+//! far, and a step redone in a run that goes on in the place of the old one.
 
 mod support_port;
 
@@ -817,4 +818,392 @@ workflow a(w: Text) -> Text {{
     };
     refused(&of(" untrusted"), "note `shop.word`, marked untrusted");
     accepted(&of(""));
+}
+
+// ---- `lock ... guards ...`
+
+const BANK: &str = r#"
+use roles { owner }
+type Balance { id: Text  cents: Int }
+memory balances: Balance by id
+notes shop { mugs: Int = 5 }
+lock account(id: Text) guards balances
+lock desk guards shop
+
+workflow move(from: Text, to: Text, cents: Int) -> Int {
+  left = hold account(from), account(to) {
+    recall balances(from) -> a
+    recall balances(to) -> b
+    remember balances(from) { cents: (a?.cents ?? 0) - cents }
+    remember balances(to) { cents: (b?.cents ?? 0) + cents }
+    yield (a?.cents ?? 0) - cents
+  }
+  return left
+}
+
+workflow open(ids: List<Text>) -> Int {
+  for id in ids { hold account(id) { remember balances(id) { cents: 0 } } }
+  n = hold desk shared { yield shop.mugs }
+  hold desk { note shop.mugs = n - 1 }
+  return n
+}
+
+workflow watcher() -> Int {
+  wait until shop.mugs > 1 timeout 1h -> ok
+  return 1
+}
+
+test "moves" {
+  given balances("a") = { id: "a", cents: 10 }
+  run move(from: "a", to: "b", cents: 4) as owner
+  expect result == 6
+}
+test "opens" { run open(ids: ["a", "b"]) as owner  expect result == 5 }
+"#;
+
+#[test]
+fn what_a_lock_guards_is_used_where_it_is_held() {
+    all_pass(BANK);
+    let with = |steps: &str| {
+        BANK.replace(
+            "workflow watcher() -> Int {",
+            &format!("workflow late(id: Text, ids: List<Text>) -> Int {{\n{steps}\n  return 1\n}}\nworkflow watcher() -> Int {{"),
+        )
+    };
+    for (steps, why) in [
+        (
+            "  remember balances(id) { cents: 1 }",
+            "`balances` is guarded by the lock `account`: change it inside `hold account(id) { ... }`",
+        ),
+        (
+            "  recall balances(id) -> b",
+            "inside `hold account(id) shared { ... }`",
+        ),
+        (
+            "  hold account(id) { remember balances(\"x\") { cents: 1 } }",
+            "Hold the one this step names, `hold account(\"x\") { ... }`",
+        ),
+        // The `id` of the loop is not the one that was held.
+        (
+            "  hold account(id) { for id in ids { remember balances(id) { cents: 1 } } }",
+            "is of another key",
+        ),
+        (
+            "  hold account(id) shared { remember balances(id) { cents: 1 } }",
+            "`account` is held `shared` here, by others at the same time too",
+        ),
+        (
+            "  note shop.mugs = 1",
+            "change it inside `hold desk { ... }`",
+        ),
+        (
+            "  if shop.mugs > 2 { say \"many\" }",
+            "read it inside `hold desk shared { ... }`",
+        ),
+    ] {
+        refused(&with(steps), why);
+    }
+    for steps in [
+        "  hold account(id) shared { recall balances(id) -> b }",
+        "  hold account(id) { if ids.len > 0 { remember balances(id) { cents: 1 } } }",
+        "  hold desk { note shop.mugs += 1 }",
+    ] {
+        accepted(&with(steps));
+    }
+}
+
+#[test]
+fn what_a_lock_may_guard_is_checked() {
+    for (line, why) in [
+        ("lock two guards shop", "the lock `desk` guards it already"),
+        ("lock two guards shp", "did you mean `shop`?"),
+        (
+            "notes till { cents: Int = 0 }\nlock two(id: Text) guards till",
+            "What guards it has no key",
+        ),
+        (
+            "notes till { cents: Int = 0 }\nlock two at most 2 guards till",
+            "A lock that guards is held by one",
+        ),
+    ] {
+        refused(&format!("{BANK}\n{line}\n"), why);
+    }
+}
+
+// ---- What a run has so far
+
+const ORDER: &str = r#"
+use roles { clerk, owner }
+use context { shop: Text }
+notes log { lines: List<Text> = [] }
+
+workflow put(x: Text) -> Text { note log.lines += [x]  return x }
+
+workflow order(id: Text) -> Text {
+  one per id
+  on cancel { notify clerk "order {id} is off" }
+  run put("reserve") -> a
+  undo { run put("unreserve") -> b }
+  ask clerk -> address: Text { label: "Where to?" }
+  run put("ship to {address}") -> c
+  undo { run put("recall from {address}") -> d }
+  ask clerk -> fine: Bool { label: "All well?" }
+  return "{address} {fine}"
+}
+"#;
+
+fn answer(d: &Path, run: &str, id: &str, value: &str) {
+    let o = leash(
+        d,
+        &[
+            "answer", run, id, "provide", "--as", "clerk", "--value", value,
+        ],
+    );
+    assert!(o.status.success(), "{}", said(&o));
+    let o = leash(
+        d,
+        &[
+            "run",
+            ".",
+            "--journal",
+            run,
+            "--as",
+            "clerk",
+            "--runs",
+            "runs",
+        ],
+    );
+    assert_ne!(o.status.code(), Some(1), "{}", said(&o));
+}
+
+fn status(d: &Path, run: &str, more: &[&str]) -> Value {
+    let o = leash(d, &[&["status", run, "--format", "json"], more].concat());
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", said(&o)))
+}
+
+fn asked(d: &Path, run: &str) -> String {
+    let s = status(d, run, &[]);
+    s["pending"][0]["id"].as_str().unwrap_or("").to_string()
+}
+
+fn log(d: &Path) -> String {
+    said(&leash(d, &["notes", ".", "log", "--runs", "runs"]))
+}
+
+/// An order whose first question is answered, and that waits on the second.
+fn ordered(name: &str) -> PathBuf {
+    let d = folder(name, ORDER);
+    let begun = [
+        "run",
+        ".",
+        "--workflow",
+        "order",
+        "--input",
+        r#"{"id":"o1"}"#,
+        "--context",
+        r#"{"shop":"s"}"#,
+        "--as",
+        "clerk",
+        "--runs",
+        "runs",
+        "--journal",
+        "runs/a.jsonl",
+    ];
+    let o = leash(&d, &begun);
+    assert_ne!(o.status.code(), Some(1), "{}", said(&o));
+    answer(&d, "runs/a.jsonl", &asked(&d, "runs/a.jsonl"), "Paris");
+    d
+}
+
+#[test]
+fn a_run_gives_the_values_it_has_when_asked() {
+    let d = ordered("values");
+    let s = status(&d, "runs/a.jsonl", &["--values", "yes"]);
+    assert_eq!(s["inputs"], json!({"id": "o1"}));
+    let of = |name: &str| {
+        let steps = s["steps"].as_array().unwrap().iter();
+        let mut its = steps.filter(|s| s["path"].as_str().unwrap().ends_with(name));
+        its.next().map(|s| s["value"].clone())
+    };
+    assert_eq!(of("/address"), Some(json!("Paris")), "{s}");
+    assert_eq!(of("/fine"), Some(Value::Null), "{s}");
+    // Only when asked: a status is read by many, and values may be long.
+    let s = status(&d, "runs/a.jsonl", &[]);
+    assert!(
+        s["inputs"].is_null() && !s.to_string().contains("\"value\""),
+        "{s}"
+    );
+}
+
+// ---- A step redone, and the run it was in ends
+
+#[test]
+fn a_run_redone_takes_the_place_of_the_old_one() {
+    let d = ordered("redo");
+    assert!(
+        log(&d).contains(r#"["reserve","ship to Paris"]"#),
+        "{}",
+        log(&d)
+    );
+    let redo = |to: &str| {
+        let args = [
+            "fork",
+            ".",
+            "runs/a.jsonl",
+            "--to",
+            to,
+            "--before",
+            "address",
+        ];
+        leash(
+            &d,
+            &[&args[..], &["--instead", "yes", "--as", "clerk"]].concat(),
+        )
+    };
+    // The new one is found from the old: beside it.
+    let o = redo("b.jsonl");
+    assert!(said(&o).contains("--to runs/b.jsonl"), "{}", said(&o));
+    let o = redo("runs/b.jsonl");
+    assert!(o.status.success(), "{}", said(&o));
+    // Cut short between the two: asked again, it goes on where it was.
+    std::fs::remove_file(d.join("runs/b.jsonl")).unwrap();
+    let o = redo("runs/c.jsonl");
+    assert!(
+        said(&o).contains("ended for `b` to go on from event 7"),
+        "{}",
+        said(&o)
+    );
+    let o = redo("runs/b.jsonl");
+    assert!(o.status.success(), "{}", said(&o));
+    // What came after the point is undone, what came before is not: the new
+    // run goes on with it.
+    let now = r#"["reserve","ship to Paris","recall from Paris"]"#;
+    assert!(log(&d).contains(now), "{}", log(&d));
+    let old = status(&d, "runs/a.jsonl", &[]);
+    assert_eq!(
+        (&old["state"], &old["goes_on"]),
+        (&json!("cancelled"), &json!("b"))
+    );
+    // Nobody is told that the order is off: it goes on.
+    let lines = std::fs::read_to_string(d.join("runs/a.jsonl")).unwrap();
+    assert!(!lines.contains("is off"), "{lines}");
+    // It is done once, and says so.
+    assert!(said(&redo("runs/c.jsonl")).contains("run `b` goes on in its place already"));
+    // The new one asks again, and holds the place there is for the order.
+    let play = [
+        "run",
+        ".",
+        "--journal",
+        "runs/b.jsonl",
+        "--as",
+        "clerk",
+        "--runs",
+        "runs",
+    ];
+    let o = leash(&d, &play);
+    assert_ne!(o.status.code(), Some(1), "{}", said(&o));
+    answer(&d, "runs/b.jsonl", &asked(&d, "runs/b.jsonl"), "Oslo");
+    let place = std::fs::read_dir(d.join("runs/.one")).unwrap();
+    let place = place
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "json"));
+    let place = std::fs::read_to_string(place.unwrap()).unwrap();
+    assert!(place.contains(r#""run":"b""#), "{place}");
+    // Stopped now, it puts right all that was done in both.
+    let o = leash(&d, &["cancel", ".", "runs/b.jsonl", "--as", "clerk"]);
+    assert!(o.status.success(), "{}", said(&o));
+    let all = r#""recall from Paris","ship to Oslo","recall from Oslo","unreserve"]"#;
+    assert!(log(&d).contains(all), "{}", log(&d));
+}
+
+#[test]
+fn a_run_that_has_ended_is_not_gone_on_in_the_place_of() {
+    let d = ordered("redo-ended");
+    let o = leash(&d, &["cancel", ".", "runs/a.jsonl", "--as", "clerk"]);
+    assert!(o.status.success(), "{}", said(&o));
+    let args = [
+        "fork",
+        ".",
+        "runs/a.jsonl",
+        "--to",
+        "runs/b.jsonl",
+        "--before",
+        "address",
+    ];
+    let o = leash(&d, &[&args[..], &["--instead", "yes"]].concat());
+    assert!(
+        said(&o).contains("the run has ended (cancelled)"),
+        "{}",
+        said(&o)
+    );
+    assert!(!d.join("runs/b.jsonl").exists());
+    let o = leash(&d, &args);
+    assert!(o.status.success(), "{}", said(&o));
+}
+
+#[test]
+fn a_server_redoes_a_step_in_the_place_of_the_old_run() {
+    let d = folder("redo-served", ORDER);
+    let s = serve(&d);
+    let (code, v) = s.post(
+        "/runs",
+        json!({"workflow": "order", "as": "clerk", "inputs": {"id": "o1"}, "context": {"shop": "s"}}),
+    );
+    assert_eq!(code, 201, "{v}");
+    let a = v["id"].as_str().unwrap().to_string();
+    let next = |run: &str, label: &str| {
+        let mut id = String::new();
+        until_s(&format!("{label} of {run}"), || {
+            let (_, v) = s.ask("GET", &format!("/runs/{run}?as=clerk"), None);
+            let q = v["pending"][0].clone();
+            id = q["id"].as_str().unwrap_or("").into();
+            q["message"] == *label
+        });
+        id
+    };
+    let say = |run: &str, label: &str, value: Value| {
+        let q = next(run, label);
+        let (code, v) = s.post(
+            &format!("/runs/{run}/answers"),
+            json!({"ask": q, "answer": "provide", "value": value, "as": "clerk"}),
+        );
+        assert_eq!(code, 200, "{v}");
+    };
+    say(&a, "Where to?", json!("Paris"));
+    next(&a, "All well?");
+    let redo = json!({"before": "address", "instead": true, "as": "clerk"});
+    let (code, v) = s.post(&format!("/runs/{a}/fork"), redo.clone());
+    assert_eq!(code, 201, "{v}");
+    assert_eq!(v["not_undone"], json!([]), "{v}");
+    let b = v["id"].as_str().unwrap().to_string();
+    let (_, old) = s.ask("GET", &format!("/runs/{a}?as=clerk"), None);
+    assert_eq!(
+        (&old["state"], &old["goes_on"]),
+        (&json!("cancelled"), &json!(b))
+    );
+    let (code, v) = s.post(&format!("/runs/{a}/fork"), redo);
+    assert_eq!(code, 409, "{v}");
+    // The order has its run: the same one begun again is that one.
+    let (_, v) = s.post(
+        "/runs",
+        json!({"workflow": "order", "as": "clerk", "inputs": {"id": "o1"}, "context": {"shop": "s"}}),
+    );
+    assert_eq!(v["id"], json!(b), "{v}");
+    say(&b, "Where to?", json!("Oslo"));
+    next(&b, "All well?");
+    // Its values, over HTTP too.
+    let (_, v) = s.ask("GET", &format!("/runs/{b}?as=clerk&values=yes"), None);
+    assert!(v["steps"].to_string().contains(r#""value":"Oslo""#), "{v}");
+    say(&b, "All well?", json!(true));
+    assert_eq!(s.output(&b), json!("Oslo true"));
+    let now = r#"["reserve","ship to Paris","recall from Paris","ship to Oslo"]"#;
+    assert!(log(&d).contains(now), "{}", log(&d));
+}
+
+fn until_s(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !ok() {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }

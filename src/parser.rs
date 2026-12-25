@@ -11628,10 +11628,21 @@ impl<'s> Parser<'s> {
             }
             most = Some(n);
         }
+        let mut guards = vec![];
+        if self.is_kw("guards") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            loop {
+                guards.push(self.ident()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
         f.locks.push(LockDecl {
             name,
             params,
             most,
+            guards,
             public: false,
             of: None,
             line,

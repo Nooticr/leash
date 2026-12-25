@@ -135,13 +135,15 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the runs of a folder (runs/), the last written to first:
                                          where each stands, what it waits for or why it ended,
                                          and what it cost
-  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json] [--values yes]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends;
                                          json: every step's state, attempts, model, tokens,
                                          checks and output, and with its program, the whole
-                                         plan as the run played it (`graph`)
+                                         plan as the run played it (`graph`); --values yes
+                                         with it: what the run was given, and what each step
+                                         gave, whole
   leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
@@ -285,7 +287,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--instead yes] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -1816,7 +1818,55 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     // fork carries it along.
     let on = leash::versions::on(&program, journal)?;
     let there = on.as_ref().unwrap_or(&program);
-    let f = leash::travel::fork(&there.file, journal, to, &back, by)?;
+    let instead = flag_on(flags, "instead");
+    let (old, new) = (std::path::Path::new(journal), std::path::Path::new(to));
+    if instead && old.parent() != new.parent() {
+        return Err(format!(
+            "--instead: the new run goes on in the place of this one, beside it: --to {}",
+            old.with_file_name(new.file_name().unwrap_or_default())
+                .display()
+        ));
+    }
+    let told = match instead {
+        true => leash::travel::told(journal)?,
+        false => None,
+    };
+    let stem = |p: &std::path::Path| p.file_stem().map(|s| s.to_string_lossy().to_string());
+    let (old, new) = (stem(old).unwrap_or_default(), stem(new).unwrap_or_default());
+    let mut may = |kept: &[Value], at: usize| {
+        if !instead {
+            return Ok(());
+        }
+        if let Some(was) = told.as_ref().filter(|t| t.at != at || t.run != new) {
+            return Err(format!(
+                "this run ended for `{0}` to go on from event {1} of it, and that one was not written: ask for it again, with --to {0}.jsonl --at {1}",
+                was.run, was.at
+            ));
+        }
+        if told.is_none() || leash::status(journal)?["state"] != "cancelled" {
+            let reason = flags.get("reason").map(String::as_str);
+            let said = leash::host::Stopped {
+                by: by.to_string(),
+                reason: reason.unwrap_or(leash::travel::GOES_ON).to_string(),
+                next: Some(leash::travel::next(&new, kept, at)),
+            };
+            leash::stop_for(&program, journal, &said)?;
+            let s = wind_up_here(&program, path, journal, flags)?;
+            if s["state"] != "cancelled" {
+                return Err(format!("{journal} is being played elsewhere, and was told to stop: ask again once it has"));
+            }
+        }
+        let first = &kept[0]["data"];
+        let dir = std::path::Path::new(journal).parent();
+        let dir = dir.map_or_else(std::path::PathBuf::new, |d| d.to_path_buf());
+        let wf = first["workflow"].as_str().unwrap_or("");
+        let held = leash::others::held_by(&program.file, wf, &first["inputs"], &dir, &old)?;
+        match held {
+            Some(place) => place.hand_over(&old, &new, leash::inbox::now_ms()),
+            None => Ok(()),
+        }
+    };
+    let f = leash::travel::fork_if(&there.file, journal, to, &back, by, None, &mut may)?;
     if on.is_some() {
         leash::versions::carry(journal, to)?;
     }
@@ -1835,6 +1885,12 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
             // A `let` leaves no record of what it gave.
             true => println!("{name} is what you gave, from here on"),
             false => println!("{name} was {}", leash::expr::short(&was, 120)),
+        }
+    }
+    if instead {
+        println!("{journal} has ended: the new run goes on in its place");
+        for left in leash::travel::not_undone(journal) {
+            eprintln!("{journal}: not undone: {left}");
         }
     }
     // As the role the run was begun by: it goes on as that one, whoever forks.
@@ -6273,6 +6329,37 @@ fn cmd_tell(
     Ok(0)
 }
 
+/// Plays what is left of a run that was told to stop, if nobody else does: its
+/// `undo` and its hooks are played here, and may begin a run or say a signal,
+/// as where it was played.
+fn wind_up_here(
+    program: &Program,
+    path_of: &str,
+    journal: &str,
+    flags: &HashMap<String, String>,
+) -> Result<Value, String> {
+    let dir = std::path::Path::new(journal).parent();
+    let dir = dir.filter(|d| !d.as_os_str().is_empty());
+    let beside = dir.map_or_else(|| ".".into(), std::path::Path::to_path_buf);
+    let path_of = path_of.to_string();
+    let env_file = flags.get("env-file").cloned();
+    let begin = begins(beside.clone(), path_of.clone(), env_file.clone(), None);
+    let board = leash::board::FileBoard(beside.join("board.json"));
+    let tenant = flags.get("tenant").map_or("", String::as_str);
+    let meet = meet_of(program, &path_of, flags, &beside, tenant)?;
+    leash::wind_up_by(program, journal, move |engine| {
+        let engine = engine.board(board).meet(meet).on_spawn(begin);
+        engine.on_signal(move |sig| {
+            for waiting in leash::inbox::waiting_for(&beside, sig) {
+                let _ = wake(&waiting, &path_of, env_file.as_ref());
+            }
+            if let Ok(p) = load(&path_of) {
+                let _ = tick_now(&p, &path_of, &beside, env_file.as_ref());
+            }
+        })
+    })
+}
+
 /// `leash cancel`: one run, by its journal, or with `--workflow` every run of
 /// a workflow that has not ended.
 fn cmd_cancel(
@@ -6331,30 +6418,8 @@ fn cmd_cancel(
     }
     let mut code = 0;
     for (i, p) in paths.iter().enumerate() {
-        // Its `undo` and its hooks are played here, and may begin a run or
-        // say a signal, as where it was played.
-        let dir = std::path::Path::new(p).parent();
-        let dir = dir.filter(|d| !d.as_os_str().is_empty());
-        let beside = dir.map_or_else(|| ".".into(), std::path::Path::to_path_buf);
-        let env_file = flags.get("env-file").cloned();
-        let begin = begins(beside.clone(), path_of.clone(), env_file.clone(), None);
-        let board = leash::board::FileBoard(beside.join("board.json"));
-        let tenant = flags.get("tenant").map_or("", String::as_str);
-        let meet = meet_of(&program, &path_of, flags, &beside, tenant)?;
-        let (heard_in, heard_by) = (beside, path_of.clone());
-        let told = leash::cancel(&program, p, role, reason).and_then(|_| {
-            leash::wind_up_by(&program, p, move |engine| {
-                let engine = engine.board(board).meet(meet).on_spawn(begin);
-                engine.on_signal(move |sig| {
-                    for waiting in leash::inbox::waiting_for(&heard_in, sig) {
-                        let _ = wake(&waiting, &heard_by, env_file.as_ref());
-                    }
-                    if let Ok(p) = load(&heard_by) {
-                        let _ = tick_now(&p, &heard_by, &heard_in, env_file.as_ref());
-                    }
-                })
-            })
-        });
+        let told = leash::cancel(&program, p, role, reason)
+            .and_then(|_| wind_up_here(&program, &path_of, p, flags));
         match told {
             Ok(s) if s["state"] == "cancelled" => {
                 println!("cancelled: {p}");
@@ -6516,7 +6581,13 @@ fn cmd_status(
     match flags.get("format").map(String::as_str) {
         None | Some("text") => {}
         Some("json") => {
-            let mut s = leash::status(path)?;
+            let values = flags
+                .get("values")
+                .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+            let mut s = match values {
+                true => leash::status_with_values(path)?,
+                false => leash::status(path)?,
+            };
             // With its program known, the whole plan, as the run played it.
             if s["events"].as_u64().unwrap_or(0) > 0 {
                 if let Some((prog, _)) = program_of_run(path, program)? {

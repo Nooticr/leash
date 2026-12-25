@@ -3942,6 +3942,9 @@ pub struct LockDecl {
     pub params: Vec<(String, Type)>,
     /// `at most 2`: how many runs may hold it at once.
     pub most: Option<i64>,
+    /// `guards balances`: what a step may only read or write while the run
+    /// holds it (`guards.rs`).
+    pub guards: Vec<String>,
     /// `public lock`: the other members of the workspace may hold it too.
     pub public: bool,
     /// Whose it is, when it is the workspace's: a `public lock` of a member,
@@ -3980,7 +3983,11 @@ impl LockDecl {
             false => format!("({})", key.join(", ")),
         };
         let most = self.most.map(|n| format!(" at most {n}"));
-        format!("{}{key}{}", self.name, most.unwrap_or_default())
+        let guards = match self.guards.is_empty() {
+            true => String::new(),
+            false => format!(" guards {}", self.guards.join(", ")),
+        };
+        format!("{}{key}{}{guards}", self.name, most.unwrap_or_default())
     }
 }
 

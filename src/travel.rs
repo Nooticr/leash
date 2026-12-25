@@ -4,12 +4,14 @@
 //! The journal is the run, and a run resumed from its journal plays what
 //! is not on record and reads back what is. So the run as it stood after
 //! any event is the journal cut there, and a fork is that cut written to a
-//! new file, with the results and inputs that were changed: playing it goes on from that point, asks again what had not
-//! been answered there, and redoes what came after. The run it came from
-//! is not touched.
+//! new file, with the results and inputs that were changed: playing it goes on
+//! from that point, asks again what had not been answered there, and redoes
+//! what came after. The run it came from is not touched, or ends in the new
+//! one's favour (`--instead`): what it did since that point is put right first.
 
 use crate::ast::{File, Step, Type};
 use crate::expr::short;
+use crate::host::Next;
 use serde_json::{json, Value};
 
 /// A point of a run one can go back to: the run as it stood after the
@@ -324,11 +326,12 @@ fn begins(file: &File, evs: &[Value], step: &str, from: &str) -> Result<usize, S
 /// it changes. Nothing is played; the new run is played (resumed) like any
 /// other.
 pub fn fork(file: &File, from: &str, to: &str, back: &Back, by: &str) -> Result<Forked, String> {
-    fork_if(file, from, to, back, by, None, &mut |_| Ok(()))
+    fork_if(file, from, to, back, by, None, &mut |_, _| Ok(()))
 }
 
 /// As `fork`, for a server: under the `id` it gives the run, and once `may`,
-/// asked with the new run's inputs when all else is right, lets it begin.
+/// asked with what the new run begins with and how many events of the old one
+/// that is, when all else is right, lets it begin.
 pub fn fork_if(
     file: &File,
     from: &str,
@@ -336,7 +339,7 @@ pub fn fork_if(
     back: &Back,
     by: &str,
     id: Option<&str>,
-    may: &mut dyn FnMut(&Value) -> Result<(), String>,
+    may: &mut dyn FnMut(&[Value], usize) -> Result<(), String>,
 ) -> Result<Forked, String> {
     if std::path::Path::new(to)
         .metadata()
@@ -380,7 +383,7 @@ pub fn fork_if(
         );
     }
     let (text, head) = crate::chain::reseal(&text, signer.as_ref());
-    may(&kept[0]["data"]["inputs"])?;
+    may(&kept, done.kept)?;
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
@@ -388,6 +391,66 @@ pub fn fork_if(
         crate::chain::keep_head(to, &h, signer.as_ref())?;
     }
     Ok(done)
+}
+
+/// The run `run`, that begins with the events `kept`, as what goes on in the
+/// place of the one they are from.
+pub fn next(run: &str, kept: &[Value], at: usize) -> Next {
+    let over = |addr: &Value| {
+        kept.iter().any(|e| {
+            e["addr"] == *addr && matches!(e["kind"].as_str(), Some("undo.done" | "undo.failed"))
+        })
+    };
+    let ready = kept
+        .iter()
+        .filter(|e| e["kind"] == "undo.ready" && !over(&e["addr"]));
+    Next {
+        run: run.to_string(),
+        at,
+        keeps: ready
+            .filter_map(|e| Some(e["addr"].as_str()?.to_string()))
+            .collect(),
+    }
+}
+
+/// Why a run ends that another goes on in the place of, where nobody says.
+pub const GOES_ON: &str = "another run goes on from an earlier point of it";
+
+/// What a run that ended could not put right, each with why.
+pub fn not_undone(journal: &str) -> Vec<String> {
+    let Ok(j) = crate::journal::Journal::existing(journal) else {
+        return vec![];
+    };
+    let left = j.of_kind("undo.failed");
+    left.map(|e| {
+        let why = e["data"]["reason"].as_str().unwrap_or("");
+        format!("{}: {why}", e["path"].as_str().unwrap_or(""))
+    })
+    .collect()
+}
+
+/// Whether another run may go on in the place of `from`, which must not have
+/// ended. One that was told to end for that already, by somebody who was cut
+/// short before the other was written, says which was to go on, and is gone on
+/// from as if it had not been.
+pub fn told(from: &str) -> Result<Option<Next>, String> {
+    let j = crate::journal::Journal::existing(from)?;
+    let word = crate::stop_word(from).or(j.cancelled());
+    if let Some(next) = word.and_then(|w| w.next) {
+        let there = std::path::Path::new(from).with_file_name(format!("{}.jsonl", next.run));
+        return match there.exists() {
+            true => Err(format!("run `{}` goes on in its place already", next.run)),
+            false => Ok(Some(next)),
+        };
+    }
+    match (j.over(), crate::stop_word(from)) {
+        (None, None) => Ok(None),
+        (None, _) => Err(format!("{from}: the run was told to stop")),
+        (Some(e), _) => Err(format!(
+            "the run has ended ({}): another goes on in the place of one that has not. Without `instead`, it is a run of its own",
+            e["kind"].as_str().unwrap_or("").trim_start_matches("run.")
+        )),
+    }
 }
 
 /// Makes these events a run of its own: its id is new, so what it asks of a

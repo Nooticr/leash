@@ -773,6 +773,22 @@ pub fn begins(
     }
 }
 
+/// The place that the run `from` holds, if a run of `workflow` with these
+/// inputs is of the same: the one that goes on for it takes it over.
+pub fn held_by(
+    file: &File,
+    workflow: &str,
+    inputs: &Value,
+    dir: &Path,
+    from: &str,
+) -> Result<Option<Place>, String> {
+    let Some(wf) = file.workflow(workflow) else {
+        return Ok(None);
+    };
+    let place = place(file, wf, inputs, dir)?;
+    Ok(place.filter(|p| p.run().as_deref() == Some(from)))
+}
+
 /// What reaches another run: whoever embeds the engine knows where it is
 /// played. Answers whether there was somebody to hear.
 pub type Reacher<'a> = std::sync::Arc<dyn Fn(&Reach) -> Result<bool, String> + Send + Sync + 'a>;

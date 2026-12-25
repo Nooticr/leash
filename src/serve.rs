@@ -4884,7 +4884,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             )
         }
         ("GET", ["runs", id]) => match readable(server, id, &req) {
-            Ok(path) => match crate::status(&path) {
+            Ok(path) => match match query_value(&req.query, "values") {
+                Some("yes" | "true") => crate::status_with_values(&path),
+                _ => crate::status(&path),
+            } {
                 Ok(mut s) => {
                     // The name it is listed by, whichever of its two it was asked
                     // for by: an application told its own id back took the two for
@@ -6284,6 +6287,14 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
                 _ => return wrong("`set` is an object: {\"draft\": \"another text\"}"),
             },
         };
+    // It ends the run it comes from, and goes on in its place.
+    let instead = match &b["instead"] {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        _ => {
+            return wrong("`instead` is true: this run ends, and the new one goes on in its place")
+        }
+    };
     let role = b["as"].as_str().unwrap_or("");
     let own = on_version(server, path).map_err(|m| (400, m))?;
     let events = crate::journal::Journal::existing(path).map_err(|m| (400, m))?;
@@ -6292,21 +6303,63 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
         .and_then(|n| own.file.workflow(n))
         .ok_or((404, "no such run".to_string()))?;
     crate::runtime::may_fork(wf, role, !back.set.is_empty()).map_err(|m| (403, m))?;
-    let id = new_id(server);
+    // Asked again, after a server that was cut short on the way: the same run.
+    let mut told = None;
+    if instead {
+        let began = first["data"]["by"].as_str().unwrap_or("");
+        crate::runtime::may_cancel(wf, role, began).map_err(|m| (403, m))?;
+        told = crate::travel::told(path).map_err(|m| (409, m))?;
+    }
+    let old = std::path::Path::new(path).file_stem();
+    let old = old.map_or_else(|| from.to_string(), |s| s.to_string_lossy().into());
+    let id = (told.as_ref()).map_or_else(|| new_id(server), |n| n.run.clone());
     let to = format!("{}/{id}.jsonl", server.runs);
     // Asked last, when all else is right: a call that is refused is no start.
     let mut code = None;
-    let mut may = |inputs: &Value| {
+    let mut may = |kept: &[Value], at: usize| {
         code = Some(400);
-        let living = one_lives(server, &wf.name, inputs, &id);
-        if let Some(run) = living.inspect_err(|m| code = Some(asked_code(m)))? {
-            code = Some(409);
-            return Err(crate::others::taken(wf, &run));
-        }
+        let inputs = &kept[0]["data"]["inputs"];
         let (file, runs) = (&server.program.file, std::path::Path::new(&server.runs));
+        let theirs = match instead {
+            true => crate::others::held_by(file, &wf.name, inputs, runs, &old)?,
+            false => None,
+        };
+        if theirs.is_none() {
+            let living = one_lives(server, &wf.name, inputs, &id);
+            if let Some(run) = living.inspect_err(|m| code = Some(asked_code(m)))? {
+                code = Some(409);
+                return Err(crate::others::taken(wf, &run));
+            }
+        }
         let now = crate::inbox::now_ms();
         crate::tenant::admit_for(file, &server.tenant, runs, now, 0, true)
             .inspect_err(|m| code = Some(begin_code(m)))?;
+        if instead {
+            code = Some(409);
+            if let Some(was) = told.as_ref().filter(|t| t.at != at) {
+                return Err(format!(
+                    "this run ended for another to go on from event {} of it, and that one was not begun: ask for that again",
+                    was.at
+                ));
+            }
+            let next = crate::travel::next(&id, kept, at);
+            let said = crate::host::Stopped {
+                by: role.to_string(),
+                reason: b["reason"]
+                    .as_str()
+                    .unwrap_or(crate::travel::GOES_ON)
+                    .to_string(),
+                next: Some(next),
+            };
+            wound_up(server, &old, path, &said).inspect_err(|m| {
+                if m.ends_with(ASK_AGAIN) {
+                    code = Some(503);
+                }
+            })?;
+            if let Some(place) = theirs {
+                place.hand_over(&old, &id, crate::inbox::now_ms())?;
+            }
+        }
         code = Some(500);
         crate::versions::carry(path, &to)
     };
@@ -6318,10 +6371,51 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
     let changed: Vec<Value> = (done.changed.iter())
         .map(|(step, was)| json!({"step": step, "was": was}))
         .collect();
-    Ok(
-        json!({"id": id, "from": from, "workflow": wf.name, "kept": done.kept,
-        "dropped": done.dropped, "changed": changed, "again": done.again}),
-    )
+    let mut said = json!({"id": id, "from": from, "workflow": wf.name, "kept": done.kept,
+        "dropped": done.dropped, "changed": changed, "again": done.again});
+    if instead {
+        said["instead"] = json!(true);
+        said["not_undone"] = json!(crate::travel::not_undone(path));
+    }
+    Ok(said)
+}
+
+const ASK_AGAIN: &str = "still putting right what it did: ask again in a moment";
+
+/// Ends a run that another goes on in the place of, and comes back once it
+/// has: what it did since is put right before any of it is done again.
+fn wound_up(
+    server: &Arc<Server>,
+    id: &str,
+    path: &str,
+    said: &crate::host::Stopped,
+) -> Result<(), String> {
+    if crate::journal::Journal::existing(path)?
+        .cancelled()
+        .is_some()
+    {
+        return Ok(());
+    }
+    crate::stop_for(&server.program, path, said)?;
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    for look in 0u32.. {
+        // Now and again: whoever plays it may just have let go of it.
+        if look % 40 == 0 {
+            spawn_run(server, id.to_string(), None);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        let s = crate::status(path)?;
+        match s["state"].as_str() {
+            Some("cancelled") => return Ok(()),
+            // It came to its end before it heard the word.
+            Some(state @ ("done" | "failed")) => return Err(format!("the run has ended: {state}")),
+            _ if std::time::Instant::now() >= until => {
+                return Err(format!("run `{id}` is {ASK_AGAIN}"))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Answers a start with the run that lives already for what it would be of

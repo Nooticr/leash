@@ -1899,10 +1899,7 @@ impl Journal {
 
 /// What a `run.cancelled` line says.
 fn stopped(e: &Value) -> crate::host::Stopped {
-    crate::host::Stopped {
-        by: e["data"]["by"].as_str().unwrap_or("").to_string(),
-        reason: e["data"]["reason"].as_str().unwrap_or("").to_string(),
-    }
+    crate::host::Stopped::read(&e["data"])
 }
 
 /// Which attempt of its step an event is of, counted from 0: its key says.

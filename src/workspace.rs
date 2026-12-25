@@ -752,6 +752,8 @@ impl<'a> Reader<'a> {
         }
         if let Some(place) = raw.file.locks.iter().position(|l| l.name == name) {
             let mut l = raw.file.locks[place].clone();
+            // What it guards there is that member's own.
+            l.guards.clear();
             l.of = Some(ast::LockOf {
                 member: member.to_string(),
                 place,

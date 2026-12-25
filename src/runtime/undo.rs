@@ -123,16 +123,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         idx: &str,
         result: R<T>,
     ) -> R<T> {
+        let halted = self.halted().unwrap_or_default();
         let (why, stopped) = match &result {
             Err(Stop::Failed(why)) => (why.clone(), false),
-            Err(Stop::Cancelled) => (self.halted().map(|s| s.reason).unwrap_or_default(), true),
+            Err(Stop::Cancelled) => (halted.reason, true),
             _ => return result,
         };
         if !any(steps) {
             return result;
         }
         let at = format!("{addr}{idx}");
-        let left = self.left_to_undo(addr, idx);
+        let mut left = self.left_to_undo(addr, idx);
+        // Another run goes on from a point of this one: what was done before
+        // it stays done.
+        if let (Some(next), true) = (&halted.next, stopped) {
+            left.retain(|l| !next.keeps.contains(&l.addr));
+        }
         if left.is_empty() && self.journal.recorded(&at, "undo.begun", 0).is_none() {
             return result;
         }

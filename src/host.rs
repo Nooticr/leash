@@ -9,13 +9,52 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A run was told to stop: by whom, and what they said of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stopped {
     pub by: String,
     pub reason: String,
+    /// It ends because another goes on in its place (`leash fork --instead`).
+    pub next: Option<Next>,
+}
+
+/// The run that goes on in the place of one, from a point of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Next {
+    /// The new run, by its journal's name.
+    pub run: String,
+    /// How many events of the old one it keeps.
+    pub at: usize,
+    /// Each `undo` that stood ready there, by its address: what it is for
+    /// stays done, and is the new run's to put right.
+    pub keeps: Vec<String>,
 }
 
 impl Stopped {
+    /// What the journal says of it.
+    pub(crate) fn data(&self) -> serde_json::Value {
+        let mut d = serde_json::json!({"by": self.by, "reason": self.reason});
+        if let Some(n) = &self.next {
+            d["goes_on"] = n.run.as_str().into();
+            d["kept"] = n.at.into();
+        }
+        d
+    }
+
+    /// As it was written down: beside the journal, or in it.
+    pub(crate) fn read(v: &serde_json::Value) -> Stopped {
+        let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let keeps = v["keeps"].as_array().into_iter().flatten();
+        Stopped {
+            by: text("by"),
+            reason: text("reason"),
+            next: v["goes_on"].as_str().map(|run| Next {
+                run: run.to_string(),
+                at: v["kept"].as_u64().unwrap_or(0) as usize,
+                keeps: keeps.filter_map(|k| k.as_str().map(String::from)).collect(),
+            }),
+        }
+    }
+
     /// `cancelled by client: no longer needed`.
     pub fn told(&self) -> String {
         let by = if self.by.is_empty() {
@@ -119,6 +158,7 @@ impl Stopper {
             s.get_or_insert(Stopped {
                 by: by.to_string(),
                 reason: reason.to_string(),
+                next: None,
             });
         }
     }

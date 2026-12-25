@@ -2531,17 +2531,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             Err(Stop::Waiting) => Outcome::Waiting,
             Err(Stop::Cancelled) => {
-                let who = self.halted().unwrap_or(crate::host::Stopped {
-                    by: String::new(),
-                    reason: String::new(),
-                });
-                self.emit(
-                    "1",
-                    &wf.name,
-                    "run.cancelled",
-                    0,
-                    json!({"by": who.by, "reason": who.reason}),
-                );
+                let who = self.halted().unwrap_or_default();
+                self.emit("1", &wf.name, "run.cancelled", 0, who.data());
                 Outcome::Cancelled(who)
             }
             Err(Stop::Failed(m)) => {
@@ -4715,10 +4706,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(Stop::Failed(m)) => Some(json!({"status": "failed", "reason": m})),
             Err(Stop::Waiting) => None,
             Err(Stop::Cancelled) => {
-                let who = self.halted().unwrap_or(crate::host::Stopped {
-                    by: String::new(),
-                    reason: String::new(),
-                });
+                let who = self.halted().unwrap_or_default();
                 self.emit(
                     addr,
                     path,
@@ -4726,7 +4714,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     0,
                     json!({"by": who.by, "reason": who.reason}),
                 );
-                Some(json!({"status": "cancelled", "reason": who.reason, "by": who.by}))
+                // Another run goes on in its place: what it is about is not
+                // over, and neither hook fires here.
+                (who.next.is_none())
+                    .then(|| json!({"status": "cancelled", "reason": who.reason, "by": who.by}))
             }
         };
         // What the hooks of a workflow told to stop do is done: they are

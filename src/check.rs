@@ -421,6 +421,9 @@ pub fn check(f: &File) -> Vec<String> {
     for (line, m) in crate::lock::check(f) {
         c.err(line, m);
     }
+    for (line, m) in crate::guards::check(f) {
+        c.err(line, m);
+    }
     for (line, m) in crate::memory::check(f) {
         c.err(line, m);
     }

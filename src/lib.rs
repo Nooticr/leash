@@ -53,6 +53,7 @@ mod footprint;
 mod form;
 pub mod format;
 pub mod generic;
+pub mod guards;
 pub mod hardening;
 pub mod history;
 pub mod host;
@@ -3108,10 +3109,7 @@ fn stop_path(journal: &str) -> String {
 fn stop_word(journal: &str) -> Option<host::Stopped> {
     let text = std::fs::read_to_string(stop_path(journal)).ok()?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    Some(host::Stopped {
-        by: v["by"].as_str().unwrap_or("").to_string(),
-        reason: v["reason"].as_str().unwrap_or("").to_string(),
-    })
+    Some(host::Stopped::read(&v))
 }
 
 /// Tells a run to stop: `role` says so, and why. The word is left beside the
@@ -3127,6 +3125,32 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// end, and that is an error. Returns the run's status, with `cancelling`
 /// set while the word has not been heard yet.
 pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
+    let said = host::Stopped {
+        by: role.to_string(),
+        reason: reason.to_string(),
+        next: None,
+    };
+    stop(program, journal, &said)
+}
+
+/// As [`cancel`], for a run that another goes on in the place of, from a
+/// point of it (`leash fork --instead`): what it did since is put right by its
+/// `undo`, what it did before stays, and neither `on cancel` nor `on finalize`
+/// is played, for what it is about goes on. The new run is written once this
+/// one has ended ([`travel::told`] says how far it got).
+pub fn stop_for(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value, String> {
+    let s = stop(program, journal, said)?;
+    let now = stop_word(journal).or(Journal::existing(journal)?.cancelled());
+    match now.map(|w| w.next.map(|n| n.run)) == Some(said.next.as_ref().map(|n| n.run.clone())) {
+        true => Ok(s),
+        false => Err(format!(
+            "{journal}: the run was told to stop already, and no other goes on in its place"
+        )),
+    }
+}
+
+fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value, String> {
+    let role = said.by.as_str();
     // The run's own version says who may stop it.
     let on = versions::on_shared(program, journal)?;
     let program = on.as_deref().unwrap_or(program);
@@ -3158,13 +3182,12 @@ pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Res
     }
     drop(j);
     // The first word stands: a second one does not rewrite who and why.
-    let mut said = serde_json::json!({
-        "by": role, "reason": reason,
-        "at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
+    let next = said.next.as_ref();
+    let mut said = said.data();
+    said["at"] = serde_json::json!(inbox::now_ms());
+    if let Some(n) = next {
+        said["keeps"] = serde_json::json!(n.keeps);
+    }
     // As in the journal: no key of this machine is written down.
     crate::redact::value(&mut said);
     match crate::private::create_new(stop_path(journal)) {
@@ -3395,18 +3418,10 @@ pub fn wind_up_by(
             let _turn = journal::take_turn(journal)?;
             let mut j = Journal::existing_for_writing(journal)?;
             if j.ended().is_none() {
-                let who = stop_word(journal).unwrap_or(host::Stopped {
-                    by: String::new(),
-                    reason: String::new(),
-                });
+                let mut said = stop_word(journal).unwrap_or_default().data();
+                said["hooks"] = "not played: the program has changed since the run began".into();
                 let name = first["workflow"].as_str().unwrap_or("");
-                j.emit(
-                    "1",
-                    name,
-                    "run.cancelled",
-                    0,
-                    serde_json::json!({"by": who.by, "reason": who.reason, "hooks": "not played: the program has changed since the run began"}),
-                );
+                j.emit("1", name, "run.cancelled", 0, said);
             }
             drop(j);
             let _ = std::fs::remove_file(stop_path(journal));
@@ -3439,6 +3454,35 @@ fn question_due(events: &[Value], ask: &Value) -> Option<u64> {
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
     standing(&Journal::existing(journal)?, journal)
+}
+
+/// The same, with the values the run has so far, whole and as data: what it was
+/// given (`inputs`), and what each step that ended gave (`value`).
+pub fn status_with_values(journal: &str) -> Result<Value, String> {
+    let j = Journal::existing(journal)?;
+    let mut s = standing(&j, journal)?;
+    let mut gave: std::collections::HashMap<&str, &Value> = Default::default();
+    for e in &j.events {
+        let of = match e["kind"].as_str().unwrap_or("") {
+            "run.started" => {
+                s["inputs"] = e["data"]["inputs"].clone();
+                continue;
+            }
+            "task.done" | "call.done" => "output",
+            "ask.answered" | "signal.received" | "follow.done" => "value",
+            _ => continue,
+        };
+        if let Some(v) = e["data"].get(of) {
+            gave.insert(e["addr"].as_str().unwrap_or(""), v);
+        }
+    }
+    for step in s["steps"].as_array_mut().into_iter().flatten() {
+        let at = step["addr"].as_str().unwrap_or("").to_string();
+        if let (Some(v), true) = (gave.get(at.as_str()), step["state"] == "done") {
+            step["value"] = (*v).clone();
+        }
+    }
+    Ok(s)
 }
 
 /// The same, from the journal itself: `journal` is where it is kept, or
