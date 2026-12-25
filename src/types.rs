@@ -380,6 +380,7 @@ fn key_of(t: &Type) -> Option<String> {
         | Type::Bool
         | Type::Url
         | Type::Money
+        | Type::Duration
         | Type::Json
         | Type::Audio
         | Type::Image
@@ -1311,6 +1312,101 @@ impl<'a> Typer<'a> {
         })
     }
 
+    /// What a list of durations gives that goes by how long each is:
+    /// `waits.sum`, `waits.contains(90s)`.
+    fn of_durations(&mut self, e: &Expr, of: &Ty, name: &str, given: usize) -> Option<Type> {
+        let Some(Type::List(inner)) = of else {
+            return None;
+        };
+        let takes = usize::from(matches!(name, "contains" | "intersect" | "minus" | "union"));
+        if **inner != Type::Duration || !crate::span::OF_LIST.contains(&name) || given != takes {
+            return None;
+        }
+        self.settled.spans.insert(e as *const Expr as usize);
+        Some(match name {
+            "sum" => Type::Duration,
+            "contains" => Type::Bool,
+            "min" | "max" | "average" => Type::Optional(Box::new(Type::Duration)),
+            _ => Type::List(inner.clone()),
+        })
+    }
+
+    /// What an operator gives when one side is a duration.
+    fn span_op(&mut self, e: &Expr, op: &str, a: &Ty, b: &Ty, line: usize) -> Ty {
+        let orders = matches!(op, ">" | "<" | ">=" | "<=");
+        let gives = if orders { Type::Bool } else { Type::Duration };
+        let (Some(x), Some(y)) = (a, b) else {
+            self.settled.spans.insert(e as *const Expr as usize);
+            return Some(gives);
+        };
+        let one = |t: &Type| *t == Type::Duration;
+        let made = match op {
+            _ if orders && one(x) && one(y) => Some(Type::Bool),
+            "+" | "-" if one(x) && one(y) => Some(Type::Duration),
+            "*" if numeric(x) || numeric(y) => Some(Type::Duration),
+            "/" if one(x) && numeric(y) => Some(Type::Duration),
+            "/" if one(x) && one(y) => Some(Type::Number),
+            _ => None,
+        };
+        if made.is_some() {
+            self.settled.spans.insert(e as *const Expr as usize);
+            return made;
+        }
+        let text = |t: &Type| *plain(t) == Type::Text;
+        let from = match e {
+            Expr::Binary(l, ..) => as_written(l).unwrap_or("day".into()),
+            _ => "day".into(),
+        };
+        let less = if op == "-" { "-" } else { "" };
+        let moved = format!("a day or a moment that is moved by a time is `{from}.later_by({less}2d)`, and a text with a time in it `\"{{name}} took {{time}}\"`");
+        let why = match op {
+            _ if matches!(x, Type::Optional(_)) || matches!(y, Type::Optional(_)) => {
+                "one of them may be none: say what stands for none with `??`"
+            }
+            "+" | "-" if text(x) => {
+                &moved
+            }
+            "+" | "-" if numeric(x) || numeric(y) => {
+                "a time goes with another time. How many times one is taken stands in parentheses: `(n + 1) * 1s`"
+            }
+            "*" => "a time is multiplied by a number: `1h * 3`, `1h * 0.5`",
+            "/" | "%" => "a time is divided by a number, or by another time: `1h / 4`, `1h / 15m`",
+            _ => "a time goes with another time: `90s`, `1h30m`; how many of a unit it is, `time.in_minutes`",
+        };
+        self.err(
+            line,
+            format!("`{op}` of {} and {}: {why}", article(x), article(y)),
+        );
+        // What it would have been is not known: `day + 30d`.
+        orders.then_some(gives)
+    }
+
+    /// What a step waits: a value that is a duration.
+    fn span_of(&mut self, e: &Expr, scopes: &Scopes, line: usize, what: &str) {
+        let got = self.expr(e, scopes, &mut vec![], line);
+        let Some(t) = got else { return };
+        let said = as_written(e).unwrap_or("n".into());
+        let why = match &t {
+            Type::Duration => return,
+            Type::Optional(inner) if **inner == Type::Duration => {
+                format!("may be none: say what stands for none, `{said} ?? 5m`")
+            }
+            t if numeric(t) => {
+                let said = if as_written(e).is_some() { said } else { format!("({said} + 1)") };
+                format!("is {}, and lacks a unit: `{said} * 1s` is that many seconds (or `* 1m`, `* 1h`, `* 1d`)", article(t))
+            }
+            t if *plain(t) == Type::Text => format!(
+                "is a text, where a duration is expected: one is written `90s` or `1h30m`, and one that a text writes is `{said}.to_duration`{}",
+                match what.starts_with("it waits") {
+                    true => format!("; up to a date or a moment it is `wait until {said}`"),
+                    false => String::new(),
+                }
+            ),
+            t => format!("is {}, where a duration is expected: `90s`, `1h30m`", article(t)),
+        };
+        self.err(line, format!("how long {what} {why}"));
+    }
+
     /// A declared type by its name: one the program declares, or one made
     /// from a type that takes types, whether the program writes it or not.
     fn decl(&self, name: &str) -> Option<std::borrow::Cow<'a, TypeDecl>> {
@@ -2050,11 +2146,17 @@ impl<'a> Typer<'a> {
                 Some(Due::At(e)) => {
                     let got = self.expr(e, scopes, &mut vec![], line);
                     let what = format!("`{word}`, a date or a moment written as a text,");
-                    self.fits(&got, &Type::Text, line, &what);
+                    match (word, got) {
+                        ("expires", Some(Type::Duration)) => {}
+                        (_, Some(Type::Duration)) => {
+                            let said = as_written(e).unwrap_or("so_long".into());
+                            self.err(line, format!("`{word}` takes a date or a moment, and this is a Duration: so long from now is `{word} in {said}`"));
+                        }
+                        (_, got) => self.fits(&got, &Type::Text, line, &what),
+                    }
                 }
                 Some(Due::Times(e, unit)) => {
-                    let how = Lasts::Times(e.clone(), unit.clone());
-                    self.lasts(&how, scopes, line, &format!("`{word}` is from now"));
+                    self.times(e, unit, scopes, line, &format!("`{word}` is from now"));
                 }
                 _ => {}
             }
@@ -2249,6 +2351,16 @@ impl<'a> Typer<'a> {
                             ": the {w} alone is `{w} {{ ...item }}`, for an `item` of the queue"
                         )
                     }
+                    (Type::Text, Type::Duration) => {
+                        ": one is written `90s` or `1h30m`, and what a text writes is `text.to_duration`".into()
+                    }
+                    (Type::Int | Type::Number, Type::Duration) => {
+                        ": a number has no unit, `n * 1s` has".into()
+                    }
+                    (Type::Duration, Type::Int | Type::Number) => {
+                        ": how many seconds it is, `time.in_seconds`".into()
+                    }
+                    (Type::Duration, Type::Text) => ": written as a text it is `\"{time}\"`".into(),
                     _ => String::new(),
                 };
                 self.err(
@@ -2497,7 +2609,12 @@ impl<'a> Typer<'a> {
                 let one =
                     text || matches!(
                         t,
-                        Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money
+                        Type::Int
+                            | Type::Number
+                            | Type::Bool
+                            | Type::Url
+                            | Type::Money
+                            | Type::Duration
                     ) || crate::sent::is_file(t)
                         || choices_of(t).is_some();
                 if one {
@@ -3639,6 +3756,9 @@ impl<'a> Typer<'a> {
                         return t;
                     }
                 }
+                if let Some(t) = self.of_durations(e, &of, name, 0) {
+                    return Some(t);
+                }
                 if of == Some(Type::Json) {
                     if let Some(t) = self.json_field(e, name, line) {
                         return t;
@@ -3658,7 +3778,7 @@ impl<'a> Typer<'a> {
             }
             Expr::Neg(x) => {
                 let t = self.expr(x, scopes, locals, line);
-                if matches!(t, Some(Type::Money | Type::Number)) {
+                if matches!(t, Some(Type::Money | Type::Number | Type::Duration)) {
                     return t;
                 }
                 self.fits(&t, &Type::Int, line, "what follows `-`");
@@ -3942,6 +4062,14 @@ impl<'a> Typer<'a> {
         let Expr::Call(o, method, args) = e else {
             return None;
         };
+        match method.as_str() {
+            crate::span::WRITTEN => return Some(Type::Duration),
+            crate::span::MS => {
+                self.span_of(o, scopes, line, "it is");
+                return Some(Type::Int);
+            }
+            _ => {}
+        }
         // `Map { "a": 1 }`, read as `[("a", 1)].to_map`: said of
         // as the map it is written as.
         if let (Expr::List(pairs), "to_map", []) = (&**o, method.as_str(), args.as_slice()) {
@@ -3961,6 +4089,19 @@ impl<'a> Typer<'a> {
             if let Some(t) = self.json_call(at, method, args, scopes, locals, line) {
                 return t;
             }
+        }
+        if let Some(gives) = self.of_durations(e, &whole, method, args.len()) {
+            for a in args {
+                if let Arg::Expr(x) = a {
+                    let got = self.expr(x, scopes, locals, line);
+                    let want = match method.as_str() {
+                        "contains" => Type::Duration,
+                        _ => Type::List(Box::new(Type::Duration)),
+                    };
+                    self.fits(&got, &want, line, &format!("what is given to `.{method}`"));
+                }
+            }
+            return Some(gives);
         }
         if let Some(Type::Map(value)) = &whole {
             let at = e as *const Expr as usize;
@@ -4823,6 +4964,11 @@ impl<'a> Typer<'a> {
                 );
                 Some(Type::Bool)
             }
+            // By how long they are: 60s is 1m.
+            "==" | "!=" if a == Some(Type::Duration) && b == Some(Type::Duration) => {
+                self.settled.spans.insert(e as *const Expr as usize);
+                Some(Type::Bool)
+            }
             "&&" | "||" => {
                 self.boolean(&a, line, &format!("the left of `{op}`"));
                 self.boolean(&b, line, &format!("the right of `{op}`"));
@@ -4874,6 +5020,11 @@ impl<'a> Typer<'a> {
                     }
                 }
                 Some(Type::Bool)
+            }
+            ">" | "<" | ">=" | "<=" | "+" | "-" | "*" | "/" | "%"
+                if a == Some(Type::Duration) || b == Some(Type::Duration) =>
+            {
+                self.span_op(e, op, &a, &b, line)
             }
             ">" | "<" | ">=" | "<=" | "+" | "-" | "*" | "/" | "%"
                 if a == Some(Type::Money) || b == Some(Type::Money) =>
@@ -5899,8 +6050,7 @@ impl<'a> Typer<'a> {
     ) {
         for (name, x) in said.exprs() {
             if let ("expires", Some(Due::Times(_, unit))) = (name, &said.expires) {
-                let how = Lasts::Times(x.clone(), unit.clone());
-                self.lasts(&how, scopes, line, "`expires` is from now");
+                self.times(x, unit, scopes, line, "`expires` is from now");
                 continue;
             }
             let got = self.expr(x, scopes, &mut vec![], line);
@@ -5908,6 +6058,9 @@ impl<'a> Typer<'a> {
             let want = Type::Optional(Box::new(Type::Text));
             if name == "attributes" {
                 self.fits(&got, &Type::Map(Box::new(Type::Text)), line, &what);
+                continue;
+            }
+            if name == "expires" && got == Some(Type::Duration) {
                 continue;
             }
             // An id, or what it is about, may be a number: it is written out.
@@ -5978,6 +6131,9 @@ impl<'a> Typer<'a> {
             if let Action::Kind(_, at, Some(w)) = a {
                 let t = self.expr(&w.cond, scopes, &mut vec![], *at);
                 self.boolean(&t, *at, &format!("`on fail ... when {}`", w.src));
+            }
+            for p in a.pauses() {
+                self.lasts(&p.how, scopes, line, "`on fail` waits");
             }
         }
     }
@@ -6054,18 +6210,26 @@ impl<'a> Typer<'a> {
         }
     }
 
-    /// How long something lasts: a number of times a duration, or up to a
-    /// moment. `what`: `it waits`, `the call may take`.
-    fn lasts(&mut self, how: &Lasts, scopes: &Scopes, line: usize, what: &str) {
-        match how {
-            Lasts::Fixed => {}
-            Lasts::Times(e, unit) => {
+    /// A number of times a duration, or one that is a value.
+    fn times(&mut self, e: &Expr, unit: &str, scopes: &Scopes, line: usize, what: &str) {
+        match e {
+            Expr::Call(e, ms, _) if ms == crate::span::MS => self.span_of(e, scopes, line, what),
+            e => {
                 let got = self.expr(e, scopes, &mut vec![], line);
                 if got != Some(Type::Int) {
                     let what = format!("how many times {unit} {what}");
                     self.fits(&got, &Type::Number, line, &what);
                 }
             }
+        }
+    }
+
+    /// How long something lasts: a number of times a duration, or up to a
+    /// moment. `what`: `it waits`, `the call may take`.
+    fn lasts(&mut self, how: &Lasts, scopes: &Scopes, line: usize, what: &str) {
+        match how {
+            Lasts::Fixed => {}
+            Lasts::Times(e, unit) => self.times(e, unit, scopes, line, what),
             Lasts::Until(e) => {
                 let got = self.expr(e, scopes, &mut vec![], line);
                 if got == Some(Type::Bool) {
@@ -7548,7 +7712,13 @@ impl<'a> Typer<'a> {
                 }
             }
             Step::Say(say) => self.parts(&say.text, scopes, say.line),
-            Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
+            Step::Wait(w) => {
+                let what = match w.limit {
+                    true => "its steps may take",
+                    false => "it waits",
+                };
+                self.lasts(&w.how, scopes, w.line, what)
+            }
             Step::Fail(x) => self.fails(x, scopes),
             Step::Call(c) => {
                 if let Some(acts) = &c.on_fail {

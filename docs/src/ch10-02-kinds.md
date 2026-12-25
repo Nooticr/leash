@@ -83,6 +83,8 @@ a task, in any order. Its parts:
   it, `jitter` takes up to half off each pause, a part that differs from run
   to run: a hundred runs that failed at the same moment do not all come back
   at the same moment.
+- A pause may also be worked out, from what the step can read and what is known of the failure: `backoff base`,
+  `backoff n * 1s jitter 0s to n * 1s`, `retry for patience`, each a [`Duration`](std/time.md#durations).
 - `when <condition>`: this section is only for the failures the condition is
   true of ([below](#a-section-with-a-condition)).
 - `wait <duration>`: a pause before each retry, the same each time. `wait`

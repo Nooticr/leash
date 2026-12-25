@@ -60,6 +60,7 @@ pub struct Parser<'s> {
     applied: Applied,
     /// The program declares a type named `Money`: the name is that type's.
     own_money: bool,
+    own_duration: bool,
     own_json: bool,
     /// The same of `Number`.
     own_number: bool,
@@ -639,6 +640,24 @@ fn named_seen(
     (toks, strs)
 }
 
+/// Whether a word is a request's, as a tool of an `api` writes it.
+fn named_method(word: &str) -> bool {
+    matches!(
+        word,
+        "get"
+            | "post"
+            | "put"
+            | "patch"
+            | "delete"
+            | "head"
+            | "options"
+            | "sql"
+            | "rpc"
+            | "operation"
+            | "method"
+    )
+}
+
 /// `lim(v)`: a name called is a rule (or a function), never a value a block
 /// binds, so a local `lim` hides nothing there.
 fn wants_call(toks: &[Token], i: usize) -> bool {
@@ -1043,6 +1062,7 @@ impl<'s> Parser<'s> {
                 })
         };
         let (own_money, own_number, own_json) = (own("Money"), own("Number"), own("Json"));
+        let own_duration = own("Duration");
         Parser {
             src,
             toks,
@@ -1064,6 +1084,7 @@ impl<'s> Parser<'s> {
             self_ty: None,
             applied: Default::default(),
             own_money,
+            own_duration,
             own_json,
             own_number,
             own_work: Default::default(),
@@ -3678,14 +3699,7 @@ impl<'s> Parser<'s> {
                         ));
                     }
                 }
-                "timeout" => match self.bump() {
-                    Tok::Dur(d) => a.timeout = Some(d),
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` is a duration: `timeout: 10m`"
-                        ))
-                    }
-                },
+                "timeout" => a.timeout = Some(self.set_time("`timeout` is a duration: `timeout: 10m`", 0)?),
                 "quiet" => a.quiet = Some(self.silence()?),
                 "rest" => a.rest = Some(self.rest_after()?),
                 "handoffs" | "handoff" | "speakers" | "agents" | "subagents" | "sub_agents"
@@ -3951,17 +3965,34 @@ impl<'s> Parser<'s> {
 
     /// `quiet: 20s`: how long an answer may say nothing.
     fn silence(&mut self) -> PResult<String> {
+        self.set_time("`quiet` is how long nothing at all may come before the wait is given up, from 1s to 24h: `quiet: 30s`", 1_000)
+    }
+
+    /// The time a setting takes: written out, `30s`, or that of a `fn` that
+    /// is one, `patience()`, which is put in its place once every file is
+    /// read (`span::settle`).
+    fn set_time(&mut self, takes: &str, least: i64) -> PResult<String> {
         let line = self.line();
         match self.bump() {
-            Tok::Dur(d)
-                if crate::expr::duration_ms(&d)
-                    .is_some_and(|ms| (1_000..=86_400_000).contains(&ms)) =>
-            {
-                Ok(d)
+            Tok::Dur(d) if crate::span::own(&d).is_some_and(|ms| ms >= least) => {
+                let most = if least == 1_000 { 86_400_000 } else { i64::MAX };
+                match crate::span::own(&d) {
+                    Some(ms) if ms > most => Err(format!("line {line}: {takes}")),
+                    _ => Ok(d),
+                }
             }
-            _ => Err(format!(
-                "line {line}: `quiet` is how long nothing at all may come before the wait is given up, from 1s to 24h: `quiet: 30s`"
-            )),
+            Tok::Ident(mut name) => {
+                while self.eat_sym("::") {
+                    name = format!("{name}::{}", self.ident()?);
+                }
+                if !self.eat_sym("(") || !self.eat_sym(")") {
+                    return Err(format!(
+                        "line {line}: {takes}, or that of a `fn`: `{name}()`"
+                    ));
+                }
+                Ok(format!("{name}()"))
+            }
+            _ => Err(format!("line {line}: {takes}")),
         }
     }
 
@@ -3970,15 +4001,7 @@ impl<'s> Parser<'s> {
         let how = "`rest` says how long it is left alone, from 1s to 24h, and after how many failures of its service in a row, from 1 to 100: `rest: 10m after 5 failures`";
         let line = self.line();
         let wrong = || Err(format!("line {line}: {how}"));
-        let long = match self.bump() {
-            Tok::Dur(d)
-                if crate::expr::duration_ms(&d)
-                    .is_some_and(|ms| (1_000..=86_400_000).contains(&ms)) =>
-            {
-                d
-            }
-            _ => return wrong(),
-        };
+        let long = self.set_time(how, 1_000)?;
         if !self.eat_kw("after") {
             return wrong();
         }
@@ -4028,17 +4051,8 @@ impl<'s> Parser<'s> {
                     }
                 }
             } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        s.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
-                            self.line()
-                        ))
-                    }
-                }
+                s.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
             } else {
                 return Err(format!(
                     "line {}: `{which}` holds {}",
@@ -4260,16 +4274,8 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.x402(&mut e)?;
             } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration of a second or more: 30s, 2m"
-                        ))
-                    }
-                }
+                e.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?);
             } else if self.setting("quiet")? {
                 e.quiet = Some(self.silence()?);
             } else if self.setting("rest")? {
@@ -5059,16 +5065,8 @@ impl<'s> Parser<'s> {
                 }
                 e.no_tenant = true;
             } else if self.setting("timeout")? {
-                match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `timeout` takes a duration of a second or more: 10s, 1m"
-                        ))
-                    }
-                }
+                e.timeout =
+                    Some(self.set_time("`timeout` takes a duration of 10ms or more: 10s, 1m", 10)?)
             } else if self.eat_kw("tool") {
                 let mut t = self.tool_contract(line, true)?;
                 // A query reads: what it answers changes nothing.
@@ -5090,6 +5088,12 @@ impl<'s> Parser<'s> {
     /// whole body is one input, as it is.
     fn request_of(&mut self, t: &mut ApiTool) -> PResult<()> {
         let line = self.line();
+        if !matches!(self.peek(), Tok::Ident(w) if named_method(w)) {
+            return self.stop(&format!(
+                "tool `{}`: its request is `get`, `post`, `put`, `patch`, `delete`, `head` or `options` (or another, `method \"PROPFIND\"`) and a path, like `get \"/contacts/{{id}}\"`",
+                t.name
+            ));
+        }
         t.method = self.ident()?;
         if t.method == "method" {
             // Any other: `method "PROPFIND" "/files/{+path}"`.
@@ -5305,7 +5309,7 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc" | "operation" | "method"))
+                    && matches!(self.peek(), Tok::Ident(m) if named_method(m))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     self.request_of(&mut t)?;
@@ -5322,6 +5326,13 @@ impl<'s> Parser<'s> {
                 {
                     return self.stop("a method beside `get`, `post`, `put`, `patch`, `delete`, `head` and `options` is named: `method \"PROPFIND\" \"/path\"`");
                 } else if self.resource(&mut t, api)? {
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(w) if w != "header" && !named_method(w))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    // `gett "/x"`: refused there, with what a request is.
+                    self.request_of(&mut t)?;
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
                 } else if api
@@ -5820,17 +5831,9 @@ impl<'s> Parser<'s> {
                         e.name
                     ));
                 }
-                "timeout" => match self.bump() {
-                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
-                        e.timeout = Some(d)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
-                            self.line()
-                        ))
-                    }
-                },
+                "timeout" => {
+                    e.timeout = Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
+                }
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
                 "rest" if !handlers => e.rest = Some(self.rest_after()?),
                 "paths" if !handlers => match self.ident()?.as_str() {
@@ -8176,7 +8179,7 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Json | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
+            Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money | Type::Duration | Type::Json | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File => {
                 crate::expr::type_name(&target)
             }
             Type::Named(n) => match self.applied.get(n) {
@@ -9082,6 +9085,7 @@ impl<'s> Parser<'s> {
             "Url" => Type::Url,
             // A type the program declares by that name is its own.
             "Money" if !self.own_money => Type::Money,
+            "Duration" if !self.own_duration => Type::Duration,
             "Json" if !self.own_json => Type::Json,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
@@ -11948,100 +11952,133 @@ impl<'s> Parser<'s> {
         Ok(v)
     }
 
-    /// `2s`, `2s up to 30s`, `2s jitter`: what follows `backoff`.
+    /// Whether a time stands next, in a policy: a duration, or one worked
+    /// out, and not the word of what the policy does then.
+    fn time_ahead(&self) -> bool {
+        const THEN: &[&str] = &[
+            "then", "notify", "ask", "skip", "abort", "escalate", "log", "call", "emit", "retry",
+            "backoff", "wait", "on", "to", "up", "by", "plus", "jitter",
+        ];
+        match self.peek() {
+            Tok::Dur(_) | Tok::Int(_) | Tok::Sym("(") => true,
+            Tok::Ident(w) => {
+                !THEN.contains(&w.as_str()) && !matches!(self.peek_n(1), Tok::Sym(":"))
+            }
+            _ => false,
+        }
+    }
+
+    /// A time of a policy: `2s`, `n * 1s`, `patience`.
+    fn pause(&mut self, word: &str, least: i64, takes: &str) -> PResult<Pause> {
+        let line = self.line();
+        if !self.time_ahead() {
+            return Err(format!("line {line}: `{word}` takes {takes}"));
+        }
+        let from = self.toks[self.pos].start;
+        let how = self.lasts(word, line, least..=PARKED_MS, takes)?;
+        let said = self.src[from..self.toks[self.pos - 1].end].to_string();
+        Ok(Pause { said, how })
+    }
+
+    /// `2s`, `2s up to 30s`, `n * 1s jitter`: what follows `backoff`.
     fn backoff(&mut self) -> PResult<Action> {
         let line = self.line();
-        let long = |d: &str| crate::expr::fine_ms(d).is_some_and(|ms| ms >= 10);
-        match self.bump() {
-            Tok::Dur(d) if long(&d) => {
-                let ms = crate::expr::fine_ms;
-                // `plus 5s`: each five seconds longer than the one before it.
-                let plus = match self.eat_kw("plus") {
-                    false => None,
-                    true => match self.bump() {
-                        Tok::Dur(p) if long(&p) => Some(p),
-                        _ => {
-                            return Err(format!(
-                                "line {line}: `backoff {d} plus` takes how much longer each wait is than the one before it: `backoff {d} plus 5s`"
-                            ))
-                        }
-                    },
-                };
-                if plus.is_some() && self.is_kw("by") {
-                    return self.err("a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both");
-                }
-                // `by 3`: each three times the one before it.
-                let by = match self.eat_kw("by") {
-                    false => None,
-                    true => {
-                        let said = match self.bump() {
-                            Tok::Int(n) => n.to_string(),
-                            Tok::Dec(d) => d,
-                            _ => String::new(),
-                        };
-                        let part = said.split_once('.').map_or("", |(_, p)| p);
-                        let hundredths = said.parse::<f64>().map(|n| (n * 100.0).round());
-                        match hundredths {
-                            Ok(n) if (100.0..=1000.0).contains(&n) && part.len() <= 2 => {
-                                Some(n as u32)
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `backoff {d} by` takes how many times longer each wait is than the one before it, from 1 (always the same) to 10: `backoff {d} by 3`, `backoff {d} by 1.5`"
-                                ))
-                            }
-                        }
-                    }
-                };
-                if by.is_some() && self.is_kw("plus") {
-                    return self.err("a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both");
-                }
-                let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
-                    false => None,
-                    true => {
-                        self.bump();
-                        self.bump();
-                        match self.bump() {
-                            Tok::Dur(m) if ms(&m) >= ms(&d) => Some(m),
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `backoff {d} up to` takes the longest wait, a duration no shorter than the first: `backoff {d} up to 1m`"
-                                ))
-                            }
-                        }
-                    }
-                };
-                let jitter = match (self.eat_kw("jitter"), self.peek().clone()) {
-                    (false, _) => Jitter::None,
-                    // `jitter 1s to 5s`: so much more, from one to the other.
-                    (true, Tok::Dur(least)) => {
-                        self.bump();
-                        let to = self.eat_kw("to");
-                        match self.bump() {
-                            Tok::Dur(most) if to && ms(&most) >= ms(&least) => {
-                                Jitter::Between(least, most)
-                            }
-                            _ => {
-                                return Err(format!(
-                                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait"
-                                ))
-                            }
-                        }
-                    }
-                    (true, _) => Jitter::Half,
-                };
-                Ok(Action::Backoff(Backoff {
-                    first: d,
-                    by,
-                    plus,
-                    most,
-                    jitter,
-                }))
+        // Of two written out, which is the longer; of others, a run says.
+        let less = |a: &Pause, b: &Pause| {
+            let ms = |p: &Pause| match p.how {
+                Lasts::Fixed => crate::expr::fine_ms(&p.said),
+                _ => None,
+            };
+            ms(a).zip(ms(b)).is_some_and(|(a, b)| a < b)
+        };
+        let first = self.pause("backoff", 10, "a duration of 10ms or more: `backoff 2s`, `backoff 200ms by 3 up to 1m`, `backoff n * 1s`, `backoff 1s plus 2s jitter`")?;
+        // `plus 5s`: each five seconds longer than the one before it.
+        let plus = match self.eat_kw("plus") {
+            false => None,
+            true => {
+                let word = format!("backoff {first} plus");
+                let takes =
+                    format!("how much longer each wait is than the one before it: `{word} 5s`");
+                Some(self.pause(&word, 10, &takes)?)
             }
-            _ => Err(format!(
-                "line {line}: `backoff` takes a duration of 10ms or more, written out: `backoff 2s`, `backoff 200ms by 3 up to 1m`, `backoff 1s plus 2s jitter`. It is not worked out: for waits that are, `repeat` the steps, with a `try` and a `wait n * 1s`"
-            )),
+        };
+        let both = "a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both";
+        if plus.is_some() && self.is_kw("by") {
+            return self.err(both);
         }
+        // `by 3`: each three times the one before it.
+        let by = match self.eat_kw("by") {
+            false => None,
+            true => {
+                let said = match self.bump() {
+                    Tok::Int(n) => n.to_string(),
+                    Tok::Dec(d) => d,
+                    _ => String::new(),
+                };
+                let part = said.split_once('.').map_or("", |(_, p)| p);
+                let hundredths = said.parse::<f64>().map(|n| (n * 100.0).round());
+                match hundredths {
+                    Ok(n) if (100.0..=1000.0).contains(&n) && part.len() <= 2 => Some(n as u32),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `backoff {first} by` takes how many times longer each wait is than the one before it, from 1 (always the same) to 10: `backoff {first} by 3`, `backoff {first} by 1.5`"
+                        ))
+                    }
+                }
+            }
+        };
+        if by.is_some() && self.is_kw("plus") {
+            return self.err(both);
+        }
+        let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
+            false => None,
+            true => {
+                self.bump();
+                self.bump();
+                let word = format!("backoff {first} up to");
+                let takes =
+                    format!("the longest wait, a duration no shorter than the first: `{word} 1m`");
+                let most = self.pause(&word, 0, &takes)?;
+                if less(&most, &first) {
+                    return Err(format!("line {line}: `{word}` takes {takes}"));
+                }
+                Some(most)
+            }
+        };
+        let jitter = match self.eat_kw("jitter") {
+            false => Jitter::None,
+            // `jitter 1s to 5s`: so much more, from one to the other.
+            true if self.time_ahead() => {
+                let least = self.pause(
+                    "jitter",
+                    0,
+                    "the least it adds, and the most: `jitter 1s to 5s`",
+                )?;
+                let takes = format!(
+                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait"
+                );
+                if !self.eat_kw("to") || !self.time_ahead() {
+                    return Err(takes);
+                }
+                let most = self.pause(
+                    "jitter",
+                    0,
+                    "the least it adds, and the most: `jitter 1s to 5s`",
+                )?;
+                if less(&most, &least) {
+                    return Err(takes);
+                }
+                Jitter::Between(Box::new(least), Box::new(most))
+            }
+            true => Jitter::Half,
+        };
+        Ok(Action::Backoff(Box::new(Backoff {
+            first,
+            by,
+            plus,
+            most,
+            jitter,
+        })))
     }
 
     /// Actions up to the closing brace, which is left for the caller.
@@ -12095,10 +12132,9 @@ impl<'s> Parser<'s> {
                     v.push(Action::InPlace);
                 }
                 if self.eat_kw("for") {
-                    if !matches!(self.peek(), Tok::Dur(_)) {
-                        return self.err("`retry for` takes how long it is tried again: `retry for 10m backoff 5s`");
-                    }
-                    v.push(Action::For(self.duration("`retry for`")?));
+                    let takes =
+                        "how long it is tried again, a second or more: `retry for 10m backoff 5s`";
+                    v.push(Action::For(self.pause("retry for", 1_000, takes)?));
                 }
                 if self.eat_kw("backoff") {
                     v.push(self.backoff()?);
@@ -12107,8 +12143,9 @@ impl<'s> Parser<'s> {
                 v.push(self.backoff()?);
             } else if self.eat_kw("wait") {
                 // `wait 1h`; alone, as long as the service said to wait.
-                if matches!(self.peek(), Tok::Dur(_)) {
-                    v.push(Action::Wait(Some(self.duration("`wait`")?)));
+                if self.time_ahead() {
+                    let takes = "a duration of a second or more: 2s, 10m, 1h, `n * 1s`";
+                    v.push(Action::Wait(Some(self.pause("wait", 1_000, takes)?)));
                 } else {
                     v.push(Action::Wait(None));
                 }
@@ -12621,7 +12658,7 @@ impl<'s> Parser<'s> {
         if self.is_sym("{") {
             return self.stop("`within` says how long the steps may take together: `try within 20m { ... } on fail { ... }`");
         }
-        let how = self.lasts(word, line, 1_000..=PARKED_MS, "1 second to 10 years, how long its steps may take together (`within 20m`, `within n * 1m`)")?;
+        let how = self.lasts(word, line, 10..=PARKED_MS, "10ms to 10 years, how long its steps may take together (`within 20m`, `within n * 1m`)")?;
         let time = self.src[from..self.toks[self.pos - 1].end].to_string();
         Ok((Within { time, how }, self.fingerprint(at)))
     }
@@ -12637,6 +12674,10 @@ impl<'s> Parser<'s> {
     ) -> Vec<Step> {
         let mut why = vec![Part::Lit("it was not done within ".into())];
         match &limit.how {
+            // A duration says itself how long it is.
+            Lasts::Times(Expr::Call(e, ms, _), _) if ms == crate::span::MS => {
+                why.push(Part::Expr((**e).clone()));
+            }
             Lasts::Times(e, unit) => {
                 why.push(Part::Expr(e.clone()));
                 why.push(Part::Lit(format!(" * {unit}")));
@@ -15428,7 +15469,16 @@ impl<'s> Parser<'s> {
         Ok(if self.eat_kw("in") {
             match self.time_from_now(&format!("{word} in"))? {
                 Some(d) => d,
-                None => return self.stop(&format!("`{word} in` takes a duration, or a number times one: `{word} in 2d`, `{word} in n * 1h`")),
+                None => {
+                    let begins = self.pos;
+                    match self.a_duration(begins) {
+                        Ok(Lasts::Times(e, unit)) if self.pos > begins => Due::Times(e, unit),
+                        _ => {
+                            self.pos = begins;
+                            return self.stop(&format!("`{word} in` takes a duration, or a number times one: `{word} in 2d`, `{word} in n * 1h`"));
+                        }
+                    }
+                }
             }
         } else if self.is_kw("by") && !matches!(self.peek_n(1), Tok::Sym("." | "(" | "?")) {
             self.bump();
@@ -15672,8 +15722,8 @@ impl<'s> Parser<'s> {
         let how = self.lasts(
             &format!("{word}:"),
             line,
-            1_000..=86_400_000,
-            &format!("1 second to 1 day (`{word}: 2m`, `{word}: n * 1s`)"),
+            10..=86_400_000,
+            &format!("10ms to 1 day (`{word}: 2m`, `{word}: n * 1s`)"),
         )?;
         let end = self.toks[self.pos - 1].end;
         Ok(Within {
@@ -15682,7 +15732,7 @@ impl<'s> Parser<'s> {
         })
     }
 
-    /// `30s`, `30s * n`, `n * 30s`: a duration, or a number times one, after
+    /// `30s`, `30s * n`, `n * 30s`, or a value that is a duration, after
     /// `word`. `takes`: which are taken, in words.
     fn lasts(
         &mut self,
@@ -15691,7 +15741,7 @@ impl<'s> Parser<'s> {
         allowed: std::ops::RangeInclusive<i64>,
         takes: &str,
     ) -> PResult<Lasts> {
-        let from = self.toks[self.pos].start;
+        let (from, begins) = (self.toks[self.pos].start, self.pos);
         // One part of a product may be small: the whole is looked at when it
         // is worked out.
         let unit = |d: String, least: i64| match crate::expr::fine_ms(&d) {
@@ -15713,26 +15763,14 @@ impl<'s> Parser<'s> {
             self.nap_unit = None;
             let times = times?;
             let said = self.src[from..self.toks[self.pos - 1].end].to_string();
-            if self.is_sym("+") || self.is_sym("-") {
-                return self.stop(&format!(
-                    "how many times a duration is waited is put in parentheses: `{word} ({said} {} ...) * 1s`",
-                    if self.is_sym("+") { "+" } else { "-" }
-                ));
-            }
             if !self.is_sym("*") || !matches!(self.peek_n(1), Tok::Dur(_)) {
                 if said.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(format!(
                         "line {line}: `{word} {said}` lacks a unit: `{word} {said}s`, `{word} {said}m`, `{word} {said}h` or `{word} {said}d`"
                     ));
                 }
-                let until = match word {
-                    "wait" => ", and `wait until day` waits up to a date or a moment",
-                    _ => "",
-                };
-                return Err(format!(
-                    "line {line}: `{word} {said}` lacks a unit: `{word} {said} * 1s` {} that many seconds (or `* 1m`, `* 1h`, `* 1d`){until}",
-                    if word == "wait" { "waits" } else { "is" }
-                ));
+                // One that has a name, or is worked out: `wait patience`.
+                return self.a_duration(begins);
             }
             self.bump();
             match self.bump() {
@@ -15740,12 +15778,19 @@ impl<'s> Parser<'s> {
                 _ => unreachable!("`mul` stops only at a `*` before a duration"),
             }
         };
-        if let Tok::Sym(op @ ("+" | "-" | "/" | "%" | "*")) = self.peek().clone() {
-            return self.stop(&format!(
-                "`{word}` takes one duration, or a number times one (`{word} n * 30s`): `{op}` does not go with it"
-            ));
+        if matches!(self.peek(), Tok::Sym("+" | "-" | "/" | "%" | "*")) {
+            return self.a_duration(begins);
         }
         Ok(how)
+    }
+
+    /// A duration as a value, from the token at `begins`: the milliseconds
+    /// it is. The types hold it to be one.
+    fn a_duration(&mut self, begins: usize) -> PResult<Lasts> {
+        self.pos = begins;
+        let e = self.expr()?;
+        let ms = Expr::Call(Box::new(e), crate::span::MS.into(), vec![]);
+        Ok(Lasts::Times(ms, "1ms".into()))
     }
 
     /// A date written as one, `2027-01-04`, as its text; nothing is read
@@ -17159,6 +17204,10 @@ impl<'s> Parser<'s> {
                 let e = Expr::Neg(Box::new(self.decimal(&d)?));
                 return self.postfix_on(e);
             }
+            if let Tok::Dur(d) = self.peek().clone() {
+                self.bump();
+                return self.postfix_on(crate::span::written(&format!("-{d}")));
+            }
             let e = self.inside(1, VALUE_TOO_DEEP, Self::unary)?;
             return Ok(Expr::Neg(Box::new(e)));
         }
@@ -17366,6 +17415,10 @@ impl<'s> Parser<'s> {
                 Ok(Expr::Lit(Value::from(n)))
             }
             Tok::Dec(d) => self.decimal(&d),
+            Tok::Dur(d) if crate::span::own(&d).is_some() => {
+                self.bump();
+                Ok(crate::span::written(&d))
+            }
             Tok::Str(s) => {
                 self.bump();
                 Ok(Expr::Str(self.parts(&s, line)?))

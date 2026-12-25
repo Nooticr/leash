@@ -4126,6 +4126,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let text = t.as_str().unwrap_or("").to_string();
         match crate::keep::moment(&text, self.zone_of_day().as_deref()) {
             Some(at) => Ok(json!(at)),
+            // `expires: how_long`, a duration: so long from now.
+            None if word == "expires" && crate::span::read(&text).is_some() => {
+                let ms = crate::number::times(&json!(crate::span::read(&text)), "1ms")
+                    .map_err(|why| Stop::Failed(format!("`{word}`: {why}")))?;
+                Ok(json!(self.clock() + ms))
+            }
             None if text.is_empty() => Ok(Value::Null),
             None => Err(Stop::Failed(format!(
                 "`{word}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
@@ -8382,7 +8388,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(c) => {
                         let n = counts.entry(c.key()).or_default();
                         *n += 1;
-                        let r = failure::retries(c.acts);
+                        let r = self.retries(c.acts, f)?;
                         let nth = failed.saturating_sub((fell.len() - i - 1) as u32);
                         let waits = r.waits_ms(f, *n, &format!("{}/{a}", self.run_id));
                         let over = self.too_late(&a, nth, r.limit, waits, i + 1 == fell.len());
@@ -8496,7 +8502,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(c) => {
                     let key = c.key();
                     let n = counts.get(&key).copied().unwrap_or(0);
-                    let r = failure::retries(c.acts);
+                    let r = self.retries(c.acts, &last)?;
                     let more = granted_kind.get(&key).copied().unwrap_or(0);
                     let late = late.get(&key).copied().unwrap_or(0);
                     if n <= r.count.saturating_add(more) && late <= more {
@@ -16033,6 +16039,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Ok(v) => Ok(v == Value::Bool(true)),
             Err(why) => Err(Stop::Failed(format!("`on fail ... when {}`: {why}", w.src))),
         }
+    }
+
+    /// How a section's retries read for this failure, with the times worked
+    /// out that are not written out.
+    fn retries(&mut self, sect: &[Action], f: &Value) -> R<failure::Retries> {
+        if sect.iter().all(|a| a.pauses().is_empty()) {
+            return Ok(failure::retries(sect));
+        }
+        let said = failure_values(f, f["reason"].as_str().unwrap_or(""));
+        let said = said.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
+        self.scopes.insert(0, said);
+        let takes = "a try is waited for up to 10 years (3650d)";
+        let long = |p: &crate::ast::Pause| {
+            let most = crate::ast::PARKED_MS as u64;
+            let (ms, _) = self.lasts(&p.how, &p.said, "on fail", most, takes)?;
+            Ok(Some(ms))
+        };
+        let r = failure::retries_by(sect, long);
+        self.scopes.remove(0);
+        r
     }
 
     /// `on fail { ... skip }`: the run goes on without the task, and what it

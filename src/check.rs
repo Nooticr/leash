@@ -1704,7 +1704,7 @@ impl<'a> Checker<'a> {
             if !words(ty.solid())
                 && !matches!(
                     ty.solid(),
-                    Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url
+                    Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Duration
                 )
             {
                 no(format!(
@@ -1997,7 +1997,12 @@ impl<'a> Checker<'a> {
                     let named = |ty: &Type| {
                         !matches!(
                             ty.solid(),
-                            Type::List(_) | Type::Int | Type::Bool | Type::Number | Type::Money
+                            Type::List(_)
+                                | Type::Int
+                                | Type::Bool
+                                | Type::Number
+                                | Type::Money
+                                | Type::Duration
                         )
                     };
                     let why = if t.bodiless() {
@@ -4443,6 +4448,14 @@ impl<'a> Checker<'a> {
                 Action::Kind(_, _, Some(w)) => {
                     crate::expr::reads(&w.cond, &mut vec![], &mut read);
                     format!("`on fail ... when {}`: its condition", w.src)
+                }
+                Action::Wait(_) | Action::For(_) | Action::Backoff(_) => {
+                    for p in act.pauses() {
+                        if let Lasts::Times(e, _) | Lasts::Until(e) = &p.how {
+                            crate::expr::reads(e, &mut vec![], &mut read);
+                        }
+                    }
+                    "`on fail`: how long it waits".to_string()
                 }
                 _ => continue,
             };
@@ -7469,7 +7482,8 @@ impl<'a> Checker<'a> {
             self.whole(&h.steps, (false, false), &mut wrote);
             self.whole_reads(&h.steps, &wrote);
         }
-        for a in h.on.iter().flat_map(|o| &o.args) {
+        let within = h.within.as_ref().and_then(|w| w.how.value());
+        for a in h.on.iter().flat_map(|o| &o.args).chain(within) {
             self.names(a, scopes, &mut vec![], h.line);
         }
         for (i, b) in std::iter::once(&h.steps).chain(&h.els).enumerate() {
@@ -10414,6 +10428,8 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    // A duration written out, and one a step waits.
+                    crate::span::WRITTEN | crate::span::MS => {}
                     // A list made a map: `pairs.to_map`, `xs.to_map(x => key)`.
                     "to_map" if lambda || args.is_empty() => {}
                     "to_map" => self.err(line, "`.to_map` makes a map of a list of (key, value) pairs, `pairs.to_map`, or of each item under the key it gives, `xs.to_map(x => x.name)`".into()),

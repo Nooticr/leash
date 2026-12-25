@@ -3901,7 +3901,7 @@
     },
     "duration": {
       "type": "PATTERN",
-      "value": "\\d+[a-zA-Z]+"
+      "value": "\\d+[a-zA-Z]+(\\d+[a-zA-Z]+)*"
     },
     "string": {
       "type": "SEQ",

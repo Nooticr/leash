@@ -14,6 +14,9 @@ pub enum Type {
     /// An amount of money with its currency (`18.50 EUR`): exact, and
     /// never put together with an amount in another one (see `money`).
     Money,
+    /// How long something lasts (`90s`, `1h30m`), held as the text that
+    /// writes it (see `span`).
+    Duration,
     /// Any JSON value, for what the program writes no type for (see `json`).
     Json,
     /// A recording, by the path of its file: what a model that reads a
@@ -478,16 +481,16 @@ pub enum Action {
     Kind(Vec<crate::failure::FailKind>, usize, Option<Only>),
     /// `wait 1h` in an `on fail <kind>`: held that long before each retry.
     /// With no duration, as long as the service asked, or a minute.
-    Wait(Option<String>),
+    Wait(Option<Pause>),
     /// `retry 3 backoff 2s`: what is waited before each retry.
-    Backoff(Backoff),
+    Backoff(Box<Backoff>),
     /// `retry 2 in place`: a task whose result was refused is tried again in
     /// the conversation it stood in: the agent reads why, with all it said and
     /// all its tools answered before it, and mends what it handed in.
     InPlace,
     /// `retry for 10m backoff 2s`: no try begins once so long has gone by
     /// since the first wait began.
-    For(String),
+    For(Pause),
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
 }
@@ -502,24 +505,88 @@ pub const PARKED_MS: i64 = 3_650 * 86_400_000;
 /// step.
 #[derive(Debug, Clone)]
 pub struct Backoff {
-    pub first: String,
+    pub first: Pause,
     /// In hundredths: `by 1.5` is 150.
     pub by: Option<u32>,
     /// `plus 5s`: each is so much longer than the one before it.
-    pub plus: Option<String>,
-    pub most: Option<String>,
+    pub plus: Option<Pause>,
+    pub most: Option<Pause>,
     pub jitter: Jitter,
 }
 
+/// A time that the tries of a policy take: as it is written, and how it is
+/// worked out where it is not one duration (`backoff n * 1s`).
+#[derive(Clone)]
+pub struct Pause {
+    pub said: String,
+    pub how: Lasts,
+}
+
+/// One written out is spelled as its text: a program's fingerprint does not
+/// move with how the compiler holds it.
+impl std::fmt::Debug for Pause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.how {
+            Lasts::Fixed => write!(f, "{:?}", self.said),
+            how => write!(f, "{:?}{how:?}", self.said),
+        }
+    }
+}
+
+impl std::fmt::Display for Pause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl Action {
+    /// The times it says that are worked out as they are needed.
+    pub fn pauses_mut(&mut self) -> Vec<&mut Pause> {
+        let mut all = match self {
+            Action::Wait(p) => p.iter_mut().collect(),
+            Action::For(p) => vec![p],
+            Action::Backoff(b) => {
+                let mut all = vec![&mut b.first];
+                all.extend(b.plus.iter_mut().chain(b.most.iter_mut()));
+                if let Jitter::Between(least, most) = &mut b.jitter {
+                    all.extend([&mut **least, &mut **most]);
+                }
+                all
+            }
+            _ => vec![],
+        };
+        all.retain(|p| !matches!(p.how, Lasts::Fixed));
+        all
+    }
+
+    pub fn pauses(&self) -> Vec<&Pause> {
+        let mut all = match self {
+            Action::Wait(p) => p.iter().collect(),
+            Action::For(p) => vec![p],
+            Action::Backoff(b) => {
+                let mut all = vec![&b.first];
+                all.extend(b.plus.iter().chain(b.most.iter()));
+                if let Jitter::Between(least, most) = &b.jitter {
+                    all.extend([&**least, &**most]);
+                }
+                all
+            }
+            _ => vec![],
+        };
+        all.retain(|p| !matches!(p.how, Lasts::Fixed));
+        all
+    }
+}
+
 /// What tells apart the waits of runs that failed together.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 pub enum Jitter {
     #[default]
     None,
     /// `jitter`: up to half off each wait.
     Half,
     /// `jitter 1s to 5s`: so much more, at the least and at the most.
-    Between(String, String),
+    Between(Box<Pause>, Box<Pause>),
 }
 
 impl Backoff {
@@ -736,6 +803,13 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
             Action::Escalate(r) => out.extend(r.args.iter_mut()),
             Action::Emit(e) => out.extend(e.exprs_mut()),
             Action::Kind(_, _, Some(when)) => out.push(&mut when.cond),
+            Action::Wait(_) | Action::For(_) | Action::Backoff(_) => {
+                for p in a.pauses_mut() {
+                    if let Lasts::Times(e, _) | Lasts::Until(e) = &mut p.how {
+                        out.push(e);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -7384,6 +7458,7 @@ impl File {
             | Type::Bool
             | Type::Url
             | Type::Money
+            | Type::Duration
             | Type::Json
             | Type::Audio
             | Type::Image

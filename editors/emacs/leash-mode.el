@@ -264,7 +264,7 @@ punctuation."
     ;; `name(': a call.
     (,(concat "\\(" leash--name "\\)(") 1 font-lock-function-name-face)
     ;; Durations (`30m'), amounts (`2.00'), numbers.
-    ("\\_<[0-9]+\\(?:\\.[0-9]+\\|[[:alpha:]]+\\)?\\_>" . font-lock-constant-face)
+    ("\\_<[0-9]+\\(?:\\.[0-9]+\\|[[:alpha:]]+\\(?:[0-9]+[[:alpha:]]+\\)*\\)?\\_>" . font-lock-constant-face)
     ;; `{value}' inside a string: code.
     (leash--interpolation 0 'leash-interpolation-face t))
   "What `leash-mode' colours.")

@@ -222,7 +222,7 @@
     },
     "number": {
       "name": "constant.numeric.leash",
-      "match": "\\b\\d+(\\.\\d+)?(s|m|h|d)?\\b"
+      "match": "\\b(?:(?:\\d+(?:ms|[dhms]))+|\\d+(?:\\.\\d+)?)\\b"
     },
     "operator": {
       "name": "keyword.operator.leash",

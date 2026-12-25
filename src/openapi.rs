@@ -1866,8 +1866,8 @@ fn written(
 /// The names of the language's own types.
 fn own_types() -> HashSet<String> {
     [
-        "Text", "Int", "Number", "Bool", "Url", "Money", "Json", "Audio", "Image", "Video",
-        "Document", "Model3D", "File", "Approval", "Agent", "List", "Map", "Self",
+        "Text", "Int", "Number", "Bool", "Url", "Money", "Duration", "Json", "Audio", "Image",
+        "Video", "Document", "Model3D", "File", "Approval", "Agent", "List", "Map", "Self",
     ]
     .iter()
     .map(|n| n.to_string())

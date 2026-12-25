@@ -163,6 +163,7 @@ pub mod signed;
 pub mod signs;
 pub mod skills;
 pub mod snapshot;
+mod span;
 pub mod stackless;
 pub mod staff;
 pub mod stdio;
@@ -297,6 +298,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     keep::item_types(file);
     // A sign-in with a name stands in each set that uses it.
     aside.extend(signs::settle(file));
+    aside.extend(span::settle(file));
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
     aside.extend(code::settle(file));

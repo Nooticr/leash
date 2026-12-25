@@ -213,6 +213,26 @@ fn a_tool_is_held_to_the_call_it_names() {
 }
 
 #[test]
+fn a_duration_of_a_message_is_one_of_the_language() {
+    let f = Folder::new("spans", &one(""));
+    let tool = r#"tool order(id: Text) -> Order? reads rpc "shop.v1.Orders/GetOrder" "One order.""#;
+    f.put(
+        "main.leash",
+        &one(tool).replace("took: Text?", "took: Duration?"),
+    );
+    f.load().unwrap();
+    // Sent in seconds, however it is written, and read back as one.
+    let call = f.read().method("shop.v1.Orders/GetOrder").unwrap();
+    for (written, sent) in [("1m30s", "90s"), ("PT0.5S", "0.500s"), ("1.5s", "1.500s")] {
+        let bytes = proto::encoded(&call.output(), &json!({"took": written})).unwrap();
+        let back = proto::decoded(&call.output(), &bytes).unwrap();
+        assert_eq!(back["took"], sent, "{written}");
+    }
+    let odd = proto::encoded(&call.output(), &json!({"took": "soon"}));
+    assert!(odd.unwrap_err().contains("shop.v1.Order"));
+}
+
+#[test]
 fn a_word_that_is_none_of_the_enum_is_refused() {
     let program = one(r#"tool order(id: Text) -> Order rpc "shop.v1.Orders/GetOrder" "x""#);
     let f = Folder::new("words", &program.replace("STATE_PAID\"", "PAID\""));

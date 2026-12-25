@@ -20,6 +20,7 @@ enum On {
     Int,
     Number,
     Money,
+    Duration,
     List,
     Any,
 }
@@ -31,6 +32,8 @@ enum G {
     Number,
     MaybeNumber,
     Text,
+    Duration,
+    MaybeDuration,
     MaybeInt,
     MaybeText,
     TextList,
@@ -55,6 +58,7 @@ enum P {
     /// A rate: a number, or a text that writes one.
     Rate,
     Text,
+    Duration,
     TextList,
     /// A list of the same type as the one it is asked of.
     Same,
@@ -166,6 +170,9 @@ const MEMBERS: &[M] = &[
     M { name: "minutes_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole minutes from it to another moment, below zero when that one comes first" },
     M { name: "ms_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the milliseconds from it to another moment, below zero when that one comes first" },
     M { name: "seconds_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the whole seconds from it to another moment, below zero when that one comes first" },
+    M { name: "time_until", on: On::Text, params: &[P::Text], gives: G::Duration, says: "how long it is from it to another moment (or day), below zero when that one comes first: started.time_until(answered)" },
+    M { name: "later_by", on: On::Text, params: &[P::Duration], gives: G::Text, says: "the moment so much later, in UTC (earlier, below zero): started.later_by(1h30m); of a day, by whole days" },
+    M { name: "to_duration", on: On::Text, params: &[], gives: G::MaybeDuration, says: "the duration it writes (\"90s\", \"1h30m\", \"PT15M\"), or none" },
     M { name: "is_before", on: On::Text, params: &[P::Text], gives: G::Bool, says: "whether it comes before another day, or before another moment" },
     M { name: "day_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the date it is at that moment in a time zone (IANA: \"Europe/Paris\")" },
     M { name: "time_in", on: On::Text, params: &[P::Text], gives: G::Text, says: "the hour it is at that moment in a time zone, as HH:MM" },
@@ -222,6 +229,17 @@ const MEMBERS: &[M] = &[
     M { name: "times", on: On::Money, params: &[P::Rate], gives: G::Same, says: "at a rate, to the nearest (a half away from zero), as `*` does: (19.99 EUR).times(0.2) is 4.00 EUR; the rate may be a text that writes one, \"0.20\"" },
     M { name: "converted", on: On::Money, params: &[P::Rate, P::Text], gives: G::Same, says: "in another currency, at the rate one of its units is worth there: (1500 JPY).converted(0.0061, \"EUR\") is 9.15 EUR" },
     M { name: "shares", on: On::Money, params: &[P::Int], gives: G::Many, says: "so many shares that add up to it exactly: (10.00 EUR).shares(3) is 3.34, 3.33 and 3.33 EUR" },
+    // Durations, held as the text that writes them.
+    M { name: "in_ms", on: On::Duration, params: &[], gives: G::Int, says: "how many milliseconds it is: (1s).in_ms is 1000" },
+    M { name: "in_seconds", on: On::Duration, params: &[], gives: G::Number, says: "how many seconds it is: (90s).in_seconds is 90" },
+    M { name: "in_minutes", on: On::Duration, params: &[], gives: G::Number, says: "how many minutes it is, whole or not: (90s).in_minutes is 1.5" },
+    M { name: "in_hours", on: On::Duration, params: &[], gives: G::Number, says: "how many hours it is, whole or not" },
+    M { name: "in_days", on: On::Duration, params: &[], gives: G::Number, says: "how many days of 24 hours it is, whole or not" },
+    M { name: "abs", on: On::Duration, params: &[], gives: G::Same, says: "without its sign" },
+    M { name: "min", on: On::Duration, params: &[P::Same], gives: G::Same, says: "the shorter of it and another" },
+    M { name: "max", on: On::Duration, params: &[P::Same], gives: G::Same, says: "the longer of it and another" },
+    M { name: "to_iso", on: On::Duration, params: &[], gives: G::Text, says: "as ISO 8601 writes it: (90s).to_iso is \"PT1M30S\"" },
+    M { name: "in_units", on: On::Duration, params: &[], gives: G::Text, says: "written with the largest units first: (90m).in_units is \"1h30m\"" },
     // Lists.
     M { name: "is_empty", on: On::List, params: &[], gives: G::Bool, says: "it has no item" },
     M { name: "min", on: On::List, params: &[], gives: G::MaybeItem, says: "its smallest number, or none" },
@@ -255,6 +273,7 @@ fn on_of(t: &Type) -> On {
         Type::Int => On::Int,
         Type::Number => On::Number,
         Type::Money => On::Money,
+        Type::Duration => On::Duration,
         Type::List(_) => On::List,
         _ => On::Any,
     }
@@ -305,7 +324,7 @@ pub fn known(name: &str) -> bool {
 pub fn reserved(name: &str) -> bool {
     MEMBERS
         .iter()
-        .any(|m| m.name == name && !matches!(m.on, On::Money | On::Number))
+        .any(|m| m.name == name && !matches!(m.on, On::Money | On::Number | On::Duration))
 }
 
 /// Whether an amount of money, or a `Number`, is asked this.
@@ -313,6 +332,13 @@ pub fn of_money(name: &str) -> bool {
     MEMBERS
         .iter()
         .any(|m| m.name == name && matches!(m.on, On::Money | On::Number))
+}
+
+/// Whether a duration is asked this.
+pub fn of_time(name: &str) -> bool {
+    MEMBERS
+        .iter()
+        .any(|m| m.name == name && m.on == On::Duration)
 }
 
 /// Whether the first value it is given is a rate, which a text may write.
@@ -634,6 +660,8 @@ fn gives(m: &M, recv: &Type) -> Type {
         G::Number => Type::Number,
         G::MaybeNumber => Type::Optional(Box::new(Type::Number)),
         G::Text => Type::Text,
+        G::Duration => Type::Duration,
+        G::MaybeDuration => Type::Optional(Box::new(Type::Duration)),
         G::MaybeInt => Type::Optional(Box::new(Type::Int)),
         G::MaybeText => Type::Optional(Box::new(Type::Text)),
         G::TextList => Type::List(Box::new(Type::Text)),
@@ -693,6 +721,7 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
             // The types take a text there too (`a_rate`).
             P::Rate => Type::Number,
             P::Text => Type::Text,
+            P::Duration => Type::Duration,
             P::TextList => Type::List(Box::new(Type::Text)),
             P::Same => recv.clone(),
         })
@@ -714,6 +743,8 @@ pub fn call(name: &str, recv: &Value, args: &[Value]) -> Option<Result<Value, St
         );
     }
     let on = match recv {
+        // A duration is held as a text: what it is asked, no text is.
+        Value::String(_) if of_time(name) => On::Duration,
         Value::String(_) => On::Text,
         // 3 may be an `Int` or a `Number`: what both are asked is the same,
         // and a value that is not whole says which it is.
@@ -767,6 +798,31 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
             "to_json" => serde_json::to_string_pretty(recv).unwrap_or_default(),
             _ => crate::expr::text(recv),
         }));
+    }
+    if m.on == On::Duration {
+        let ms = crate::span::ms(recv)?;
+        return Ok(match name {
+            "in_ms" => Value::from(ms),
+            "to_iso" => Value::from(crate::span::as_iso(ms)),
+            "in_units" => Value::from(crate::span::shown(ms)),
+            "abs" => Value::from(crate::span::shown(ms.saturating_abs())),
+            "min" | "max" => {
+                let other = crate::span::ms(&args[0])?;
+                match (name == "min") == (other < ms) {
+                    true => args[0].clone(),
+                    false => recv.clone(),
+                }
+            }
+            _ => {
+                let unit = match name {
+                    "in_seconds" => "s",
+                    "in_minutes" => "m",
+                    "in_hours" => "h",
+                    _ => "d",
+                };
+                crate::span::counted(ms, unit)?
+            }
+        });
     }
     if m.on == On::Money {
         let it = Money::read(recv)?;

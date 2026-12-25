@@ -56,19 +56,14 @@ impl<'s> Parser<'s> {
                     }
                     s.root = Some(r);
                 }
-                "timeout" => match self.bump() {
-                    Tok::Dur(d)
-                        if crate::expr::duration_ms(&d)
-                            .is_some_and(|ms| (1000..=600_000).contains(&ms)) =>
-                    {
-                        s.timeout = Some(d)
+                "timeout" => {
+                    let takes = "`sandbox`: `timeout` takes a duration from 1s to 10m: 30s, 2m";
+                    let d = self.set_time(takes, 1_000)?;
+                    if crate::span::own(&d).is_some_and(|ms| ms > 600_000) {
+                        return Err(format!("line {at}: {takes}"));
                     }
-                    _ => {
-                        return Err(format!(
-                        "line {at}: `sandbox`: `timeout` takes a duration from 1s to 10m: 30s, 2m"
-                    ))
-                    }
-                },
+                    s.timeout = Some(d)
+                }
                 "memory" => s.memory = Some(self.weight(at, "memory", 64 << 20, 1 << 40)?),
                 "file" => s.file = Some(self.weight(at, "file", 1 << 20, 1 << 40)?),
                 "network" => {

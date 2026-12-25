@@ -65,9 +65,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok((until, long));
         }
         let (long, said) = self.nap(w)?;
-        if long < 1000 {
+        if long < 10 {
             return Err(Stop::Failed(format!(
-                "`within {}` comes to {said}, and steps are given a second or more",
+                "`within {}` comes to {said}, and steps are given 10ms or more",
                 w.time
             )));
         }
@@ -87,9 +87,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     fn limit_of(&mut self, word: &str, w: Option<&Within>) -> R<Option<u64>> {
         let Some(w) = w else { return Ok(None) };
-        let takes = "a limit is of 1 second to 1 day";
+        let takes = "a limit is of 10ms to 1 day";
         let (ms, said) = self.lasts(&w.how, &w.time, word, 86_400_000, takes)?;
-        if ms < 1000 {
+        if ms < 10 {
             return Err(Stop::Failed(format!(
                 "`{word} {}` comes to {said}, and {takes}",
                 w.time

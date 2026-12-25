@@ -640,7 +640,7 @@ module.exports = grammar({
     percentage: _ => /\d+%/,
 
     // `30m`, `48h`, `90d`, `2s`
-    duration: _ => /\d+[a-zA-Z]+/,
+    duration: _ => /\d+[a-zA-Z]+(\d+[a-zA-Z]+)*/,
 
     string: $ => seq(
       '"',

@@ -128,7 +128,7 @@ impl Quiet {
     /// `said`: the setting as the program writes it.
     pub(crate) fn of(said: Option<&str>) -> Quiet {
         let quiet = said
-            .and_then(crate::expr::duration_ms)
+            .and_then(crate::expr::fine_ms)
             .map(|ms| Duration::from_millis(ms.max(0) as u64));
         WATCH.with(|w| {
             let mut w = w.borrow_mut();
@@ -144,7 +144,7 @@ pub(crate) struct Answer;
 
 impl Answer {
     pub(crate) fn of(said: Option<&str>) -> Answer {
-        let due = said.and_then(crate::expr::duration_ms).map(|ms| {
+        let due = said.and_then(crate::expr::fine_ms).map(|ms| {
             let long = Duration::from_millis(ms.max(0) as u64);
             (Instant::now() + long, long)
         });

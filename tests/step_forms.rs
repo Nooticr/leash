@@ -242,19 +242,17 @@ test "a date far off" { clock "2026-12-22T20:00:00Z"  run till(day: "2027-01-04"
 #[test]
 fn a_wait_that_says_no_time() {
     for (steps, why) in [
-        ("wait n", "`wait n` lacks a unit: `wait n * 1s`"),
+        ("wait n", "lacks a unit: `n * 1s` is that many seconds"),
         ("wait 5", "`wait 5` lacks a unit: `wait 5s`"),
         (
             "wait n + 1 * 1s",
-            "put in parentheses: `wait (n + ...) * 1s`",
+            "How many times one is taken stands in parentheses: `(n + 1) * 1s`",
         ),
-        ("wait n * 1s + 5s", "`+` does not go with it"),
         ("wait until n", "is an Int, where a Text is expected"),
         (
             "let t = \"a\"\n  wait t * 1s",
             "is a Text, where a Number is expected",
         ),
-        ("let x = n * 30s", "`30s` is a time, and no value"),
         ("wait n * 4000d", "up to 10 years"),
     ] {
         refused(

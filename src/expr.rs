@@ -422,26 +422,17 @@ fn fraction(v: &Val) -> bool {
     matches!(v, Val::Num(n) if n.is_f64())
 }
 
-/// `30s`, `10m`, `48h`, `2d` in milliseconds.
+/// `30s`, `10m`, `1h30m`, `2d` in milliseconds.
 pub fn duration_ms(d: &str) -> Option<i64> {
-    let digits = d.trim_end_matches(|c: char| c.is_alphabetic());
-    let n: i64 = digits.parse().ok()?;
-    let unit = match &d[digits.len()..] {
-        "s" => 1_000,
-        "m" => 60_000,
-        "h" => 3_600_000,
-        "d" => 86_400_000,
-        _ => return None,
-    };
-    n.checked_mul(unit)
+    match d.ends_with("ms") {
+        true => None,
+        false => crate::span::own(d),
+    }
 }
 
 /// The same, down to a thousandth of a second: `200ms`, for a `backoff`.
 pub fn fine_ms(d: &str) -> Option<i64> {
-    match d.strip_suffix("ms") {
-        Some(n) => n.parse().ok(),
-        None => duration_ms(d),
-    }
+    crate::span::own(d)
 }
 
 /// The names an expression reads from around it.
@@ -809,6 +800,9 @@ pub(crate) fn binary(
     around: &Around,
     locals: &Locals,
 ) -> Result<Val, String> {
+    if op.starts_with(crate::span::MARK) {
+        return crate::span::worked(op, &a.out()?, &b.out()?).map(Val::from);
+    }
     // Asked outright whether there is a value: `note == none`.
     let asks_none = |x: &Expr| match x {
         Expr::Lit(Value::Null) => true,
@@ -987,6 +981,11 @@ pub(crate) fn negated(v: Val) -> Result<Val, String> {
     if let Some(m) = money(&v) {
         return Ok(Val::from(m.by(-1)?.value()));
     }
+    // The types let no other text come here.
+    if let Val::Text(t) = &v {
+        let ms = crate::span::read(t).ok_or_else(|| crate::span::wrong(t))?;
+        return Ok(Val::from(crate::span::shown(-ms)));
+    }
     Ok(match v.as_i64() {
         Some(i) => Val::from(i.checked_neg().ok_or("the number is too large")?),
         None => Val::from(num(&v)?.negated().value()),
@@ -1137,6 +1136,16 @@ pub(crate) fn missing(v: &Val) -> bool {
 /// Those that are given `x => …` are in `each`, and `.or` in the stack,
 /// which works out its value only where it is needed.
 pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Result<Val, String> {
+    match name {
+        crate::span::WRITTEN => return Ok(recv),
+        crate::span::MS => return Ok(Val::from(crate::span::ms(&recv.out()?)?.max(0))),
+        _ => {}
+    }
+    // `waits.sum`, once the types said it is a list of durations.
+    if let (Some(name), Val::List(_)) = (name.strip_prefix(crate::span::MARK), &recv) {
+        let args = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
+        return crate::span::of_list(name, &recv.out()?, &args).map(Val::from);
+    }
     // `m.keys`, once the types said `m` is a map.
     if let Some(asked) = name.strip_prefix(crate::json::MARK) {
         if matches!(recv, Val::Null) {
@@ -1380,6 +1389,10 @@ pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Val
         }
         Type::Optional(inner) => return from_cell(&Type::Text, c, inner, f),
         Type::Text | Type::Url => Ok(Value::String(cell.to_string())),
+        Type::Duration => {
+            let it = Value::from(c);
+            crate::span::ms(&it).map(|_| it)
+        }
         Type::Money => Money::parse(c).map(|m| m.value()),
         Type::Number => Num::parse(c)
             .map(|n| n.value())
@@ -1490,6 +1503,13 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Bool | Type::Approval => v.is_boolean(),
         Type::Agent => return agent_given(v, f).map(|_| ()),
         Type::Money => return Money::read(v).map(|_| ()),
+        Type::Duration if v.is_string() => return crate::span::ms(v).map(|_| ()),
+        Type::Duration if v.is_number() => {
+            return Err(format!(
+                "{v} has no unit: a duration is written `{v}s`, `{v}m`, `1h30m` or `PT90S`"
+            ))
+        }
+        Type::Duration => false,
         Type::Json => !v.is_null(),
         Type::Number if v.is_number() => {
             return Num::read(v).and_then(|n| n.plus(&Num::ZERO)).map(|_| ())
@@ -2745,6 +2765,10 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::Number => json!({"type": "number"}),
         Type::Json => json!({"description": "Any JSON value"}),
+        Type::Duration => json!({
+            "type": "string",
+            "description": "How long: 90s, 15m, 1h30m or 2d, or as ISO 8601 writes it, PT15M",
+        }),
         Type::Money => json!({
             "type": "object",
             "description": "An amount of money with its currency",
@@ -2864,6 +2888,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Url => "Url".into(),
         Type::Number => "Number".into(),
         Type::Money => "Money".into(),
+        Type::Duration => "Duration".into(),
         Type::Json => "Json".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),

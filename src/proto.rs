@@ -379,7 +379,7 @@ fn kind_said(k: &Kind) -> String {
         }
         Kind::Message(m) => match known(m) {
             Some(Known::Time) => "a time as a `Text`: \"2026-05-01T09:00:00Z\"".into(),
-            Some(Known::Span) => "a duration as a `Text`: \"1.5s\"".into(),
+            Some(Known::Span) => "a `Duration`, or a `Text` that writes one: \"1.5s\"".into(),
             Some(Known::Mask) => "names of fields as a `Text`: \"name,address\"".into(),
             Some(Known::One(k)) => format!("{}, or none", kind_said(&k)),
             Some(Known::List) => "a list of anything: `List<Json>`".into(),
@@ -528,6 +528,7 @@ impl Fits<'_> {
         };
         let record = own.filter(|d| d.choices.is_empty() && d.variants.is_empty());
         match known(m) {
+            Some(Known::Span) if *ty == Type::Duration => return Ok(()),
             Some(Known::Time | Known::Span | Known::Mask) => {
                 return if *ty == Type::Text { Ok(()) } else { not() }
             }
@@ -586,9 +587,44 @@ impl Fits<'_> {
 /// A message as it goes on the wire, of the fields it is given.
 pub fn encoded(m: &MessageDescriptor, v: &Value) -> Result<Vec<u8>, String> {
     let how = prost_reflect::DeserializeOptions::new();
-    DynamicMessage::deserialize_with_options(m.clone(), v, &how)
+    let mut v = v.clone();
+    in_seconds(&Kind::Message(m.clone()), &mut v);
+    DynamicMessage::deserialize_with_options(m.clone(), &v, &how)
         .map(|d| d.encode_to_vec())
         .map_err(|e| format!("`{}`: {e}", m.full_name()))
+}
+
+/// Each duration of a message in seconds, as it is written there: `1m30s` is
+/// `90s`.
+fn in_seconds(kind: &Kind, v: &mut Value) {
+    let Kind::Message(m) = kind else { return };
+    match v {
+        Value::Array(all) => all.iter_mut().for_each(|x| in_seconds(kind, x)),
+        Value::String(text) if matches!(known(m), Some(Known::Span)) => {
+            if let Some(ms) = crate::span::own(text).or_else(|| {
+                let iso = text.trim_start_matches('-').starts_with('P');
+                crate::span::read(text).filter(|_| iso || text.starts_with('-'))
+            }) {
+                *text = crate::span::as_seconds(ms);
+            }
+        }
+        Value::Object(fields) if known(m).is_none() => {
+            for (name, x) in fields {
+                let field = m
+                    .get_field_by_name(name)
+                    .or_else(|| m.get_field_by_json_name(name));
+                let Some(field) = field else { continue };
+                match (field.is_map(), field.kind(), x) {
+                    (true, Kind::Message(entry), Value::Object(all)) => {
+                        let of = entry.map_entry_value_field().kind();
+                        all.values_mut().for_each(|x| in_seconds(&of, x));
+                    }
+                    (_, of, x) => in_seconds(&of, x),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A message that came, as the value a program reads: each field under the

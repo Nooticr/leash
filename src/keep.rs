@@ -2360,6 +2360,8 @@ fn added(base: &Value, by: &Value) -> Result<Value, String> {
         (Value::Object(m), Value::Object(_)) if m.contains_key("money") => {
             Ok(Money::read(base)?.plus(&Money::read(by)?)?.value())
         }
+        // Two durations: the types let no other text here.
+        (Value::String(_), Value::String(_)) => crate::span::worked("+", base, by),
         (Value::Array(a), Value::Array(b)) => {
             let mut a = a.clone();
             a.extend(b.iter().cloned());
@@ -2388,7 +2390,10 @@ pub fn due(until: &Value, now: u64) -> Option<bool> {
 /// What `+=` and `-=` may be written on.
 fn adds(ty: &crate::ast::Type) -> bool {
     use crate::ast::Type;
-    matches!(ty, Type::Int | Type::Number | Type::Money | Type::List(_))
+    matches!(
+        ty,
+        Type::Int | Type::Number | Type::Money | Type::Duration | Type::List(_)
+    )
 }
 
 /// `note seen -= name`, on a list.
@@ -2397,7 +2402,7 @@ fn takes_out(ty: &crate::ast::Type, value: &crate::ast::Expr) -> bool {
 }
 
 fn no_taking_out(note: &str) -> String {
-    format!("`note {note} -= ...`: only a number or an amount of money can be taken from. A list without one of its items is written anew: `note {note} = {note}.filter(x => x != gone)`")
+    format!("`note {note} -= ...`: only a number, an amount of money or a duration can be taken from. A list without one of its items is written anew: `note {note} = {note}.filter(x => x != gone)`")
 }
 
 /// What the compiler refuses of notes and queues: each with its line.
@@ -2549,7 +2554,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                             }
                             Some(d) if *add && !adds(&d.ty) => out.push((
                                 k.line,
-                                format!("`note {set}.{name} += ...`: only a number, an amount of money or a list can be added to"),
+                                format!("`note {set}.{name} += ...`: only a number, an amount of money, a duration or a list can be added to"),
                             )),
                             _ => {}
                         },
@@ -2629,7 +2634,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                 } else if !adds(&d.ty) {
                                     out.push((
                                         k.line,
-                                        format!("`note {name} += ...`: only a number, an amount of money or a list can be added to"),
+                                        format!("`note {name} += ...`: only a number, an amount of money, a duration or a list can be added to"),
                                     ));
                                 }
                             }

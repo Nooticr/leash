@@ -659,7 +659,8 @@ optional then.
 
 Each wait of a `backoff` is twice the one before it. `by` says otherwise: `backoff 2s by 3 up to 1m`
 waits 2s, 6s, 18s, 54s, then a minute each time, and `backoff 5s by 1` five seconds each time. `backoff 5s plus 5s` waits 5s, 10s,
-15s: each five seconds longer.
+15s: each five seconds longer. A pause may be worked out as the retry comes, from what the step can read: with
+`base: Duration = 2s` among the workflow's inputs, `backoff base up to base * 10`.
 
 An `on fail` on a workflow that has no task in it is played by nothing, and `leash
 check` warns of it.

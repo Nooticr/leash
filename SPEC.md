@@ -1895,7 +1895,7 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
   and of its type; what the tool answers has fields of the message that comes back, not all of them if it needs fewer. `type Order from "protos/shop/v1/orders.proto#Order"` reads a type out of the file, and
   `leash tools add . protos/shop/v1/orders.proto` writes the whole `api` with its types.
 - **Types.** `string` is `Text`; `bytes` a `Text` in base64, or an input that is a file, sent itself; `bool` `Bool`; every whole number `Int`; `float` and `double` `Number`; an `enum` its
-  words, a `Text` or a type of them; a message a record; `repeated` a `List`; `map` a `Map<Text, …>`. `google.protobuf`'s `Timestamp`, `Duration` and `FieldMask` are the `Text` JSON has for them (`"2026-05-01T09:00:00Z"`,
+  words, a `Text` or a type of them; a message a record; `repeated` a `List`; `map` a `Map<Text, …>`. `google.protobuf`'s `Duration` is a `Duration` (or a `Text`); its `Timestamp` and `FieldMask` are the `Text` JSON has for them (`"2026-05-01T09:00:00Z"`,
   `"1.5s"`, `"name,address"`), its wrappers (`Int64Value`) the value or none, `Struct`, `Value` and `Any` are `Json`, and `Empty` is nothing: `tool reset() rpc "…"`. `Json` fits anything.
 - **What was not sent** comes as its usual value, as every reader of gRPC has it: `0`, `""`, `false`, an empty list, the first word of an `enum`. A field that says it may be missing (`optional`, a message, one of a `oneof`)
   is none, and is `T?`. An input that is none is not sent.
@@ -4010,11 +4010,10 @@ call render(scene: s.id) -> file: Url { within: s.seconds * 20s  quiet: 15s  on 
   thinking and its tool calls included, however lively it is: a model that writes without end is stopped by it, not
   by `quiet`. A task of several turns has the time anew for each. On a `remote` agent it is how long the run on the other side is waited for (10m
   when unsaid). Refused on an agent that hears, speaks or draws (`does`), which has a limit of its own.
-- **`within: 2m`** (1 second to 1 day), or a number of the run's times a duration (`within: n *
-  1s`), worked out as each attempt begins: an item of a loop has the time that is its own. The
+- **`within: 2m`** (10ms to 1 day), or a duration the run works out (`within: n * 1s`, `within: limit`), worked out as each attempt begins: an item of a loop has the time that is its own. The
   time a person takes to approve a call is not counted, and the attempt has its time again after
   the yes. A workflow that the agent calls as a tool is let finish, and the limit looked at then.
-- **`try within 10m { … } on fail { … }`** and `run book(o) -> b { within: 10m  on fail { … } }` (1 second to 10 years; `n * 1m`) are for steps
+- **`try within 10m { … } on fail { … }`** and `run book(o) -> b { within: 10m  on fail { … } }` (10ms to 10 years; `n * 1m`) are for steps
   together: tasks, calls, questions, waits, loops, what a workflow they run does. See [`try`](#several-steps-as-one-piece-of-work-try). A
   whole workflow has its time so, with its steps between those braces and `on fail { abort }` after them: `budget { time: 12h }` counts
   work, and not waiting.
@@ -4396,7 +4395,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), `Json` (below, *Json*), the files `Audio`, `Image`, `Video`,
+Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), `Duration` (below, *Duration*), `Json` (below, *Json*), the files `Audio`, `Image`, `Video`,
 `Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
@@ -5435,6 +5434,20 @@ wrong. A cell of a CSV file, an input on the command line and a tool that
 answers in text may write `18.50 EUR`. Written into a text it is `18.50 EUR`.
 A type a program itself names `Money` is used in place of this one.
 
+**Duration.** A length of time is a `Duration`: `90s`, `1h30m`, `2d`, `1s500ms`. The units are `d`, `h`, `m`, `s` and
+`ms`, the larger first, each once, with whole numbers before them; a week is `7d`, and a month and a year have no length of
+their own. `a + b` and `a - b` are durations, `d * n` and `n * d` with a number too, and `d / n`; `a / b` is how many times one
+goes into the other (`Number`). `-d` is below zero. They are put in order by `<`, `<=`, `>`, `>=`, and `==` goes by the length: `60s == 1m`.
+A list of them has `.sum`, `.average`, `.min`, `.max`, `.sort`, `.unique`, `.contains`, `.intersect`, `.minus` and `.union`, by length too. What is worked out is
+kept to the thousandth of a second and written with the largest units first (`"{90s * 2}"` is `3m`); one that comes from outside stays as it was written.
+A caller, a file, a model and a service write one as Leash does or as ISO 8601 (`PT1H30M`, `P2DT12H`, `PT0.5S`), and are refused with anything
+else. JSON has no durations: there one is a text, and `.to_iso` gives the text most services want. In a record or a list compared whole with
+`==`, a duration inside is compared as it is written.
+Every step that waits, or takes so long at the most, takes a `Duration` that the run works out: `wait d`, `within d`, `timeout d` of a wait for a signal, `due in d`,
+`expires in d`, `expires: d`, `backoff d`, `retry for d`. A setting outside a workflow (`timeout:`, `quiet:`, `rest:` of an `api`, a set of tools, an agent, `web_search`,
+`sandbox`) is read before any run: it takes one written out, or an `fn` with no input that gives one written out, so that several share it:
+`fn patience() -> Duration { 90s }`, `timeout: patience()`. A type a program itself names `Duration` is used in place of this one.
+
 **Json.** A `Json` is any JSON value: what a program writes no type for. Any
 value but `none`, an `Agent` or an `Approval` stands where one is expected, and
 there a list or a map written out may hold several kinds of value
@@ -5460,13 +5473,14 @@ program's method takes none of these names (§5, *Methods*).
 
 | On | Asks | Turns into |
 |---|---|---|
-| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
+| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_number` (`Number?`, written with a point: `"0.87"`, `"1e-4"`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_duration` (`Duration?`, of `"90s"` or `"PT1M30S"`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
 | date (a text `YYYY-MM-DD`) | `.is_weekend` | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday`, `.add_months(n)` (the day kept, or the month's last), `.add_years(n)`, `.add_workdays(n)` (Monday to Friday), `.workdays_until(other)` (`Int`), `.month_start`, `.month_end`, `.week_start` (its Monday), `.year_of`, `.month_of`, `.day_of`, `.iso_week` (`Int`), `.moment_at("09:00", zone)` (that hour of that day there, as a moment), `.formatted(pattern)` (`YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`; names in English) |
-| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)`, `.add_seconds(n)`, `.add_ms(n)` (in UTC), `.minutes_until(other)`, `.seconds_until(other)` and `.ms_until(other)` (`Int`), `.is_before(other)` (`Bool`; of two dates too), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so), `.next_cron("0 */2 * * *", zone)` (the next that a cron of five fields lets through, on the clocks there; a text is one where `.is_cron`) |
+| moment (a text in RFC 3339, as `started`) | `.is_moment` | `.add_minutes(n)`, `.add_hours(n)`, `.add_seconds(n)`, `.add_ms(n)` (in UTC), `.minutes_until(other)`, `.seconds_until(other)` and `.ms_until(other)` (`Int`), `.time_until(other)` (`Duration`), `.later_by(d)` (the moment so much later, in UTC; of a day, by whole days), `.is_before(other)` (`Bool`; of two dates too), `.day_in(zone)`, `.time_in(zone)` (`HH:MM`; an IANA zone), `.next_at("02:00", zone)` (the next moment, after this one, at which a clock there says so), `.next_cron("0 */2 * * *", zone)` (the next that a cron of five fields lets through, on the clocks there; a text is one where `.is_cron`) |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)`, `.to_number` |
 | `Number` | `.is_zero`, `.is_positive`, `.is_negative` | `.rounded(places)`, `.round`, `.floor`, `.ceil` (`Int`), `.fixed(places)` (`"1060.50"`), `.grouped(places)` (`"1,060.50"`), `.percent(places)` (`0.875.percent(1)` is `"87.5%"`), `.abs`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.pow(e)`, `.sqrt` (`Number?`) |
 | `Money` | `.is_zero`, `.is_positive`, `.is_negative` | `.minor` (`Int`), `.currency`, `.amount` (`"1060.50"`), `.grouped` (`"1,060.50 EUR"`), `.abs`, `.min(b)`, `.max(b)`, `.times(rate)`, `.converted(rate, currency)`, `.shares(n)` (`List<Money>`) |
+| `Duration` | | `.in_ms` (`Int`), `.in_seconds`, `.in_minutes`, `.in_hours`, `.in_days` (`Number`: `(90s).in_minutes` is 1.5), `.in_units` (`"1h30m"`), `.to_iso` (`"PT1H30M"`), `.abs`, `.min(b)`, `.max(b)` |
 | `List<Int>`, `List<Number>`, `List<Money>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`, `Number?`, `Money?`) |
 | anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`) |
 
@@ -6603,7 +6617,7 @@ if order == none { return "not ordered: {work(order).failure?.reason ?? ""}" }
 - **`try within 10m { … }`**: the steps have so long together, by the clock: a question that nobody answers, a wait, a loop and a
   parked or restarted run count. When the time is over they are stopped where they are (a model and a call are given up, a question is taken back), the
   `undo`s of this try are played, and the `try` has failed: `transient`, *it was not done within 10m*. Each try has the time anew, worked out
-  as it begins where it is a product (`within: n * 1m`); the pause before it is not counted. In one of these that stands in another, the shorter
+  as it begins where it is not written out (`within n * 1m`, `within patience`); the pause before it is not counted. In one of these that stands in another, the shorter
   of what is left holds. A call that acts and is given up may have done its work: the next try sends it under the same key.
 - **What it gives** is what it `yield`s last. Its value is a `T?` where a part of the
   policy says `skip`, and a `T` where none does. With no name on its left it need not yield, and in a loop or
@@ -7413,7 +7427,7 @@ task follow_up -> reminder: Text { goal: "Follow up on: {note}" … }
 
 **A time the run works out.** `wait n * 30s` waits as many times that long as `n`
 says (an `Int` or a `Number`; in parentheses when it is worked out: `wait (n + 1)
-* 1h`), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
+* 1h`), `wait pause` as long as a value of the run that is a `Duration` (§5, *Duration*), and `wait until day` waits up to a day or a moment, a text as everywhere: a day
 (`2027-01-04`) is its start where the program or the client is (`zone`, below), and
 a moment says its offset (`2027-01-04T09:00:00Z`). A moment gone by, or a time of
 nothing or less, is no wait. `wait 200ms` is one too. More than 10 years fails the workflow, which says
@@ -8064,7 +8078,9 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
   another kind. `retry 2 in place  escalate to senior` is the usual line. A run cut after a refusal goes on in the same conversation. An
   agent whose words are not kept, a candidate of a `best of`, one that `does` something else than write, and one with a single turn begin
   anew. Without the two words nothing changes: a new conversation is the default.
-- `wait` and `backoff` hold the work **before each retry**. The wait before
+- `wait` and `backoff` hold the work **before each retry**, for a time that is written out or worked out
+  as each retry comes, of what the step can read and of the failure: `backoff base up to base * 10`,
+  `backoff n * 1s jitter 0s to 2s`, `retry for patience`. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
   section says: `backoff 1s up to 30s` is 1s, 2s, 4s, 8s, 16s, 30s, 30s, …). `by` says another

@@ -241,7 +241,7 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "both included",
         ),
         ("power", "let y = n *§*§ 2", "a power is `n.pow(2)`"),
-        ("a-time", "let y = §5m§", "`5m` is a time, and no value"),
+        ("a-time", "let y = §5m1h§", "a duration has its larger units first"),
         ("bars", "let y = xs.map(§|§x| x + 1)", "`x => ...`"),
         ("arrow", "let y = xs.map(x §->§ x + 1)", "written with `=>`"),
         (
@@ -300,7 +300,7 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "let y = xs§[§\"a\"]",
             "a value of a map `m.get(\"key\")`, and what a JSON text holds",
         ),
-        ("a-day-later", "let y = today + §30d§", "`day.add_days(30)`"),
+        ("a-day-later", "let y = today §+§ 30d", "`today.later_by(2d)`"),
         (
             "repeat-for-ever",
             "repeat §{§ say \"x\" }",
@@ -1173,11 +1173,6 @@ fn what_the_eighteenth_readers_wrote() {
             "a-step-among-actions",
             "agent a { provider: http url: \"http://a.invalid\" }\nmain() -> Text { before task { §let§ x = 1 }  task t -> y: Text { by: a goal: \"g\" ensure y.len > 0 }  return y }\n",
             "`let` is a step, and here stand actions: `log`, `notify`",
-        ),
-        (
-            "a-pause-worked-out",
-            "api s { url: \"https://s.example\"  tool x() -> Text reads get \"/x\" \"x\" }\nmain(n: Int = 2) { call x() -> t: Text { on fail { retry 3 §backoff§ n * 1s  skip } }  return t ?? \"x\" }\n",
-            "It is not worked out: for waits that are, `repeat` the steps, with a `try` and a `wait n * 1s`",
         ),
     ] {
         points(name, src, why);

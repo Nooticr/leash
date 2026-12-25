@@ -252,7 +252,7 @@ impl Trace<'_> {
                 Some(d) if !d.choices.is_empty() || !d.variants.is_empty() => Kind::Said,
                 _ => Kind::Whole,
             },
-            Type::Int | Type::Number | Type::Money => Kind::Count,
+            Type::Int | Type::Number | Type::Money | Type::Duration => Kind::Count,
             Type::List(_) => Kind::Listed,
             _ => Kind::Words,
         }

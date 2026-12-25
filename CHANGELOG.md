@@ -458,6 +458,12 @@ that share it ([One sign-in for several services](docs/src/ch08-06-accounts.md#o
 - `audience: ["a", "b"]`; `body: json` for a sign-in that takes no form; `issued_by: ["https://…"]`, which takes no token that another issued; `revoke: "https://…"`, where a person's account is given back.
 - `assertion: STATEMENT` sends a statement that somebody else signed, as the machines of a cloud are given. In a variable named `…_FILE` it is read from that file each time.
 
+**A length of time is a value: `Duration`.** ([Durations](docs/src/std/time.md#durations)) `5m` stood only where a step waits: it could not be an input, be added up, or be written once for several settings.
+`main(pause: Duration = 1h30m)` takes one, from a caller also as ISO 8601 writes it (`PT1H30M`), and `wait pause`, `within: pause * 2`, `timeout pause`, `due in pause`, `expires in pause`, `backoff pause up to pause * 10` and `retry for pause` wait it.
+- `a + b`, `d * n`, `a / b`, `a < b`, `60s == 1m`, `ds.sum`, `d.in_minutes`, `d.to_iso`; `started.later_by(d)` and `a.time_until(b)` between moments; `t.to_duration` reads one.
+- `1h30m` and `1s500ms` are written so, and `200ms` wherever a time stands. A `timeout:` and a `within:` may be of 10ms, where a second was the least.
+- `fn patience() -> Duration { 90s }` and `timeout: patience()`: several services, agents and tools share one time.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.

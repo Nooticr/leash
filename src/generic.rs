@@ -278,6 +278,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
                 | "Url"
                 | "Number"
                 | "Money"
+                | "Duration"
                 | "Json"
                 | "Audio"
                 | "Image"
@@ -305,7 +306,8 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
         }
         for m in &i.methods {
             let of_money = i.of == "Money" && !declared && crate::members::of_money(m);
-            if language_method(m) || of_money {
+            let of_time = i.of == "Duration" && !declared && crate::members::of_time(m);
+            if language_method(m) || of_money || of_time {
                 errs.push(format!(
                     "line {}: `.{m}(...)` is the language's own: give the method another name",
                     i.line
@@ -769,6 +771,9 @@ pub struct Settled {
     /// place of the expression: 3 is held as a whole number is, and only its
     /// type says that a half of it is 1.5.
     pub numbers: HashSet<usize>,
+    /// Where an operator stands between two durations, by the place of the
+    /// expression: they are held as texts, and only their type says so.
+    pub spans: HashSet<usize>,
     /// For each task (`name@line`), the names its `reads:` lists whose
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
     /// `File`) or hold some, and the type of each: what its model is shown.
@@ -794,6 +799,7 @@ pub fn settle(file: &mut File, mut settled: Settled) {
     let maps = std::mem::take(&mut settled.maps);
     let numbers = std::mem::take(&mut settled.numbers);
     let json = std::mem::take(&mut settled.json);
+    let spans = std::mem::take(&mut settled.spans);
     let mut placed = 0;
     let place = |e: &mut Expr| {
         if maps.contains(&(e as *const Expr as usize)) {
@@ -815,6 +821,20 @@ pub fn settle(file: &mut File, mut settled: Settled) {
                 Expr::Field(of, name) => {
                     let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
                     *e = Expr::Call(of, format!("{}{name}", crate::json::MARK), vec![]);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if spans.contains(&(e as *const Expr as usize)) {
+            placed += 1;
+            unmark(e);
+            match e {
+                Expr::Binary(_, op, _) => *op = crate::span::marked(op),
+                Expr::Call(_, name, _) => *name = format!("{}{name}", crate::span::MARK),
+                Expr::Field(of, name) => {
+                    let of = std::mem::replace(of, Box::new(Expr::Lit(serde_json::Value::Null)));
+                    *e = Expr::Call(of, format!("{}{name}", crate::span::MARK), vec![]);
                 }
                 _ => {}
             }
@@ -847,6 +867,10 @@ pub fn settle(file: &mut File, mut settled: Settled) {
     each_expr(file, &mut place);
     each_other(file, &mut place);
     // One left as written would be cut to a whole number, and nobody told.
-    debug_assert_eq!(placed, numbers.len(), "a division was not reached");
+    debug_assert_eq!(
+        placed,
+        numbers.len() + spans.len(),
+        "a division, or an operator of two durations, was not reached"
+    );
     file.fns.extend(settled.fns.into_iter().map(|d| *d));
 }

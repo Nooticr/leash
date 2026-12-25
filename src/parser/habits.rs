@@ -16,6 +16,14 @@ pub(super) const KEPT: [&str; 14] = [
     "tell", "cancel", "propose", "notify",
 ];
 
+/// `30m1h`: digits and units by turns, which are no one duration.
+fn in_parts(d: &str) -> bool {
+    let cut = |c: char| c.is_ascii_digit();
+    d.split(cut)
+        .filter(|w| !w.is_empty())
+        .all(crate::span::unit)
+}
+
 /// `timeout 1d then release`: what a question does when nobody answered.
 pub(super) fn nobody_answered(word: &str, after: &str) -> String {
     let more = match word {
@@ -440,15 +448,8 @@ impl Parser<'_> {
             (_, Tok::Sym("->")) => {
                 "what is made of each item is written with `=>`, as in `xs.map(x => x + 1)`"
             }
-            (Some(Tok::Sym("+" | "-")), Tok::Dur(d)) => {
-                return self.stop(&format!(
-                    "`{d}` is a time, and is not added: a later day is `day.add_days(30)`, a later moment `moment.add_hours(2)` or `.add_minutes(30)`, and an earlier one takes a number below 0"
-                ))
-            }
-            (_, Tok::Dur(d)) if crate::expr::duration_ms(d).is_some() => {
-                return self.stop(&format!(
-                    "`{d}` is a time, and no value: it stands where a step or a setting waits, `wait {d}`"
-                ))
+            (_, Tok::Dur(d)) if in_parts(d) => {
+                "a duration has its larger units first, and each once: `1h30m`, `2d12h`, `1m30s`"
             }
             _ => return self.expected_in("expected a value", true),
         };

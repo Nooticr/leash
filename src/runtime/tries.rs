@@ -225,7 +225,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let nth = fell.entry(of).or_default();
             *nth += 1;
             let nth = *nth;
-            let mut r = failure::retries(sect);
+            let mut r = self.retries(sect, &f_)?;
             let waits = r.waits_ms(&f_, nth, &format!("{}/{own}", self.run_id));
             // No other try of it would be let through, or in time.
             if why.contains(NO_WAY) || self.too_late(&own, n + 1, r.limit, waits, true) {

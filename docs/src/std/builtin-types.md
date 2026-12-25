@@ -13,6 +13,7 @@ language's types is:
 | `Int` | a whole number, 64 bits | [Int](numbers.md) |
 | `Number` | a number that need not be whole, `0.87`, worked out in decimal | [Number](number.md) |
 | `Money` | an amount with its currency, `18.50 EUR` | [Money](money.md) |
+| `Duration` | a length of time, `90s`, `1h30m` | [Time and durations](time.md#durations) |
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
 | `Map<Text, T>` | values of one type under texts, in the order the keys came | [Map](map.md) |
@@ -28,12 +29,12 @@ language's types is:
 Every other type is declared by the program: a record (`type Lead { … }`), a
 choice of a few texts (`type Kind = "bug" | "billing"`), an `enum`. See
 [Custom types](../ch07-00-custom-types.md). There is no `Float` and no date
-or duration type: see [Number](number.md) and [Time and durations](time.md)
+type: see [Number](number.md) and [Time and durations](time.md)
 for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be
 called `Text`, `Int`, `Bool`, `Url`, `Audio`, `Image`, `Video`, `Document`,
-`Model3D`, `File`, `Approval`, `List` or `Map`. `Money`, `Number` and
+`Model3D`, `File`, `Approval`, `List` or `Map`. `Money`, `Number`, `Duration` and
 `Json` are not: a type the
 program gives that name is used in place of the built-in one.
 

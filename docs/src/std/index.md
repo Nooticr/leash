@@ -30,7 +30,7 @@ checked by `leash check` and played by `leash test`.
 | [Map](map.md) | `Map<Text, T>`: values under texts, `get`, `with`, `to_map` and the rest; and when a record is better |
 | [Json](json.md) | any JSON value: read by its path, built, and sent to a tool as it is |
 | [Optional values](optional.md) | `T?`, `none`, `??`, `?.` and how the compiler keeps them apart |
-| [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and durations such as `3d` |
+| [Time and durations](time.md) | dates as `YYYY-MM-DD` texts, `today`, and the durations, `Duration`: `3d`, `1h30m` |
 | [Approval and other built-in types](builtin-types.md) | `Approval`, `Agent`, `Url`, `Audio`, `Image`, `Video`, `Document`, `Model3D`, `File` and tuples |
 | [Built-in functions](functions.md) | `range`, `json_at`, `Type.from_csv`, `read`… and the engine's tools (`calc`, `word_count`…) |
 

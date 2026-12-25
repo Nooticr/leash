@@ -372,7 +372,7 @@ fn a_time_written_wrongly_is_refused() {
         format!("agent a {{ provider: anthropic model: \"claude-haiku-5-5\" }}\napi b {{ url: \"http://x\"  tool t() -> Text get \"/\" \"T.\" }}\nworkflow main() -> Text {{ agent: a\n  call t() -> r: Text {call}\n  task s -> said: Text {{ goal: \"Say {{r}}.\" {task} ensure said.words >= 1 }}\n  return said }}\n")
     };
     refused(&with("within: 20", ""), "`within: 20` lacks a unit");
-    refused(&with("within: 3d", ""), "`within:` takes 1 second to 1 day");
+    refused(&with("within: 3d", ""), "`within:` takes 10ms to 1 day");
     refused(
         &with("within: r * 1s", ""),
         "how many times 1s an attempt may take",
@@ -381,10 +381,7 @@ fn a_time_written_wrongly_is_refused() {
     refused(&with("within: 1m within: 2m", ""), "`within:` once");
     refused(&with("quiet: 1m quiet: 2m", ""), "`quiet:` once");
     refused(&with("", "{ quiet: 1m quiet: 2m }"), "`quiet:` once");
-    refused(
-        &with("quiet: 200ms", ""),
-        "`quiet:` takes 1 second to 1 day",
-    );
+    refused(&with("quiet: 2ms", ""), "`quiet:` takes 10ms to 1 day");
     refused(
         &with("", "{ quiet: r * 1s }"),
         "`r` is read before anything produces it",

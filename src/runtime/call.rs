@@ -100,7 +100,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let nth = fell.entry(of).or_default();
             *nth += 1;
             let nth = *nth;
-            let mut r = failure::retries(sect);
+            let mut r = self.retries(sect, &f)?;
             // What does its thing once has done it: asked again, it would
             // give the same answer.
             if kind == FailKind::Output && f["once"] == true {

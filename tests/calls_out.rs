@@ -1273,3 +1273,22 @@ fn a_request_has_any_method_and_names_from_a_map() {
     refused(&twice(""), "untrusted");
     Program::parse(&twice("reads")).unwrap();
 }
+
+#[test]
+fn a_word_that_is_no_method_is_refused_in_both_forms() {
+    for tool in [
+        "tool t(id: Text) -> Text gett \"/x/{id}\" \"X.\"",
+        "tool t { gett \"/x/{id}\" input { id: Text } output: Text }",
+        "tool t { fetch \"/x/{id}\" input { id: Text } output: Text }",
+    ] {
+        let src = format!("api a {{ url: \"https://x.example\"  {tool} }}\nmain {{ say \"x\" }}\n");
+        let said = leash::Program::parse(&src)
+            .err()
+            .unwrap_or_default()
+            .join("\n");
+        assert!(
+            said.contains("`get`, `post`") || said.contains("`get \"/path\"`"),
+            "{tool}\n{said}"
+        );
+    }
+}

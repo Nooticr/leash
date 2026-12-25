@@ -731,7 +731,7 @@ fn said_kind(sect: &[Action]) -> String {
         });
         let mut t = match r.count {
             n if n >= UNLIMITED && long.is_some() => {
-                format!("tried again for {}", long.map_or("", String::as_str))
+                format!("tried again for {}", long.map_or("", |d| d.said.as_str()))
             }
             n if n >= UNLIMITED => "tried again until it works".to_string(),
             1 => "1 retry".to_string(),
@@ -748,7 +748,10 @@ fn said_kind(sect: &[Action]) -> String {
             t.push_str(&format!(" with a backoff of {b}"));
         }
         if let Some(w) = sect.iter().find_map(|a| match a {
-            Action::Wait(d) => Some(d.clone().unwrap_or_else(|| "what the service said".into())),
+            Action::Wait(d) => Some(
+                d.as_ref()
+                    .map_or("what the service said".into(), |d| d.said.clone()),
+            ),
             _ => None,
         }) {
             t.push_str(&format!(", {w} before each"));

@@ -3032,7 +3032,7 @@ impl LiveHost {
         let limit = Duration::from_millis(
             a.timeout
                 .as_deref()
-                .and_then(crate::expr::duration_ms)
+                .and_then(crate::expr::fine_ms)
                 .unwrap_or(600_000) as u64,
         );
         let began = std::time::Instant::now();
@@ -4929,7 +4929,7 @@ impl Host for LiveHost {
             let limit = ep
                 .timeout
                 .as_deref()
-                .and_then(crate::expr::duration_ms)
+                .and_then(crate::expr::fine_ms)
                 .map(|ms| Duration::from_millis(ms as u64))
                 .unwrap_or(Duration::from_secs(60));
             return crate::machine::run(&dir, ep.remote_name(name), args, limit, key, ep);
@@ -5447,9 +5447,9 @@ fn call_limit(ep: &Endpoint) -> Duration {
     let ms = ep
         .timeout
         .as_deref()
-        .and_then(crate::expr::duration_ms)
+        .and_then(crate::expr::fine_ms)
         .unwrap_or(60_000);
-    Duration::from_millis(ms.max(1000) as u64)
+    Duration::from_millis(ms.max(1) as u64)
 }
 
 /// The path of a request, or the address of a resource, with what the tool

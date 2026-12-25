@@ -508,11 +508,8 @@ pub(crate) fn hand_over(
         headers,
     };
     let waited = req.agent.timeout.as_deref().unwrap_or("10m");
-    let limit = Duration::from_millis(
-        crate::expr::duration_ms(waited)
-            .unwrap_or(600_000)
-            .max(1_000) as u64,
-    );
+    let limit =
+        Duration::from_millis(crate::expr::fine_ms(waited).unwrap_or(600_000).max(1_000) as u64);
     let result = |parts: &[Value]| match files_of(parts, req.wants, host.program())? {
         Some(v) => Ok(v),
         None => result_of(parts, &schema),

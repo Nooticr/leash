@@ -6,7 +6,7 @@
 //! numbers read into a short, closed list. This is that list, and the one
 //! place that reads them (SPEC §7, "Failure kinds").
 
-use crate::ast::{Action, Jitter, Only};
+use crate::ast::{Action, Jitter, Lasts, Only, Pause};
 
 /// The closed set of failure kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -958,7 +958,22 @@ pub fn for_ever(a: &Action) -> bool {
     matches!(a, Action::Retry(n) if *n >= crate::ast::UNLIMITED)
 }
 
+/// The same, before any run: what is worked out there is not known here.
 pub fn retries(sect: &[Action]) -> Retries {
+    let known = |p: &Pause| -> Result<Option<u64>, ()> {
+        Ok(match p.how {
+            Lasts::Fixed => crate::expr::fine_ms(&p.said).map(|ms| ms as u64),
+            _ => None,
+        })
+    };
+    retries_by(sect, known).unwrap_or_else(|()| unreachable!("a time written out"))
+}
+
+/// `long`: how long each of its times is, in milliseconds.
+pub fn retries_by<E>(
+    sect: &[Action],
+    mut long: impl FnMut(&Pause) -> Result<Option<u64>, E>,
+) -> Result<Retries, E> {
     let mut r = Retries {
         count: 0,
         wait: None,
@@ -970,34 +985,35 @@ pub fn retries(sect: &[Action]) -> Retries {
         more: None,
         limit: None,
     };
-    let fine = |d: &str| crate::expr::fine_ms(d).map(|m| m as u64);
     for a in sect {
         match a {
             Action::Retry(n) => r.count += n,
             Action::Wait(d) => {
-                r.wait = Some(
-                    d.as_deref()
-                        .and_then(crate::expr::duration_ms)
-                        .map(|m| m as u64),
-                )
+                r.wait = Some(match d {
+                    Some(d) => long(d)?,
+                    None => None,
+                })
             }
             Action::Backoff(b) => {
-                r.backoff = crate::expr::fine_ms(&b.first).map(|m| m as u64);
+                r.backoff = long(&b.first)?;
                 r.by = b.by.unwrap_or(200);
-                let most = b.most.as_deref().and_then(crate::expr::fine_ms);
-                r.most = most.map(|m| m as u64);
-                r.plus = b.plus.as_deref().and_then(fine);
-                r.jitter = b.jitter == Jitter::Half;
-                r.more = match &b.jitter {
-                    Jitter::Between(a, b) => fine(a).zip(fine(b)).filter(|(a, b)| a <= b),
-                    _ => None,
-                };
+                if let Some(most) = &b.most {
+                    r.most = long(most)?;
+                }
+                if let Some(plus) = &b.plus {
+                    r.plus = long(plus)?;
+                }
+                r.jitter = matches!(b.jitter, Jitter::Half);
+                if let Jitter::Between(least, most) = &b.jitter {
+                    let (least, most) = (long(least)?, long(most)?);
+                    r.more = least.zip(most).map(|(a, b)| (a.min(b), a.max(b)));
+                }
             }
-            Action::For(d) => r.limit = fine(d),
+            Action::For(d) => r.limit = long(d)?,
             _ => {}
         }
     }
-    r
+    Ok(r)
 }
 
 /// A failure the tool's declaration takes for an answer (`fails 409 as ok`):

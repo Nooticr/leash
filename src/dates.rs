@@ -33,6 +33,9 @@ pub const NAMES: &[&str] = &[
     "minutes_until",
     "seconds_until",
     "ms_until",
+    "time_until",
+    "later_by",
+    "to_duration",
     "is_before",
     "day_in",
     "time_in",
@@ -295,6 +298,37 @@ pub fn call(name: &str, t: &str, args: &[Value]) -> Result<Value, String> {
             let b = moment(text(0)?, name)?;
             Value::from((b - a).num_milliseconds())
         }
+        "time_until" => {
+            let other = text(0)?;
+            let ms = match (date(t, name), date(other, name)) {
+                (Ok(a), Ok(b)) => (b - a).num_milliseconds(),
+                _ => (moment(other, name)? - moment(t, name)?).num_milliseconds(),
+            };
+            Value::from(crate::span::shown(ms))
+        }
+        "later_by" => {
+            let by = crate::span::ms(&args[0])?;
+            match date(t, name) {
+                Ok(day) if by % 86_400_000 == 0 => {
+                    let days = Duration::days(by / 86_400_000);
+                    iso(day.checked_add_signed(days).ok_or_else(far)?)
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "`.later_by` moves a day by whole days, not by {}: a moment of it is `\"{t}\".moment_at(\"09:00\", \"Europe/Paris\")`",
+                        crate::span::shown(by)
+                    ))
+                }
+                Err(_) => {
+                    let by = Duration::milliseconds(bounded(by, 300_000_000_000_000)?);
+                    stamp(moment(t, name)?.checked_add_signed(by).ok_or_else(far)?)
+                }
+            }
+        }
+        "to_duration" => match crate::span::read(t) {
+            Some(_) => Value::from(t.trim()),
+            None => Value::Null,
+        },
         // Two days, or two moments.
         "is_before" => {
             let other = text(0)?;

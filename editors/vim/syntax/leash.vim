@@ -124,10 +124,10 @@ syn match   leashCall        "\<\k\+\ze("
 syn match   leashType        "\<\u\k*\>"
 syn match   leashEnv         "\<\u[A-Z0-9_]\{2,}\>"
 
-" Numbers, amounts (`2.50`) and durations (`30m`, `48h`).
+" Numbers, amounts (`2.50`) and durations (`30m`, `1h30m`).
 syn match   leashNumber      "\<\d\+\>"
 syn match   leashFloat       "\<\d\+\.\d\+\>"
-syn match   leashDuration    "\<\d\+\a\+\>"
+syn match   leashDuration    "\<\%(\d\+\a\+\)\+\>"
 
 " Operators.
 syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|[+-]=\|[<>!+\-*/%=?|]"

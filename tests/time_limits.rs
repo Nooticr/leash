@@ -209,7 +209,7 @@ fn a_time_is_written_and_worked_out_as_any_other() {
     );
     refused(
         "main() -> Text { x = try within 0s { yield \"a\" } on fail { skip }  return x ?? \"-\" }",
-        "1 second to 10 years",
+        "10ms to 10 years",
     );
     refused(
         "workflow p() -> Text { return \"a\" }\nmain() -> Text { run p() -> r { within: 5m }  return r }",
@@ -221,7 +221,7 @@ fn a_time_is_written_and_worked_out_as_any_other() {
     );
     let said = p.test()[0].failures.join("\n");
     assert!(
-        said.contains("`within n * 1m` comes to 0s, and steps are given a second or more"),
+        said.contains("`within n * 1m` comes to 0s, and steps are given 10ms or more"),
         "{said}"
     );
 }

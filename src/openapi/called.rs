@@ -528,7 +528,7 @@ impl Fits<'_> {
         let file = crate::sent::is_file(ty);
         let fine = match doc {
             Type::Text | Type::Url => match ty {
-                Type::Text | Type::Url | Type::Money => true,
+                Type::Text | Type::Url | Type::Money | Type::Duration => true,
                 Type::Int | Type::Number | Type::Bool => self.line && self.giving,
                 _ => false,
             },

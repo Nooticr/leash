@@ -391,7 +391,7 @@ enum Bound {
 /// The types an input of a query may have: a value the database binds.
 pub fn bindable(ty: &Type, f: &File) -> bool {
     match ty {
-        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url => true,
+        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Duration => true,
         Type::Optional(t) => !matches!(**t, Type::Optional(_)) && bindable(t, f),
         Type::Named(n) => f
             .types

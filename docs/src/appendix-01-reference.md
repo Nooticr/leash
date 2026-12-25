@@ -547,7 +547,7 @@ none                            // no value, for an optional type
 { name: "Ana", size: 3 }        // a record with no declared type
 Lead { name: "Ana", size: 3 }   // a value of the type Lead
 (lead, 3)                       // a tuple
-30s  5m  2h  3d                 // a duration, where a step takes one
+30s  1h30m  3d  1s500ms         // Duration: a length of time
 ```
 
 **Meaning.**
@@ -564,7 +564,9 @@ Lead { name: "Ana", size: 3 }   // a value of the type Lead
 - Commas between list items and record fields are optional. Write them when
   items share a line.
 - A tuple holds two values or more, each of its own type.
-- Durations are a whole number and a unit: `s`, `m`, `h`, `d`.
+- A `Duration` is whole numbers and their units, `d`, `h`, `m`, `s`, `ms`, the larger first. It is
+  added to another, multiplied by a number, compared by its length (`60s == 1m`) and handed to a
+  step that waits ([Durations](std/time.md#durations)).
 
 **Example.**
 
@@ -914,14 +916,15 @@ A method with nothing to give may be written with or without `()`:
 | `.int`, `.to_int`, `.to_cents`, `.to_scaled(places)` | `Int?`: the number it writes |
 | `.numbers` | `List<Text>`: the numbers it holds, as values (`"24,200.00"` holds `"24200"`) |
 | `.to_date` | `Text?`: the first date it writes, as `YYYY-MM-DD` |
+| `.to_duration` | `Duration?`: what it writes, `"1h30m"` or `"PT1H30M"` |
 | `.currencies` | `List<Text>`: currency codes it mentions |
 | `.host` | `Text`: the host of an address |
 | `.is_empty`, `.is_blank`, `.is_digits`, `.is_int`, `.is_number`, `.is_decimal(places)` | `Bool` |
 | `.is_date`, `.is_email`, `.is_url`, `.is_upper`, `.is_lower`, `.is_iban` | `Bool` |
 | `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
 | `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
-| `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
-| `.is_moment`, `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)`, `.next_cron("0 */2 * * *", zone)` (`.is_cron`: whether a text is one) | on a moment `2027-01-01T23:30:00Z`, as `started` is |
+| `.add_months(n)`, `.add_years(n)`, `.add_workdays(n)`, `.workdays_until(other)`, `.is_weekend`, `.month_start`, `.month_end`, `.week_start`, `.year_of`, `.month_of`, `.day_of`, `.iso_week`, `.moment_at("09:00", zone)`, `.formatted(pattern)`, `.later_by(d)`, `.time_until(other)` | on a date `YYYY-MM-DD` ([Time](std/time.md)) |
+| `.is_moment`, `.later_by(d)`, `.time_until(other)` (a [`Duration`](std/time.md#durations)), `.add_minutes(n)`, `.add_hours(n)`, `.minutes_until(other)`, `.seconds_until(other)`, `.is_before(other)`, `.day_in(zone)`, `.time_in(zone)`, `.next_at("02:00", zone)`, `.next_cron("0 */2 * * *", zone)` (`.is_cron`: whether a text is one) | on a moment `2027-01-01T23:30:00Z`, as `started` is |
 | `.to_upper`, `.to_lower` | `Text` |
 | `.paragraphs`, `.sentences`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
 | `.matches(p)` | `Bool`: a pattern (a regular expression) is found in it |
@@ -996,6 +999,26 @@ main(right: Int = 7, asked: Int = 8) {
 ```
 
 [Number](std/number.md) has them all, with what each does at its limits.
+
+### Methods on Duration
+
+| Method | Gives |
+|---|---|
+| `.in_seconds`, `.in_minutes`, `.in_hours`, `.in_days` | `Number`: `(90s).in_minutes` is `1.5` |
+| `.in_ms` | `Int` |
+| `.in_units`, `.to_iso` | `Text`: `"1h30m"`, `"PT1H30M"` |
+| `.abs`, `.min(b)`, `.max(b)` | `Duration` |
+
+**Example.**
+
+```leash
+main(visit: Duration = 45m, visits: Int = 3) {
+  let day = visit * visits
+  say "{day}, {day.in_hours} hours"
+}
+```
+
+[Time and durations](std/time.md#durations) has its operators, and where one stands.
 
 ### Methods on lists
 
@@ -1116,6 +1139,7 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Int` | a whole number, 64 bits |
 | `Number` | a number that need not be whole, worked out in decimal |
 | `Money` | an amount with its currency |
+| `Duration` | a length of time: `90s`, `1h30m`; from outside also as ISO 8601 writes it, `PT1H30M` |
 | `Json` | any JSON value: `.at("a.1.b")`, `.text`, `.int`, `.number`, `.bool`, `.items`, `.keys`, `.len`, `.kind`, `.with(path, value)`, `.without(path)` ([Json](std/json.md)) |
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
@@ -2630,7 +2654,8 @@ that is sent, the type has fields of the one that comes back. Everything else an
 | `message Line` | a record of its fields, or of some; `Json` |
 | `repeated Line`, `map<string, int32>` | `List<Line>`, `Map<Text, Int>` |
 | `optional string`, a message, one of a `oneof` | `T?`: none where it was not sent |
-| `Timestamp`, `Duration`, `FieldMask` | `Text`: `"2026-05-01T09:00:00Z"`, `"1.5s"`, `"name,address"` |
+| `Duration` | `Duration` (or `Text`: `"1.5s"`) |
+| `Timestamp`, `FieldMask` | `Text`: `"2026-05-01T09:00:00Z"`, `"name,address"` |
 | `StringValue`, `Int64Value`… | `Text?`, `Int?` |
 | `Struct`, `Value`, `Any` | `Json` |
 | `Empty` | no input, no type |
@@ -5059,7 +5084,7 @@ workflow pack() -> Text {
 ### try
 
 ```leash,fragment
-[<name> =] try [within <duration | number * duration>] {
+[<name> =] try [within <duration>] {
   <steps>
   yield <value>
 } on fail [<kind>, ...] [when <condition>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "..."] [skip | abort] } ...
@@ -5121,12 +5146,11 @@ A program with a type `Failure` of its own keeps that.
 
 ```leash,fragment
 wait <duration>
-wait <number> * <duration>
 wait until <day or moment>
 ```
 
-**Meaning.** Nothing happens for that long, up to 10 years; or for as many times that long
-as a value says; or up to a day (its first minute, in the run's [zone](#zone)) or a moment
+**Meaning.** Nothing happens for that long, up to 10 years: a duration written out (`3d`) or worked
+out (`wait pause`, `wait n * 5m`); or up to a day (its first minute, in the run's [zone](#zone)) or a moment
 (`"2027-01-04T09:00:00Z"`). A moment gone by is no wait. Up to an hour,
 the process sleeps through it; a run killed while it waits waits only what is
 left. Longer, the run is parked on its journal (`waiting`, with `wakes_at`),
@@ -5897,9 +5921,9 @@ test "the managers have it now" {
 ### Work items: mark, hand, refuse
 
 ```leash,fragment
-add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration | number * duration>]
+add <queue> <item> ["<reason>"] [priority <urgent|high|normal|low>] [due <date> | due in <duration>]
     [else emit <signal>(<value>)] [then emit <signal>(<value>)]
-    [expires <date> | expires in <duration | number * duration> [else [notify <role> "<message>"] [emit <signal>(<value>)]]]
+    [expires <date> | expires in <duration> [else [notify <role> "<message>"] [emit <signal>(<value>)]]]
     [assign <agent | role | "<name>">] [stage "<text>"] [next "<text>"] [evidence <value>] [comment "<text>"]
 close <queue> <item> done ["<reason>"] [evidence <value>] [...]
 mark <queue> <item> [priority ...] [due ...] [expires ...] [assign ...] [stage ...] [next ...] [evidence ...] [comment ...]

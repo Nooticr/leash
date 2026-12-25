@@ -3396,6 +3396,7 @@ impl<'f> Taint<'f> {
         }
         match self.ev(e, &mut vec![]).ty {
             Some(Type::Int | Type::Number) => "an untrusted number".into(),
+            Some(Type::Duration) => "an untrusted duration".into(),
             _ => "untrusted text".into(),
         }
     }

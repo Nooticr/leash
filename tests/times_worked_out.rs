@@ -86,6 +86,6 @@ fn what_is_worked_out_is_a_number() {
     );
     refused(
         &with(&format!("add jobs {job} expires in t")),
-        "`expires in` takes a duration, or a number times one",
+        "`t.to_duration`",
     );
 }

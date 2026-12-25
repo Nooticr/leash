@@ -943,7 +943,7 @@ fn what_would_wait_for_ever_or_hold_nothing_is_refused() {
         ),
         (
             "hold prices within soon { say \"x\" }",
-            "`within soon` lacks a unit",
+            "`soon` is read before anything produces it",
         ),
         (
             "hold prices say \"x\"",

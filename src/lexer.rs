@@ -171,6 +171,18 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
             while i < b.len() && b[i].is_ascii_alphabetic() {
                 i += 1;
             }
+            // `1h30m`: one duration, in more units than one.
+            while crate::span::own(&src[start..i]).is_some() {
+                let past = |from: usize, of: fn(&u8) -> bool| {
+                    from + b[from..].iter().take_while(|c| of(c)).count()
+                };
+                let digits = past(i, u8::is_ascii_digit);
+                let end = past(digits, u8::is_ascii_alphabetic);
+                if digits == i || !crate::span::unit(&src[digits..end]) {
+                    break;
+                }
+                i = end;
+            }
             let tok = if i > num_end {
                 Tok::Dur(src[start..i].to_string())
             } else {

@@ -319,7 +319,13 @@ pub fn fields(text: &str) -> Vec<(String, String)> {
 /// number, not a record nor a list.
 pub fn in_an_address(ty: &Type, file: &File) -> bool {
     match ty.solid() {
-        Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Money => true,
+        Type::Text
+        | Type::Int
+        | Type::Number
+        | Type::Bool
+        | Type::Url
+        | Type::Money
+        | Type::Duration => true,
         Type::Named(n) => file
             .type_decl(n)
             .is_some_and(|t| !t.choices.is_empty() && t.fields.is_empty()),
@@ -341,7 +347,7 @@ pub fn from_text(text: &str, ty: &Type, file: &File) -> Result<Value, String> {
             .filter(Value::is_number)
     };
     Ok(match ty.solid() {
-        Type::Text | Type::Url | Type::Money => json!(text),
+        Type::Text | Type::Url | Type::Money | Type::Duration => json!(text),
         Type::Int => text
             .trim()
             .parse::<i64>()
@@ -739,6 +745,7 @@ fn written(e: &Expr) -> Option<Value> {
             .map(written)
             .collect::<Option<Vec<_>>>()
             .map(Value::Array),
+        Expr::Call(of, how, _) if how == crate::span::WRITTEN => written(of),
         Expr::Neg(x) => match written(x)? {
             Value::Number(n) => n.as_i64().map(|n| json!(-n)),
             _ => None,

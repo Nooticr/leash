@@ -371,7 +371,17 @@ impl Said {
                 "subject" => about.subject = Some(text),
                 "source" => about.source = Some(text),
                 "time" => about.time = Some(moment(&text)?),
-                _ => about.until = Some(moment(&text)?),
+                _ => {
+                    // A duration: so long from now.
+                    let long = crate::span::read(&text)
+                        .map(|ms| crate::number::times(&ms.into(), "1ms"))
+                        .transpose()
+                        .map_err(|why| format!("`{name}`: {why}"))?;
+                    about.until = Some(match long {
+                        Some(ms) => now + ms,
+                        None => moment(&text)?,
+                    });
+                }
             }
         }
         if let Some(i) = &id {
