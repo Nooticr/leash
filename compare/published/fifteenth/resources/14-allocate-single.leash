@@ -1,0 +1,33 @@
+use roles { chief, editor }
+
+type Staff { name: Text, role: Text, desk: Text }
+import "paper.json" as staff: List<Staff>
+people: staff
+
+// Pattern 14: Cover Comalco AGM is the finance sub-editor's: theirs alone, and counted as theirs from the moment it is put
+workflow cover(event: Text) -> Text {
+  access { run: [chief] }
+  let who = staff.find(p => p.desk == "finance")?.name ?? "nobody"
+  ask editor(who) -> story: Text { label: "Cover the AGM"  show: event }
+  return "{story} by {work(story).who}"
+}
+
+workflow load(names: List<Text>) -> Text {
+  access { run: [chief] }
+  let w = worked(names)
+  return w.map(p => "{p.who} {p.open}").join(", ")
+}
+
+test "theirs, asked or not" {
+  run cover(event: "Comalco") as chief who chi
+  answer story with provide "x" as editor who spo refused "fin"
+  expect waiting
+  run load(names: ["fin", "spo"]) as chief who chi
+  expect result == "fin 1, spo 0"
+}
+
+test "done by them" {
+  run cover(event: "Comalco") as chief who chi
+  answer story with provide "aluminium" as editor who fin
+  expect result == "aluminium by fin"
+}

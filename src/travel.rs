@@ -152,9 +152,13 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                     d["from"].as_str().unwrap_or("")
                 ),
                 "run.forked" => format!(
-                    "forked from {} after event {}",
+                    "forked from {} after event {}{}",
                     d["from"].as_str().unwrap_or(""),
-                    d["at"]
+                    d["at"],
+                    match d["beside"].as_u64() {
+                        Some(n) => format!(", with {n} more of what was done beside that step"),
+                        None => String::new(),
+                    }
                 ),
                 _ => String::new(),
             };
@@ -179,6 +183,9 @@ pub struct Back {
     pub before: Option<String>,
     /// The run as it goes on from what failed in it (`tried_again`).
     pub failed: bool,
+    /// So many events are the run: what came after them came of its being
+    /// told to stop for this fork, which is asked for again.
+    pub of: Option<usize>,
     /// Steps (a `run` too), by their name or by what the result is called:
     /// one that had ended has another result, one that had not is given
     /// this one and is not played; inputs of the run, with
@@ -189,8 +196,11 @@ pub struct Back {
 /// What a fork did.
 #[derive(Debug, Clone)]
 pub struct Forked {
-    /// Events kept from the run it came from.
+    /// Events kept from the run it came from: those up to `at`, and those
+    /// of what was done beside the step it goes back to.
     pub kept: usize,
+    /// The event it goes on after.
+    pub at: usize,
     /// Events of the run it came from left behind, to be played again.
     pub dropped: usize,
     /// The steps, the inputs and the `let`s that were changed, and what each
@@ -387,7 +397,7 @@ pub fn fork_if(
         );
     }
     let (text, head) = crate::chain::reseal(&text, signer.as_ref());
-    may(&kept, done.kept)?;
+    may(&kept, done.at)?;
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
@@ -408,9 +418,33 @@ pub fn next(run: &str, kept: &[Value], at: usize) -> Next {
     let ready = kept
         .iter()
         .filter(|e| e["kind"] == "undo.ready" && !over(&e["addr"]));
+    let mut items = vec![];
+    let mut holds: Vec<String> = vec![];
+    for e in kept {
+        let (d, addr) = (&e["data"], e["addr"].as_str().unwrap_or(""));
+        match e["kind"].as_str().unwrap_or("") {
+            "queue.taken" => {
+                let all = d["items"].as_array().into_iter().flatten();
+                let of = d["queue"].as_str().unwrap_or("");
+                items.extend(all.filter_map(|i| Some((of.into(), i["id"].as_str()?.into()))));
+            }
+            // One held around it already is not its own, and one of a
+            // workspace is held by the member: the new run takes that anew.
+            "lock.taken" if d["around"] != true && d["workspace"] != true => {
+                holds.push(addr.into())
+            }
+            "lock.released" => holds.retain(|a| a != addr),
+            _ => {}
+        }
+    }
+    let forked = kept.last().map(|e| &e["data"]["of"]);
     Next {
         run: run.to_string(),
         at,
+        of: forked.and_then(Value::as_u64).unwrap_or(0) as usize,
+        id: kept[0]["data"]["id"].as_str().unwrap_or("").to_string(),
+        items,
+        holds,
         keeps: ready
             .filter_map(|e| Some(e["addr"].as_str()?.to_string()))
             .collect(),
@@ -491,6 +525,9 @@ pub fn cut(
     if evs.is_empty() || evs[0]["kind"] != "run.started" {
         return Err(format!("{from}: not a run (no `run.started` first)"));
     }
+    if let Some(of) = back.of.filter(|n| *n > 0) {
+        evs.truncate(of);
+    }
     let total = evs.len();
     if back.failed {
         if back.at.is_some() || back.before.is_some() || !back.set.is_empty() {
@@ -512,6 +549,7 @@ pub fn cut(
         kept.push(name(data));
         let done = Forked {
             kept: kept.len() - 1,
+            at: kept.len() - 1,
             dropped,
             changed: vec![],
             again: paths,
@@ -539,6 +577,8 @@ pub fn cut(
     let mut given: Vec<(Given, Value)> = vec![];
     // With no point said, the run goes on from the last thing changed.
     let mut cut = point.unwrap_or(1);
+    // The event of the step it goes on from.
+    let mut goes_on = cut;
     for (name, value) in &back.set {
         let handed = match evs.iter().any(|e| ends(e) && is_of(e, name)) {
             true => None,
@@ -575,13 +615,14 @@ pub fn cut(
                 };
                 if point.is_none() {
                     match has {
-                        Some(i) => cut = cut.max(i),
+                        Some(i) if i > cut => (cut, goes_on) = (i, i),
+                        Some(_) => {}
                         None if evs.iter().any(over) => {
                             return Err(format!(
                                 "step {name} was not reached in {from}, which has ended: say where the new run goes on from too, with `--before <step>` or `--at <event>`"
                             ))
                         }
-                        None => cut = total,
+                        None => (cut, goes_on) = (total, total),
                     }
                 }
                 crate::expr::conform(value, &g.ty, file).map_err(|why| {
@@ -623,18 +664,35 @@ pub fn cut(
             now.push(json!({"addr": addr, "was": was, "now": value}));
         }
         changed.push((addr, was));
-        if point.is_none() {
-            cut = cut.max(i + 1);
+        if point.is_none() && i + 1 > cut {
+            (cut, goes_on) = (i + 1, i);
         }
     }
+    // What was done beside the step it goes back to stands (`beside`): asked
+    // for a moment, `--at`, it is the run as it stood then. Nor where an
+    // input or a `let` is another: whoever read it did so before.
+    let steps: Option<Vec<String>> = (now.iter())
+        .map(|n: &Value| Some(n["addr"].as_str().or(n["run"].as_str())?.to_string()))
+        .collect();
+    let beside = match (steps, back.at, evs.get(goes_on)) {
+        (Some(changed), None, Some(step)) if step["addr"] != "1" => {
+            crate::beside::kept(file, &evs, cut, step, &changed)
+        }
+        _ => vec![],
+    };
     let mut kept: Vec<Value> = evs.into_iter().take(cut).collect();
-    let forked = named(&mut kept, id);
     let mut data = json!({"from": from, "at": cut, "by": by, "of": total});
     // The hash of the line it goes on from: the new run's chain starts anew,
     // and this says which line of the old one it began after.
     if let Some(h) = kept.last().and_then(|e| e["h"].as_str()) {
         data["head"] = json!(h);
     }
+    if !beside.is_empty() {
+        data["beside"] = json!(beside.len());
+    }
+    kept.extend(beside);
+    let stood = kept.len();
+    let forked = named(&mut kept, id);
     if !now.is_empty() {
         data["set"] = Value::Array(now);
     }
@@ -655,8 +713,9 @@ pub fn cut(
         }));
     }
     let done = Forked {
-        kept: cut,
-        dropped: total - cut,
+        kept: stood,
+        at: cut,
+        dropped: total - stood,
         changed,
         again: vec![],
     };

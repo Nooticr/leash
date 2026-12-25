@@ -1,0 +1,16 @@
+// WRP14: Cover Comalco AGM is allocated to the finance sub-editor, and binds them.
+use roles { chief, sub_editor }
+
+workflow cover(story: Text, whom: Text) -> Text {
+  ask sub_editor(whom) -> copy: Text { label: "Cover this"  show: story }
+  return "{copy} ({work(copy).who})"
+}
+
+test "it is theirs, and nobody else takes it or answers it" {
+  run cover(story: "Comalco AGM", whom: "Fay") as chief
+  answer copy with claim as sub_editor who "Gus" refused "Fay"
+  answer copy with provide "x" as sub_editor who "Gus" refused "Fay"
+  answer copy with provide "x" as sub_editor refused
+  answer copy with provide "done" as sub_editor who "Fay"
+  expect result == "done (Fay)"
+}

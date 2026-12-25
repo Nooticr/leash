@@ -1,0 +1,35 @@
+// Pattern 20, Environment to Case, Pull: a case of Process Suspect asks the Police Records System: the case itself
+// (`call`, `follow`: the engine asks, no task and no worker), where its plan needs it and on a clock beside its tasks.
+use roles { owner }
+
+agent inspector { provider: http  url: "http://127.0.0.1:18321/agent" }
+
+type Sensor { id: Text, temp: Int }
+api police {
+  url: "http://127.0.0.1:18321"
+  tool records(name: Text) -> Sensor get "/sensors/{name}" "How many entries (temp) there are on somebody (id)."
+}
+
+workflow process_suspect(name: Text) -> Text {
+  one per name
+  agent: inspector
+  notes { entries: Int = 0 }
+  on fail { retry 1  notify owner "stopped"  abort }
+  parallel inquiry {
+    task interview -> said: Text { goal: "Interview {name}, 1-RPM"  ensure said.exists }
+    wait 3s
+  } and records while inquiry {
+    follow records(name: name) -> r: Sensor every 1m for 2d until r.temp > 99 { note entries = r.temp }
+  }
+  call records(name: name) -> last: Sensor                          // and once more, at the point it is needed
+  return "{name}: {entries}, then {last.temp}"
+}
+
+test "it asks as its task goes on, and before it ends" {
+  run process_suspect(name: "bo") as owner
+  task interview takes 130s returns "not at home"
+  tool records returns Sensor { id: "bo", temp: 1 } then returns Sensor { id: "bo", temp: 2 } then returns Sensor { id: "bo", temp: 3 } then returns Sensor { id: "bo", temp: 4 }
+  later 5m
+  expect called records(name: "bo") 4 times
+  expect result == "bo: 3, then 4"
+}

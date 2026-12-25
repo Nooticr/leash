@@ -442,6 +442,44 @@ impl Parser<'_> {
         self.stop(meant)
     }
 
+    /// The workflow a `run` names. `run bank.settle(id)`: a dot is of a value.
+    pub(super) fn workflow_name(&mut self) -> PResult<String> {
+        let name = self.ident()?;
+        let (Tok::Sym("." | "/"), Tok::Ident(then)) = (self.peek(), self.peek_n(1)) else {
+            return Ok(name);
+        };
+        let why = format!(
+            "a workflow of another file is named with `::` after the name of its module: `{name}::{then}(...)`"
+        );
+        self.stop(&why)
+    }
+
+    /// `run b() -> x on fail { skip }`: read as it stands, that would be what
+    /// the whole workflow does when something fails.
+    pub(super) fn of_that_step(&self, last: Option<&Step>) -> Option<String> {
+        let before = self.pos.checked_sub(1).map(|i| &self.toks[i])?;
+        if matches!(before.tok, Tok::Sym("}")) || before.line != self.toks[self.pos].line {
+            return None;
+        }
+        let written = match last? {
+            Step::Run(r) if r.line == self.line() => {
+                format!("run {}(...) -> {}", r.target, r.out_name)
+            }
+            Step::Call(c) if c.line == self.line() => match c.out_name.as_str() {
+                out if !out.contains('·') && !out.is_empty() && out != "_" => {
+                    let ty = crate::expr::type_name(&c.out_type);
+                    let ty = ty.trim_end_matches('?');
+                    format!("call {}(...) -> {out}: {ty}?", c.tool)
+                }
+                _ => format!("call {}(...)", c.tool),
+            },
+            _ => return None,
+        };
+        Some(format!(
+            "what a step does when it fails stands in braces after it: `{written} {{ on fail {{ skip }} }}`. An `on fail` on a line of its own is the whole workflow's"
+        ))
+    }
+
     /// Where a step was expected and something else is there.
     #[cold]
     #[inline(never)]
@@ -547,6 +585,16 @@ impl Parser<'_> {
             "unlock" | "release" => format!(
                 "there is no `{w}`: a lock is let go of where the block of its `hold` ends, whichever way it ends"
             ),
+            // `take jobs limit 1 -> job`
+            "take" | "pop" | "dequeue" | "pull" => {
+                let (q, item) = match next {
+                    Tok::Ident(q) if self.is_queue(q) => (q.as_str(), "item"),
+                    _ => ("jobs", "job"),
+                };
+                format!(
+                    "there is no `{w}`: a loop takes what is ready in a queue, `for {item} in {q}.ready limit 1 {{ ... }}`"
+                )
+            }
             "uuid" => format!("`uuid()` gives a value: {AN_ID}"),
             // A step begun as it should be, and written another way.
             // `call bank.charge(...)`: the policy speaks of a tool that way.

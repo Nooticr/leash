@@ -1,0 +1,59 @@
+// Pattern 38, Event-based Task Trigger, its three alternatives, each with the alarm code passed to it.
+use roles { owner, grid }
+
+agent operator { provider: http  url: "http://agent.invalid" }
+
+type Alarm { plant: Text, code: Int }
+signal power_alarm: Alarm
+signal go_ahead: Alarm
+
+// A: the event starts the first task of a new case
+workflow emergency_shutdown(a: Alarm) -> Text {
+  on signal power_alarm as grid
+  agent: operator
+  on fail { retry 1  notify owner "not shut down"  abort }
+  task shut_down -> said: Text { goal: "Shut {a.plant} down, code {a.code}"  ensure said.contains("{a.code}") }
+  return said
+}
+
+// B: the task has had its turn and waits for the event; C: a task beside the main flow, begun by the event alone
+workflow run_plant(plant: Text) -> Text {
+  agent: operator
+  on fail { retry 1  notify owner "stopped"  abort }
+  parallel shift {
+    task start_up -> up: Text { goal: "Start {plant}"  ensure up.exists }
+    wait for signal go_ahead where g.plant == plant timeout 7d -> g                 // B
+    task full_power -> on: Text { goal: "Full power, code {g?.code ?? 0}"  ensure on.exists }
+  } and drill while shift {
+    wait for signal power_alarm where p.plant == plant -> p                          // C
+    task cool_down -> cooled: Text { goal: "Cool {plant}, code {p.code}"  ensure cooled.exists }
+    say "cooled: {cooled}"
+  }
+  return "{on} / {cooled ?? "no alarm"}"
+}
+
+test "A: an alarm begins the shutdown with its code" {
+  run emergency_shutdown(a: Alarm { plant: "N1", code: 7 }) as grid
+  task shut_down returns "down, 7"
+  expect result == "down, 7"
+}
+test "B: it goes on at the event, C: nothing without one" {
+  run run_plant(plant: "N1") as owner
+  task start_up returns "started"
+  signal go_ahead(Alarm { plant: "N2", code: 1 })
+  signal go_ahead(Alarm { plant: "N1", code: 4 })
+  task full_power returns "at full"
+  expect told full_power "code 4"
+  expect result == "at full / no alarm"
+}
+test "C: the event begins the task that stands apart" {
+  run run_plant(plant: "N1") as owner
+  task start_up returns "started"
+  signal power_alarm(Alarm { plant: "N1", code: 9 })
+  signal go_ahead(Alarm { plant: "N1", code: 4 })
+  task cool_down returns "cold"
+  task full_power returns "at full"
+  expect told cool_down "code 9"
+  expect event task.started in cool_down 1 times
+  expect result == "at full / cold"
+}

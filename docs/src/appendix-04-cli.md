@@ -505,7 +505,7 @@ warning[open-door]: `/desk` is open to anyone and has no `limit`: nothing bounds
 It finds what is declared and never used, inputs and `let`s nothing reads,
 conditions that are always the same, a key pasted into the program or sent
 over plain http, an open endpoint with no limit or whose callers' text reaches a tool that acts
-(`open-input`), a script in a page that no browser will run, and workflows no test
+(`open-input`), a goal that shows a part of a text the agent then reads whole (`shown-whole`), a script in a page that no browser will run, and workflows no test
 plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
 build on them.
 

@@ -3413,6 +3413,12 @@ fn play_run<'f>(
                         Some(_) => crate::staff::says(file, role, who.unwrap_or("")),
                         None => Ok(()),
                     };
+                    // `refused`, said of a question that holds its answer to something.
+                    let held = by.as_ref().is_some_and(|b| b.refused.is_some())
+                        && choice == "provide"
+                        && journal.pending().iter().any(|q| {
+                            q["data"]["id"] == *id && !q["data"]["context"]["must"].is_null()
+                        });
                     let done = match crate::people::HANDS.contains(&choice.as_str()) {
                         _ if one.is_err() => one,
                         true => {
@@ -3446,8 +3452,14 @@ fn play_run<'f>(
                             done
                         }
                     };
+                    let took = done.is_ok();
                     if let Err(m) = as_expected(by.as_ref(), done) {
-                        fail(&mut report, format!("answer `{name}`: {m}"));
+                        // Whoever they are was let: what they said may not do.
+                        let again = match took && held {
+                            true => ". `refused` is said of who is not let; an answer that an `ensure` does not hold for is taken, and asked for again: the next `answer` line gives it",
+                            false => "",
+                        };
+                        fail(&mut report, format!("answer `{name}`: {m}{again}"));
                     }
                 }
                 _ => {}

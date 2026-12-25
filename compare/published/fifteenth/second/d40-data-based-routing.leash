@@ -1,0 +1,58 @@
+// WDP40: by the data of the case, exactly one way (exclusive choice), or each way whose condition holds (multi-choice).
+use roles { desk, fire, records }
+
+type Alert = "red" | "amber" | "green"
+
+workflow exclusive(alert: Alert) -> Text {
+  if alert == "red" {
+    ask fire -> told: Text { label: "Inform the fire crew" }
+    return "crew: {told}"
+  } else {
+    ask desk -> why: Text { label: "Identify the false trigger" }
+    return "false: {why}"
+  }
+}
+
+workflow several(alert: Alert, hurt: Int, floor: Int) -> Text {
+  parallel crew if alert == "red" {
+    ask fire -> told: Text { label: "Inform the fire crew" }
+  } and doctor if hurt > 0 && floor < 9 {
+    ask desk -> doc: Text { label: "Send a doctor"  show: hurt }
+  } and log {
+    ask records -> line: Text { label: "Write it down" }
+  }
+  return "{told ?? "-"}/{doc ?? "-"}/{line}"
+}
+
+test "red: the crew, and nobody else" {
+  run exclusive(alert: "red") as desk
+  answer told with provide "on their way"
+  expect result == "crew: on their way"
+  expect event ask.waiting in why 0 times
+}
+
+test "green: the false trigger" {
+  run exclusive(alert: "green") as desk
+  answer why with provide "toast"
+  expect result == "false: toast"
+  expect event ask.waiting in told 0 times
+}
+
+test "two of three" {
+  run several(alert: "red", hurt: 0, floor: 2) as desk
+  answer told with provide "a"
+  answer line with provide "c"
+  expect result == "a/-/c"
+}
+
+test "all three at once" {
+  run several(alert: "red", hurt: 2, floor: 2) as desk
+  expect waiting
+  expect event ask.waiting 3 times
+}
+
+test "one" {
+  run several(alert: "green", hurt: 2, floor: 12) as desk
+  answer line with provide "c"
+  expect result == "-/-/c"
+}

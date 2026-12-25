@@ -386,7 +386,8 @@ pub fn check(f: &File) -> Vec<String> {
                 ),
             );
         }
-        if !c.types.insert(&t.name) {
+        // (The type of a set of `notes` is declared by them, and they say so.)
+        if !c.types.insert(&t.name) && !t.name.ends_with(".notes") {
             c.errs.push(format!(
                 "line {}: type `{}` is declared twice",
                 t.line, t.name

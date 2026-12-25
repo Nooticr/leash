@@ -1,0 +1,32 @@
+// Patterns 10 and 11: the block Calculate Likely Tax Return is a sub-workflow; it is passed the customer's claims
+// (not the rest of the case), and hands back what it nominates (not all it worked out).
+use roles { owner }
+
+agent clerk { provider: http  url: "http://agent.invalid" }
+
+type Claim { what: Text, cents: Int }
+type Likely { refund: Int, sure: Bool }
+
+workflow calculate_likely_tax_return(claims: List<Claim>) -> Likely {
+  agent: clerk
+  on fail { retry 1  notify owner "not worked out"  abort }
+  let total = claims.sum_by(c => c.cents)                                 // its own; the caller never sees it
+  task judge_them -> sure: Bool { goal: "Are these usual? {claims.map(c => c.what).join(", ")}"  unchecked: ok }
+  task round_it -> refund: Int { goal: "A fifth of {total}"  ensure refund == total / 5 }
+  return Likely { refund, sure }
+}
+
+workflow tax_case(customer: Text, claims: List<Claim>, iban: Text) -> Text {
+  run calculate_likely_tax_return(claims) -> likely                       // iban and customer stay here
+  return "{customer}: {likely.refund} {likely.sure}"
+}
+
+test "the claims go in, two values come back" {
+  run tax_case(customer: "Ana", claims: [Claim { what: "books", cents: 500 }, Claim { what: "train", cents: 1000 }], iban: "FR76") as owner
+  task judge_them returns true
+  task round_it when total == 1500 returns 300
+  expect told judge_them "books, train"
+  expect !told judge_them "FR76"
+  expect !told round_it "FR76"
+  expect result == "Ana: 300 true"
+}

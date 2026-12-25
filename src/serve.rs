@@ -6363,8 +6363,9 @@ fn new_id(server: &Server) -> String {
 /// on, and who may go back in it. It counts as a start.
 fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Value, (u16, String)> {
     let wrong = |m: &str| Err((400, m.to_string()));
-    let back =
+    let mut back =
         crate::travel::Back {
+            of: None,
             at: match &b["at"] {
                 Value::Null => None,
                 n => match n.as_u64() {
@@ -6412,6 +6413,7 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
         let began = first["data"]["by"].as_str().unwrap_or("");
         crate::runtime::may_cancel(wf, role, began).map_err(|m| (403, m))?;
         told = crate::travel::told(path).map_err(|m| (409, m))?;
+        back.of = told.as_ref().map(|t| t.of);
     }
     let old = std::path::Path::new(path).file_stem();
     let old = old.map_or_else(|| from.to_string(), |s| s.to_string_lossy().into());

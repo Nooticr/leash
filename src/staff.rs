@@ -220,7 +220,10 @@ fn read(file: &File, from: &str, call: bool) -> Result<(Named, Named), String> {
                 .fns
                 .iter()
                 .find(|f| f.name == from && f.params.is_empty());
-            let f = f.ok_or_else(|| format!("no function `{from}` that takes nothing"))?;
+            let f = f.ok_or_else(|| match file.texts.iter().any(|t| t.name == from) {
+                true => format!("`{from}` is an imported file, and no function: `import \"{from}.json\" as {from}: List<Staff>` and `people: {from}`"),
+                false => format!("no function `{from}` that takes nothing"),
+            })?;
             let env = crate::expr::Env {
                 file,
                 globals: &Default::default(),
@@ -242,7 +245,12 @@ fn read(file: &File, from: &str, call: bool) -> Result<(Named, Named), String> {
     let of = of.ok_or_else(|| {
         format!(
             "it is a list of records, each with a `name` and a `role`, and this is a {}",
-            crate::expr::type_name(&ty)
+            match file.texts.iter().any(|t| t.name == from) && ty == Type::Text {
+                true => format!(
+                    "text. Say what the file holds: `import \"{from}.json\" as {from}: List<Staff>`"
+                ),
+                false => crate::expr::type_name(&ty),
+            }
         )
     })?;
     let has = |k: &str| of.fields.iter().any(|(n, _)| n == k);
@@ -283,7 +291,7 @@ fn read(file: &File, from: &str, call: bool) -> Result<(Named, Named), String> {
             if !file.roles.contains(r) {
                 let hint = crate::check::near(r, file.roles.iter().map(String::as_str));
                 return Err(format!(
-                    "`{name}` is a `{r}`, which is no role of the program{hint}"
+                    "`{name}` has the role `{r}`, which the program does not declare{hint}"
                 ));
             }
         }

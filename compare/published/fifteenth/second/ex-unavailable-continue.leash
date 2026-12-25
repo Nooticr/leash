@@ -1,0 +1,90 @@
+// Resource Unavailability (a type of exception) and "continue with the current case" (CWC).
+use roles { desk, clerk, manager }
+
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+api shop { url: "https://shop.example"  tool prices(item: Text) -> Int get "/p/{item}" "The price." }
+
+// a data resource that is not there as the work begins
+workflow data_away(item: Text) -> Text {
+  call prices(item: item) -> cents: Int? {
+    on fail unavailable { retry 1  wait 10m }
+    on fail { notify manager "no price: {failure_reason}"  skip }
+  }
+  if cents == none {
+    ask clerk -> by_hand: Int { label: "What does it cost?"  show: item }
+    return "{by_hand}"
+  }
+  return "{cents}"
+}
+
+// nobody meets what is asked for, as it is given out
+workflow somebody_able(able: List<Text>) -> Text {
+  ask clerk(able) -> read: Text { label: "Read this" }
+  return read
+}
+workflow letter(able: List<Text>) -> Text {
+  run somebody_able(able: able) -> read { on fail { skip } }
+  if read == none {
+    notify manager "nobody can: {work(read).failed ?? ""}"
+    ask manager -> other: Text { label: "Nobody is able: read it yourself" }
+    return other
+  }
+  return read
+}
+
+// whoever has it cannot go on
+workflow taken_and_left() -> Text {
+  ask clerk -> said: Text {
+    label: "Read this"
+    release after 2h
+    pass to manager after 1d
+  }
+  return "{said} {work(said).who}"
+}
+
+// CWC: one item of work fails for good; the others of the case go on, untouched
+workflow case_goes_on() -> Text {
+  parallel {
+    call prices(item: "a") -> a: Int? { on fail { notify manager "a: {failure_reason}"  skip } }
+  } and {
+    ask clerk -> b: Text { label: "Pack it" }
+  }
+  sent = for i in ["x", "y"] parallel 2 isolated as lost {
+    call prices(item: i) -> c: Int
+    yield "{i}{c}"
+  }
+  return "{a ?? 0} {b} {sent.join(",")} lost {lost.len}"
+}
+
+test "the prices are away: tried again ten minutes later" {
+  run data_away(item: "lamp") as desk
+  tool prices fails "could not be reached (Connection refused)" then returns 900
+  later 11m
+  expect done
+}
+
+test "nobody is able: the manager hears of it, and the case goes on" {
+  run letter(able: []) as desk
+  expect notified manager "nobody can"
+  answer other with provide "Hello" as manager
+  expect result == "Hello"
+}
+
+test "she fell ill with it in hand: two hours later it is anyone's" {
+  run taken_and_left() as desk
+  answer said with claim as clerk who "Ana"
+  answer said with provide "x" as clerk who "Bo" refused "Ana"
+  later 2h
+  answer said with provide "ok" as clerk who "Bo"
+  expect result == "ok Bo"
+}
+
+test "CWC: a fails, x fails, all the rest is done" {
+  run case_goes_on() as desk
+  tool prices when item == "a" fails "HTTP 422 no"
+  tool prices when item == "x" fails "HTTP 422 no"
+  tool prices when item == "y" returns 5
+  answer b with provide "packed"
+  expect event ask.waiting in b 1 times
+  expect result == "0 packed y5 lost 1"
+}

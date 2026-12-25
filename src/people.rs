@@ -341,6 +341,15 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
         if d["fresh"] == true {
             draft = Value::Null;
         }
+        // Given back by the one person it was put to: for all of the role
+        // now, but whom a `not` leaves out.
+        if d["open"] == true {
+            let not = ask["data"]["context"]["people"]["not"].clone();
+            ask["data"]["context"]["people"] = match not {
+                Value::Null => Value::Null,
+                not => json!({ "not": not }),
+            };
+        }
         match kind {
             "ask.claimed" if !mine => {
                 held = json!({"by": d["by"], "who": d["who"], "at": at});
@@ -635,8 +644,19 @@ impl Journal {
                 is_for(&not, &Person::new(me.role, Some(&to)), None)?;
                 data["to"] = json!(to);
             }
+            // The one person it was put to gives it back: to the role.
+            "release"
+                if the_one(d).is_some_and(|(_, who)| {
+                    moves || one_name(who, me.who) && (held.is_empty() || holds)
+                }) =>
+            {
+                data["open"] = json!(true);
+            }
             "release" => {
                 if held.is_empty() {
+                    if !moves {
+                        is_for(&d["context"]["people"], me, d["backup"].as_str())?;
+                    }
                     return Err(
                         "nobody has this question in hand: there is nothing to give back".into(),
                     );

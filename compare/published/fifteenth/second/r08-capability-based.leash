@@ -1,0 +1,55 @@
+// WRP8: the airframe examination is for engineers with an aeronautics degree, an Airbus accreditation and more than ten years.
+use roles { desk, engineer }
+
+type Person { name: Text, role: Text, degree: Text, accreditations: List<Text>, years: Int }
+import "staff.json" as staff: List<Person>
+people: staff
+
+type Needs { degree: Text, accreditation: Text, years: Int }
+
+fn able(p: Person, n: Needs) -> Bool {
+  p.role == "engineer" && p.degree == n.degree && p.accreditations.contains(n.accreditation) && p.years > n.years
+}
+
+// offered to whoever is able
+workflow examine(plane: Text, needs: Needs) -> Text {
+  let who = staff.filter(p => able(p, needs)).map(p => p.name)
+  if who.is_empty { return "nobody can" }
+  ask engineer(who) -> report: Text { label: "Examine the airframe"  show: plane }
+  return "{report} by {work(report).who}"
+}
+
+// allocated to the best of them
+workflow examine_best(plane: Text, needs: Needs) -> Text {
+  let best = staff.filter(p => able(p, needs)).max_by(p => p.years)
+  if best == none { return "nobody can" }
+  ask engineer(best.name) -> report: Text { label: "Examine the airframe"  show: plane }
+  return "{report} by {work(report).who}"
+}
+
+test "only the two who are able" {
+  run examine(plane: "A320", needs: Needs { degree: "aeronautics", accreditation: "airbus", years: 10 }) as desk
+  answer report with provide "sound" as engineer who "bo" refused "bo"
+  answer report with provide "sound" as engineer who "cy" refused "cy"
+  answer report with provide "sound" as engineer who "ana"
+  expect result == "sound by ana"
+}
+
+test "other needs, other people" {
+  run examine(plane: "A320", needs: Needs { degree: "physics", accreditation: "airbus", years: 10 }) as desk
+  answer report with provide "sound" as engineer who "ana" refused "ana"
+  answer report with provide "sound" as engineer who "cy"
+  expect result == "sound by cy"
+}
+
+test "the most practised of them" {
+  run examine_best(plane: "A320", needs: Needs { degree: "aeronautics", accreditation: "airbus", years: 10 }) as desk
+  answer report with provide "sound" as engineer who "ana" refused "di"
+  answer report with provide "sound" as engineer who "di"
+  expect result == "sound by di"
+}
+
+test "nobody" {
+  run examine(plane: "A320", needs: Needs { degree: "law", accreditation: "airbus", years: 10 }) as desk
+  expect result == "nobody can"
+}

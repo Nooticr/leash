@@ -1,0 +1,16 @@
+// 17: without `within`, a branch that waits an hour for the lock its own run holds fails the run
+use roles { owner, clerk }
+lock hands(order: Text)
+workflow despatch(id: Text) -> Text {
+  parallel pick {
+    hold hands(id) { ask clerk -> picked: Text { label: "Pick the goods"  show: id } }
+  } and invoice {
+    hold hands(id) { ask clerk -> billed: Text { label: "Prepare the invoice"  show: id } }
+  }
+  return "{picked} {billed}"
+}
+test "nobody picks for two hours" {
+  run despatch(id: "A") as owner
+  later 2h
+  expect failed "hands"
+}

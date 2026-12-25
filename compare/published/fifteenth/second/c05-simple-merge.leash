@@ -1,0 +1,31 @@
+// WCP5: after bobcat-excavation OR D9-excavation, one estimate for billing.
+use roles { clerk }
+
+workflow dig(hard: Bool) -> Text {
+  moved = if hard {
+    ask clerk -> d9: Int { label: "D9 excavation: tonnes moved?" }
+    yield d9
+  } else {
+    ask clerk -> bobcat: Int { label: "Bobcat excavation: tonnes moved?" }
+    yield bobcat
+  }
+  ask clerk -> bill: Int { label: "Estimate of the earth moved, for billing"  show: moved }
+  return "{moved} t, billed {bill}"
+}
+
+test "bobcat, then the estimate once" {
+  run dig(hard: false) as clerk
+  answer bobcat with provide 12
+  answer bill with provide 300
+  expect result == "12 t, billed 300"
+  expect event ask.waiting in bill 1 times
+}
+
+test "D9, then the same estimate, with no wait for the other" {
+  run dig(hard: true) as clerk
+  answer d9 with provide 90
+  expect waiting
+  answer bill with provide 900
+  expect result == "90 t, billed 900"
+  expect event ask.waiting in bill 1 times
+}

@@ -402,6 +402,18 @@ goal names `name`, so `name` is all it is shown. And it is offered `calc`, the
 engine's own calculator, though the task names no tool:
 [what a task can say of its tools](ch06-01-tasks.md) tells when it is not.
 
+A value the goal names is shown whole, whatever the goal does with it. `"Tell {c.name} that the card ending in {c.card.last_chars(4)} has expired"`
+writes four digits in the goal, and sends all of the record `c` beside it, the whole card number too. What an agent must not read is left out before
+the task, by a name for the part it may:
+
+```leash,fragment
+let name = c.name
+let ending = c.card.last_chars(4)
+let note = task "Tell {name} that the card ending in {ending} has expired"
+```
+
+`leash explain` prints what is sent, and `leash analyze` warns where a goal cuts a text that is sent whole.
+
 ## House rules
 
 Some rules belong to the house, not to one task: "answer in English", "never

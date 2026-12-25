@@ -1,0 +1,7 @@
+[
+  {"name": "ana", "role": "engineer", "degree": "aeronautics", "accreditations": ["airbus", "boeing"], "years": 12},
+  {"name": "bo", "role": "engineer", "degree": "aeronautics", "accreditations": ["airbus"], "years": 4},
+  {"name": "cy", "role": "engineer", "degree": "physics", "accreditations": ["airbus"], "years": 20},
+  {"name": "di", "role": "engineer", "degree": "aeronautics", "accreditations": ["airbus"], "years": 15},
+  {"name": "mo", "role": "desk", "degree": "none", "accreditations": [], "years": 1}
+]

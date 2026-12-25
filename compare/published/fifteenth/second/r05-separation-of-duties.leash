@@ -1,0 +1,35 @@
+// WRP5: countersign_cheque goes to nobody who prepared the cheque, in the same case.
+use roles { officer }
+
+main(cents: Int) -> Text {
+  ask officer -> prepared: Text { label: "Prepare the cheque"  show: cents }
+  ask officer(not work(prepared).who) -> signed: Text { label: "Countersign the cheque"  show: prepared }
+  return "{work(prepared).who}+{work(signed).who}"
+}
+
+test "whoever prepared it may not countersign it, somebody else may" {
+  run main(cents: 900) as officer
+  answer prepared with provide "n. 7" as officer who "Ana"
+  answer signed with provide "ok" as officer who "ana" refused "ana"
+  answer signed with claim as officer who "Ana" refused "Ana"
+  answer signed with provide "ok" as officer who "Bo"
+  expect result == "Ana+Bo"
+}
+
+test "nor may it be passed back to them" {
+  run main(cents: 900) as officer
+  answer prepared with provide "n. 7" as officer who "Ana"
+  answer signed with claim as officer who "Bo"
+  answer signed with pass "Ana" as officer who "Bo" refused "Ana"
+  expect waiting
+}
+
+test "in another case they may: it is a rule of one case" {
+  run main(cents: 900) as officer
+  answer prepared with provide "n. 7" as officer who "Ana"
+  answer signed with provide "ok" as officer who "Bo"
+  run main(cents: 100) as officer
+  answer prepared with provide "n. 8" as officer who "Bo"
+  answer signed with provide "ok" as officer who "Ana"
+  expect result == "Bo+Ana"
+}

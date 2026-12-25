@@ -1,14 +1,15 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In fourteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In fifteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 146 in which nine others wrote the patterns of a published catalogue.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 261 in which fourteen others wrote the patterns of a published catalogue.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
+Of the catalogue's 152 patterns, the last to rate them found 128 with direct support, 24 with partial support and none with none.
 
 ## The first and the second round
 
@@ -407,6 +408,42 @@ A task had no condition of its own, nothing the program kept could begin a run, 
 [`when` and `on change`](../../docs/src/ch12-03-notes.md#something-changed-when-and-on-change), [`guards`](../../docs/src/ch12-04-locks.md#what-a-lock-is-for-guards),
 [`--instead`](../../docs/src/ch15-01-runs.md#the-same-case-again---instead)), and `cancel every`, a typed `use context` and signals `kept` as long as a program says. The control's 8, 10, 25 and
 38 are as they were. The faults the five found are mended.
+
+### The fifteenth: the same list a third time
+
+Five more, chosen and told as the fourteenth's were. Their words are in
+[`control`](fifteenth/control/RATINGS.md), [`data`](fifteenth/data/RATINGS.md), resources [1 to 22](fifteenth/resources/RATINGS-1-22.md) and
+[23 to 43, with the exceptions](fifteenth/resources/RATINGS-23-43.md), and the [second reading](fifteenth/second/RATINGS.md), beside 115 programs.
+
+| | Patterns | `+` | `+/-` | `-` | `+` in the fourteenth | `+` in the thirteenth |
+|---|---|---|---|---|---|---|
+| Control | 43 | 36 | 7 | 0 | 34 | 23 |
+| Data | 40 | 36 | 4 | 0 | 32 | 31 |
+| Resources | 43 | 33 | 10 | 0 | 23 | 17 |
+| Exceptions | 26 | 23 | 3 | 0 | 19 | 17 |
+| **All** | **152** | **128** | **24** | **0** | **108** | **88** |
+
+**The second reader gave the same rating to 35 of the 38** drawn for them, a higher one to two (control 28, and a resource that is not there) and a lower one to one (an offer made again to somebody else).
+
+What they found partly met, and why:
+
+- **Control.** Leash has blocks and no arrows, as before: 8, 10, 25 and 38, and what is begun again and again while it is still under way (28, 31, 33) is
+  written with a loop and a lock, not with a word of its own.
+- **Data.** What every part of a case works on had to be handed from workflow to workflow (5); a program's own tools cannot be what a task's `reads:` copies in and out (29);
+  a task did not say what it locks (31); and what the program remembers began no step inside a run (39).
+- **Resources.** A person's authority is the role in each question (4); the compiler did not know who answers to whom (10); a person's list was sorted by four things and by nothing
+  of the work's own (25); work passed on could not begin afresh (31), or be laid aside unless the program had said so (32); and
+  no piece was handed to somebody already begun, nor the next one after it (36 to 39). Help came only from one's own role (43).
+- **Exceptions.** To begin a piece of a person's work again (SRS), and to go back to a named point (RBK), take a loop of the program's own.
+
+They also found some two dozen faults, the worst of them a note that two branches of one run wrote and one lost.
+
+**Since:** `notes … per run` (5), `holds` and `guards` (31), `wait until` over what is remembered (39), a list of `people` whose chain is checked, with `above` and `under` (10), more that `access` decides,
+and for each workflow (4), a list sorted and searched by the work's own fields (25), `pass … fresh` (31), `suspend` for anything in somebody's hands (32), `begin at once` and `--then` (36 to 39),
+and help from anybody of the people (43): all in [Work given to people](../../docs/src/ch11-08-people.md), [Notes](../../docs/src/ch12-03-notes.md) and
+[Locks](../../docs/src/ch12-04-locks.md). Control is as it was, and so are data 29 and RBK. The faults are mended, but for one the book tells of: a run may hear a signal
+said in the instant before it was asked for. Five tests in four of the programs said that something was refused, or showed a
+fault, and say what happens now, each with a line that tells so. What the readers wrote to show what the compiler refuses, or a fault alone, is not here.
 
 ## What it was worth
 

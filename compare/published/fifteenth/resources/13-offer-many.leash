@@ -1,0 +1,24 @@
+use roles { client, broker }
+
+type Staff { name: Text, role: Text }
+import "broker.json" as staff: List<Staff>
+people: staff
+
+// Pattern 13: Sell Portfolio is offered to several stockbrokers; the first who takes it has it
+workflow sell(portfolio: Text, to: List<Text>) -> Text {
+  access { run: [client] }
+  ask broker(to) -> price: Int { label: "Sell the portfolio"  show: portfolio  release after 2h }
+  return "{price} by {work(price).who}"
+}
+
+test "one of them takes it, and the others may not then; put down, it is anyone's again" {
+  run sell(portfolio: "P-1", to: ["flo", "gab"]) as client who cli
+  answer price with claim as broker who hui refused
+  answer price with claim as broker who flo
+  answer price with provide 90 as broker who gab refused "flo has this question in hand"
+  answer price with release as broker who flo
+  answer price with claim as broker who gab
+  later 2h
+  answer price with provide 95 as broker who flo
+  expect result == "95 by flo"
+}

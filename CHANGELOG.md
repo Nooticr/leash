@@ -270,12 +270,21 @@ run it came from, which went on: an order had two. The new run takes the old one
 - **A worklist goes by what the work is about**: `--sort -cents`, `--where 'cents > 1000 && store == "north"'`, `--step paid`, over the fields a question shows and those of an item. There were four orders, none of them the program's.
 - **One piece after another**: `then` beside an answer (`--then alike`, `case` or `any`) replies with the next piece, taken and begun, and `begin at once` in a question or on a queue has work begin as somebody has it.
 - An item of a queue is laid aside and taken up again (`suspend`, `resume`), and is not counted in `at most N taken` meanwhile. A question with no clock may be too.
+- `leash fork --before STEP` (and `--instead`) inside a `parallel` keeps what the other branches had done, and the other items of a `for … parallel`. They were played again: a payment beside the step was made twice.
+- `leash fork --instead` hands the items the old run had taken from a queue, and the locks it held, straight to the new one. They were free in between: another run could take the item, and the work was done twice.
+- A question put to one person can be given back to their role (`release`), by them or by whom `access { release: … }` names. Only somebody named could have it.
 - `pass`, `release` and `begin` may be `fresh`: whoever has it now begins from nothing. The draft always went along.
 - **Who answers to whom is known**: with a field `under` in the list of `people`, `above(name)` and `under(name)` give the chain and the team, and a boss who is nobody, or somebody over themselves, is found by `leash check`.
 - **A workflow says at its head what it holds**: `holds account(id)`, with no block around its steps.
 - `ensure paid "why"`, `ensure paid, "why"` and `ensure paid else fail "why"` are told how it is written: `ensure paid else "why"`.
 - One mistake is said once: a `parallel` whose first branch is refused no longer has its `and` refused too, nor `work(x).at`, read too soon, its field.
 - A test's `given loans("A") = { … }` needs no key field: it is the one in the brackets. A test that expects only that somebody is not let (`refused "…"`) is a test. `due by case.day` is `due case.day`.
+- **`leash analyze` warns where a goal shows a part of a text that is sent whole**: `"the card ending in {c.card.last_chars(4)}"` sends all of `c` beside it, the whole number too (`shown-whole`).
+- `notes`, a `queue` and a `memory` of another file may be named by its path, `recall bank::loans(id)`, as well as by their plain name. They are the whole program's, and the book says so now.
+- What is meant is said for `run b() -> x on fail { … }` with no braces around it, `run bank.settle(id)`, `take jobs`, `check tank.volume()`, `people:` over an import that says no type, and `refused` on an answer that was
+  taken and asked for again; and `expect not said "x"` in a test, for `expect !said "x"`.
+
+They gave direct support to 128 of the 152, partial support to 24 and none to none ([their words and programs](compare/published/README.md#the-fifteenth-the-same-list-a-third-time)).
 
 **What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
 exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:

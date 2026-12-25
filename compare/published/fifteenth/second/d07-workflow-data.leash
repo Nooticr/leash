@@ -1,0 +1,43 @@
+// WDP7: the risk/premium matrix is there for every case of write_policy and every task in it, and may be changed while cases run.
+use roles { clerk, actuary }
+
+notes matrix {
+  low: Int = 100
+  high: Int = 250
+  issued: Int = 0
+}
+
+workflow write_policy(holder: Text, risky: Bool) -> Text {
+  run premium(risky) -> cents
+  ask clerk -> signed: Bool { label: "Signed?"  show: "{holder}: {cents}" }
+  note matrix.issued += 1
+  return "{holder} pays {cents}"
+}
+
+// another component, given nothing of the matrix
+workflow premium(risky: Bool) -> Int {
+  return if risky { matrix.high } else { matrix.low }
+}
+
+workflow revise(high: Int) -> Int {
+  note matrix.high = high
+  return matrix.high
+}
+
+test "every case reads it, and writes in it" {
+  run write_policy(holder: "Ana", risky: true) as clerk
+  answer signed with provide true
+  expect result == "Ana pays 250"
+  run write_policy(holder: "Bo", risky: false) as clerk
+  answer signed with provide true
+  expect result == "Bo pays 100"
+  expect matrix.issued == 2
+}
+
+test "changed while a case is under way: the next case has the new figure" {
+  run write_policy(holder: "Ana", risky: true) as clerk
+  run revise(high: 300) as actuary
+  run write_policy(holder: "Bo", risky: true) as clerk
+  answer signed with provide true
+  expect result == "Bo pays 300"
+}

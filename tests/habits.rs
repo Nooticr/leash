@@ -65,6 +65,31 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         ),
         ("note-less", "§note§ left *= 2", "`note left -= 1`"),
         (
+            "take-jobs",
+            "§take§ jobs limit 1 -> j",
+            "`for job in jobs.ready limit 1 { ... }`",
+        ),
+        (
+            "run-on-fail",
+            "run other() -> x §on§ fail { retry 1 }",
+            "stands in braces after it: `run other(...) -> x { on fail { skip } }`",
+        ),
+        (
+            "run-dotted",
+            "run bank§.§settle(1) -> x",
+            "`bank::settle(...)`",
+        ),
+        (
+            "call-on-fail",
+            "call pay(id: 1) -> x: Int §on§ fail { retry 1 }",
+            "`call pay(...) -> x: Int? { on fail { skip } }`",
+        ),
+        (
+            "call-nothing-on-fail",
+            "call pay(id: 1) §on§ fail { retry 1 }",
+            "`call pay(...) { on fail { skip } }`",
+        ),
+        (
             "unwrap",
             "let m = xs.first§!§ + 1",
             "read with `x ?? other`, `x?.field`",
@@ -1252,4 +1277,16 @@ fn a_line_in_the_wrong_place_is_answered_with_its_own() {
         "§recall§ cases all -> old",
         "`recall cases top 100 -> last`",
     );
+}
+
+/// What did not happen, in a test.
+#[test]
+fn what_did_not_happen_is_said_with_a_mark() {
+    for no in ["no", "not", "never"] {
+        points(
+            "expect-not",
+            &format!("main {{ say \"a\" }}\ntest \"t\" {{\n  run main()\n  expect §{no}§ said \"b\"\n}}\n"),
+            "`expect !said ...`",
+        );
+    }
 }

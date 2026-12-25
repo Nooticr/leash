@@ -178,7 +178,9 @@ module reach it by its path; `private` says the default aloud. Reaching a
 private name from elsewhere is refused, with the file, the line, the name, its
 module and the word to add. A set of tools that is not public keeps its tools:
 naming one of them from outside is refused the same way. What is declared at
-the top of the program is seen everywhere.
+the top of the program is seen everywhere. `notes`, a `queue` and a `memory` are the whole
+program's, whichever file declares them: they take no `public`, no two files declare the same, and they are
+named as they are (`recall loans(id)`) or by the path of their file (`recall bank::loans(id)`).
 
 ```
 public workflow welcome_mail(name: Text) -> Text { ... }
@@ -8489,7 +8491,7 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
 - *Who answered.* `work(filed)` of an answered question is an `AskAnswer`: `who` (the role, where no name was given), `role`, `at` (a moment),
   `reason` (a `Text?`) and `asked`, how often it was put.
 - *In whose hands.* An open question is taken by one person (`claim`), passed on (`pass`, to anybody a `not` does not leave out, named in the brackets or not), given back (`release`, by
-  who has it or by anybody else it is for) and written about (`note`). `begin` says that they are at it, and takes it; `draft` keeps half an answer with it, of any shape,
+  who has it or by anybody else it is for; by the one person it names, in hand or not, to all of their role but whom a `not` leaves out: `open` on `ask.released`) and written about (`note`). `begin` says that they are at it, and takes it; `draft` keeps half an answer with it, of any shape,
   for whoever has it next; `share` lets another person note, draft and answer it too. `pass`, `release` and `begin` may be `fresh`: the draft is dropped, and nobody has begun it. While somebody has it, nobody else answers it, but those it is shared with. These are
   lines of the journal (`ask.claimed`, `ask.begun`, `ask.passed`, `ask.released`, `ask.noted`, `ask.drafted`, `ask.shared`), end nothing and stop no clock.
 - *What time does.* `else R after D` puts it to another role as well (`ask.escalated`). `pass to R(names) after D` makes it theirs and nobody else's, in whoever's hands it was
@@ -12668,7 +12670,16 @@ is asked again, a question answered after it is open again, a branch is
 decided again. What a person answered, or a signal said, is not replaced by
 `--set` (a no made a yes would let a call through that nobody allowed): `--before`
 goes back to before the question, and somebody who may answer it answers it
-again. What the outside did is not undone by going back: an email that was
+again.
+
+With `--before STEP`, and with `--set STEP=JSON` alone, what was done beside that step is kept, though it came after the point: the
+events of the other branches of every `parallel` around it, and of the other items of a `for … parallel`. `run.forked` says how many
+(`beside`). Not kept, and played again: a branch that waits for the one the step is in (`after`, `once`); every branch of a block in which one may
+`stop` another or goes on `while` it does; the ways of a `race`; the items of a loop with `first N`, `and each signal`
+or `as it comes`; what a branch did from the step on that failed; a branch some of which was undone, or that had taken an item from a queue
+in a run that has ended; and all of it where the block was left by a `return`, or where `--set` changes an input, a `let` or a step outside the branch. `--at N` keeps nothing after N.
+
+What the outside did is not undone by going back: an email that was
 sent after that point was sent, and is sent again if its step is played again.
 
 The fork is a run of its own: a new file (one that exists is never written
@@ -12681,7 +12692,8 @@ it came from is not touched, and is not forked while a process plays it.
 
 - The old run is cancelled (`run.cancelled`, with `goes_on`: the new run, and by whom). What it did after the point is put right by its `undo`s; what it did
   before stays, and is the new run's to put right should it fail. `on cancel` and `on finalize` are not played, for the case goes on.
-- Its questions leave every worklist. Where the workflow is `one per` something, the new run holds that place, with nobody in between.
+- Its questions leave every worklist. Where the workflow is `one per` something, the new run holds that place, with nobody in between. So it is with the items it had taken
+  from a queue before the point, and with the locks it held there: they are never free. What it took after the point goes back. (A lock of a workspace is let go of and taken anew.)
 - Runs that it `spawn`ed after the point are not stopped: they are runs of their own.
 - It is for who may fork and may cancel. A run that has ended, or that was replaced already, is refused, and which run goes on in its place is said.
 - It is one move. Where the machine stops in the middle, the same command goes on with it, under the same id.
@@ -13907,6 +13919,7 @@ characters of the line it is about.
 | warning | `constant` | an `if`, an `ensure` or an `until` with no name in it: always the same |
 | warning | `secret` | what looks like a key, written in the program |
 | warning | `open-door` | an endpoint that is `open` and has no `limit` |
+| warning | `shown-whole` | a goal shows a part of a text (`{card.last_chars(4)}`), and the agent reads all of it, since a value the goal names is sent whole |
 | warning | `clear-text` | an agent whose key goes over plain `http` to another network |
 | warning | `open-input` | what comes in where anyone may call (`open: yes`) reaches a tool that acts, a note or whose memory is read, and the input is not marked `untrusted`: marked, the compiler holds it (§3) |
 | warning | `idle-script` | a `<script>` written in a page: a browser runs only those the route names (`scripts: [...]`, §12) |

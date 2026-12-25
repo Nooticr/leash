@@ -1,0 +1,97 @@
+// WRP21, 24, 26, 29, 30, 32, 41, 43: what clerks do with the planning applications of their worklists.
+use roles { desk, clerk, manager }
+
+type Plan { title: Text, pages: Int? }
+
+workflow planning(street: Text, press: Priority = "normal") -> Text {
+  access { run: [desk]  watch: [desk, manager]  offered: [manager]  taken: [manager, clerk] }
+  ask clerk -> plan: Plan {
+    label: "Town planning"
+    show: street
+    priority press
+    suspend up to 60d
+    timeout 10d then notify manager "ten days"
+  }
+  return "{plan.title}/{plan.pages ?? 0} by {work(plan).who}"
+}
+
+test "21: taken in hand, not begun; nobody else can" {
+  run planning(street: "Elm") as desk
+  answer plan with claim as clerk who "Ana"
+  answer plan with claim as clerk who "Bo" refused "Ana"
+  answer plan with provide Plan { title: "x", pages: 1 } as clerk who "Bo" refused "Ana"
+  later 1d
+  answer plan with begin as clerk who "Ana"
+  answer plan with provide Plan { title: "Elm", pages: 3 } as clerk who "Ana"
+  expect result == "Elm/3 by Ana"
+}
+
+test "29: given back once begun, and somebody else does it" {
+  run planning(street: "Elm") as desk
+  answer plan with begin as clerk who "Ana"
+  answer plan with provide Plan { title: "x", pages: 1 } as clerk who "Bo" refused "Ana"
+  answer plan with release as clerk who "Ana"
+  answer plan with claim as clerk who "Bo"
+  answer plan with provide Plan { title: "Elm", pages: 3 } as clerk who "Bo"
+  expect result == "Elm/3 by Bo"
+}
+
+test "30: half done, handed over with what was done" {
+  run planning(street: "Elm") as desk
+  answer plan with begin as clerk who "Ana"
+  answer plan with draft Plan { title: "Elm, half" } as clerk who "Ana"
+  answer plan with pass "Bo" as clerk who "Ana"
+  answer plan with provide Plan { title: "x", pages: 1 } as clerk who "Ana" refused "Bo"
+  answer plan with provide Plan { title: "Elm", pages: 3 } as clerk who "Bo"
+  expect result == "Elm/3 by Bo"
+}
+
+test "32: put aside for twenty days and taken up again; still hers, and no time went by" {
+  run planning(street: "Elm") as desk
+  answer plan with begin as clerk who "Ana"
+  answer plan with suspend as clerk who "Ana"
+  later 20d
+  answer plan with claim as clerk who "Bo" refused "Ana"
+  expect notified manager 0 times
+  answer plan with resume as clerk who "Ana"
+  answer plan with provide Plan { title: "Elm", pages: 3 } as clerk who "Ana"
+  expect result == "Elm/3 by Ana"
+}
+
+test "43: somebody is asked in to help, and may answer it" {
+  run planning(street: "Elm") as desk
+  answer plan with begin as clerk who "Ana"
+  answer plan with draft Plan { title: "by Bo" } as clerk who "Bo" refused "Ana"
+  answer plan with share "Bo" as clerk who "Ana"
+  answer plan with draft Plan { title: "by Bo" } as clerk who "Bo"
+  answer plan with provide Plan { title: "Elm", pages: 3 } as clerk who "Bo"
+  expect result == "Elm/3 by Bo"
+}
+
+// a question that does not say `suspend up to`, and an item of a queue: no suspending
+queue doors: Door by street for clerk seen by manager
+type Door { street: Text }
+
+workflow door(street: Text) -> Text {
+  add doors Door { street: street } "a door"
+  ask clerk -> seen: Bool { label: "Seen it?"  show: street }
+  return "{seen}"
+}
+
+test "32: only a question that says so can be suspended" {
+  run door(street: "Elm") as desk
+  answer seen with begin as clerk who "Ana"
+  // (Refused when this was written. A question with no clock may be laid aside since.)
+  answer seen with suspend as clerk who "Ana"
+  expect waiting
+}
+
+test "30: an item of a queue is handed over begun, too" {
+  run door(street: "Elm") as desk
+  take doors "Elm" as clerk who "Ana"
+  begin doors "Elm" as clerk who "Ana"
+  pass doors "Elm" to "Bo" as clerk who "Ana"
+  close doors "Elm" done "mended" as clerk who "Bo"
+  expect waiting
+  expect doors.filter(x => x.id == "Elm").first.by == "Bo"
+}

@@ -4849,7 +4849,7 @@ wait until <condition> timeout <duration> [-> <name>]
 ```
 
 **Meaning.** The run is parked until the condition holds, or until the timeout (1 second to 10
-years; it may be worked out). The condition reads something that other runs may change: a note, a figure of
+years; it may be worked out). The condition reads something that other runs may change: a note, a record of a [memory](#memory) (`claims(id)?.state == "paid"`), a figure of
 the team, `<queue>.status(<key>)` or `<queue>.figures()`, and whatever else the run has. `<name>` is `true`, or
 `false` when the time ran out; with no name, the step fails then. In a way of a `race`, or a branch that another one stops, `timeout` may be left out.
 What a run does once it holds, another run may do as well: take a [lock](#lock) and look again.
@@ -5571,9 +5571,9 @@ on fail {
   [retry [<N>] [in place]]
   [escalate to <agent>] ...
   [notify <role> "<message>"] ...
-  [ask <role> "<message>" { retry | provide | abort } | abort]
+  [ask <role> "<message>" { retry | provide | abort } | skip | abort]
 }
-on fail <kind>[, <kind>] { [retry <N | unlimited> [in place]] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | abort] }
+on fail <kind>[, <kind>] { [retry <N | unlimited> [in place]] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | skip | abort] }
 ```
 
 **Meaning.** What happens when a task fails (its attempts are refused, or its
@@ -5581,8 +5581,8 @@ model fails). A tool that fails is told to the agent, which goes on, unless a se
 that [kind of failure](#failure-kinds) ends the attempt. It is written in a workflow, a task or an agent. A
 task plays the nearest: its own, else its agent's, else the workflows' around
 it, the nearest first. Actions are written in the order they are played:
-`retry`, then any `escalate to`, then the `notify`s, then one `ask` or
-`abort`. Any other order is refused. `then` between actions is optional. An
+`retry`, then any `escalate to`, then the `notify`s, then one `ask`, `skip` or
+`abort`. `skip` goes on without the step, whose result is then `none`. Any other order is refused. `then` between actions is optional. An
 `on fail` must tell or ask someone. With no `on fail` anywhere, the engine's
 own holds: `retry 2`, then the run fails and whoever started it is told. A
 [call](#call) takes one of its own, which ends with `abort` or `skip`.

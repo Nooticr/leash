@@ -1,0 +1,155 @@
+// WCP 28 Blocking Discriminator, 31 Blocking Partial Join, 33 Generalized AND-Join: branches that are triggered more than once
+use roles { owner, guard }
+
+type Mark { case: Text, what: Text }
+signal arrival: Mark
+signal security: Mark
+signal papers: Mark
+signal engine: Mark
+signal chassis: Mark
+signal body: Mark
+
+// 28 a: one thread for each delegation, all of one run; the lock keeps the next out until the join has reset
+lock gate(run: Text)
+
+workflow visit(delegations: List<Text>) -> Text {
+  let me = run_id()
+  for d in delegations parallel 10 {
+    hold gate(me) within 30d {
+      parallel arrived { ask guard -> a: Text { label: "Confirm the arrival"  show: d } }
+      and checked { ask guard -> s: Text { label: "Security check"  show: d } }
+      and credentials after 1 of arrived, checked { say "credentials of {d}" }
+    }
+  }
+  return "all in"
+}
+
+test "28a one delegation at a time: B is not begun while A's security check is open" {
+  run visit(delegations: ["A", "B"]) as owner
+  answer a when d == "A" with provide "yes"
+  expect waiting
+  expect said "credentials of A"
+  expect event ask.waiting 2 times
+}
+
+test "28a then it resets, and B has its turn" {
+  run visit(delegations: ["A", "B"]) as owner
+  answer a when d == "A" with provide "yes"
+  answer s when d == "A" with provide "clean"
+  answer s when d == "B" with provide "clean"
+  answer a when d == "B" with provide "yes"
+  expect result == "all in"
+  expect event said 2 times
+}
+
+// 28 b: the triggers come by themselves, several on one branch; what is over is held back until the reset
+workflow visit2(case: Text, times: Int) -> Text {
+  repeat up to 100 until round == times {
+    parallel arrived { wait for signal arrival where m.case == case timeout 30d -> m }
+    and checked { wait for signal security where n.case == case timeout 30d -> n }
+    and credentials after 1 of arrived, checked { say "credentials {round}: {m?.what ?? "-"}/{n?.what ?? "-"}" }
+  }
+  return "all in"
+}
+
+test "28b three arrivals before one security check: one firing, the other two are blocked" {
+  run visit2(case: "V", times: 3) as owner
+  signal arrival({ case: "V", what: "A" })
+  signal arrival({ case: "V", what: "B" })
+  signal arrival({ case: "V", what: "C" })
+  expect waiting
+  expect said "credentials 1: A/-"
+  expect event said 1 times
+}
+
+test "28b each security check resets it, and the next that was held fires it" {
+  run visit2(case: "V", times: 3) as owner
+  signal arrival({ case: "V", what: "A" })
+  signal arrival({ case: "V", what: "B" })
+  signal arrival({ case: "V", what: "C" })
+  signal security({ case: "V", what: "a" })
+  signal security({ case: "V", what: "b" })
+  signal security({ case: "V", what: "c" })
+  expect result == "all in"
+  expect event said 3 times
+}
+
+// 31: the same with two of three
+workflow visit3(case: Text, times: Int) -> Text {
+  repeat up to 100 until round == times {
+    parallel x { wait for signal arrival where m.case == case timeout 30d -> m }
+    and y { wait for signal security where n.case == case timeout 30d -> n }
+    and z { wait for signal papers where o.case == case timeout 30d -> o }
+    and credentials after 2 of x, y, z { say "credentials {round}: {m?.what ?? "-"}/{n?.what ?? "-"}/{o?.what ?? "-"}" }
+  }
+  return "all in"
+}
+
+test "31 two of three fire it, a second pair is blocked until the third has come" {
+  run visit3(case: "V", times: 2) as owner
+  signal arrival({ case: "V", what: "A" })
+  signal arrival({ case: "V", what: "B" })
+  signal papers({ case: "V", what: "a" })
+  signal papers({ case: "V", what: "b" })
+  expect waiting
+  expect said "credentials 1: A/-/a"
+  expect event said 1 times
+}
+
+test "31 the third resets it: the second pair fires at once" {
+  run visit3(case: "V", times: 2) as owner
+  signal arrival({ case: "V", what: "A" })
+  signal arrival({ case: "V", what: "B" })
+  signal papers({ case: "V", what: "a" })
+  signal papers({ case: "V", what: "b" })
+  signal security({ case: "V", what: "1" })
+  expect waiting
+  expect event said 2 times
+}
+
+// 33: one of each makes a car; what is over waits for the next one. The parts are made in the same run.
+workflow cars(engines: List<Text>, n: Int) -> List<Text> {
+  let me = run_id()
+  parallel motor {
+    for e in engines { emit engine({ case: me, what: e }) }
+  } and frame {
+    for c in range(1, n) {
+      ask guard -> done: Text { label: "The next chassis" show: c }
+      emit chassis({ case: me, what: done })
+    }
+  } and shell {
+    for b in range(1, n) {
+      wait b * 1h
+      emit body({ case: me, what: "b{b}" })
+    }
+  } and assembly {
+    made = for k in range(1, n) {
+      parallel { wait for signal engine where e1.case == me timeout 30d -> e1 }
+      and { wait for signal chassis where c1.case == me timeout 30d -> c1 }
+      and { wait for signal body where b1.case == me timeout 30d -> b1 }
+      let car = "{e1?.what ?? "?"}+{c1?.what ?? "?"}+{b1?.what ?? "?"}"
+      say "car {car}"
+      yield car
+    }
+  }
+  return made
+}
+
+test "33 two engines, one chassis: one car, and the engine over is kept" {
+  run cars(engines: ["e1", "e2"], n: 2) as owner
+  given me = "r1"
+  answer done when c == 1 with provide "c1"
+  later 5h
+  expect waiting
+  expect event said 1 times
+  expect said "car e1+c1+b1"
+}
+
+test "33 the second chassis makes the second car, with what was kept" {
+  run cars(engines: ["e1", "e2"], n: 2) as owner
+  given me = "r1"
+  answer done when c == 1 with provide "c1"
+  answer done when c == 2 with provide "c2"
+  later 5h
+  expect result == ["e1+c1+b1", "e2+c2+b2"]
+}

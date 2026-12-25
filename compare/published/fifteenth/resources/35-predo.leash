@@ -1,0 +1,26 @@
+// Resource pattern 35: the inspector charges the suspect before the interview is over.
+use roles { office, inspector }
+
+workflow case_file(id: Text, suspect: Text) -> Text {
+  access { run: [office] }
+  ask inspector -> witness: Text { label: "Interview the witness"  show: id }
+  ask inspector -> report: Text { label: "Write the report"  show: witness }
+  ask inspector -> charge: Text { label: "Charge the suspect"  show: suspect  early: yes }
+  return "{witness}/{report}/{charge} by {work(charge).who}"
+}
+
+test "35 the last of the three is done first, and is not asked again" {
+  run case_file(id: "C1", suspect: "Mr X") as office
+  answer charge with provide "charged" as inspector who ida
+  expect waiting
+  answer witness with provide "saw it" as inspector who bo
+  answer report with provide "written" as inspector who bo
+  expect result == "saw it/written/charged by ida"
+}
+test "35 nobody is ahead: it is asked in its turn" {
+  run case_file(id: "C1", suspect: "Mr X") as office
+  answer witness with provide "saw it" as inspector who bo
+  answer report with provide "written" as inspector who bo
+  answer charge with provide "charged" as inspector who ida
+  expect result == "saw it/written/charged by ida"
+}

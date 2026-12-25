@@ -1,0 +1,40 @@
+// Resource patterns 40, 41, 43: who sees what nobody has, and what somebody has; and who is brought in to help.
+use roles { office, clerk, manager, porter, engineer }
+
+workflow private(id: Text) -> Text {
+  access { run: [office] }
+  ask clerk -> x: Text { label: "Private"  show: id }
+  return x
+}
+workflow open_board(id: Text) -> Text {
+  access { run: [office]  offered: [manager, porter]  taken: [manager, clerk] }
+  ask clerk -> x: Text { label: "Open"  show: id }
+  return x
+}
+workflow for_ana(id: Text) -> Text {
+  access { run: [office]  offered: [manager]  taken: [clerk] }
+  ask clerk("ana") -> x: Text { label: "Ana's"  show: id }
+  return x
+}
+workflow nobody_sees(id: Text) -> Text {
+  access { run: [office]  offered: []  taken: [] }
+  ask clerk -> x: Text { label: "Shielded"  show: id }
+  return x
+}
+workflow furnace(id: Text) -> Text {
+  access { run: [office] }
+  ask clerk -> x: Text { label: "Prepare the alloy"  show: id }
+  return "{x} by {work(x).who}"
+}
+test "43 she has it, brings two in, and one of them answers" {
+  run furnace(id: "F") as office
+  answer x with begin as clerk who ana
+  answer x with draft "me too" as clerk who bo refused
+  answer x with share "bo" as clerk who ana
+  answer x with share "cy" as clerk who ana
+  answer x with note "gas is here" as clerk who bo
+  answer x with draft "half" as clerk who cy
+  answer x with provide "x" as clerk who dee refused
+  answer x with provide "alloy" as clerk who bo
+  expect result == "alloy by bo"
+}

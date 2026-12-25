@@ -159,7 +159,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let has = if h.who.is_some() { &on } else { &all };
                 let out = self.held_steps(h, has, &a, addr, path, idx);
                 // Parked inside: the run goes on later, and holds them still.
-                if !matches!(out, Err(Stop::Waiting)) {
+                // Another run goes on in the place of this one, and has it
+                // still: given to it once this one is over (`Op::Release`).
+                let handed = (self.halted().and_then(|s| s.next))
+                    .filter(|n| matches!(out, Err(Stop::Cancelled)) && n.holds.contains(&a));
+                if let Some(to) = handed.filter(|_| at.is_none()) {
+                    let d = json!({"locks": slots(&on), "ended": false, "goes_on": to.run,
+                                   "round": n, "def": h.def});
+                    self.emit(&a, &p, "lock.released", n, d);
+                } else if !matches!(out, Err(Stop::Waiting)) {
                     let mut next = None;
                     let gone = match &at {
                         // What was done under it is done: the run goes on,

@@ -1,0 +1,65 @@
+use roles { clerk, manager, director }
+
+type Staff { name: Text, roles: List<Text> }
+import "travel.json" as staff: List<Staff>
+people: staff
+
+type Trip { to: Text }
+queue trips: Trip by to for manager, director
+signal settled: Trip
+
+// Pattern 2: Approve Travel Requisition must be executed by a Manager
+workflow travel(to: Text) -> Text {
+  access { run: [clerk] }
+  ask manager -> ok: Approval { label: "Approve this travel requisition?"  show: to }
+  return "{to}: approved by {work(ok).who}"
+}
+
+test "any manager, and no clerk" {
+  run travel(to: "Rome") as clerk who dan
+  answer ok with approve as clerk who dan refused "manager"
+  answer ok with approve as manager who dan refused
+  answer ok with approve as manager who bob
+  expect result == "Rome: approved by bob"
+}
+
+test "another manager would do as well" {
+  run travel(to: "Rome") as clerk who dan
+  answer ok with approve as manager who cat
+  expect result == "Rome: approved by cat"
+}
+
+// two roles for one step: an `ask` takes one role, so two questions race
+workflow long_trip(to: Text) -> Text {
+  access { run: [clerk] }
+  by = race {
+    ask manager -> ok: Approval { label: "Approve this long trip?"  show: to }
+    yield work(ok).who
+  } or {
+    ask director -> fine: Approval { label: "Approve this long trip?"  show: to }
+    yield work(fine).who
+  }
+  return "{to}: approved by {by}"
+}
+
+test "a manager or a director" {
+  run long_trip(to: "Lima") as clerk who dan
+  answer fine with approve as director who eve
+  expect result == "Lima: approved by eve"
+}
+
+// two roles for one item of a queue
+workflow queued(to: Text) -> Text {
+  access { run: [clerk] }
+  add trips Trip { to: to } then emit settled(Trip { to: to })
+  wait for signal settled where s.to == to timeout 10d -> s
+  let t = trips.status(to)
+  return "{to}: by {t.by}"
+}
+
+test "an item for managers and directors" {
+  run queued(to: "Oslo") as clerk who dan
+  take trips "Oslo" as director who eve
+  close trips "Oslo" done "yes" as director who eve
+  expect result == "Oslo: by eve"
+}

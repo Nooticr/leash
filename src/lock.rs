@@ -645,6 +645,25 @@ fn let_go(m: &mut Map<String, Value>, id: &str) -> Value {
     json!({"released": drop_all(m, |h| h["id"] == id)})
 }
 
+/// The run `to` goes on in the place of `run`: what that held in these steps
+/// is its own from here.
+pub fn go_on(m: &mut Map<String, Value>, run: &str, to: &str, steps: &[String]) {
+    if to.is_empty() || steps.is_empty() {
+        return;
+    }
+    let slots = m.get_mut("locks").map(|l| &mut l["held"]);
+    let slots = slots.and_then(Value::as_object_mut);
+    let all = slots.into_iter().flat_map(|s| s.values_mut());
+    for h in all.filter_map(Value::as_array_mut).flatten() {
+        let step = h["id"].as_str().and_then(|id| id.strip_prefix(run));
+        let step = step.and_then(|s| s.strip_prefix(':')).map(String::from);
+        if let Some(step) = step.filter(|s| h["run"] == run && steps.contains(s)) {
+            h["id"] = json!(format!("{to}:{step}"));
+            h["run"] = json!(to);
+        }
+    }
+}
+
 /// A run is over: whatever its steps still held or waited for.
 pub fn run_over(m: &mut Map<String, Value>, run: &str) -> usize {
     drop_all(m, |h| h["run"] == run)

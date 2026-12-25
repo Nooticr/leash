@@ -459,6 +459,9 @@ pub enum Op {
         run: String,
         why: String,
         idle: bool,
+        /// Another run goes on in its place: what that one goes on with is
+        /// its own from here, and was nobody's in between.
+        to: Option<Box<crate::host::Next>>,
     },
     /// A run failed on these items, or on all it holds (`None`): each waits
     /// before it is ready again, longer each time (`wait` is the first), and
@@ -1531,13 +1534,25 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             }
             Ok(Value::Array(out))
         }
-        Op::Release { run, why, idle } => {
+        Op::Release { run, why, idle, to } => {
+            if let Some(next) = to {
+                crate::lock::go_on(m, run, &next.id, &next.holds);
+            }
             crate::lock::run_over(m, run);
             let mut n = 0;
             let queues: Vec<String> = m["queues"].as_object().unwrap().keys().cloned().collect();
             for q in queues {
-                for it in items(m, &q).values_mut() {
+                for (id, it) in items(m, &q).iter_mut() {
                     if it["state"] == "taken" && it["taken_by"] == run.as_str() {
+                        let goes_on = |n: &&crate::host::Next| {
+                            !n.id.is_empty() && n.items.iter().any(|(of, k)| *of == q && k == id)
+                        };
+                        if let Some(next) = to.as_deref().filter(goes_on) {
+                            it["taken_by"] = json!(next.id);
+                            let why = format!("goes on in the place of {run}");
+                            log(it, now, &next.id, "taken", &why);
+                            continue;
+                        }
                         it["state"] = json!("ready");
                         it["taken_by"] = Value::Null;
                         it["until"] = Value::Null;

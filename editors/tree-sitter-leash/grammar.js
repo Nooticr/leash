@@ -137,7 +137,7 @@ module.exports = grammar({
     workflow_declaration: $ => prec.dynamic(10, seq(
       optional($.visibility),
       'workflow',
-      field('name', $._name),
+      field('name', choice($._name, alias(choice('public', 'private'), $.identifier))),
       optional(field('parameters', $.parameters)),
       optional(field('result', $.arrow_binding)),
       field('body', $.block),

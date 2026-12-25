@@ -1,0 +1,22 @@
+// WDP10: the claims go to Calculate Likely Tax Return, which is several tasks; of all the customer's data only the claims are given.
+use roles { adviser }
+
+type Customer { name: Text, tax_number: Text, claims: List<Int> }
+
+workflow likely_return(claims: List<Int>, rate: Int = 20) -> Int {
+  ask adviser -> allowed: Int { label: "How much of it is allowed?"  show: claims.sum }
+  ask adviser -> checked: Bool { label: "Checked?"  show: "{allowed} of {claims.join("+")}" }
+  return allowed * rate / 100
+}
+
+main(customer: Customer) -> Text {
+  run likely_return(claims: customer.claims) -> back
+  return "{customer.name}: {back}"
+}
+
+test "each task of the sub-workflow has the claims" {
+  run main(customer: Customer { name: "Ana", tax_number: "12", claims: [300, 200] }) as adviser
+  answer allowed when claims == [300, 200] with provide 400
+  answer checked when claims.len == 2 && allowed == 400 with provide true
+  expect result == "Ana: 80"
+}

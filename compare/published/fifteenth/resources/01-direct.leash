@@ -1,0 +1,22 @@
+use roles { desk, mechanic, manager }
+
+type Staff { name: Text, role: Text }
+import "garage.json" as staff: List<Staff>
+people: staff
+
+// Pattern 1: the Fix Bentley task must only be undertaken by Fred
+workflow bentley(plate: Text) -> Text {
+  access { run: [desk] }
+  ask mechanic("fred") -> fixed: Text { label: "Fix the Bentley"  show: plate }
+  return "{fixed} by {work(fixed).who}"
+}
+
+test "only fred" {
+  run bentley(plate: "B-1") as desk
+  answer fixed with provide "new clutch" as mechanic who gus refused "fred"
+  answer fixed with claim as mechanic who gus refused "fred"
+  answer fixed with provide "new clutch" as manager who mo refused
+  answer fixed with provide "new clutch" as mechanic refused
+  answer fixed with provide "new clutch" as mechanic who fred
+  expect result == "new clutch by fred"
+}

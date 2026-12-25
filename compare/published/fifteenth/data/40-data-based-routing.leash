@@ -1,0 +1,44 @@
+// Pattern 40, Data-Based Routing: exclusive choice (`if`, `match`) and multi-choice (branches of a `parallel`, each
+// with an `if` of its own) over data of the case.
+use roles { owner }
+
+agent warden { provider: http  url: "http://agent.invalid" }
+
+type Alert = "red" | "yellow" | "none"
+
+workflow alarm(alert: Alert, m: Number, r: Int) -> Text {
+  agent: warden
+  on fail { retry 1  notify owner "alarm not handled"  abort }
+  task handle_alert -> level: Alert { goal: "What alert is {alert}?"  unchecked: ok }
+  done = if level == "red" {                                    // XOR-split
+    task inform_fire_crew -> a: Text { goal: "Tell the crew"  ensure a.exists }
+    yield a
+  } else {
+    task identify_false_trigger -> b: Text { goal: "What set it off?"  ensure b.exists }
+    yield b
+  }
+  let doubled = r * 2
+  parallel evacuate if m > 3.0 { let e = "evacuated" }          // OR-split: none, one or several
+       and water    if doubled >= 10 && level != "none" { let w = "pumps on" }
+       and report   { let q = "logged" }
+  return [done, e ?? "-", w ?? "-", q].join("/")
+}
+
+test "red: the crew; two of the choices" {
+  run alarm(alert: "red", m: 3.5, r: 9) as owner
+  task handle_alert returns "red"
+  task inform_fire_crew returns "called"
+  expect result == "called/evacuated/pumps on/logged"
+}
+test "not red: the trigger is looked at; one choice only" {
+  run alarm(alert: "none", m: 4.0, r: 9) as owner
+  task handle_alert returns "none"
+  task identify_false_trigger returns "a moth"
+  expect result == "a moth/evacuated/-/logged"
+}
+test "none of the conditions" {
+  run alarm(alert: "yellow", m: 1.0, r: 1) as owner
+  task handle_alert returns "yellow"
+  task identify_false_trigger returns "toast"
+  expect result == "toast/-/-/logged"
+}

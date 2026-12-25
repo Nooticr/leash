@@ -189,6 +189,11 @@ main {
 }
 ```
 
+**What the program keeps is all of its files'.** [Notes](ch12-03-notes.md), [queues](ch12-03-notes.md) and
+[memories](ch12-01-memory.md) hold what every run shares, whichever file declares them. They take no `public`, two
+files cannot declare the same one, and any file names them as they are, `recall loans(id)`, or by the path of their
+file, `recall bank::loans(id)`. So it is with `use roles`, the policy, and the names of tools.
+
 From the command line and the server, only a workflow at the top of the
 program, or a `public` one of a module, can be started: a private workflow is
 an implementation detail of its module.

@@ -1984,7 +1984,7 @@ impl<'s> Parser<'s> {
                 }
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal`, `lock` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal`, `lock` or a model's `let`. (`notes`, a `queue` and a `memory` are the whole program's, and need none)",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -5446,7 +5446,7 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::Fork(fork));
                     continue;
                 }
-                t.workflow = self.ident()?;
+                t.workflow = self.workflow_name()?;
                 if self.is_kw("from") && self.is_kw_at(1, "webhook") {
                     self.bump();
                     t.hook = Some(self.hook_call(l)?);
@@ -5861,6 +5861,18 @@ impl<'s> Parser<'s> {
                 };
                 t.steps.push(TestStep::Cancel(role, why));
             } else if self.eat_kw("expect") {
+                if let (Tok::Ident(no), Tok::Ident(what)) = (self.peek(), self.peek_n(1)) {
+                    let seen = [
+                        "said", "notified", "emitted", "begun", "called", "event", "asked", "told",
+                    ];
+                    if ["no", "not", "never"].contains(&no.as_str())
+                        && seen.contains(&what.as_str())
+                    {
+                        let why =
+                            format!("what did not happen is said with a `!`: `expect !{what} ...`");
+                        return self.stop(&why);
+                    }
+                }
                 let e = if self.is_kw("done")
                     || self.is_kw("failed")
                     || self.is_kw("waiting")
@@ -9203,6 +9215,11 @@ impl<'s> Parser<'s> {
                 b.when_listens.push(l);
             } else if self.is_kw("on") {
                 let line = self.line();
+                if self.is_kw_at(1, "fail") {
+                    if let Some(meant) = self.of_that_step(b.steps.last()) {
+                        return self.stop(&meant);
+                    }
+                }
                 self.bump();
                 if self.eat_kw("fail") {
                     let (kinds, acts) = self.fail_block()?;
@@ -10707,7 +10724,7 @@ impl<'s> Parser<'s> {
         // `spawn wf(args) -> id`: a run of its own, in the background.
         let background = self.is_kw("spawn");
         self.bump();
-        let target = self.ident()?;
+        let target = self.workflow_name()?;
         let (args, names) = self.given(&target)?;
         let num = next_num(n);
         // Nobody asks for what it gives: it has a name no program can write.
@@ -15103,6 +15120,10 @@ impl<'s> Parser<'s> {
             "if" if self.value_follows() => return self.if_expr(),
             "match" if self.value_follows() => return self.match_expr(),
             "check" if matches!(self.peek(), Tok::Ident(_)) => {
+                if let (Tok::Sym("."), Tok::Ident(tool)) = (self.peek_n(1), self.peek_n(2)) {
+                    let why = format!("a check calls a tool by its own name: `check {tool}(...)`");
+                    return self.stop(&why);
+                }
                 let tool = self.ident()?;
                 return Ok(Expr::Check(tool, self.named_args()?));
             }

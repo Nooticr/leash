@@ -1,0 +1,57 @@
+// Patterns 23 to 26: data of the program itself (shared notes, figures), kept for every case, passed out and in.
+//  23 push out: `on change` begins a run at each change, whoever made it, and `call` passes it on
+//  24 pull in:  `watch` and `schedule`: the engine asks a service on a clock
+//  25 push in:  PUT /notes/{set}/{name}, POST /signals from outside
+//  26 pull out: GET /notes/{set}, GET /team, GET /memory from outside
+use roles { owner }
+
+type Position { id: Text, cents: Int }
+signal position_moved: Position
+
+notes market { last: Map<Text, Int> = Map { }  permits: List<Text> = [] }
+lock book
+team { goal: "Returns processed"  metric returns_done: Int = 0  target returns_done >= 100 }
+
+api world {
+  url: "http://127.0.0.1:18321"
+  tool positions() -> List<Position>                 get  "/positions"   "The positions as the exchange has them."
+  tool warehouse(what: Text, value: Int) -> Text once post "/warehouse"  "Save a figure in the data warehouse."
+}
+
+watch p: Position in positions() every 1m as owner by p.id changed from start emit position_moved(p)      // 24
+
+workflow keep(p: Position) -> Int {                                    // 24: what came is the program's, for every case
+  on signal position_moved as owner
+  hold book { note market.last = market.last.with(p.id, p.cents) }
+  return p.cents
+}
+workflow process_return(cents: Int) -> Int { post returns_done += 1  return returns_done }
+
+workflow publish(value: Int) -> Text {                                 // 23
+  on change returns_done as owner
+  call warehouse(what: "returns_done", value: value) -> receipt: Text
+  return receipt
+}
+workflow develop_lease(where: Text) -> Text {                          // 25: a case reads what was pushed in
+  return if market.permits.contains(where) { "{where}: permitted" } else { "{where}: no permit" }
+}
+
+test "23: a figure that moved is passed on" {
+  run process_return(cents: 5) as owner
+  expect begun publish(value: 1)
+}
+test "23: to the warehouse" {
+  run publish(value: 4) as owner
+  tool warehouse returns "ok"
+  expect called warehouse(what: "returns_done", value: 4)
+}
+test "24: the engine asks, and says what is new" {
+  run watch_position_moved() as owner
+  tool positions returns [Position { id: "X", cents: 5 }]
+  expect emitted position_moved(id: "X", cents: 5)
+}
+test "24: what came is there for every case" {
+  run keep(p: Position { id: "X", cents: 5 }) as owner
+  expect market.last.get("X") == 5
+}
+test "25" { given market.permits = ["north"]  run develop_lease(where: "north") as owner  expect result == "north: permitted" }

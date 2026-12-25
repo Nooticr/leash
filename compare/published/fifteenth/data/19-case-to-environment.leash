@@ -1,0 +1,31 @@
+// Pattern 19 (and 20): the case itself, not one of its tasks, passes its data outside: at its end, whichever way it
+// ends (`on finalize`), and at what happens in it (`on event`). The engine posts them; no step of the plan does.
+use roles { owner }
+
+agent clerk { provider: http  url: "http://127.0.0.1:18321/agent" }
+
+handlers audit { url: "http://127.0.0.1:18321/hooks"  use: [store_result, step_done] }
+
+workflow perform_reconciliation(account: Text, rows: List<Int>) -> Text {
+  agent: clerk
+  on fail { retry 1  notify owner "not reconciled"  abort }
+  on finalize { call store_result }
+  on event task.done { call step_done }
+  let total = rows.sum
+  task explain -> why: Text { goal: "Why is {account} at {total}? 7-RPM"  ensure why.exists }
+  ensure total >= 0 else "{account} is below zero"
+  return "{account}: {total}"
+}
+
+test "its result goes to the audit base at the end" {
+  run perform_reconciliation(account: "A1", rows: [3, 4]) as owner
+  task explain returns "as it should be"
+  expect called step_done then store_result
+  expect result == "A1: 7"
+}
+test "also when it fails" {
+  run perform_reconciliation(account: "A1", rows: [3, 0 - 4]) as owner
+  task explain returns "a loss"
+  expect failed "below zero"
+  expect called store_result 1 times
+}

@@ -137,7 +137,7 @@ noted on 1.1
 | `draft JSON` | keeps half an answer with it: whoever has it next finds it there | who has it, and who helps |
 | `share NAME` | somebody helps: they may note, draft and answer it too | who has it |
 | `pass NAME` | puts it in the hands of another of the role, named in the question or not: whoever is away hands on what was theirs. One whom a `not` leaves out is refused | who has it |
-| `release` | gives it back to all it is for | who has it, or another it is for: somebody falls ill |
+| `release` | gives it back to all it is for. One that was put to a single person goes to anybody of their role, but whom a `not` leaves out | who has it, or another it is for: somebody falls ill |
 | `note "..."` | writes a line on it, for whoever comes next | anyone of the role it is asked of, named in it or not, but one whom a `not` leaves out; and who helps |
 | `suspend`, `resume` | lays it aside and takes it up again: it stays theirs. Where the question has a clock, it says for how long, [`suspend up to`](#what-time-does-to-it) | who has it |
 
@@ -228,7 +228,7 @@ ask clerk -> visa: Text { label: "What does a visa need?"  show: trip.to  early:
 
 It is on the worklist with `"early": true`. Where the run ends without coming to it, it is asked no more. So early, there
 is nothing to read but what the workflow is given, and no clock: the compiler refuses an early question that shows what
-another step makes, one with a `timeout`, and one inside an `if` or a loop, which might never be asked.
+another step makes, one with a `timeout`, one inside an `if` or a loop, which might never be asked, and one in a branch of a `parallel`.
 
 ## What waits for me
 
@@ -317,7 +317,7 @@ A question for one person is in their hands from the moment it is put, and one f
 | `offered` | sees the questions nobody has taken, though they are not theirs to answer | whom each is for |
 | `taken` | sees those in somebody's hands, and whose | who has it |
 | `release` | may take a question out of somebody's hands, for all it is for | who has it, and whoever else it is for |
-| `suspend` | may stop the time of any question, for as long as they like, and let it go on (`resume`) | who has it, where the question says `suspend up to` |
+| `suspend` | may stop the time of any question, for as long as they like, and let it go on (`resume`) | who has it: as long as `suspend up to` says where the question has a clock |
 
 `holder` in the list of `pass` is whoever has the question in hand: `pass: [holder, manager]` leaves it to them and to any manager, `pass: [manager]` to
 managers alone. Whoever has it may give it back themselves, whatever `release` says. A clock that a manager stopped so stands still until a manager lets it go on.
@@ -374,7 +374,8 @@ test "who can read it, and whom they work for" {
 
 The type is yours: a `name` and a `role` (or `roles`, a list), and whatever else you know of them. The file is held to it
 when the program is checked. From then on a name that is on no list is noticed wherever it is given: in the program and its
-tests by the compiler, in an answer, a `pass` or a `--who` when it is made. `people: staff()` takes the list from a function.
+tests by the compiler, in an answer, a `pass` or a `--who` when it is made. (`leash answer` reads a run's journal, and knows of
+the list when it is told where the program is: `--program .`. A server always does.) `people: staff()` takes the list from a function.
 
 `under` is a field that Leash knows: whom somebody answers to, a name (`Text?`, `none` for whoever is at the top) or several (`List<Text>`). Each has to be one of the
 people, and nobody may answer to themselves, by however many others; the compiler says who does. `above(name)` is then everyone over

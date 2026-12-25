@@ -1,0 +1,13 @@
+// 24: is a signal said before the run began the run's own? The book: "One that came before that is not its own"
+use roles { owner }
+signal alarm: Text
+workflow persistent() -> Text {
+  wait for signal alarm timeout 1h -> a
+  return a ?? "nothing"
+}
+
+test "one that comes after the run began is" {
+  run persistent() as owner
+  signal alarm("after")
+  expect result == "after"
+}

@@ -1,0 +1,68 @@
+// WCP26: many Protein Tests at once; one hour after they began, those not finished are withdrawn; the finished ones stand.
+use roles { lab, owner }
+
+signal enough: Text
+
+notes tests { finished: List<Text> = [] }
+
+// (a) the whole multiple-instance task is stopped, by name, at any time, from another branch
+workflow run_tests(samples: List<Text>) -> Text {
+  parallel protein {
+    made = for s in samples parallel 500 {
+      ask lab -> level: Int { label: "Protein test"  show: s }
+      note tests.finished += [s]
+      yield level
+    }
+  } and clock while protein {
+    race { wait 1h } or { wait for signal enough -> why }
+    stop protein
+  }
+  ask owner -> go: Bool { label: "Go on with what there is?"  show: tests.finished }
+  return "finished {tests.finished.join("+")}; the loop gave {made ?? []}"
+}
+
+// (b) each instance has the same clock: the finished ones keep what they made
+workflow run_tests_kept(samples: List<Text>) -> List<Int> {
+  made = for s in samples parallel 500 {
+    race {
+      ask lab -> level: Int { label: "Protein test"  show: s }
+      yield level
+    } or { wait 1h }
+  }
+  return made
+}
+
+test "after an hour, the unfinished are withdrawn and the finished stand" {
+  run run_tests(samples: ["p1", "p2", "p3"]) as owner
+  answer level when s == "p2" with provide 7
+  later 61m
+  expect waiting
+  expect event ask.waiting in level 3 times
+  expect event ask.answered in level 1 times
+}
+
+test "at any time: stopped by a signal" {
+  run run_tests(samples: ["p1", "p2", "p3"]) as owner
+  answer level when s == "p2" with provide 7
+  answer level when s == "p3" with provide 9
+  signal enough("the sample is spoilt")
+  answer go with provide true
+  expect result == "finished p2+p3; the loop gave []"
+}
+
+test "nobody stops it" {
+  run run_tests(samples: ["p1", "p2"]) as owner
+  answer level when s == "p1" with provide 5
+  answer level when s == "p2" with provide 7
+  answer go with provide true
+  expect result == "finished p1+p2; the loop gave [5,7]"
+  expect event branch.stopped 1 times
+}
+
+test "each with the same clock: the finished keep their results" {
+  run run_tests_kept(samples: ["p1", "p2", "p3"]) as owner
+  answer level when s == "p2" with provide 7
+  answer level when s == "p3" with provide 9
+  later 61m
+  expect result == [7, 9]
+}

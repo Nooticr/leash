@@ -1,0 +1,42 @@
+// WCP30: once two of the three Expenditure Approvals are in, Issue Cheque; the third is finished and begins nothing.
+use roles { cfo, coo, chair, clerk }
+
+main() -> Text {
+  parallel a {
+    ask cfo -> one: Text { label: "Approve the expenditure" }
+  } and b {
+    ask coo -> two: Text { label: "Approve the expenditure" }
+  } and c {
+    ask chair -> three: Text { label: "Approve the expenditure" }
+  } and cheque after 2 of a, b, c {
+    ask clerk -> number: Text { label: "Issue the cheque" }
+  }
+  return "{one} {two} {three}: {number}"
+}
+
+test "one is not enough" {
+  run main() as clerk
+  answer three with provide "C"
+  expect waiting
+  expect event ask.waiting in number 0 times
+}
+
+test "two are; the third is still to be done" {
+  run main() as clerk
+  answer three with provide "C"
+  answer one with provide "A"
+  expect waiting
+  expect event ask.waiting in number 1 times
+  expect event branch.stopped 0 times
+}
+
+test "the third one begins no second cheque" {
+  run main() as clerk
+  answer three with provide "C"
+  answer one with provide "A"
+  answer number with provide "77"
+  expect waiting
+  answer two with provide "B"
+  expect result == "A B C: 77"
+  expect event ask.waiting in number 1 times
+}

@@ -18,6 +18,7 @@ pub mod ast;
 pub mod audit;
 pub mod autonomy;
 mod bell;
+mod beside;
 pub mod board;
 pub mod builtin;
 mod by_provider;
@@ -769,6 +770,9 @@ fn merge_read(
     // What a package declares and does not bring: its agents, models and
     // tools, each by its full name, with what it is.
     let mut dropped: std::collections::HashMap<String, &'static str> = Default::default();
+    // The notes, the queues and what is remembered are the whole program's: by
+    // their plain names, and by the path of the file that declares them.
+    let mut shared: std::collections::HashMap<String, String> = Default::default();
     // The program's own top: its first folders and the names its top
     // declares, which no package may be named like.
     let mut program_top: std::collections::HashSet<String> = Default::default();
@@ -882,6 +886,16 @@ fn merge_read(
                 d.line % FILE_SPAN,
                 d.name
             )]);
+        }
+        if pkg.is_none() && !module.is_empty() {
+            let notes = f.shared_notes.iter().map(|n| &n.name);
+            let queues = f.queues.iter().map(|q| &q.name);
+            for n in notes
+                .chain(queues)
+                .chain(f.memories.iter().map(|m| &m.name))
+            {
+                shared.insert(full(n), n.clone());
+            }
         }
         // In a module, a name says one thing: its `public` is then the
         // declaration's, not the name's.
@@ -1097,7 +1111,20 @@ fn merge_read(
                 named_by_file(&cand, &declared).map(seen_as)
             });
             if found.is_some() || pkg.is_none() {
-                return found;
+                let path = |k: usize| match k {
+                    0 => name.to_string(),
+                    _ => format!("{}::{name}", parts[..k].join("::")),
+                };
+                return found.or_else(|| {
+                    let mut at = (0..=parts.len()).rev().filter(|_| name.contains("::"));
+                    at.find_map(|k| {
+                        let cand = path(k);
+                        let own = cand.rsplit("::").next().unwrap_or("");
+                        (shared.get(&cand))
+                            .or_else(|| shared.get(&format!("{cand}::{own}")))
+                            .cloned()
+                    })
+                });
             }
             // In a package: a path that begins with a package it declares.
             let cand = named_by_file(name, &declared)?;
@@ -3174,7 +3201,7 @@ fn stop(program: &Program, journal: &str, said: &host::Stopped) -> Result<Value,
     let mut said = said.data();
     said["at"] = serde_json::json!(inbox::now_ms());
     if let Some(n) = next {
-        said["keeps"] = serde_json::json!(n.keeps);
+        n.write(&mut said);
     }
     // As in the journal: no key of this machine is written down.
     crate::redact::value(&mut said);

@@ -651,6 +651,7 @@ fn two_runs_never_take_the_same_item() {
             run: "one".into(),
             why: "gone".into(),
             idle: false,
+            to: None,
         },
         2,
     )

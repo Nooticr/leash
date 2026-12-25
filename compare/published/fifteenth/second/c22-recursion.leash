@@ -1,0 +1,50 @@
+// WCP22: an instance of resolve_defect may begin further resolve_defect tasks while it runs.
+use roles { fitter }
+
+workflow resolve_defect(defect: Text) -> List<Text> {
+  depth: 6
+  ask fitter -> found: List<Text> { label: "What else is wrong, in there?"  show: defect }
+  below = for other in found parallel 4 {
+    run resolve_defect(other) -> fixed
+    yield fixed
+  }
+  ask fitter -> done_now: Bool { label: "Is it resolved?"  show: defect }
+  return below.flatten() + [defect]
+}
+
+main() -> Text {
+  run resolve_defect("engine") -> all
+  return all.join(" < ")
+}
+
+test "a defect that shows two more, one of which shows a fourth" {
+  run main() as fitter
+  answer found when defect == "engine" with provide ["pump", "fan"]
+  answer found when defect == "fan" with provide []
+  answer found when defect == "pump" with provide ["seal"]
+  answer found when defect == "seal" with provide []
+  answer done_now when defect == "fan" with provide true
+  answer done_now when defect == "seal" with provide true
+  answer done_now when defect == "pump" with provide true
+  answer done_now when defect == "engine" with provide true
+  expect result == "seal < pump < fan < engine"
+}
+
+test "the outer one cannot be resolved before the inner ones" {
+  run main() as fitter
+  answer found when defect == "engine" with provide ["pump"]
+  answer found when defect == "pump" with provide []
+  expect waiting
+  expect event ask.waiting in done_now 1 times
+}
+
+test "seven deep: past the bound it fails" {
+  run main() as fitter
+  answer found with provide ["again"]
+  answer found with provide ["again"]
+  answer found with provide ["again"]
+  answer found with provide ["again"]
+  answer found with provide ["again"]
+  answer found with provide ["again"]
+  expect failed "depth"
+}

@@ -1207,11 +1207,18 @@ fn kept_connections_leave_room_and_are_closed_when_the_server_stops() {
     );
     // Three of four places taken: an answer then closes its connection,
     // so that idle ones do not keep new callers out.
-    let mut a = Line::open(s.port);
+    // What asked whether the server had begun may still hold a place.
+    let began = Instant::now();
+    let mut a = loop {
+        let mut a = Line::open(s.port);
+        let first = a.ask(&get("/health", ""));
+        if first.contains("connection: keep-alive") {
+            break a;
+        }
+        assert!(began.elapsed() < Duration::from_secs(10), "{first}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let mut b = Line::open(s.port);
-    assert!(a
-        .ask(&get("/health", ""))
-        .contains("connection: keep-alive"));
     let crowded = b.ask(&get("/health", ""));
     assert!(crowded.contains("connection: keep-alive"), "{crowded}");
     let mut c = Line::open(s.port);

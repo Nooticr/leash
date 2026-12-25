@@ -1,0 +1,30 @@
+use roles { teller }
+
+api ledger {
+  url: "https://ledger.invalid"
+  tool close_day(day: Text) -> Int once post "/close" "Closes the books of a day; how many entries."
+}
+
+// Pattern 11: End of Day runs with nobody asked, the moment the task before it is over, and what follows it begins at once
+workflow day(date: Text) -> Text {
+  access { run: [teller] }
+  ask teller -> counted: Int { label: "Count the till" }
+  call close_day(day: date) -> entries: Int
+  let total = counted + entries
+  return "{date}: {entries} entries, {total}"
+}
+
+test "after the count, End of Day waits for nobody" {
+  run day(date: "2026-12-24") as teller
+  tool close_day returns 12
+  answer counted with provide 30
+  expect called close_day(day: "2026-12-24")
+  expect done
+  expect result == "2026-12-24: 12 entries, 42"
+}
+
+test "and not before" {
+  run day(date: "2026-12-24") as teller
+  expect waiting
+  expect !called close_day
+}

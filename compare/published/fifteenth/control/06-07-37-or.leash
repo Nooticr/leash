@@ -1,0 +1,104 @@
+// WCP 6 Multi-Choice, 7 Structured Synchronizing Merge, 37 Local Synchronizing Merge
+use roles { owner, clerk }
+
+type Call { fire: Bool, crime: Bool, hurt: Bool }
+
+api desk {
+  url: "https://desk.example/api"
+  tool police(where_: Text) -> Text once post "/police" "Sends the police."
+  tool engine(where_: Text) -> Text once post "/engine" "Sends a fire engine."
+  tool ambulance(where_: Text) -> Text once post "/ambulance" "Sends an ambulance."
+  tool transfer(who: Text) -> Text once post "/transfer" "Takes the patient away."
+  tool close_road(where_: Text) -> Text once post "/road" "Closes the road."
+}
+
+// 6 and 7: any of three, at once; then the transfer once all that were sent have arrived
+workflow emergency(c: Call) -> Text {
+  parallel police if c.crime {
+    call police(where_: "A7") -> p: Text
+  } and engine if c.fire {
+    call engine(where_: "A7") -> e: Text
+  } and ambulance if c.hurt {
+    call ambulance(where_: "A7") -> a: Text
+  }
+  call transfer(who: "patient") -> gone: Text
+  return "{p ?? "-"} {e ?? "-"} {a ?? "-"} {gone}"
+}
+
+test "6 two of the three, side by side" {
+  run emergency(c: Call { fire: false, crime: true, hurt: true }) as owner
+  tool police takes 5m returns "police"
+  tool ambulance takes 9m returns "ambulance"
+  expect called police
+  expect called ambulance
+  expect !called engine
+  expect waiting
+}
+
+test "7 the transfer waits for the two that were sent, and not for the third" {
+  run emergency(c: Call { fire: false, crime: true, hurt: true }) as owner
+  tool police takes 5m returns "police"
+  tool ambulance takes 9m returns "ambulance"
+  tool transfer returns "gone"
+  later 6m
+  expect waiting
+  expect !called transfer
+}
+
+test "7 and goes when both are there" {
+  run emergency(c: Call { fire: false, crime: true, hurt: true }) as owner
+  tool police takes 5m returns "police"
+  tool ambulance takes 9m returns "ambulance"
+  tool transfer returns "gone"
+  later 10m
+  expect result == "police - ambulance gone"
+  expect called transfer 1 times
+}
+
+test "6 none chosen: it goes on at once" {
+  run emergency(c: Call { fire: false, crime: false, hurt: false }) as owner
+  tool transfer returns "gone"
+  expect result == "- - - gone"
+}
+
+// 37: not nested. The road is joined with police alone; the transfer joins the ambulance with that join.
+workflow unstructured(c: Call) -> Text {
+  parallel police if c.crime {
+    call police(where_: "A7") -> p: Text
+  } and engine if c.fire {
+    call engine(where_: "A7") -> e: Text
+  } and ambulance if c.hurt {
+    call ambulance(where_: "A7") -> a: Text
+  } and road after police, engine {
+    call close_road(where_: "A7") -> r: Text
+  } and transfer after engine, ambulance {
+    call transfer(who: "patient") -> t: Text
+  } and report after road, transfer {
+    say "report: {p ?? "-"} {e ?? "-"} {a ?? "-"} {r} {t}"
+  }
+  return "done"
+}
+
+test "37 two merges that cross: each waits for the active ones it joins, and no other" {
+  run unstructured(c: Call { fire: true, crime: false, hurt: true }) as owner
+  tool engine takes 5m returns "engine"
+  tool ambulance takes 60m returns "ambulance"
+  tool close_road returns "closed"
+  tool transfer returns "gone"
+  later 6m
+  expect called close_road
+  expect !called transfer
+  expect waiting
+}
+
+test "37 to the end" {
+  run unstructured(c: Call { fire: true, crime: false, hurt: true }) as owner
+  tool engine takes 5m returns "engine"
+  tool ambulance takes 60m returns "ambulance"
+  tool close_road returns "closed"
+  tool transfer returns "gone"
+  later 61m
+  expect said "report: - engine ambulance closed gone"
+  expect called transfer 1 times
+  expect called close_road 1 times
+}

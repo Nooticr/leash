@@ -24,9 +24,46 @@ pub struct Next {
     pub run: String,
     /// How many events of the old one it keeps.
     pub at: usize,
+    /// How many it had when it was told to stop: what is written after them
+    /// is of its stopping.
+    pub of: usize,
+    /// The new run's own id: what it holds, it holds under this name.
+    pub id: String,
     /// Each `undo` that stood ready there, by its address: what it is for
     /// stays done, and is the new run's to put right.
     pub keeps: Vec<String>,
+    /// What it had taken from queues by then, as (queue, key), and the steps
+    /// under which it held locks: the new run's, with nobody in between.
+    pub items: Vec<(String, String)>,
+    pub holds: Vec<String>,
+}
+
+impl Next {
+    /// All of it, for the word left beside the journal.
+    pub(crate) fn write(&self, to: &mut serde_json::Value) {
+        to["keeps"] = serde_json::json!(self.keeps);
+        to["items"] = serde_json::json!(self.items);
+        to["holds"] = serde_json::json!(self.holds);
+    }
+
+    fn read(v: &serde_json::Value) -> Option<Next> {
+        let texts = |k: &str| -> Vec<String> {
+            let all = v[k].as_array().into_iter().flatten();
+            all.filter_map(|k| k.as_str().map(String::from)).collect()
+        };
+        let items = v["items"].as_array().into_iter().flatten();
+        Some(Next {
+            run: v["goes_on"].as_str()?.to_string(),
+            at: v["kept"].as_u64().unwrap_or(0) as usize,
+            of: v["of"].as_u64().unwrap_or(0) as usize,
+            id: v["id"].as_str().unwrap_or("").to_string(),
+            keeps: texts("keeps"),
+            items: items
+                .filter_map(|i| Some((i[0].as_str()?.into(), i[1].as_str()?.into())))
+                .collect(),
+            holds: texts("holds"),
+        })
+    }
 }
 
 impl Stopped {
@@ -36,6 +73,8 @@ impl Stopped {
         if let Some(n) = &self.next {
             d["goes_on"] = n.run.as_str().into();
             d["kept"] = n.at.into();
+            d["of"] = n.of.into();
+            d["id"] = n.id.as_str().into();
         }
         d
     }
@@ -43,15 +82,10 @@ impl Stopped {
     /// As it was written down: beside the journal, or in it.
     pub(crate) fn read(v: &serde_json::Value) -> Stopped {
         let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
-        let keeps = v["keeps"].as_array().into_iter().flatten();
         Stopped {
             by: text("by"),
             reason: text("reason"),
-            next: v["goes_on"].as_str().map(|run| Next {
-                run: run.to_string(),
-                at: v["kept"].as_u64().unwrap_or(0) as usize,
-                keeps: keeps.filter_map(|k| k.as_str().map(String::from)).collect(),
-            }),
+            next: Next::read(v),
         }
     }
 

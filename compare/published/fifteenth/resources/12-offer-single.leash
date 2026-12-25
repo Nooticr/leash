@@ -1,0 +1,45 @@
+use roles { solicitor, barrister }
+
+type Staff { name: Text, role: Text }
+import "bar.json" as staff: List<Staff>
+people: staff
+
+// Pattern 12: Prepare Defence is offered to one barrister, who may let it lie or hand it on; the engine then finds another
+workflow defence(case: Text, first: Text, next: Text) -> Text {
+  access { run: [solicitor]  taken: [solicitor]  offered: [solicitor] }
+  ask barrister(first) -> plea: Text {
+    label: "Prepare the defence"
+    show: case
+    pass to barrister(next) after 1d
+  }
+  return "{plea} by {work(plea).who}"
+}
+
+test "she takes it" {
+  run defence(case: "C-1", first: "ann", next: "ben") as solicitor who sol
+  answer plea with provide "x" as barrister who ben refused "ann"
+  answer plea with claim as barrister who ann
+  answer plea with provide "innocent" as barrister who ann
+  expect result == "innocent by ann"
+}
+
+test "she lets it lie" {
+  run defence(case: "C-1", first: "ann", next: "ben") as solicitor who sol
+  later 1d
+  answer plea with provide "innocent" as barrister who ben
+  expect result == "innocent by ben"
+}
+
+test "she hands it to another" {
+  run defence(case: "C-1", first: "ann", next: "ben") as solicitor who sol
+  answer plea with claim as barrister who ann
+  answer plea with pass "ben" as barrister who ann
+  answer plea with provide "innocent" as barrister who ben
+  expect result == "innocent by ben"
+}
+
+test "her no is not a `no thanks`: the case fails" {
+  run defence(case: "C-1", first: "ann", next: "ben") as solicitor who sol
+  answer plea with reject "no time" as barrister who ann
+  expect failed
+}

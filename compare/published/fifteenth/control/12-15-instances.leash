@@ -1,0 +1,139 @@
+// WCP 12, 13, 14, 15: many instances of one task
+use roles { owner, clerk, director, police }
+
+signal statement: Text
+signal infringement: Text
+
+// 12: notices go out one by one as infringements are recorded; the rest of the case does not wait for them,
+// and what each does is known by the case
+workflow fines(car: Text, places: List<Text>) -> Text {
+  parallel notices {
+    for p in places parallel 10 {
+      ask clerk -> served: Text { label: "Serve the notice"  show: "{car} {p}" }
+      say "notice {p} served"
+    }
+  } and rest {
+    ask police -> record: Text { label: "Close the driver's record"  show: car }
+    say "record closed: {record}"
+  }
+  return "over"
+}
+
+test "12 the rest goes on past three instances, all of one case" {
+  run fines(car: "AB-1", places: ["x", "y", "z"]) as owner
+  answer served when p == "y" with provide "ok"
+  answer record with provide "R"
+  expect waiting
+  expect said "record closed: R"
+  expect event ask.waiting in served 3 times
+}
+
+test "12 they are waited for at the end of the block, not before" {
+  run fines(car: "AB-1", places: ["x", "y"]) as owner
+  answer record with provide "R"
+  answer served with provide "ok"
+  answer served with provide "ok"
+  expect result == "over"
+}
+
+// 12 by runs of their own: not waited for at all, not even by the end of the case
+workflow notice(car: Text, place_: Text) -> Text {
+  ask clerk -> served: Text { label: "Serve the notice"  show: place_ }
+  return served
+}
+workflow fines2(car: Text, places: List<Text>) -> Int {
+  for p in places { spawn notice(car: car, place_: p) }
+  return places.len
+}
+test "12 spawned: the case ends before they do" {
+  run fines2(car: "AB-1", places: ["x", "y", "z"]) as owner
+  expect result == 3
+  expect begun notice 3 times
+}
+
+// 13: six directors, known when it is written
+workflow report(title: Text) -> Text {
+  signed = for d in ["ana", "bo", "cy", "di", "ed", "flo"] parallel 6 {
+    ask director(d) -> ok: Approval { label: "Sign the annual report"  show: title }
+    yield d
+  }
+  say "issued, signed by {signed.len}"
+  return signed.join(",")
+}
+
+test "13 six at once, five are not enough" {
+  run report(title: "2026") as owner
+  answer ok when d == "ana" with approve as director who ana
+  answer ok when d == "bo" with approve as director who bo
+  answer ok when d == "di" with approve as director who di
+  answer ok when d == "ed" with approve as director who ed
+  answer ok when d == "flo" with approve as director who flo
+  expect waiting
+  expect event ask.waiting 6 times
+  expect !said "issued"
+}
+
+test "13 the sixth lets it out" {
+  run report(title: "2026") as owner
+  answer ok when d == "ana" with approve as director who ana
+  answer ok when d == "bo" with approve as director who bo
+  answer ok when d == "di" with approve as director who di
+  answer ok when d == "ed" with approve as director who ed
+  answer ok when d == "flo" with approve as director who flo
+  answer ok when d == "cy" with approve as director who cy
+  expect said "issued, signed by 6"
+}
+
+// 14: as many as the diagnosis says, known when it is reached
+workflow diagnosis(who: Text) -> Text {
+  ask clerk -> n: Int { label: "How many tests?"  show: who }
+  results = for t in range(1, n) parallel 20 {
+    ask clerk -> r: Text { label: "Test"  show: t }
+    yield r
+  }
+  return "{n} asked, {results.len} done"
+}
+
+test "14 the number is told during the run" {
+  run diagnosis(who: "Ana") as owner
+  answer n with provide 8
+  expect waiting
+  expect event ask.waiting in r 8 times
+}
+
+test "14 three, and then on" {
+  run diagnosis(who: "Ana") as owner
+  answer n with provide 3
+  answer r with provide "a"
+  answer r with provide "b"
+  answer r with provide "c"
+  expect result == "3 asked, 3 done"
+}
+
+// 15: witnesses found while the others are being heard
+workflow accident(id: Text, known: List<Text>) -> Text {
+  told = for w in known and each signal statement parallel 20 {
+    ask police -> said_: Text { label: "Take the statement of the witness"  show: w }
+    yield w
+  }
+  return told.join(",")
+}
+
+test "15 two more are added while the first two are heard" {
+  run accident(id: "7", known: ["Ana", "Bo"]) as owner
+  answer said_ when w == "Ana" with provide "I saw it"
+  signal statement("Cy")
+  signal statement("Di")
+  answer said_ when w == "Bo" with provide "me too"
+  expect waiting
+  expect event ask.waiting in said_ 4 times
+}
+
+test "15 all of them are waited for" {
+  run accident(id: "7", known: ["Ana", "Bo"]) as owner
+  answer said_ when w == "Ana" with provide "I saw it"
+  signal statement("Cy")
+  answer said_ when w == "Bo" with provide "me too"
+  answer said_ when w == "Cy" with provide "nothing"
+  expect result == "Ana,Bo,Cy"
+}

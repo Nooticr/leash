@@ -1,0 +1,32 @@
+// Pattern 3, Scope Data: the initial tax estimate is used by three tasks of Prepare Tax Return only.
+use roles { owner }
+
+agent clerk { provider: http  url: "http://agent.invalid" }
+
+workflow prepare_tax_return(who: Text, income: Int) -> Text {
+  agent: clerk
+  on fail { retry 1  notify owner "stopped for {who}"  abort }
+
+  workflow first_part() -> initial: Text {
+    let estimate = income / 5                                     // the scope's own
+    on fail { retry 1  notify owner "the estimate of {who} went wrong"  abort }
+    task gather  -> data: Text   { goal: "Gather the return data of {who}, estimate {estimate}"  ensure data.contains(who) }
+    task examine -> claims: Text { goal: "Similar claims near {estimate}"  ensure claims.exists }
+    task prepare -> initial: Text { goal: "Initial return from {data} {claims}, estimate {estimate}"  ensure initial.contains("{estimate}") }
+  }
+  task lodge -> receipt: Text { goal: "Lodge {initial} for {who}"  ensure receipt.exists }
+  return "{initial}; {receipt}"
+}
+
+test "three tasks are told the estimate, the fourth is not" {
+  run prepare_tax_return(who: "Ana", income: 5005) as owner
+  task gather returns "Ana's papers"
+  task examine returns "two alike"
+  task prepare returns "to pay about 1001"
+  task lodge returns "lodged"
+  expect told gather "1001"
+  expect told examine "1001"
+  expect told prepare "1001"
+  expect !told lodge "estimate"
+  expect result == "to pay about 1001; lodged"
+}

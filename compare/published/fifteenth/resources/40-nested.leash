@@ -1,0 +1,26 @@
+// 40, 41: said in the workflow that asks, or in the one around it; and `watch` for the run itself.
+use roles { office, clerk, manager }
+workflow inner(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Inner"  show: id }
+  return x
+}
+workflow outer(id: Text) -> Text {
+  access { run: [office]  watch: [office]  offered: [manager]  taken: [manager] }
+  run inner(id) -> x
+  return x
+}
+workflow inner2(id: Text) -> Text {
+  access { run: [office]  offered: [manager]  taken: [manager] }
+  ask clerk -> x: Text { label: "Inner2"  show: id }
+  return x
+}
+workflow outer2(id: Text) -> Text {
+  access { run: [office]  watch: [office] }
+  run inner2(id) -> x
+  return x
+}
+test "answered" {
+  run outer(id: "a") as office
+  answer x with provide "b" as clerk who ana
+  expect result == "b"
+}

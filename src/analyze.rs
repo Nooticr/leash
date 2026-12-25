@@ -69,6 +69,10 @@ pub const CODES: &[(&str, &str)] = &[
         "open-input",
         "text anyone may send reaches a tool that acts",
     ),
+    (
+        "shown-whole",
+        "a goal shows a part of a value, and the agent reads all of it",
+    ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
 ];
@@ -1019,6 +1023,28 @@ pub fn columns(text: &str, message: &str) -> (usize, usize) {
     span(text, message)
 }
 
+/// `c.card`: a value and its fields, as they are written.
+fn path_of(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var(v) => Some(v.clone()),
+        Expr::Field(of, name) => Some(format!("{}.{name}", path_of(of)?)),
+        _ => None,
+    }
+}
+
+/// `c.card.last_chars(4)`: what a part is taken of, and by what: the methods
+/// that are there to show less of a text than all of it.
+fn cut_from(e: &Expr) -> Option<(String, String)> {
+    match e {
+        Expr::Call(of, name, _) => match name.as_str() {
+            "last_chars" | "first_chars" | "sha256" => Some((path_of(of)?, name.clone())),
+            _ => cut_from(of),
+        },
+        Expr::Field(of, _) => cut_from(of),
+        _ => None,
+    }
+}
+
 fn constant(e: &Expr) -> bool {
     match e {
         Expr::Lit(_) => true,
@@ -1633,6 +1659,49 @@ fn lints(f: &ast::File, report: &mut Report) {
             "open-input",
             format!("{said}. Mark the input `untrusted`, and the compiler holds it as it holds a web page; or narrow it to a choice type, or say who may call"),
         ));
+    }
+
+    // `ends in {card.last_chars(4)}`: the goal says four digits, and the
+    // agent reads the whole number beside it.
+    for t in crate::memory::tasks(f).into_iter().filter(|t| !t.exact) {
+        let said: Vec<&Expr> = (t.goal.iter())
+            .filter_map(|p| match p {
+                ast::Part::Expr(e) => Some(e),
+                ast::Part::Lit(_) => None,
+            })
+            .collect();
+        let whole = |of: &str| said.iter().any(|e| path_of(e).as_deref() == Some(of));
+        for e in &said {
+            let Some((of, cut)) = cut_from(e).filter(|(of, _)| !whole(of)) else {
+                continue;
+            };
+            let (idx, row) = at(t.line);
+            let Some(Some(s)) = srcs.get(idx) else {
+                continue;
+            };
+            let call = format!(".{cut}(");
+            let holds = |t: &&Token| {
+                t.line >= row && matches!(&t.tok, Tok::Str(raw) if raw.contains(&call))
+            };
+            let Some(tok) = s.toks.iter().find(holds) else {
+                continue;
+            };
+            let (line, cols) = word_at(idx, s, tok);
+            let root = of.split('.').next().unwrap_or(&of);
+            let nor = match root == of {
+                true => String::new(),
+                false => format!(" (and so for whatever else it says of `{root}`)"),
+            };
+            out.push((
+                line,
+                cols,
+                Severity::Warning,
+                "shown-whole",
+                format!(
+                    "the goal shows a part of `{of}`, and the agent reads all of `{root}` beside it: give the part a name before the task, `let part = {of}.{cut}(...)`, and write `{{part}}` in the goal{nor}"
+                ),
+            ));
+        }
     }
 
     // A door to the outside: who may come in, and how often.

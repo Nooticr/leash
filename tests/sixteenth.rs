@@ -946,3 +946,145 @@ fn an_ensure_says_how_its_reason_is_written() {
         );
     }
 }
+
+/// Words for what the readers wrote and could not see was wrong.
+#[test]
+fn what_is_meant_is_said_where_it_was_written() {
+    refused(
+        r#"use roles { clerk }
+api tank { url: "https://tank.example"  tool volume() -> Int get "/v" "how full it is" }
+workflow fill() -> Int {
+  ask clerk -> n: Int { label: "How much?"  ensure check tank.volume() -> v: v > n else "too much" }
+  return n
+}
+"#,
+        "a check calls a tool by its own name: `check volume(...)`",
+    );
+    let list = |import: &str, people: &str| {
+        let d = folder(
+            "typed",
+            &format!(
+                "use roles {{ clerk, manager, engineer, owner }}\ntype Staff {{ name: Text, role: Text }}\n{import}\n{people}\nworkflow w() -> Text {{ return \"x\" }}\n"
+            ),
+        );
+        std::fs::write(d.join("staff.json"), PEOPLE).unwrap();
+        said(&leash(&d, &["check", "."]))
+    };
+    let typed = "import \"staff.json\" as staff: List<Staff>";
+    for people in ["people: staff", "people: staff()"] {
+        let text = list("import \"staff.json\" as staff", people);
+        assert!(text.contains(typed), "{people}: {text}");
+    }
+    let text = list(typed, "people: staff");
+    assert!(text.starts_with("ok"), "{text}");
+}
+
+/// `refused` is of who may not answer. An answer an `ensure` does not hold
+/// for was taken from somebody who may.
+#[test]
+fn an_answer_that_is_asked_for_again_was_not_refused() {
+    let src = r#"use roles { clerk }
+workflow fill() -> Int {
+  ask clerk -> n: Int { label: "How much?"  ensure n < 10 else "too much" }
+  return n
+}
+test "again" {
+  run fill() as clerk
+  answer n with provide 20 as clerk refused
+  answer n with provide 5 as clerk
+  expect result == 5
+}
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let said = p.test()[0].failures.join("\n");
+    assert!(said.contains("the next `answer` line gives it"), "{said}");
+    all_pass(&src.replace(" as clerk refused", " as clerk"));
+}
+
+/// The same condition in a task's `require … else wait`, and over a memory
+/// that another file of the program declares.
+#[test]
+fn a_task_waits_for_what_is_remembered_elsewhere() {
+    let d = folder(
+        "elsewhere",
+        r#"use roles { owner }
+agent w { provider: http  url: "http://agent.invalid"  on fail { notify owner "x" } }
+workflow plain(id: Text) -> Text {
+  wait until (bank::loans(id)?.margin ?? 100) < 85 timeout 3d
+  recall loans(id) -> l
+  notify owner "it is {l?.margin ?? 0}"
+  return "low"
+}
+workflow told(id: Text) -> Text {
+  task write -> note: Text {
+    require (bank::loans(id)?.margin ?? 100) < 85 else wait timeout 3d
+    by: w
+    goal: "Tell {id}"
+    ensure note.len > 0 else "empty"
+  }
+  notify owner "{note}"
+  return note
+}
+test "a wait" { run plain(id: "A") as owner  run bank::loans::set_(id: "A", m: 80) as owner  expect notified owner "it is 80" }
+test "a task" { run told(id: "A") as owner  expect waiting }
+test "a task goes on" {
+  run told(id: "A") as owner
+  task write returns "sold"
+  run bank::loans::set_(id: "A", m: 80) as owner
+  expect notified owner "sold"
+}
+"#,
+    );
+    std::fs::create_dir_all(d.join("bank")).unwrap();
+    std::fs::write(
+        d.join("bank/loans.leash"),
+        "public type Loan { id: Text, margin: Int }\nmemory loans: Loan by id\npublic workflow set_(id: Text, m: Int) -> Int { remember loans(id) { margin: m }  return m }\n",
+    )
+    .unwrap();
+    let o = leash(&d, &["test", "."]);
+    assert!(o.status.success(), "{}", said(&o));
+}
+
+/// `notes claim per run`: every run of a server has its own, also when it is
+/// played on after an answer.
+#[test]
+fn a_server_keeps_the_notes_of_each_run_apart() {
+    let d = folder(
+        "apart",
+        r#"use roles { owner, clerk }
+notes claim per run { found: List<Text> = [] }
+workflow look(part: Text) -> Text {
+  ask clerk -> seen: Text { label: "What of it?"  show: part }
+  note claim.found += "{part}: {seen}"
+  return seen
+}
+workflow handle(parts: List<Text>) -> Text {
+  for p in parts { run look(p) -> seen }
+  return claim.found.join(", ")
+}
+"#,
+    );
+    let srv = serve(&d);
+    let runs: Vec<String> = ["a", "b"]
+        .map(|x| {
+            let parts = json!({"parts": [format!("{x}1"), format!("{x}2")]});
+            srv.begin("handle", parts, "owner", "olga")
+        })
+        .to_vec();
+    for _ in 0..2 {
+        for q in srv.list("as=clerk&who=ana", 2)["questions"]
+            .as_array()
+            .unwrap()
+        {
+            let (run, id) = (q["run"].as_str().unwrap(), q["ask"].as_str().unwrap());
+            let (code, r) = srv.post(
+                &format!("/runs/{run}/answers"),
+                json!({"ask": id, "answer": "provide", "value": "fine", "as": "clerk", "who": "ana"}),
+            );
+            assert!(code < 300, "{code} {r}");
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    assert_eq!(srv.output(&runs[0]), "a1: fine, a2: fine");
+    assert_eq!(srv.output(&runs[1]), "b1: fine, b2: fine");
+}

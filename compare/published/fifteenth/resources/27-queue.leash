@@ -1,0 +1,23 @@
+// The same detours on the items of a queue that people work (27, 28, 29, 30, 32, 38, 41, 42).
+use roles { shop, clerk, manager }
+type Fix { store: Text, problem: Text, size: Int }
+queue fixes: Fix by store for clerk seen by manager
+queue open_to_all: Fix by store for clerk, manager at most 1 taken
+
+workflow broken(store: Text, problem: Text) -> Text {
+  access { run: [shop] }
+  add fixes Fix { store: store, problem: problem, size: 1 } "reported"
+  wait until fixes.status(store).state == "done" timeout 10d
+  let s = fixes.status(store)
+  return "{store} by {s.by}"
+}
+test "27 taken, passed on, begun, given back, taken by a third" {
+  run broken(store: "north", problem: "door") as shop
+  take fixes "north" as clerk who ana
+  pass fixes "north" to "bo" as clerk who ana
+  close fixes "north" done "x" as clerk who ana refused
+  release fixes "north" as clerk who bo
+  take fixes "north" as clerk who cy
+  close fixes "north" done "new hinge" as clerk who cy
+  expect result == "north by cy"
+}

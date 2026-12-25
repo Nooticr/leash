@@ -1,0 +1,51 @@
+// Pattern 39, Data-based Task Trigger: Re-balance Portfolio when the loan margin is below 85.
+use roles { owner, broker }
+
+agent trader { provider: http  url: "http://agent.invalid" }
+
+notes loan { margin: Int = 95  frozen: Bool = false }
+team { goal: "Loans that hold"  metric open_orders: Int = 0  target open_orders == 0 }
+
+// a) a new case begins as the condition comes to hold, whoever changed the data
+workflow rebalance_portfolio() -> Text {
+  when loan.margin < 85 && !loan.frozen as broker
+  agent: trader
+  on fail { retry 1  notify owner "not balanced"  abort }
+  task rebalance -> said: Text { goal: "Re-balance at {loan.margin}"  ensure said.exists }
+  return said
+}
+
+// b) a task in the middle of a case, beside the rest of it, begun by the condition
+workflow hold_portfolio(id: Text, floor: Int) -> Text {
+  agent: trader
+  on fail { retry 1  notify owner "stopped"  abort }
+  parallel life {
+    wait 30d
+  } and guard while life {
+    wait until loan.margin < floor && open_orders == 0                 // the case's own `floor`, and what is shared
+    task sell -> sold: Text { goal: "Sell some of {id}, the margin is under {floor}"  ensure sold.exists }
+    say "sold: {sold}"
+  }
+  return sold ?? "nothing sold"
+}
+
+workflow quote(margin: Int) -> Int { note loan.margin = margin  return margin }
+
+test "it begins once as the margin falls below 85" {
+  run quote(margin: 90) as owner
+  expect begun rebalance_portfolio 0 times
+  run quote(margin: 84) as owner
+  expect begun rebalance_portfolio 1 times
+  run quote(margin: 80) as owner
+  expect begun rebalance_portfolio 0 times
+}
+test "a task of a case under way is begun by the data" {
+  run hold_portfolio(id: "p1", floor: 70) as owner
+  expect waiting
+  run quote(margin: 71) as owner
+  expect event task.started 0 times
+  run quote(margin: 69) as owner
+  task sell returns "half of it"
+  expect told sell "under 70"
+  expect said "sold: half of it"
+}

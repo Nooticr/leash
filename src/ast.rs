@@ -3860,6 +3860,16 @@ impl Branch {
         }
     }
 
+    /// Whether it waits, before it begins, for the branch of number `other`;
+    /// it is itself number `at`.
+    pub fn waits_for(&self, at: usize, other: usize) -> bool {
+        match &self.after {
+            After::Start => false,
+            After::All(of) | After::Some { of, .. } => of.contains(&other),
+            After::Items { .. } => at == other + 1,
+        }
+    }
+
     /// Whether it begins later than the block, or perhaps not at all.
     pub fn waits(&self) -> bool {
         !matches!(self.after, After::Start) || self.cond.is_some()

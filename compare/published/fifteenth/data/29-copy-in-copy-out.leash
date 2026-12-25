@@ -1,0 +1,58 @@
+// Pattern 29, Copy In/Copy Out: Review Witness Statements copies the record in as it begins (`reads:`), works on its
+// own copy, and its changes go back once it is done (`remembers:`), unless another run has changed them meanwhile.
+// That is for a `memory` of the program. A source outside is asked and written by two steps around the task.
+use roles { owner }
+
+agent clerk { provider: http  url: "http://agent.invalid" }
+
+type Statements { file: Text, said: List<Text>, reviewed: Int }
+memory statements: Statements by file
+
+workflow review_witness_statements(file: Text) -> Text {
+  agent: clerk
+  on fail { retry 1  notify owner "not reviewed"  abort }
+  task review -> checked: List<Text> {
+    goal: "Put right what is misspelt in: {statements.said.join(" | ")}"
+    reads:     [statements(file)]                                              // copy in
+    remembers: statements(file) { said: checked, reviewed: statements.reviewed + 1 }   // copy out
+    ensure checked.len == statements.said.len
+  }
+  return "{checked.len} reviewed"
+}
+
+api archive {
+  url: "http://world.invalid"
+  tool load(file: Text) -> List<Text> get "/files/{file}" "The statements of a file."
+  tool save(file: Text, said: List<Text>) -> Text once put "/files/{file}" "Write them back."
+}
+workflow from_outside(file: Text) -> Text {                 // by the program's own steps
+  agent: clerk
+  on fail { retry 1  notify owner "not reviewed"  abort }
+  call load(file: file) -> said: List<Text>
+  task review -> checked: List<Text> { goal: "Put right: {said.join(" | ")}"  ensure checked.len == said.len }
+  call save(file: file, said: checked) -> receipt: Text
+  return receipt
+}
+
+test "copied in, and back once it is done" {
+  given statements("f1") = Statements { file: "f1", said: ["I sow him", "he run"], reviewed: 0 }
+  run review_witness_statements(file: "f1") as owner
+  task review returns ["I saw him"] then returns ["I saw him", "he ran"]
+  expect told review "I sow him"
+  expect statements.first.said == ["I saw him", "he ran"]
+  expect statements.first.reviewed == 1
+}
+test "nothing goes back from a task that failed" {
+  given statements("f1") = Statements { file: "f1", said: ["I sow him", "he run"], reviewed: 0 }
+  run review_witness_statements(file: "f1") as owner
+  task review returns ["lost"]
+  expect failed
+  expect statements.first.said == ["I sow him", "he run"]
+}
+test "outside: two calls" {
+  run from_outside(file: "f1") as owner
+  tool load returns ["he run"]
+  task review returns ["he ran"]
+  tool save returns "kept"
+  expect called load then save(said: ["he ran"])
+}

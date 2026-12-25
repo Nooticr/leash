@@ -1,0 +1,42 @@
+// Resource pattern 34 where the step stands in a workflow that is run, or in a loop.
+use roles { office, inspector }
+workflow talk(id: Text) -> Text {
+  ask inspector -> first: Text { label: "First"  show: id }
+  ask inspector -> second: Text { label: "Second"  show: first }
+  return "{first}{second}"
+}
+workflow nested(id: Text) -> Text {
+  run talk(id) -> t
+  ask inspector -> last: Text { label: "Last"  show: t }
+  return "{t}{last}"
+}
+workflow looped(ids: List<Text>) -> Text {
+  said = for i in ids {
+    ask inspector -> w: Text { label: "Interview"  show: i }
+    yield w
+  }
+  ask inspector -> last: Text { label: "Last"  show: said }
+  return "{said.join("")}{last}"
+}
+test "nested: the second again" {
+  run nested(id: "a") as office
+  answer first with provide "1"
+  answer second with provide "2"
+  expect waiting
+  fork before second
+  answer second with provide "x"
+  answer last with provide "3"
+  expect result == "1x3"
+}
+test "a loop: the second item again, and the third" {
+  run looped(ids: ["a", "b", "c"]) as office
+  answer w when i == "a" with provide "1"
+  answer w when i == "b" with provide "2"
+  answer w when i == "c" with provide "3"
+  expect waiting
+  fork before "w[1]"
+  answer w when i == "b" with provide "x"
+  answer w when i == "c" with provide "y"
+  answer last with provide "4"
+  expect result == "1xy4"
+}

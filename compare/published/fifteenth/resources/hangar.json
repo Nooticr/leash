@@ -1,0 +1,7 @@
+[
+ {"name":"eli","role":"engineer","degrees":["aeronautics"],"accredited":["Airbus","Boeing"],"airbus_years":12},
+ {"name":"fio","role":"engineer","degrees":["aeronautics"],"accredited":["Airbus"],"airbus_years":21},
+ {"name":"gil","role":"engineer","degrees":["aeronautics"],"accredited":["Airbus"],"airbus_years":4},
+ {"name":"hal","role":"engineer","degrees":[],"accredited":["Airbus"],"airbus_years":30},
+ {"name":"ops","role":"control","degrees":[],"accredited":[],"airbus_years":0}
+]

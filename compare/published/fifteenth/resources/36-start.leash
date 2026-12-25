@@ -1,0 +1,62 @@
+// Resource patterns 36, 37, 39: what an agent is given is begun as it is made, or as soon as an agent is free; one step after the other.
+use roles { office, accountant }
+agent clio { provider: http  url: "http://agent.invalid"  on fail { notify office "clio is stuck"  abort } }
+agent dan { provider: http  url: "http://agent.invalid"  on fail { notify office "dan is stuck"  abort } }
+lock desk(who: Agent) at most 1
+
+// 36: made, given to clio and begun, in one step.
+workflow month_end(month: Text) -> Text {
+  access { run: [office] }
+  task books -> sum: Text { by: clio  goal: "Close the books of {month}"  ensure sum.words <= 10 }
+  return sum
+}
+// 37: whoever is free, and then at once.
+workflow drill(tower: Text) -> Text {
+  access { run: [office] }
+  let out = hold desk(one of [clio, dan]) -> who {
+    task practise -> said: Text { by: who  goal: "Practise the drill of {tower}"  ensure said.words <= 10 }
+    yield "{who.name}: {said}"
+  }
+  return out
+}
+// 39: a case that stays with whom it was given to; the next is theirs as soon as the one before is done.
+workflow rescue(id: Text, handler: Text) -> Text {
+  access { run: [office] }
+  person: accountant(handler)
+  task locate -> place: Text { by: clio  goal: "Where is {id}?"  ensure place.words <= 5 }
+  task route -> way: Text { by: clio  goal: "The way to {place}"  ensure way.words <= 5 }
+  ask accountant -> crew: Text { label: "Which crew?"  show: way }
+  ask accountant -> done: Text { label: "Are they back?"  show: crew }
+  return "{done}, {work(done).who}"
+}
+// 36 for a person: it can be theirs from the start, and not begun.
+workflow by_hand(month: Text) -> Text {
+  access { run: [office] }
+  ask accountant("cho") -> sum: Text { label: "Close the books"  show: month }
+  return sum
+}
+test "36 begun as it is made" {
+  run month_end(month: "May") as office
+  task books takes 1h returns "all closed"
+  expect waiting
+  expect event task.started in books
+  later 1h
+  expect result == "all closed"
+}
+test "37 clio is busy: dan has it, and begins" {
+  given desk("clio") held
+  run drill(tower: "B") as office
+  task practise returns "out in 4 minutes"
+  expect asked dan 1 times
+  expect result == "dan: out in 4 minutes"
+}
+test "39 one after the other, and the same person" {
+  run rescue(id: "R", handler: "cho") as office
+  task locate returns "the quay"
+  task route returns "by boat"
+  answer crew with provide "red" as accountant who bo refused
+  answer crew with provide "red" as accountant who cho
+  answer done with provide "back" as accountant who bo refused
+  answer done with provide "back" as accountant who cho
+  expect result == "back, cho"
+}

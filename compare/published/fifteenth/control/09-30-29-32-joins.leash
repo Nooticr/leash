@@ -1,0 +1,198 @@
+// WCP 9 Structured Discriminator, 30 Structured Partial Join, 29 Cancelling Discriminator, 32 Cancelling Partial Join
+use roles { owner, nurse, doctor, approver, dealer }
+
+api lab {
+  url: "https://lab.example/api"
+  tool analyse(lab: Text) -> Text get "/analyse/{lab}" "Analyses a sample; only reads."
+  tool order_analysis(lab: Text) -> Text once post "/order" "Orders an analysis: something is done there."
+}
+
+// 9: in a loop, to see it reset
+workflow arrest(patients: List<Text>) -> Text {
+  for who in patients {
+    parallel breathing {
+      ask nurse -> b: Text { label: "Check breathing"  show: who }
+    } and pulse {
+      ask nurse -> p: Text { label: "Check pulse"  show: who }
+    } and triage after 1 of breathing, pulse {
+      say "triage {who}: {b ?? "-"}/{p ?? "-"}"
+    }
+  }
+  return "all seen"
+}
+
+test "9 triage at the first of the two, once, and the other is still wanted" {
+  run arrest(patients: ["Ana", "Bo"]) as owner
+  answer p when who == "Ana" with provide "strong"
+  expect waiting
+  expect said "triage Ana: -/strong"
+  expect event said 1 times
+  expect event ask.waiting in b 1 times
+}
+
+test "9 the other ends: no second triage, and the join is ready for Bo" {
+  run arrest(patients: ["Ana", "Bo"]) as owner
+  answer p when who == "Ana" with provide "strong"
+  answer b when who == "Ana" with provide "yes"
+  answer b when who == "Bo" with provide "yes"
+  answer p when who == "Bo" with provide "weak"
+  expect result == "all seen"
+  expect said "triage Ana: -/strong"
+  expect said "triage Bo: yes/-"
+  expect event said 2 times
+}
+
+// 30: two of three approvals, in a loop too
+workflow cheque(ids: List<Text>) -> Text {
+  for id in ids {
+    parallel a { ask approver -> x: Bool { label: "Approve, one"  show: id } }
+    and b { ask approver -> y: Bool { label: "Approve, two"  show: id } }
+    and c { ask approver -> z: Bool { label: "Approve, three"  show: id } }
+    and issue after 2 of a, b, c { say "cheque {id}" }
+  }
+  return "ok"
+}
+
+test "30 one is not enough" {
+  run cheque(ids: ["K1", "K2"]) as owner
+  answer x when id == "K1" with provide true
+  expect waiting
+  expect !said "cheque K1"
+}
+
+test "30 two are, and the next cheque waits for the third" {
+  run cheque(ids: ["K1", "K2"]) as owner
+  answer x when id == "K1" with provide true
+  answer z when id == "K1" with provide true
+  expect waiting
+  expect said "cheque K1"
+  expect event ask.waiting 3 times
+}
+
+test "30 then it resets" {
+  run cheque(ids: ["K1", "K2"]) as owner
+  answer x with provide true
+  answer z with provide true
+  answer y with provide true
+  answer x with provide true
+  answer y with provide true
+  answer z with provide true
+  expect result == "ok"
+  expect event said 2 times
+}
+
+// 29: the first of three laboratories, the others are cancelled
+workflow drilling(sample: Text) -> Text {
+  first = race {
+    call analyse(lab: "north") -> n: Text
+    yield n
+  } or {
+    call analyse(lab: "south") -> s: Text
+    yield s
+  } or {
+    ask doctor -> d: Text { label: "Look at it yourself"  show: sample }
+    yield d
+  }
+  say "review: {first}"
+  return first
+}
+
+test "29 the first cancels the rest, a person's question too" {
+  run drilling(sample: "S1") as owner
+  tool analyse when lab == "north" takes 3h returns "north: oil"
+  tool analyse when lab == "south" takes 1h returns "south: oil"
+  later 1h
+  expect result == "south: oil"
+  expect event call.done 1 times
+  expect event ask.done 0 times
+  expect event race.won 1 times
+}
+
+// 29 again, where the losers do something: a call that has left is waited for
+workflow drilling2(sample: Text) -> Text {
+  first = race {
+    call order_analysis(lab: "north") -> n: Text
+    yield n
+  } or {
+    call order_analysis(lab: "south") -> s: Text
+    yield s
+  }
+  say "review: {first}"
+  return first
+}
+
+test "29 a call that acts holds the review up although the race is won" {
+  run drilling2(sample: "S1") as owner
+  tool order_analysis when lab == "north" takes 3h returns "north: oil"
+  tool order_analysis when lab == "south" takes 1h returns "south: oil"
+  later 2h
+  expect waiting
+  expect event race.won 1 times
+  expect !said "review"
+}
+
+// the same, but with `after 1 of` and `stop`: the review does not wait
+workflow drilling3(sample: Text) -> Text {
+  parallel north {
+    call order_analysis(lab: "north") -> n: Text
+    say "north is through"
+  } and south {
+    call order_analysis(lab: "south") -> s: Text
+    say "south is through"
+  } and review after 1 of north, south {
+    stop north, south
+    say "review: {n ?? s ?? "none"}"
+  }
+  return "{n ?? "-"} {s ?? "-"}"
+}
+
+test "29 with stop, the review goes on at once" {
+  run drilling3(sample: "S1") as owner
+  tool order_analysis when lab == "north" takes 3h returns "north: oil"
+  tool order_analysis when lab == "south" takes 1h returns "south: oil"
+  later 2h
+  expect said "review: south: oil"
+  expect !said "north is through"
+  later 2h
+  expect result == "- south: oil"
+  expect !said "north is through"
+}
+
+// 32: two of three art dealers; branches that differ
+workflow picture(name: Text) -> Text {
+  parallel a { ask dealer("ana") -> x: Text { label: "Condition report"  show: name } }
+  and b { ask dealer("bo") -> y: Text { label: "Condition report"  show: name } }
+  and c { ask dealer("cy") -> z: Text { label: "Condition report"  show: name } }
+  and plan after 2 of a, b, c {
+    stop a, b, c
+    ask owner -> restore: Text { label: "Plan the restoration"  show: [x ?? "-", y ?? "-", z ?? "-"] }
+  }
+  return "{x ?? "-"} {y ?? "-"} {z ?? "-"}: {restore}"
+}
+
+test "32 the third is cancelled, and the plan goes on" {
+  run picture(name: "The mill") as owner
+  answer x with provide "good" as dealer who ana
+  answer z with provide "torn" as dealer who cy
+  expect waiting
+  answer restore with provide "clean it"
+  expect result == "good - torn: clean it"
+  expect event ask.done 3 times
+}
+
+// 32: the same work for each of a list
+workflow picture2(name: Text, dealers: List<Text>) -> Text {
+  reports = for d in dealers parallel 3 first 2 {
+    ask dealer(d) -> r: Text { label: "Condition report"  show: name }
+    yield "{d}: {r}"
+  }
+  return reports.join("; ")
+}
+
+test "32 first 2 of a list" {
+  run picture2(name: "The mill", dealers: ["ana", "bo", "cy"]) as owner
+  answer r when d == "bo" with provide "torn" as dealer who bo
+  answer r when d == "cy" with provide "good" as dealer who cy
+  expect result == "bo: torn; cy: good"
+  expect event ask.done 2 times
+}

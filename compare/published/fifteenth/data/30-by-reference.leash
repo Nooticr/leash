@@ -1,0 +1,71 @@
+// Patterns 30 and 31: what goes from one component to the next is where the data are (the key of a record), not the data.
+use roles { owner }
+
+agent hr { provider: http  url: "http://agent.invalid" }
+
+// 30, unlocked: Finalise Interviewees passes the location of the shortlist to the subsequent tasks of Hire
+type Shortlist { job: Text, names: List<Text> }
+memory shortlists: Shortlist by job
+
+workflow finalise_interviewees(job: Text) -> Text {
+  remember shortlists(job) { names: ["Ana", "Bo"] }
+  return job                                                    // the location
+}
+workflow drop_one(at: Text, who: Text) -> Text {
+  recall shortlists(at) -> s
+  remember shortlists(at) { names: (s?.names ?? []).filter(n => n != who) }
+  return at
+}
+workflow invite(at: Text) -> Text {
+  recall shortlists(at) -> s
+  return (s?.names ?? []).join("+")
+}
+workflow hire(job: Text) -> Text {
+  run finalise_interviewees(job) -> where
+  run invite(where) -> before
+  run drop_one(where, "Bo") -> _same
+  run invite(where) -> after                                    // the same reference, what stands there now
+  return "{before} then {after}"
+}
+
+// 31, with lock: the client's details, that nobody touches without the lock
+type Client { number: Text, details: Text }
+memory clients: Client by number
+lock client(number: Text) guards clients
+
+workflow new_client(number: Text, details: Text) -> Text {
+  agent: hr
+  on fail { retry 1  notify owner "no document"  abort }
+  doc = hold client(number) {                                   // dedicated access, from the first task to the second
+    remember clients(number) { details }
+    task prepare_insurance_document -> d: Text {
+      goal: "A document for {clients.details}"
+      reads: [clients(number)]
+      ensure d.contains(clients.details)
+    }
+    yield d
+  }
+  return doc
+}
+workflow look(number: Text) -> Text {
+  seen = hold client(number) shared within 0s { recall clients(number) -> c  yield c?.details ?? "none" } else { yield "kept from it" }
+  return seen
+}
+
+test "the place is passed, and what stands there is read" {
+  run hire(job: "cook") as owner
+  expect result == "Ana+Bo then Ana"
+}
+test "the second task has the details to itself" {
+  run new_client(number: "c1", details: "Ana, Lyon") as owner
+  task prepare_insurance_document returns "Insured: Ana, Lyon"
+  expect event lock.taken
+  expect event lock.released
+  expect result == "Insured: Ana, Lyon"
+}
+test "a reader is kept out while one writes" {
+  given client("c1") held
+  run look(number: "c1") as owner
+  expect result == "kept from it"
+}
+test "and let in otherwise" { run look(number: "c1") as owner  expect result == "none" }

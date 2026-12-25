@@ -1,0 +1,32 @@
+// Pattern 1, Task Data: the working trajectory is only used within Calculate Flight Path.
+// a) a nested workflow (a step of the plan) with a `let` of its own;
+// b) a task (work of an agent) whose inputs are its own.
+use roles { owner }
+
+agent pilot { provider: http  url: "http://agent.invalid" }
+
+task write_plan(waypoints: List<Int>) -> plan: Text {
+  by: pilot
+  goal: "Write the flight plan over {waypoints.join(", ")}"
+  ensure plan.contains("{waypoints.len} legs") else "it says how many legs"
+  on fail { retry 1  notify owner "no plan"  abort }
+}
+
+workflow flight(from: Int, to: Int) -> Text {
+  agent: pilot
+  workflow calculate_flight_path(a: Int = from, b: Int = to) -> path: List<Int> {
+    let working_trajectory = range(a, b)                    // exists here only
+    let path = working_trajectory.filter(p => p % 2 == 0)
+  }
+  run write_plan(path) -> plan
+  return "{path.join("-")} {plan}"
+}
+
+test "the working trajectory gives the path, and each run has its own" {
+  run flight(from: 1, to: 6) as owner
+  task write_plan returns "3 legs, all short"
+  expect result == "2-4-6 3 legs, all short"
+  run flight(from: 10, to: 13) as owner
+  task write_plan returns "2 legs"
+  expect result == "10-12 2 legs"
+}

@@ -1,0 +1,24 @@
+use roles { mayor, clerk }
+
+type Staff { name: Text, role: Text }
+import "town.json" as staff: List<Staff>
+people: staff
+
+// Patterns 21 and 22: a clerk takes the town planning items they will do today, and begins one of them, when they choose
+workflow planning(plot: Text) -> Text {
+  access { run: [mayor]  taken: [mayor] }
+  ask clerk -> word: Text { label: "Town planning"  show: plot }
+  return "{plot}: {word} by {work(word).who}"
+}
+
+test "taken now, begun later, and nobody else's meanwhile" {
+  run planning(plot: "7") as mayor who may
+  answer word with claim as clerk who iva
+  answer word with claim as clerk who jan refused "iva"
+  answer word with begin as clerk who jan refused "iva"
+  answer word with provide "x" as clerk who jan refused "iva"
+  later 5h
+  answer word with begin as clerk who iva
+  answer word with provide "agreed" as clerk who iva
+  expect result == "7: agreed by iva"
+}

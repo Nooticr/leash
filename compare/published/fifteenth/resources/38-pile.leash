@@ -1,0 +1,56 @@
+// Resource pattern 38: one kind of work, one after the other, by the same.
+use roles { office, cleaner }
+type Room { nr: Text }
+queue rooms: Room by nr
+queue lists: Room by nr for cleaner at most 1 taken
+agent robo { provider: http  url: "http://agent.invalid"  on fail { notify office "robo is stuck"  abort } }
+
+workflow dirty(nr: Text) -> Text {
+  access { run: [office] }
+  add rooms Room { nr: nr } "slept in"
+  wait until rooms.figures().open == 0 timeout 1d
+  return nr
+}
+// An agent: as a room is ready, and until none is left, one at a time.
+workflow robot() -> Text {
+  on ready rooms as office
+  one per "robot"
+  out = for r in rooms.ready {
+    task clean -> said: Text { by: robo  goal: "Clean room {r.nr}"  ensure said.words <= 10 }
+    close rooms r done "{said}"
+    yield r.nr
+  }
+  return out.join(" ")
+}
+// A person: the program's own round. A cleaner begins it, and each room is put to them as the one before is done.
+workflow round_of(who: Text) -> Text {
+  access { run: [cleaner] }
+  one per "the rooms"
+  mine = repeat up to 50 until left == 0 {
+    for r in rooms.ready limit 1 {
+      ask cleaner(who) -> said: Text { label: "Clean this room"  show: r.nr }
+      close rooms r done "{said}"
+    }
+    let f = rooms.figures()
+    let left = f.ready
+    yield left
+  }
+  return "{who} leaves {mine}"
+}
+test "38 an agent works the pile" {
+  given queue rooms has [{ nr: "1" }, { nr: "2" }, { nr: "3" }]
+  run robot() as office
+  task clean when r.nr == "1" returns "clean"
+  task clean when r.nr == "2" returns "clean"
+  task clean when r.nr == "3" returns "clean"
+  expect result == "1 2 3"
+  expect asked robo 3 times
+}
+test "38 a cleaner works the pile, each room theirs as the one before is done" {
+  given queue rooms has [{ nr: "1" }, { nr: "2" }]
+  run round_of(who: "cleo") as cleaner who cleo
+  answer said with provide "clean" as cleaner who bo refused
+  answer said with provide "clean" as cleaner who cleo
+  answer said with provide "clean" as cleaner who cleo
+  expect result == "cleo leaves 0"
+}

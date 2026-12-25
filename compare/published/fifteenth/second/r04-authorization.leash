@@ -1,0 +1,37 @@
+// WRP4: only three roles may finalise a loan; only a manager may pass it on, stop or pause the case.
+use roles { clerk, loan_approver, senior }   // `ask` names ONE role: the three offices of the page have to share one
+
+workflow loan(cents: Int) -> Text {
+  access { run: [clerk]  watch: [clerk, senior]  cancel: [senior]  pause: [senior]  pass: [senior] }
+  ask loan_approver -> final: Text { label: "Finalise the loan"  show: cents }
+  return "{final} by {work(final).who}"
+}
+
+test "one of the three does it" {
+  run loan(cents: 900000) as clerk
+  answer final with provide "granted" as loan_approver who "Mia"
+  expect result == "granted by Mia"
+}
+
+test "whoever began the case may not" {
+  run loan(cents: 900000) as clerk who "Ana"
+  answer final with provide "granted" as clerk who "Ana" refused "clerk"
+  expect waiting
+}
+
+test "the case is stopped by a senior (by a clerk: the compiler refuses the test, probe/r04-cancel.leash)" {
+  run loan(cents: 900000) as clerk who "Ana"
+  cancel as senior
+  expect cancelled
+}
+
+test "a senior passes it on, though it is not theirs to answer; a clerk may not" {
+  run loan(cents: 900000) as clerk who "Ana"
+  answer final with claim as loan_approver who "Mia"
+  answer final with pass "Joe" as clerk who "Ana" refused "clerk"
+  answer final with pass "Joe" as senior who "Zoe"
+  answer final with provide "granted" as loan_approver who "Mia" refused "Joe"
+  answer final with provide "granted" as senior who "Zoe" refused "senior"
+  answer final with provide "granted" as loan_approver who "Joe"
+  expect result == "granted by Joe"
+}

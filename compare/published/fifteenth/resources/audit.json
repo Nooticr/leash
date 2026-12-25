@@ -1,0 +1,7 @@
+[
+ {"name":"pia","role":"partner","unit":"audit","under":null},
+ {"name":"max","role":"manager","unit":"audit","under":"pia"},
+ {"name":"nia","role":"manager","unit":"tax","under":"pia"},
+ {"name":"joe","role":"clerk","unit":"audit","under":"max"},
+ {"name":"kim","role":"clerk","unit":"tax","under":"nia"}
+]

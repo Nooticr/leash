@@ -296,6 +296,62 @@ test "t" {
 }
 
 #[test]
+fn a_goal_that_shows_four_digits_and_sends_the_whole_number() {
+    let with = |goal: &str, before: &str| {
+        let path = program(
+            "shown-whole",
+            &format!(
+                r#"use roles {{ owner }}
+type Client {{ name: Text, card: Text }}
+agent w {{ provider: http  url: "http://agent.invalid"  on fail {{ notify owner "x" }} }}
+main(c: Client, code: Text) -> Text {{
+  say "{{code}}"
+  {before}
+  task t -> note: Text {{
+    by: w
+    goal: "{goal}"
+    ensure note.len > 0 else "empty"
+  }}
+  return note
+}}
+test "t" {{
+  run main(c: Client {{ name: "Ana", card: "4242424242424242" }}, code: "abcdef") as owner
+  task t returns "x"
+  expect done
+}}
+"#
+            ),
+        );
+        let all = said(&path);
+        all.into_iter()
+            .filter(|l| l.contains("shown-whole"))
+            .collect::<Vec<_>>()
+    };
+    let all = with("Tell {c.name}: {c.card.last_chars(4)}", "");
+    assert_eq!(all.len(), 1, "{all:#?}");
+    has(
+        &all,
+        "warning shown-whole 9:11 the goal shows a part of `c.card`, and the agent reads all of `c` beside it",
+    );
+    assert!(all[0].contains("whatever else it says of `c`"), "{all:#?}");
+    let all = with("The code begins {code.first_chars(2)}", "");
+    has(
+        &all,
+        "warning shown-whole 9:11 the goal shows a part of `code`",
+    );
+    assert!(!all[0].contains("whatever else"), "{all:#?}");
+    // Shown whole as well, on purpose; named before; and no part at all.
+    for (goal, before) in [
+        ("The code {code} begins {code.first_chars(2)}", ""),
+        ("It ends in {end}", "let end = c.card.last_chars(4)"),
+        ("Tell {c.name.upper}", ""),
+    ] {
+        let all = with(goal, before);
+        assert!(all.is_empty(), "{goal}: {all:#?}");
+    }
+}
+
+#[test]
 fn a_program_with_no_test_is_told_once() {
     let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
     let all = said(&path);

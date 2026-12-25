@@ -1,0 +1,18 @@
+// 25: `stop` of a branch that has not begun lets what stands `after` it begin at once,
+// before what the stopped one was itself waiting for has ended. The test shows what happens.
+use roles { owner, clerk, lab }
+signal halt: Text
+workflow prosecution() -> Text {
+  parallel interview { ask clerk -> i: Text { label: "Interview the witness" } }
+  and match_prints after interview { ask lab -> m: Text { label: "Match the prints" } }
+  and write after match_prints { ask clerk -> w: Text { label: "Write the file" } }
+  and guard while match_prints { wait for signal halt -> h  stop match_prints }
+  return "{i} {m ?? "-"} {w}"
+}
+test "the file is to be written although the interview is not over" {
+  run prosecution() as owner
+  signal halt("database")
+  expect waiting
+  expect event ask.done 0 times
+  expect event ask.waiting in w 1 times
+}

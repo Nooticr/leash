@@ -1812,7 +1812,8 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         let v: Value = serde_json::from_str(v).unwrap_or(Value::String(v.to_string()));
         set.push((name.trim().to_string(), v));
     }
-    let back = leash::travel::Back {
+    let mut back = leash::travel::Back {
+        of: None,
         at,
         before: flags.get("before").cloned(),
         failed: flag_on(flags, "failed"),
@@ -1871,7 +1872,11 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
             None => Ok(()),
         }
     };
-    let f = leash::travel::fork_if(&there.file, journal, to, &back, by, None, &mut may)?;
+    // Asked for again: the same run, under the same name.
+    back.of = told.as_ref().map(|t| t.of);
+    let id = told.as_ref().map(|t| t.id.as_str());
+    let id = id.filter(|i| !i.is_empty());
+    let f = leash::travel::fork_if(&there.file, journal, to, &back, by, id, &mut may)?;
     if on.is_some() {
         leash::versions::carry(journal, to)?;
     }

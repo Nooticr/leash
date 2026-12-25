@@ -1903,6 +1903,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     run: self.run_id.clone(),
                     why: why.to_string(),
                     idle: matches!(out, Outcome::Done(_)),
+                    to: self.halted().and_then(|s| s.next).map(Box::new),
                 };
                 let _ = crate::board::kept(&**board, "", &op, self.clock());
             }

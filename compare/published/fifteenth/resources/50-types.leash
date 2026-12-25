@@ -1,0 +1,107 @@
+// The five types of exception: a work item fails, a deadline passes, nobody (or nothing) is there, a word from outside, a rule that no longer holds.
+use roles { office, clerk, manager }
+agent junior { provider: http  url: "http://agent.invalid" }
+agent senior { provider: http  url: "http://agent.invalid" }
+type Word { id: Text, why: Text }
+signal withdrawn: Word
+notes bank { margin: Int = 90 }
+api shop { url: "https://shop.example"  tool stock(id: Text) -> Int get "/stock/{id}" "How many."  tool send(id: Text) -> Text once post "/send" "Sends it." }
+
+workflow failure(id: Text) -> Text {
+  on fail { notify office "stuck"  abort }
+  task draft -> t: Text {
+    by: junior
+    goal: "Write a line on {id}"
+    ensure t.words >= 2
+    on fail transient { retry 1 }
+    on fail { retry 1  escalate to senior  notify office "no line on {id}: {failure_reason}"  abort }
+  }
+  call stock(id: id) -> left: Int? { on fail { skip } }
+  ask clerk -> ok: Text? { label: "Pack it"  show: t }
+  if ok == none { return "{t}, {left ?? 0}, not packed: {work(ok).reason}" }
+  return "{t}, {left ?? 0}, {ok}"
+}
+test "work item failure: the model, the tool and the person" {
+  run failure(id: "a") as office
+  task draft returns "no" then returns "no" then returns "a good line"
+  tool stock fails "404 no such thing"
+  answer ok with reject "the box is broken" as clerk who ana
+  expect result == "a good line, 0, not packed: the box is broken"
+  expect asked senior 1 times
+}
+
+workflow deadline(id: Text) -> Text {
+  ask clerk -> x: Text { label: "Pack it"  show: id  timeout 2d then abort }
+  return x
+}
+workflow around(id: Text) -> Text {
+  run deadline(id) -> x { on fail { skip } }
+  if x == none { notify manager "{id}: {work(x).failed}" }
+  return x ?? "too late"
+}
+test "deadline: failed, and dealt with" {
+  run around(id: "a") as office
+  answer x with begin as clerk who ana
+  later 2d
+  expect result == "too late"
+  expect notified manager "a"
+}
+
+workflow nobody(id: Text, able: List<Text>) -> Text {
+  ask clerk(able) -> x: Text { label: "Read it"  show: id }
+  return x
+}
+test "no resource: nobody can be asked" {
+  run nobody(id: "a", able: []) as office
+  expect failed
+}
+lock desk(who: Agent) at most 1
+workflow agent_away(id: Text) -> Text {
+  task draft -> t: Text { by: junior  goal: "Write a line on {id}"  ensure t.words >= 1
+    on fail unavailable { retry 0 }
+    on fail { retry 0  escalate to senior  notify office "nobody there"  abort } }
+  return t
+}
+test "no resource: the agent is not there, and another does it" {
+  run agent_away(id: "a") as office
+  task draft fails "connection refused" then returns "done"
+  expect result == "done"
+  expect asked senior 1 times
+}
+
+workflow trigger(id: Text) -> Text {
+  said = race {
+    ask clerk -> x: Text { label: "Pack it"  show: id }
+    yield "packed {x}"
+  } or {
+    wait for signal withdrawn where w.id == id -> w
+    yield "withdrawn: {w.why}"
+  }
+  return said
+}
+test "a word from outside, while it is worked on" {
+  run trigger(id: "a") as office
+  answer x with begin as clerk who ana
+  signal withdrawn(Word { id: "b", why: "other" })
+  signal withdrawn(Word { id: "a", why: "no money" })
+  expect result == "withdrawn: no money"
+}
+
+workflow lend(id: Text) -> Text {
+  parallel work {
+    ask clerk -> x: Text { label: "Pay out"  show: id }
+  } and guard while work {
+    wait until bank.margin < 85
+    stop work
+  }
+  return x ?? "stopped at {bank.margin}"
+}
+workflow falls(to: Int) -> Int { note bank.margin = to  return to }
+test "a rule that no longer holds stops the work it is about" {
+  run lend(id: "a") as office
+  answer x with begin as clerk who ana
+  expect waiting
+  run falls(to: 88) as office
+  run falls(to: 80) as office
+  expect event branch.stopped
+}

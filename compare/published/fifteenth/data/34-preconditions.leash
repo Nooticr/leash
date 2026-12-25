@@ -1,0 +1,59 @@
+// Patterns 34 and 35: Run Backup only when tape_loaded_flag exists; Rocket Initiation when countdown is 2.
+use roles { owner }
+
+agent operator { provider: http  url: "http://agent.invalid" }
+
+notes tower { countdown: Int = 9  clearance: Text? = none }
+
+workflow night(tape_loaded_flag: Text? = none, disks: List<Text> = ["a"]) -> Text {
+  agent: operator
+  on fail { retry 1  notify owner "no backup"  abort }
+  task run_backup -> log: Text? {
+    require tape_loaded_flag.exists else skip                       // existence: skip this task
+    require disks.len > 0           else "there is nothing to back up"   // value: end this thread
+    goal: "Back up {disks.join(", ")} on {tape_loaded_flag}"
+    ensure log.exists
+  }
+  return log ?? "no tape, no backup"
+}
+
+workflow launch() -> Text {
+  agent: operator
+  on fail { retry 1  notify owner "no launch"  abort }
+  task rocket_initiation -> said: Text {
+    require tower.clearance.exists else wait timeout 1d             // existence: put off until it is there
+    require tower.countdown == 2   else wait timeout 1d             // value: put off until it holds
+    goal: "Initiate the rocket"
+    ensure said.exists
+  }
+  return said
+}
+workflow clear(by: Text) -> Text { note tower.clearance = by  return by }
+workflow tick(to: Int) -> Int { note tower.countdown = to  return to }
+
+test "no tape: skipped, and the case goes on" {
+  run night() as owner
+  expect event task.started 0 times
+  expect result == "no tape, no backup"
+}
+test "a tape" {
+  run night(tape_loaded_flag: "tape 4") as owner
+  task run_backup returns "done"
+  expect result == "done"
+}
+test "a tape and no disk: this thread ends" {
+  run night(tape_loaded_flag: "tape 4", disks: []) as owner
+  expect event task.started 0 times
+  expect failed "nothing to back up"
+}
+test "it waits for the clearance, then for the 2" {
+  run launch() as owner
+  expect waiting
+  run clear(by: "control") as owner
+  expect event task.started 0 times
+  run tick(to: 3) as owner
+  expect event task.started 0 times
+  run tick(to: 2) as owner
+  task rocket_initiation returns "ignition"
+  expect event task.done in rocket_initiation 1 times
+}

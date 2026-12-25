@@ -653,7 +653,7 @@ fn a_run_that_recalled_and_began_another_is_written_as_a_test() {
 use roles { owner }
 type Note { id: Text, n: Int? }
 memory notes: Note by id { keep 7d }
-workflow job(who: Text) -> Text { one per who  wait 1h  return "over" }
+workflow job(who: Text) -> Text { one per who  wait 20s  return "over" }
 workflow main() -> Int {
   remember notes("a") { n: 1 }
   remember notes("b") { n: 2 }

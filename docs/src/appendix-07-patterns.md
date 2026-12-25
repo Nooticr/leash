@@ -21,13 +21,11 @@ The tables below are ours: 40 of the forty-three are called *yes*, written as th
 way*, where the work comes out the same but the program is not a drawing of the pattern. Leash has blocks and no arrows, so
 a pattern that leads from anywhere to anywhere becomes a loop.
 
-**Somebody else rated it lower.** In December 2026 four readers who had never seen Leash rated it by the initiative's own criteria, with this book
-and the compiler. They gave direct support to 23 of these forty-three, partial support to 19 and none to one, the general synchronizing merge (38): a
-merge that finds out by itself whether another branch may still come. **That was before** a branch could come `after` others,
-be left out, be stopped or `return`, before a loop could go on after the first few or take more items (9, 15, 25, 26, 28, 30, 31, 34, 36 to 38 and 43 below), and before a run could
-wait until something holds or hear only what is said from now on (18 and 23); nobody has rated these. The page
-[*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-thirteenth-by-somebody-elses-list)
-has their verdicts and their programs, and where to be careful with them.
+**Somebody else rates it lower.** Three times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
+(without this page) and the compiler. The last of them gave direct support to 36 of these forty-three and partial support to 7: the multi-merge (8), arbitrary cycles (10), cancelling
+a region (25), what is begun again while it is still under way (28, 31, 33) and the general synchronizing merge (38). In the first of the three rounds it had been 23, 19, and
+one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
+has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
 
 ## Splitting, choosing and coming together
 
@@ -151,7 +149,15 @@ given to people](ch11-08-people.md) has those about offering, taking, passing on
 | R8 | Capability-Based Distribution | `can: ["French"]` on an agent, and `team.filter(a => a.can.contains("French"))` |
 | R15 | Random Allocation | `let who = random(team)` |
 | R16 | Round Robin Allocation | `let who = in_turn(team)` |
-| R17 | Shortest Queue | `lock inbox(who: Text) at most 2`, and `hold inbox(one of team) -> who { … }` |
+| R17 | Shortest Queue | `let who = least_busy(team)`; of agents, `lock inbox(who: Text) at most 2`, and `hold inbox(one of team) -> who { … }` |
+| R10 | Organisational Distribution | `people: staff`, with whom each answers to: `ask manager(above(starter).first ?? "mo")` |
+| R18 | Early Distribution | `ask clerk -> visa: Text { …  early: yes }` |
+| R25 | Resource-Determined Work Queue Content | `leash worklist . --as clerk --who ana --sort -cents --where 'cents > 1000'` |
+| R27, R30, R31 | Delegation, and Reallocation with and without what was done | `pass "bo"` in an answer; `pass "bo" fresh` begins from nothing |
+| R32 | Suspension and Resumption | `suspend` and `resume`, of a question or an item in somebody's hands |
+| R34 | Redo | [`leash fork … --before STEP --instead yes`](ch15-01-runs.md#the-same-case-again---instead) |
+| R36 to R39 | Commencement on Creation or Allocation; Piled and Chained Execution | `begin at once` in the question or on the queue; `--then alike`, `--then case` beside an answer |
+| R43 | Additional Resources | `share "eng"`, with any of the program's people |
 
 ## Many events, few runs
 
@@ -173,17 +179,17 @@ each with a test.
 ## What this does not show
 
 These patterns are about the order work is done in. The same authors list
-patterns of data, of who does the work and of exceptions, and the four readers rated Leash by those as well:
+patterns of data, of who does the work and of exceptions, and the readers rated Leash by those as well. The last round:
 
 | | Patterns | Direct support | Partial | None |
 |---|---|---|---|---|
-| Control | 43 | 23 | 19 | 1 |
-| Data | 40 | 31 | 9 | 0 |
-| Who does the work | 43 | 17 | 26 | 0 |
-| Exceptions | 26 | 17 | 9 | 0 |
+| Control | 43 | 36 | 7 | 0 |
+| Data | 40 | 36 | 4 | 0 |
+| Who does the work | 43 | 33 | 10 | 0 |
+| Exceptions | 26 | 23 | 3 | 0 |
 
-Who does the work is where Leash has the least: it knows roles, and not what each person of them can do, or whom they report to.
-[Work given to people](ch11-08-people.md) and [Who does the work](ch12-05-who.md) were added after they had looked, and nobody has rated them.
+Who does the work is where Leash had the least, and most of what they found partly met there was added after they had looked
+([Work given to people](ch11-08-people.md)): nobody has rated that yet.
 
 That a pattern can be written does not make it the right one,
 either: most programs need the first seven, and an agent with one good task often

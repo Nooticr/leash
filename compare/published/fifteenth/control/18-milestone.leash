@@ -1,0 +1,90 @@
+// WCP 18 Milestone
+use roles { owner, registrar, student }
+
+signal wants: Text
+
+// a. the enrolment stands between the opening and the closing: `after` the one, `while` the other
+workflow term(name: Text) -> Text {
+  parallel opening {
+    ask registrar -> opened: Text { label: "Open the enrolment"  show: name }
+  } and closing after opening {
+    ask registrar -> closed: Text { label: "Close the enrolment"  show: name }
+  } and enrol after opening while closing {
+    for n in range(1, 1000) {
+      wait for signal wants -> who
+      say "enrolled {who}"
+    }
+  } and books after closing {
+    ask registrar -> booked: Text { label: "Balance the books"  show: name }
+  }
+  return "over"
+}
+
+test "18a not before the milestone" {
+  run term(name: "spring") as owner
+  signal wants("Ana")
+  expect waiting
+  expect !said "enrolled"
+}
+
+test "18a while it holds; it does not change it" {
+  run term(name: "spring") as owner
+  answer opened with provide "yes"
+  signal wants("Ana")
+  signal wants("Bo")
+  expect waiting
+  expect said "enrolled Ana"
+  expect said "enrolled Bo"
+}
+
+test "18a never after it" {
+  run term(name: "spring") as owner
+  answer opened with provide "yes"
+  signal wants("Ana")
+  answer closed with provide "yes"
+  signal wants("Bo")
+  later 1h
+  expect waiting
+  answer booked with provide "yes"
+  expect result == "over"
+  expect said "enrolled Ana"
+  expect event said 1 times
+}
+
+// b. the task asks for the milestone at a later time of its own: it comes when the state has passed
+signal change: Text
+signal issue: Text
+workflow booking(id: Text) -> Text {
+  parallel ticket {
+    ask registrar -> issued: Text { label: "Issue the ticket"  show: id }
+  } and slow {
+    ask student -> think: Text { label: "Think about it"  show: id }
+  } and reroute after slow while ticket {
+    ask registrar -> route: Text { label: "Change the route"  show: id }
+  }
+  return "route: {route ?? "as it was"}"
+}
+
+test "18b the ticket has been issued: the change is never offered" {
+  run booking(id: "B") as owner
+  answer issued with provide "yes"
+  answer think with provide "I want to change"
+  expect result == "route: as it was"
+  expect event ask.waiting in route 0 times
+}
+
+test "18b not issued yet: it is offered" {
+  run booking(id: "B") as owner
+  answer think with provide "I want to change"
+  expect waiting
+  expect event ask.waiting in route 1 times
+}
+
+test "18b issued while it is offered: it is withdrawn" {
+  run booking(id: "B") as owner
+  answer think with provide "I want to change"
+  later 1m
+  answer issued with provide "yes"
+  expect result == "route: as it was"
+  expect event ask.waiting in route 1 times
+}

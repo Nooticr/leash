@@ -1,0 +1,114 @@
+// WCP 21 Structured Loop, 22 Recursion, 23 Transient Trigger, 24 Persistent Trigger
+use roles { owner, clerk }
+
+signal sensor: Text
+signal alarm: Text
+
+// 21: test at the end
+workflow counting(boxes: List<Int>) -> Text {
+  total = repeat up to 20 until enough {
+    ask clerk -> n: Int { label: "Weigh a box"  show: round }
+    let sum = (previous(sum) ?? 0) + n
+    let enough = sum >= 100
+    yield sum
+  }
+  return "{total}"
+}
+
+test "21 played until the condition holds, and at least once" {
+  run counting(boxes: []) as owner
+  answer n with provide 60
+  answer n with provide 60
+  expect result == "120"
+  expect event ask.waiting 2 times
+}
+
+test "21 once" {
+  run counting(boxes: []) as owner
+  answer n with provide 200
+  expect result == "200"
+  expect event ask.waiting 1 times
+}
+
+// 21: test at the start: by `if` and `break` at the head of the body
+workflow pretest(wanted: Int) -> Text {
+  let have = wanted
+  repeat up to 20 until left <= 0 {
+    let left = (previous(left) ?? have + 1) - 1
+    if left <= 0 { break }
+    ask clerk -> n: Int { label: "Weigh a box"  show: left }
+  }
+  return "over"
+}
+
+test "21 zero times" {
+  run pretest(wanted: 0) as owner
+  expect result == "over"
+  expect event ask.waiting 0 times
+}
+test "21 twice" {
+  run pretest(wanted: 2) as owner
+  answer n with provide 1
+  answer n with provide 1
+  expect result == "over"
+}
+
+// 22: a defect of a defect
+workflow defect(name: Text, level: Int) -> Int {
+  depth: 6
+  ask clerk -> parts: List<Text> { label: "Which defects cause this one?"  show: name }
+  below = for p in parts parallel 5 {
+    run defect(name: p, level: level + 1) -> n
+    yield n
+  }
+  return 1 + below.sum
+}
+
+test "22 the defects of a defect, each played by the same workflow" {
+  run defect(name: "engine", level: 0) as owner
+  answer parts when name == "engine" with provide ["pump", "belt"]
+  answer parts when name == "pump" with provide ["seal"]
+  answer parts when name == "belt" with provide []
+  answer parts when name == "seal" with provide []
+  expect result == 4
+}
+
+// 23: the signal counts only while the step waits for it
+workflow transient() -> Text {
+  ask clerk -> armed: Text { label: "Arm it" }
+  wait for signal sensor from now timeout 1d -> s
+  return s ?? "nothing came"
+}
+
+test "23 before the wait it is lost" {
+  run transient() as owner
+  signal sensor("early")
+  answer armed with provide "yes"
+  later 2d
+  expect result == "nothing came"
+}
+
+test "23 during the wait it is taken" {
+  run transient() as owner
+  answer armed with provide "yes"
+  signal sensor("now")
+  expect result == "now"
+}
+
+// 24: it is kept until a step takes it, each by itself
+workflow persistent() -> Text {
+  ask clerk -> armed: Text { label: "Arm it" }
+  wait for signal alarm timeout 1d -> a
+  ask clerk -> seen: Text { label: "Look at the first"  show: a ?? "-" }
+  wait for signal alarm timeout 1d -> b
+  return "{a ?? "-"} {b ?? "-"}"
+}
+
+test "24 two that came before are taken, one by one, in their order" {
+  run persistent() as owner
+  signal alarm("a1")
+  signal alarm("a2")
+  answer armed with provide "yes"
+  answer seen with provide "yes"
+  expect result == "a1 a2"
+}

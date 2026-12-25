@@ -1,0 +1,28 @@
+use roles { registrar, magistrate }
+
+type Staff { name: Text, role: Text, away: Bool }
+import "court.json" as staff: List<Staff>
+people: staff
+
+// Pattern 15: Judge Case goes to a magistrate drawn by chance among those who are there
+workflow judge_case(case: Text) -> Text {
+  access { run: [registrar] }
+  let who = random(staff.filter(p => p.role == "magistrate" && !p.away).map(p => p.name))
+  ask magistrate(who) -> verdict: Text { label: "Judge the case"  show: case }
+  return "{verdict} by {work(verdict).who}"
+}
+
+test "the one drawn, and no other" {
+  given who = "dee"
+  run judge_case(case: "C-1") as registrar who reg
+  answer verdict with provide "guilty" as magistrate who amy refused "dee"
+  answer verdict with provide "guilty" as magistrate who dee
+  expect result == "guilty by dee"
+}
+
+// how the draw falls out, for the command line
+workflow draws(times: Int) -> Text {
+  access { run: [registrar] }
+  got = for i in range(1, times) { let who = random(staff.filter(p => p.role == "magistrate" && !p.away).map(p => p.name))  yield who }
+  return ["amy", "bob", "cat", "dee"].map(n => "{n} {got.count(g => g == n)}").join(", ")
+}

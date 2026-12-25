@@ -1,0 +1,51 @@
+// Patterns 4, 12, 13. Each Expert Assessment gets the case history (shared) and its own test result,
+// keeps working notes of its own, and gives a verdict; the verdicts are gathered for the next task.
+use roles { owner }
+
+agent expert { provider: http  url: "http://agent.invalid" }
+
+type Result { organ: Text, value: Int }
+type Verdict { organ: Text, sound: Bool }
+
+workflow assess(history: Text, results: List<Result>) -> Text {
+  agent: expert
+  on fail { retry 1  notify owner "no assessment"  abort }
+  verdicts = for r in results parallel 3 {
+    let working_notes = "{r.organ}={r.value}"                     // one for each instance
+    task expert_assessment -> v: Verdict {
+      goal: "History: {history}. Your result: {working_notes}"
+      ensure v.organ == r.organ
+    }
+    yield v
+  }
+  task conclude -> text: Text {                                    // 13: after the instances, their list
+    goal: "Conclude from {verdicts.map(v => "{v.organ} {v.sound}").join(", ")}"
+    ensure text.exists
+  }
+  return "{text} ({verdicts.map(v => v.organ).join(",")})"
+}
+
+// the same implementation under two block tasks: each with data of its own
+workflow doubled(x: Int) -> Int { let own = x * 2  return own }
+workflow twice() -> Text {
+  parallel { run doubled(1) -> a  run doubled(20) -> b }
+  return "{a} {b}"
+}
+
+// one instance after another: what the one before had is there to be read, and only if asked for
+workflow kept(xs: List<Int>) -> List<Int> {
+  sums = for x in xs { let sum = (previous(sum) ?? 0) + x  yield sum }
+  return sums
+}
+
+test "each instance has the shared history, its own result and its own notes" {
+  run assess(history: "a fall in May", results: [Result { organ: "knee", value: 3 }, Result { organ: "hip", value: 9 }]) as owner
+  task expert_assessment when working_notes == "knee=3" returns Verdict { organ: "knee", sound: true }
+  task expert_assessment when working_notes == "hip=9" returns Verdict { organ: "hip", sound: false }
+  task conclude returns "The hip needs care."
+  expect told expert_assessment "a fall in May"
+  expect told conclude "knee true, hip false"
+  expect result == "The hip needs care. (knee,hip)"
+}
+test "one implementation, two sets of data" { run twice() as owner  expect result == "2 40" }
+test "retained from the earlier instance" { run kept(xs: [1, 2, 3]) as owner  expect result == [1, 3, 6] }

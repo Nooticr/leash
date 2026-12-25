@@ -193,6 +193,62 @@ test "passed on with nothing of what was drafted" {{
 }
 
 #[test]
+fn the_one_it_was_put_to_gives_it_back_to_the_role() {
+    let w = r#"
+use roles { owner, clerk, manager }
+workflow a() -> Text {
+  ask clerk("ana", not "cy") -> x: Text { label: "?" }
+  return "{x}, {work(x).who}"
+}
+"#;
+    all_pass(&format!(
+        r#"{w}
+test "she is away, and says so" {{
+  run a() as owner
+  answer x with release as clerk who bo refused "for ana"
+  answer x with draft "half" as clerk who ana
+  answer x with release fresh as clerk who ana
+  answer x with claim as clerk who cy refused "cy"
+  answer x with claim as clerk who bo
+  answer x with release as clerk who bo
+  answer x with release as clerk who bo refused "nothing to give back"
+  answer x with provide "b" as clerk who di
+  expect result == "b, di"
+}}
+test "she never took it" {{
+  run a() as owner
+  answer x with release as clerk who ana
+  answer x with provide "b" as clerk who di
+  expect result == "b, di"
+}}
+test "one she passed it on to gives it back to her" {{
+  run a() as owner
+  answer x with pass "bo" as clerk who ana
+  answer x with release as clerk who bo
+  answer x with provide "b" as clerk who di refused "for ana"
+  answer x with provide "b" as clerk who ana
+  expect result == "b, ana"
+}}
+"#
+    ));
+    // A manager who may take it from her opens it to the others.
+    let w = w.replace(
+        "  ask clerk(",
+        "  access { release: [manager] }\n  ask clerk(",
+    );
+    all_pass(&format!(
+        r#"{w}
+test "a manager opens it" {{
+  run a() as owner
+  answer x with release as manager who mo
+  answer x with provide "b" as clerk who di
+  expect result == "b, di"
+}}
+"#
+    ));
+}
+
+#[test]
 fn an_item_laid_aside_leaves_room_for_another() {
     all_pass(&format!(
         r#"{DESK}

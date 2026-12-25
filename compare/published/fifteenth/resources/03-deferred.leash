@@ -1,0 +1,58 @@
+use roles { broker, assessor, manager }
+
+type Staff { name: Text, role: Text }
+import "assess.json" as staff: List<Staff>
+people: staff
+
+type Claim { id: Text, next_resource: Text }
+
+// Pattern 3: who does Assess Damage is in a field of the case, read when the task is reached; a step may change the field
+workflow damage(claim: Claim) -> Text {
+  access { run: [broker] }
+  let first = claim.next_resource
+  ask assessor(first) -> assessed: Text { label: "Assess the damage"  show: claim.id }
+  ask broker -> second: Text { label: "Who goes next: a name, or `assessor` for any" }
+  ask assessor(second) -> again: Text { label: "Assess it once more"  show: assessed }
+  return "{assessed} ({work(assessed).who}), {again} ({work(again).who})"
+}
+
+test "the field says who, and a later value sends later work elsewhere" {
+  run damage(claim: Claim { id: "K-1", next_resource: "ida" }) as broker who bro
+  answer assessed with provide "bent" as assessor who jon refused "ida"
+  answer assessed with provide "bent" as assessor who ida
+  answer second with provide "jon" as broker who bro
+  answer again with provide "worse" as assessor who ida refused "jon"
+  answer again with provide "worse" as assessor who jon
+  expect result == "bent (ida), worse (jon)"
+}
+
+test "the field holds a role" {
+  run damage(claim: Claim { id: "K-1", next_resource: "assessor" }) as broker who bro
+  answer assessed with provide "bent" as assessor who jon
+  answer second with provide "assessor" as broker who bro
+  answer again with provide "worse" as assessor who ida
+  expect result == "bent (jon), worse (ida)"
+}
+
+test "the field names nobody: the run fails, and says so" {
+  run damage(claim: Claim { id: "K-1", next_resource: "nemo" }) as broker who bro
+  expect failed "nemo"
+}
+test "the field names the wrong role" {
+  run damage(claim: Claim { id: "K-1", next_resource: "mia" }) as broker who bro
+  expect failed "mia"
+}
+
+
+// a list of names worked out by the run
+workflow team(names: List<Text>) -> Text {
+  access { run: [broker] }
+  ask assessor(names) -> assessed: Text { label: "Assess the damage" }
+  return work(assessed).who
+}
+
+test "a list of names in the data" {
+  run team(names: ["ida", "jon"]) as broker who bro
+  answer assessed with provide "x" as assessor who jon
+  expect result == "jon"
+}

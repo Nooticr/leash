@@ -13411,6 +13411,7 @@ main() -> Text {
             before,
             failed: false,
             set,
+            of: None,
         };
         leash::travel::fork(&p.file, &journal, to, &back, "owner")
     };

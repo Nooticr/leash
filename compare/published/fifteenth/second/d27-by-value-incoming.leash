@@ -1,0 +1,21 @@
+// WDP27: identify_applicant receives the values of the role and the salary, under names of its own.
+use roles { hr }
+
+type Post { title: Text, pay: Money }
+
+workflow identify_applicant(position: Text, at_most: Money, tried: List<Text> = []) -> Text {
+  ask hr -> who: Text { label: "Who gets it?"  show: "{position} at {at_most}, not {tried.join(", ")}" }
+  return who
+}
+
+main(post: Post) -> Text {
+  let refused = ["Cy"]
+  run identify_applicant(position: post.title, at_most: post.pay, tried: refused + ["Di"]) -> chosen
+  return "{chosen} is {post.title}"
+}
+
+test "the values are there, under other names" {
+  run main(post: Post { title: "baker", pay: 2100 EUR }) as hr
+  answer who when position == "baker" && at_most == 2100 EUR && tried == ["Cy", "Di"] with provide "Ana"
+  expect result == "Ana is baker"
+}

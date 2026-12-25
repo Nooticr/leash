@@ -700,6 +700,12 @@ it was: the run has said "4500 cents asked back" already, and does not say it tw
 ok is a question, and what a person answered is theirs alone to change: go back to where it was asked with `--before ok`, then answer it again with `leash answer`
 ```
 
+**What was done beside the step stands.** Where the step is in a [`parallel`](ch11-05-side-by-side.md), the other branches
+read nothing of it, so all they have done is kept, before the point or after it: a payment another branch made is not made again, and
+a question answered there is not asked again. The same goes for the other items of a `for … parallel`. These are played again:
+a branch that begins `after` the one the step is in, whatever comes after the `parallel`, a race, and a branch that failed, from the step that did.
+`--at N` is the run as it stood at a moment, and keeps nothing that came after.
+
 Going back undoes nothing outside. A message sent after that point was sent, and is sent
 again if its step is played again.
 
@@ -750,7 +756,8 @@ log  (shared: read by put)
 The old run ends (`cancelled`, `goes on as: run b`), and first puts right what it did since that point, with its [`undo`](ch10-03-undo.md)s: the label
 is void. The reservation came before the point, so it stays, and is the new run's to give back should that one fail. Its open questions
 are gone from every worklist. `on cancel` and `on finalize` are not played, for the order is not off. If the workflow is `one per` something, the new run
-is now the one there is.
+is now the one there is. An item it had taken from a [queue](ch12-03-notes.md) before that point, or a [lock](ch12-04-locks.md) it held there, is the new
+run's from then on, and at no moment free for a third run to take.
 
 It is for a run that is still under way and waits; one that has ended is forked without it. The new journal lies beside the old one.
 

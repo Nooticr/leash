@@ -1,0 +1,34 @@
+// 36: the page's own condition, "90% of the shipments", over those begun: only by a lock and a note of the program's own
+use roles { owner, clerk }
+signal shipment: Text
+notes field { begun: Int = 0 }
+lock tally()
+
+type In { what: Text, begun: Int }
+
+workflow move(first_ones: List<Text>) -> Text {
+  all = for s in first_ones and each signal shipment until once parallel 50 {
+    note field.begun += 1
+    ask clerk -> there: Text { label: "Ship it"  show: s }
+    how_many = hold tally() { yield field.begun }
+    yield In { what: s, begun: how_many }
+  } once early.len * 10 >= (early.last?.begun ?? 1) * 9 as early {
+    say "invoice {early.len} of {early.last?.begun}"
+  }
+  return "{all.len} moved"
+}
+test "36 five begun and one more: four are not enough, six are" {
+  run move(first_ones: ["a", "b", "c", "d", "e"]) as owner
+  signal shipment("f")
+  answer there when s != "f" && s != "e" with provide "yes"
+  expect waiting
+  expect !said "invoice"
+}
+test "36 all six" {
+  run move(first_ones: ["a", "b", "c", "d", "e"]) as owner
+  signal shipment("f")
+  answer there when s != "f" with provide "yes"
+  answer there when s == "f" with provide "yes"
+  expect result == "6 moved"
+  expect said "invoice 6 of 6"
+}

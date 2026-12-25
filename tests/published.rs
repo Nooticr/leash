@@ -101,6 +101,12 @@ fn the_next_raters_programs_still_pass() {
     rated("fourteenth", 82, 311);
 }
 
+/// The fifteenth's: the third time the same list was rated, by others again.
+#[test]
+fn the_third_raters_programs_still_pass() {
+    rated("fifteenth", 115, 374);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     for file in ["control", "data", "resources", "exceptions", "second"]

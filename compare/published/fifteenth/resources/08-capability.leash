@@ -1,0 +1,52 @@
+use roles { control, engineer }
+
+type Staff { name: Text, role: Text, degrees: List<Text>, accredited: List<Text>, airbus_years: Int }
+import "hangar.json" as staff: List<Staff>
+people: staff
+
+// Pattern 8: an engineer with an aeronautics degree, an accreditation for this make and more than so many years
+fn able(all: List<Staff>, make: Text, years: Int) -> List<Staff> =
+  all.filter(p => p.role == "engineer" && p.degrees.contains("aeronautics") && p.accredited.contains(make) && p.airbus_years > years)
+
+workflow airframe(plane: Text, make: Text, years: Int = 10) -> Text {
+  access { run: [control] }
+  let who = able(staff, make, years).map(p => p.name)
+  ask engineer(who) -> seen: Text { label: "Airframe Examination"  show: plane }
+  return "{seen} by {work(seen).who}"
+}
+
+test "offered to all who can, and to no other" {
+  run airframe(plane: "F-1", make: "Airbus") as control who ops
+  answer seen with provide "ok" as engineer who gil refused
+  answer seen with provide "ok" as engineer who hal refused
+  answer seen with provide "ok" as engineer who fio
+  expect result == "ok by fio"
+}
+
+test "another need, another person" {
+  run airframe(plane: "F-2", make: "Boeing") as control who ops
+  answer seen with provide "ok" as engineer who fio refused "eli"
+  answer seen with provide "ok" as engineer who eli
+  expect result == "ok by eli"
+}
+
+test "nobody can" {
+  run airframe(plane: "F-3", make: "Tupolev") as control who ops
+  expect failed
+}
+
+// ranked: the one with the most years
+workflow best(plane: Text) -> Text {
+  access { run: [control] }
+  let who = able(staff, "Airbus", 0).max_by(p => p.airbus_years)
+  if who == none { return "nobody can" }
+  ask engineer(who.name) -> seen: Text { label: "Airframe Examination"  show: plane }
+  return work(seen).who
+}
+
+test "the best of them" {
+  run best(plane: "F-4") as control who ops
+  answer seen with provide "ok" as engineer who eli refused "fio"
+  answer seen with provide "ok" as engineer who fio
+  expect result == "fio"
+}
