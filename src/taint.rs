@@ -597,6 +597,14 @@ fn leaks(f: &File) -> Vec<String> {
     errs
 }
 
+/// A webhook, in a sentence.
+fn the(h: &crate::ast::Webhook) -> String {
+    match h.heard {
+        Some(_) => format!("`{}`", h.what()),
+        None => format!("the {}", h.what()),
+    }
+}
+
 impl<'f> Taint<'f> {
     /// What a webhook brings is untrusted: the service signs that it sent
     /// it, not that nobody else wrote what is in it. A type that marks some
@@ -604,7 +612,7 @@ impl<'f> Taint<'f> {
     fn webhooks(&mut self) {
         for h in &self.f.webhooks {
             for l in &h.lines {
-                self.wf = format!("webhook {}", h.path);
+                self.wf = h.what();
                 self.vars.clear();
                 self.ambient.clear();
                 self.line = l.line;
@@ -612,7 +620,7 @@ impl<'f> Taint<'f> {
                 let t = if self.private || marked || self.closed(&l.ty, 0) {
                     T::default()
                 } else {
-                    T::of(format!("what the webhook \"{}\" hears", h.path))
+                    T::of(format!("what {} hears", the(h)))
                 };
                 self.bind(
                     &l.bind,
@@ -623,8 +631,9 @@ impl<'f> Taint<'f> {
                 );
                 // Whoever makes an event of this kind chooses its id too.
                 let mut with = V::clean(Some(crate::attributes::ty(true)));
-                if h.from == crate::webhook::EVENTS && !self.private {
-                    let from = format!("the id of what the webhook \"{}\" hears", h.path);
+                let any = [crate::webhook::EVENTS, crate::webhook::BROKER];
+                if any.contains(&h.from.as_str()) && !self.private {
+                    let from = format!("the id of what {} hears", the(h));
                     with.t = T::of(from).under("id".to_string());
                 }
                 let key = crate::attributes::key(&l.signal);

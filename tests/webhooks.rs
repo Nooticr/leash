@@ -691,7 +691,7 @@ fn what_a_webhook_must_say_is_asked_for_by_the_compiler() {
     );
     refused(
         &one(good, &format!("{line}\n  {line}")),
-        "a line above hears every call this one would",
+        "a line above hears everything this one would",
     );
     refused(&with("webhook \"/runs\" from github key K as robot { on any p: PullEvent emit pr_closed(1) }"), "is the server's own");
     let two =

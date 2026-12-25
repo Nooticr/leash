@@ -50,6 +50,8 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 sha3 = { version = "0.12", default-features = false }
+# Messages of a Kafka topic that others pressed with zstd (`src/broker`).
+ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"] }
 # An OpenAPI document written in YAML (`leash tools add ... --from openapi`).
 yaml-rust2 = { version = "0.13.2", default-features = false }
 

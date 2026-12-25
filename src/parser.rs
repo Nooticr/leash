@@ -2119,8 +2119,9 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 // `events shop { url: EVENTS_URL  send order_placed }`
-                let d = self.events_out()?;
+                let (d, hears) = self.events_out()?;
                 f.events.push(d);
+                f.webhooks.extend(hears);
             } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `webhook "/github" from github key GITHUB_SECRET as robot`
                 let h = self.webhook()?;
@@ -6006,15 +6007,30 @@ impl<'s> Parser<'s> {
     /// `webhook "/github" "issues" { action: "opened" }`, and `webhook
     /// "/stripe" "calls/paid.json"`: what a test has a service send.
     fn hook_call(&mut self, line: usize) -> PResult<HookCall> {
-        self.expect_kw("webhook")?;
+        // `events shop "parcels/7" "com.carrier.parcel" { ... }`: a message
+        // that comes at a broker, on that topic.
+        let block = match self.eat_kw("events") {
+            true => Some(self.ident()?),
+            false => {
+                self.expect_kw("webhook")?;
+                None
+            }
+        };
         let path = self.string()?;
-        let named = matches!(self.peek(), Tok::Str(_))
-            && matches!(self.peek_n(1), Tok::Str(_) | Tok::Sym("{"));
-        let event = match named {
+        // (A message is any value, after its event on the same line.)
+        let more = match self.toks.get(self.pos + 1) {
+            Some(t) if block.is_some() => {
+                t.line == self.toks[self.pos].line && !matches!(t.tok, Tok::Sym("}") | Tok::Eof)
+            }
+            Some(t) => matches!(t.tok, Tok::Str(_) | Tok::Sym("{")),
+            None => false,
+        };
+        let event = match matches!(self.peek(), Tok::Str(_)) && more {
             true => self.string()?,
             false => String::new(),
         };
         let body = match self.peek() {
+            _ if block.is_some() => HookBody::Said(self.expr()?),
             Tok::Str(_) => HookBody::File(self.string()?),
             Tok::Sym("{") => HookBody::Said(self.expr()?),
             _ => {
@@ -6025,6 +6041,7 @@ impl<'s> Parser<'s> {
         };
         Ok(HookCall {
             path,
+            block,
             event,
             body,
             line,
@@ -6131,12 +6148,15 @@ impl<'s> Parser<'s> {
                     }
                     continue;
                 }
-                if self.is_kw("from") && self.is_kw_at(1, "webhook") {
+                if self.is_kw("from")
+                    && (self.is_kw_at(1, "webhook")
+                        || (self.is_kw_at(1, "events") && matches!(self.peek_n(3), Tok::Str(_))))
+                {
                     self.bump();
                     t.hook = Some(self.hook_call(l)?);
                     if self.is_kw("as") {
                         return self.stop(
-                            "a run that a webhook begins has the role that listens for its signal: leave the `as` out",
+                            "a run that another service begins has the role that listens for the signal it says: leave the `as` out",
                         );
                     }
                     continue;
@@ -6536,7 +6556,9 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
-            } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
+            } else if (self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)))
+                || (self.is_kw("events") && matches!(self.peek_n(2), Tok::Str(_)))
+            {
                 let call = self.hook_call(l)?;
                 t.steps.push(TestStep::Webhook(call));
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -9723,6 +9745,7 @@ impl<'s> Parser<'s> {
             key,
             role,
             verify: None,
+            heard: None,
             lines: vec![],
             line,
         };
@@ -9772,7 +9795,7 @@ impl<'s> Parser<'s> {
 
     /// `events shop { url: EVENTS_URL  key: EVENTS_KEY  source: "https://..."
     /// send order_placed as "com.example.order.placed" }`.
-    fn events_out(&mut self) -> PResult<EventsDecl> {
+    fn events_out(&mut self) -> PResult<(EventsDecl, Vec<Webhook>)> {
         fn fixed(what: &str, k: &str, said: &str, line: usize, else_: &str) -> PResult<()> {
             match said.contains(['{', '}']) {
                 false => Ok(()),
@@ -9795,16 +9818,25 @@ impl<'s> Parser<'s> {
             source: String::new(),
             by_headers: false,
             own_ids: false,
+            group: None,
             sends: vec![],
+            hears: 0,
             line,
         };
+        let mut hears = vec![];
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let l = self.line();
             if self.setting("url")? {
-                (d.url, d.url_var) = self.address(&what)?;
+                (d.url, d.url_var) = match self.peek() {
+                    // A broker's: `mqtt://`, `kafka://`.
+                    Tok::Str(s) if crate::broker::kind_of(s).is_some() => self.place(&what)?,
+                    _ => self.address(&what)?,
+                };
             } else if self.setting("key")? {
                 d.key = Some(self.key_name()?);
+            } else if self.setting("group")? {
+                d.group = Some(self.string()?);
             } else if self.setting("header")? {
                 d.header = Some(self.string()?);
             } else if self.setting("source")? {
@@ -9835,6 +9867,13 @@ impl<'s> Parser<'s> {
                 loop {
                     let l = self.line();
                     let signal = self.ident()?;
+                    let bind = match (
+                        self.peek(),
+                        self.is_kw_at(1, "as") || self.is_kw_at(1, "to"),
+                    ) {
+                        (Tok::Ident(_), true) => Some(self.ident()?),
+                        _ => None,
+                    };
                     let kind = match self.eat_kw("as") {
                         true => Some(self.string()?),
                         false => None,
@@ -9842,14 +9881,40 @@ impl<'s> Parser<'s> {
                     if let Some(k) = &kind {
                         fixed(&what, "type", k, l, "what differs from one to the next is of the value, or stands in the `subject` or the `attributes` of the signal")?;
                     }
-                    d.sends.push((signal, kind, l));
+                    let to = match self.eat_kw("to") {
+                        true if matches!(self.peek(), Tok::Str(_)) => {
+                            let to = self.expr()?;
+                            if !matches!(to, Expr::Lit(_) | Expr::Str(_)) {
+                                return Err(format!(
+                                    "line {l}: `to` is one text, with what differs in it: `to \"orders/{{o.id}}\"`"
+                                ));
+                            }
+                            Some(to)
+                        }
+                        true => {
+                            return self.stop(&format!(
+                                "`to` says the topic, the queue or the subject on the broker, between quotes: `send {signal} to \"orders/placed\"`"
+                            ))
+                        }
+                        false => None,
+                    };
+                    d.sends.push(Sends {
+                        signal,
+                        bind,
+                        kind,
+                        to,
+                        line: l,
+                    });
                     if !self.eat_sym(",") {
                         break;
                     }
                 }
+            } else if self.is_kw("hear") {
+                hears.push(self.hear(&d.name)?);
+                d.hears += 1;
             } else {
                 return Err(format!(
-                    "line {l}: {what} says where the program's signals go besides, and which: {FORM}"
+                    "line {l}: {what} says where the program's signals go besides, and which: {FORM}; of a message broker, also what it hears: `hear \"parcels/#\" as carrier {{ on any p: Parcel emit parcel_arrived(p) }}`"
                 ));
             }
             self.eat_sym(",");
@@ -9858,7 +9923,68 @@ impl<'s> Parser<'s> {
         if d.url.is_none() && d.url_var.is_none() {
             return Err(format!("line {line}: {what} says where they go: {FORM}"));
         }
-        Ok(d)
+        Ok((d, hears))
+    }
+
+    /// `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit
+    /// parcel_arrived(p) }`, in an `events` block.
+    fn hear(&mut self, block: &str) -> PResult<Webhook> {
+        const FORM: &str =
+            "`hear \"parcels/#\" as carrier { on any p: Parcel emit parcel_arrived(p) }`";
+        let line = self.line();
+        self.bump();
+        let mut topics = vec![];
+        loop {
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(&format!(
+                    "`hear` names the topic, the queue or the subject, between quotes, and as whom the program hears it: {FORM}"
+                ));
+            }
+            topics.push(self.string()?);
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        if let Some(t) = topics.iter().find(|t| t.contains(['{', '}'])) {
+            return Err(format!(
+                "line {line}: `hear \"{t}\"`: what is heard is the same for as long as the server runs, and nothing is filled in; a part that differs is `+` or `#` (MQTT), `*` or `>` (NATS), `*` or `#` (RabbitMQ)"
+            ));
+        }
+        if !self.eat_kw("as") {
+            return self.stop(&format!("`hear` says as whom the program hears it: {FORM}"));
+        }
+        let role = self.ident()?;
+        let named: Vec<String> = topics.iter().map(|t| format!("\"{t}\"")).collect();
+        let mut h = Webhook {
+            // (No address of the server begins so.)
+            path: format!("{block}, hear {}", named.join(", ")),
+            from: crate::webhook::BROKER.into(),
+            header: String::new(),
+            event: None,
+            id: None,
+            key: String::new(),
+            role,
+            verify: None,
+            heard: Some(Hears {
+                block: block.to_string(),
+                topics,
+            }),
+            lines: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if !self.eat_kw("on") {
+                return Err(format!(
+                    "line {l}: `hear` holds the events it hears: `on \"com.carrier.parcel\" p: Parcel emit parcel_arrived(p)`, or `on any`"
+                ));
+            }
+            h.lines.push(self.heard(l)?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(h)
     }
 
     /// One line of a `webhook`, after its `on`.

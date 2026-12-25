@@ -609,7 +609,80 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
   Of an event you hear, `received(o).attributes` has the same two.
 - A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
 
-Kafka, AMQP, MQTT and gRPC are not spoken. Put a bridge that takes CloudEvents over HTTP before them.
+## A message broker: MQTT, RabbitMQ, NATS, Kafka
+
+Give an `events` block the address of a broker, and the program speaks to it itself. `to` says where a signal goes there, and `hear` what the program listens to:
+
+*Listing 15-3e: a desk that sends orders to a broker and follows parcels there (desk/main.leash)*
+
+```leash
+use roles { shop, carrier }
+
+type Order { id: Text, city: Text }
+type Parcel { number: Text, state: Text }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  url:    BROKER_URL
+  key:    BROKER_KEY
+  source: "https://shop.example"
+  send order_placed o as "com.example.order.placed" to "orders/{o.city}"
+  hear "parcels/#" as carrier {
+    on "com.carrier.parcel" p: Parcel where p.state != "draft" emit parcel_moved(p)
+    on "parcels/raw" p: Parcel emit parcel_moved(p)
+  }
+}
+
+workflow sell(o: Order) -> Text {
+  access { run: [shop] }
+  emit order_placed(o)
+  return "sold"
+}
+
+workflow follow(p: Parcel) -> Text {
+  on signal parcel_moved as carrier
+  return "{p.number} is {p.state}"
+}
+
+test "a parcel is followed" {
+  run follow from events desk "parcels/7" "com.carrier.parcel" { number: "P1", state: "out" }
+  expect result == "P1 is out"
+}
+
+test "a message that is no CloudEvent" {
+  run follow from events desk "parcels/raw" Parcel { number: "P2", state: "in" }
+  expect result == "P2 is in"
+}
+
+test "an order is told" {
+  run sell(o: Order { id: "A7", city: "lyon" }) as shop
+  expect emitted order_placed
+}
+```
+
+`BROKER_URL` says which broker it is, and the names of places are written as that broker writes them:
+
+| Address | `send … to` | `hear` |
+|---|---|---|
+| `mqtts://mq.example` | `"orders/{o.city}"` | `"parcels/#"`, `"parcels/+/moved"` |
+| `amqps://mq.example/shop` (RabbitMQ) | `"shop/orders.{o.city}"`: an exchange, and a routing key | `"shop/parcels.*"`, or a queue there is, `"parcels"` |
+| `tls://nats.example` | `"orders.{o.city}"` | `"parcels.>"` |
+| `kafkas://k1.example,k2.example` | `"orders"` | `"parcels"` |
+
+The key is `name:password`. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+
+- **An event or a plain message.** A CloudEvent is known by its `type`. Anything else is an event of the name of its topic: `on "parcels/raw"`, or `on any`. Its value is what is in it, JSON or a text.
+- **Nothing is lost between the two.** The broker is told that a message was taken once its signal is on disk. If the server stops, the broker keeps what comes, and it is heard when the server is back.
+- **It may come twice**, and begins one run: it is known by its id. Only a plain MQTT message has none. Have its sender write a CloudEvent, or let the workflow [see whether the work was done](ch11-07-one-for-each.md).
+- **What cannot be read** is written to `runs/events/desk.refused.jsonl` with the reason, and the next one comes.
+- **Several servers.** Of those that share a folder, one listens. For servers with folders of their own, write `group: "desks"`: each message goes to one of them.
+- **Kafka's order.** `emit order_placed(o) { attributes: Map { "partitionkey": o.id } }` keeps the events of one order in order.
+- **A value cannot choose a topic.** A city called `lyon/#` is not sent, and the block's file says why.
+- **NATS** keeps messages where you made a stream for the subject. Where there is none, only who listens at that moment hears, and the server says so as it begins.
+
+What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can write. `received(p)?.attributes?.get("topic")` says where a message came.
 
 ## Stopping
 

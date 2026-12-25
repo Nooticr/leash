@@ -8142,13 +8142,18 @@ workflow note(invoice: Object) -> Text {
 
 ```leash,fragment
 events <name> {
-  url: <"https://..." | VARIABLE>
+  url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | VARIABLE>
   [key: <VARIABLE>]
   [header: "<header>"]
   source: "<address>"
   [form: <whole | headers>]
   [ids: <whole | own>]
-  send <signal> [as "<type>"] [, <signal> [as "<type>"]]
+  [group: "<name>"]
+  send <signal> [<name>] [as "<type>"] [to "<place>"] [, <signal> ...]
+  hear "<place>" [, "<place>"] as <role> {
+    on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
+    ...
+  }
   ...
 }
 ```
@@ -8158,6 +8163,10 @@ the run's journal, at least once and in order, and tries again until it is taken
 `header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
 not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
+
+With the address of a message broker (MQTT, RabbitMQ, NATS, Kafka), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.
+`hear` names the place, with the broker's own signs for several, and says a signal as a [webhook](#webhook) does: a CloudEvent is known by its `type`, any other message by its topic. A message is taken once its signal is on
+disk, and one that cannot be read is written in `runs/events/<name>.refused.jsonl`. `group:` lets several servers share what comes.
 
 **Example.**
 
@@ -8180,7 +8189,33 @@ workflow sell(o: Order) -> Text {
 }
 ```
 
-[SPEC §12, events](https://github.com/nooticr/leash/blob/main/SPEC.md#where-signals-go-besides-events)
+At a broker:
+
+```leash
+use roles { carrier }
+
+type Parcel { number: Text, state: Text }
+signal parcel_moved: Parcel
+
+events shop {
+  url:    BROKER_URL
+  source: "https://shop.example"
+  hear "parcels/#" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+
+workflow follow(p: Parcel) -> Text {
+  on signal parcel_moved as carrier
+  return "{p.number} is {p.state}"
+}
+
+test "a parcel moves" {
+  run follow from events shop "parcels/7" Parcel { number: "P1", state: "out" }
+  expect result == "P1 is out"
+}
+```
+
+[SPEC §12, events](https://github.com/nooticr/leash/blob/main/SPEC.md#where-signals-go-besides-events),
+[a message broker](https://github.com/nooticr/leash/blob/main/SPEC.md#a-message-broker-events-that-sends-and-hears)
 
 ## Tests and evals
 
@@ -8243,6 +8278,8 @@ never asked for.
 | `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `run wf from webhook "<path>" ["<event>"] <body \| "<file>">` | the run that this call of another service begins, as the role that listens ([webhook](#webhook)); `expect refused` when it begins nothing |
 | `webhook "<path>" ["<event>"] <body \| "<file>">` | that call arrives while the run waits |
+| `run wf from events <name> "<place>" ["<event>"] <value>` | the run that this message begins, which comes at that place of a broker ([events](#events)) |
+| `events <name> "<place>" ["<event>"] <value>` | that message arrives while the run waits |
 | `signal s(<value>)` | a signal arrives while the run waits; several are sent one at a time, each once the run waits again |
 | `cancel as role ["<reason>"]` | the run is told to stop where it waits |
 | `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |

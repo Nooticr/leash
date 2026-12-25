@@ -410,6 +410,14 @@ the workflow it ran had an `approved` of its own, and a `notify` told of the wro
 - A signal taken back (`leash signals . drop paid A2`) before it was sent does not go, and what had gone by then is said.
 - A `{` in the fixed `source`, `type` or sign-in address of a block is refused: it was sent as it stood.
 
+**Message brokers: MQTT, RabbitMQ, NATS and Kafka.** ([A message broker](docs/src/ch15-02-serving.md#a-message-broker-mqtt-rabbitmq-nats-kafka)) An `events` block takes the address of a broker (`mqtts://`, `amqps://`, `tls://`, `kafkas://`), says where each signal goes there,
+`send order_placed o to "orders/{o.city}"`, and hears: `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit parcel_moved(p) }`. A bridge had to stand between.
+- A message is taken once its signal is on disk, and what comes while the server is down is heard when it is back. One that comes twice begins one run. What cannot be read is written to `runs/events/<name>.refused.jsonl`.
+- Of servers over one folder one listens, and `group: "desks"` shares what comes between servers with folders of their own.
+- A part of a place that comes from a value is one word of it: nobody who writes a value chooses another topic. A password does not cross a network in clear text.
+- `run follow from events shop "parcels/7" "com.carrier.parcel" { … }` tries it in a test, with no broker.
+- Tried against the brokers themselves on one machine, Kafka 2.8 to 4.2 among them; not against a cluster, or one in the cloud.
+
 **Work handed in from outside says as much as a step does.** `leash carried . fixes add JSON due 2027-01-04 expires 2027-01-08T09:00:00Z priority high`, and the same names beside `item` in `POST /carried/fixes`. It expires as the queue says
 where it says nothing: it never did. A field that is not known is refused. Who has work that was passed on has it in the role that `people` gives them there.
 

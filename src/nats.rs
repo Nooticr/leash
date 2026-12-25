@@ -46,14 +46,16 @@ fn ns(d: Duration) -> u64 {
 }
 
 /// A message from the server.
-struct Msg {
-    subject: String,
-    reply: Option<String>,
-    headers: HashMap<String, String>,
+pub(crate) struct Msg {
+    /// The subscription it came for.
+    pub(crate) sid: u64,
+    pub(crate) subject: String,
+    pub(crate) reply: Option<String>,
+    pub(crate) headers: HashMap<String, String>,
     /// The status of a message that is only a status: 503 (nobody is
     /// listening), 408 (a request timed out).
-    status: Option<u16>,
-    payload: Vec<u8>,
+    pub(crate) status: Option<u16>,
+    pub(crate) payload: Vec<u8>,
 }
 
 /// One TLS stream, read by the thread that listens and written by whoever
@@ -83,6 +85,13 @@ impl Read for Shared {
     }
 }
 
+impl Shared {
+    fn shut(&self) {
+        let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = s.sock.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 impl Write for Shared {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
@@ -92,12 +101,18 @@ impl Write for Shared {
     }
 }
 
-struct Conn {
+pub(crate) struct Conn {
     writer: Mutex<Box<dyn Write + Send>>,
     subs: Mutex<HashMap<u64, Sender<Msg>>>,
     next_sid: AtomicU64,
     alive: Mutex<bool>,
-    inbox: String,
+    pub(crate) inbox: String,
+    /// Whether the server keeps messages (JetStream).
+    pub(crate) keeps: bool,
+    /// What waits for the server to say that it has read all before.
+    pong: Mutex<Vec<Sender<()>>>,
+    /// Ends the connection, and the thread that listens with it.
+    shut: Box<dyn Fn() + Send + Sync>,
 }
 
 static CONN_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -142,8 +157,12 @@ impl Conn {
         natsauth::check_cleartext(auth, tls, host, cfg.opts.allow_cleartext_auth, &cfg.shown)?;
         // Past INFO the server waits for the client: nothing is buffered.
         drop(first);
-        let (reader, mut writer): (BufReader<Box<dyn Read + Send>>, Box<dyn Write + Send>) = if tls
-        {
+        type Ends = (
+            BufReader<Box<dyn Read + Send>>,
+            Box<dyn Write + Send>,
+            Box<dyn Fn() + Send + Sync>,
+        );
+        let (reader, mut writer, shut): Ends = if tls {
             let name = natsauth::server_name(host)?;
             let mut c = rustls::ClientConnection::new(cfg.tls()?, name)
                 .map_err(|e| format!("{addr}: TLS: {e}"))?;
@@ -154,24 +173,32 @@ impl Conn {
             }
             let _ = sock.set_read_timeout(Some(Duration::from_millis(20)));
             let shared = Arc::new(Mutex::new(rustls::StreamOwned::new(c, sock)));
+            let last = Shared(shared.clone());
             (
                 BufReader::new(Box::new(Shared(shared.clone()))),
                 Box::new(Shared(shared)),
+                Box::new(move || last.shut()),
             )
         } else {
+            let last = stream.try_clone().map_err(|e| e.to_string())?;
             (
                 BufReader::new(Box::new(stream.try_clone().map_err(|e| e.to_string())?)),
                 Box::new(stream),
+                Box::new(move || {
+                    let _ = last.shutdown(std::net::Shutdown::Both);
+                }),
             )
         };
         let mut reader = reader;
-        if info["headers"] != true || info["jetstream"] != true {
+        let keeps = info["headers"] == true && info["jetstream"] == true;
+        if !keeps && cfg.needs_stream {
             return Err(format!(
                 "{addr}: the server has no JetStream (start it with `nats-server -js`)"
             ));
         }
         let mut connect = json!({
-            "verbose": false, "pedantic": false, "headers": true, "no_responders": true,
+            "verbose": false, "pedantic": false,
+            "headers": info["headers"] == true, "no_responders": info["headers"] == true,
             "lang": "rust", "version": transport::VERSION, "protocol": 1,
             "name": format!("leash-{}", transport::VERSION),
         });
@@ -206,6 +233,9 @@ impl Conn {
             next_sid: AtomicU64::new(1),
             alive: Mutex::new(true),
             inbox: format!("_INBOX.{}", token()),
+            keeps,
+            pong: Mutex::new(vec![]),
+            shut,
         });
         let c = conn.clone();
         std::thread::spawn(move || {
@@ -213,11 +243,16 @@ impl Conn {
             *c.alive.lock().unwrap_or_else(|e| e.into_inner()) = false;
             // Whoever waits on a subscription is let go.
             c.subs.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            c.pong.lock().unwrap_or_else(|e| e.into_inner()).clear();
         });
         Ok(conn)
     }
 
-    fn alive(&self) -> bool {
+    pub(crate) fn close(&self) {
+        (self.shut)();
+    }
+
+    pub(crate) fn alive(&self) -> bool {
         *self.alive.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -234,6 +269,12 @@ impl Conn {
                 Some("PING") => {
                     self.send(b"PONG\r\n")?;
                 }
+                Some("PONG") => {
+                    let mut all = self.pong.lock().unwrap_or_else(|e| e.into_inner());
+                    if !all.is_empty() {
+                        let _ = all.remove(0).send(());
+                    }
+                }
                 Some("MSG") => {
                     // MSG <subject> <sid> [reply] <bytes>
                     let p: Vec<&str> = w.collect();
@@ -247,6 +288,7 @@ impl Conn {
                     self.deliver(
                         sid,
                         Msg {
+                            sid: 0,
                             subject: subject.to_string(),
                             reply: reply.map(String::from),
                             headers: HashMap::new(),
@@ -272,6 +314,7 @@ impl Conn {
                     self.deliver(
                         sid,
                         Msg {
+                            sid: 0,
                             subject: subject.to_string(),
                             reply: reply.map(String::from),
                             headers,
@@ -287,8 +330,9 @@ impl Conn {
         }
     }
 
-    fn deliver(&self, sid: &str, m: Msg) {
+    fn deliver(&self, sid: &str, mut m: Msg) {
         let Ok(sid) = sid.parse::<u64>() else { return };
+        m.sid = sid;
         let to = self
             .subs
             .lock()
@@ -315,14 +359,39 @@ impl Conn {
     }
 
     fn subscribe(&self, subject: &str) -> Result<(u64, Receiver<Msg>), String> {
-        let sid = self.next_sid.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = channel();
+        Ok((self.subscribe_to(subject, None, tx)?, rx))
+    }
+
+    /// Several subscriptions may give to one listener; those of one `group`
+    /// share what comes.
+    pub(crate) fn subscribe_to(
+        &self,
+        subject: &str,
+        group: Option<&str>,
+        to: Sender<Msg>,
+    ) -> Result<u64, String> {
+        let sid = self.next_sid.fetch_add(1, Ordering::SeqCst);
         self.subs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(sid, tx);
-        self.send(format!("SUB {subject} {sid}\r\n").as_bytes())?;
-        Ok((sid, rx))
+            .insert(sid, to);
+        let group = group.map(|g| format!("{g} ")).unwrap_or_default();
+        self.send(format!("SUB {subject} {group}{sid}\r\n").as_bytes())?;
+        Ok(sid)
+    }
+
+    /// Waits until the server has read all that was sent.
+    pub(crate) fn flush(&self, wait: Duration) -> Result<(), String> {
+        let (tx, rx) = channel();
+        {
+            // (In one step, so that the answers come in the order asked.)
+            let mut all = self.pong.lock().unwrap_or_else(|e| e.into_inner());
+            all.push(tx);
+            self.send(b"PING\r\n")?;
+        }
+        rx.recv_timeout(wait)
+            .map_err(|_| "the connection to NATS is gone".to_string())
     }
 
     fn unsubscribe(&self, sid: u64) {
@@ -333,7 +402,7 @@ impl Conn {
         let _ = self.send(format!("UNSUB {sid}\r\n").as_bytes());
     }
 
-    fn publish(
+    pub(crate) fn publish(
         &self,
         subject: &str,
         reply: Option<&str>,
@@ -366,7 +435,7 @@ impl Conn {
     }
 
     /// One request, one answer.
-    fn request(
+    pub(crate) fn request(
         &self,
         subject: &str,
         headers: &[(&str, &str)],
@@ -392,7 +461,7 @@ impl Conn {
     }
 
     /// A JetStream API call: the answer's JSON, or the error it carries.
-    fn api(&self, subject: &str, body: &Value) -> Result<Value, String> {
+    pub(crate) fn api(&self, subject: &str, body: &Value) -> Result<Value, String> {
         let m = self.request(
             subject,
             &[],
@@ -435,13 +504,13 @@ fn parse_headers(b: &[u8]) -> (HashMap<String, String>, Option<u16>) {
 }
 
 /// The text of an error: its JetStream code and the description it carries.
-fn api_code(e: &str) -> u64 {
+pub(crate) fn api_code(e: &str) -> u64 {
     e.split_once('\u{1}')
         .and_then(|(c, _)| c.parse().ok())
         .unwrap_or(0)
 }
 
-fn api_text(e: &str) -> String {
+pub(crate) fn api_text(e: &str) -> String {
     e.split_once('\u{1}')
         .map(|(_, d)| d)
         .unwrap_or(e)
@@ -456,6 +525,37 @@ struct Config {
     /// The address as it may be shown: no credentials.
     shown: String,
     tls: Mutex<Option<Arc<rustls::ClientConfig>>>,
+    /// Whether a server that keeps nothing will not do.
+    needs_stream: bool,
+}
+
+/// A connection for an `events` block (`broker/nats.rs`), to the first of
+/// these that answers.
+pub(crate) fn open(
+    addrs: &[String],
+    wants_tls: bool,
+    auth: Auth,
+    allow_cleartext_auth: bool,
+) -> Result<Arc<Conn>, String> {
+    let cfg = Config {
+        auth,
+        wants_tls,
+        opts: Options {
+            allow_cleartext_auth,
+            ..Options::default()
+        },
+        shown: addrs.join(","),
+        tls: Mutex::new(None),
+        needs_stream: false,
+    };
+    let mut said = vec![];
+    for a in addrs {
+        match Conn::connect(a, &cfg) {
+            Ok(c) => return Ok(c),
+            Err(m) => said.push(m),
+        }
+    }
+    Err(said.join("; "))
 }
 
 impl Config {
@@ -573,6 +673,7 @@ impl Nats {
                 opts,
                 shown: shown.clone(),
                 tls: Mutex::new(None),
+                needs_stream: true,
             }),
             shown,
             addrs,

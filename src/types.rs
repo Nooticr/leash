@@ -653,6 +653,26 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.actions(acts, &scopes, *line);
         }
     }
+    // Where a signal goes on a message broker is a text.
+    for s in f.events.iter().flat_map(|d| &d.sends) {
+        let Some(to) = &s.to else { continue };
+        let mut scope: HashMap<String, Ty> = f
+            .texts
+            .iter()
+            .map(|x| (x.name.clone(), Some(x.ty())))
+            .collect();
+        let ty = f.signal(&s.signal).map(|x| x.ty.clone());
+        if let Some(b) = &s.bind {
+            scope.extend(came(b, ty));
+        }
+        let got = t.expr(to, &vec![scope], &mut vec![], s.line);
+        t.fits(
+            &got,
+            &Type::Text,
+            s.line,
+            &format!("where `{}` is sent", s.signal),
+        );
+    }
     // What a webhook hears is true or false, and what it says is its signal.
     for h in &f.webhooks {
         for l in &h.lines {
@@ -678,7 +698,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     &got,
                     want,
                     l.line,
-                    &format!("what the webhook emits as `{}`", l.signal),
+                    &match h.heard {
+                        Some(_) => format!("what is heard and said as `{}`", l.signal),
+                        None => format!("what the webhook emits as `{}`", l.signal),
+                    },
                 );
             }
         }

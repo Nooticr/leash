@@ -2658,11 +2658,17 @@ impl<'a> Checker<'a> {
     fn hook_of_test(&mut self, t: &TestDecl, call: &HookCall) {
         let at = format!("test \"{}\"", t.name);
         let path = &call.path;
-        let Some(hook) = crate::webhook::find(self.f, path) else {
-            let near = near(path, self.f.webhooks.iter().map(|h| h.path.as_str()));
-            self.err(call.line, format!("{at}: no webhook at \"{path}\"{near}"));
+        let Some(hook) = crate::webhook::of_call(self.f, call) else {
+            let known = self.f.webhooks.iter().filter(|h| h.heard.is_none());
+            let near = match call.block {
+                Some(_) => String::new(),
+                None => near(path, known.map(|h| h.path.as_str())),
+            };
+            let why = crate::webhook::nobody(self.f, call);
+            self.err(call.line, format!("{at}: {why}{near}"));
             return;
         };
+        let what = hook.what();
         if let crate::ast::HookBody::File(file) = &call.body {
             if let Err(why) = crate::webhook::beside(self.f, file) {
                 self.err(call.line, format!("{at}: {why}"));
@@ -2687,10 +2693,7 @@ impl<'a> Checker<'a> {
             let near = near(&call.event, events.into_iter());
             self.err(
                 call.line,
-                format!(
-                    "{at}: no line of webhook \"{path}\" hears `{}`{near}",
-                    call.event
-                ),
+                format!("{at}: no line of {what} hears `{}`{near}", call.event),
             );
             return;
         }
@@ -2704,7 +2707,7 @@ impl<'a> Checker<'a> {
             self.err(
                 call.line,
                 format!(
-                    "{at}: `{}` listens for no signal that webhook \"{path}\" says ({})",
+                    "{at}: `{}` listens for no signal that {what} says ({})",
                     t.workflow,
                     says.join(", ")
                 ),
@@ -2717,86 +2720,9 @@ impl<'a> Checker<'a> {
     fn webhooks(&mut self) {
         let mut seen: Vec<&str> = vec![];
         for h in &self.f.webhooks {
-            let what = format!("webhook \"{}\"", h.path);
-            if let Err(m) = crate::endpoint::path_ok(&h.path) {
-                self.err(h.line, format!("{what}: {m}"));
-            }
-            let door = crate::mcp::PATH;
-            if h.path == door || h.path.starts_with(&format!("{door}/")) {
-                self.err(
-                    h.line,
-                    format!("{what}: `{door}` is where a program's tools are called: give the webhook another path"),
-                );
-            }
-            if seen.contains(&h.path.as_str()) {
-                self.err(
-                    h.line,
-                    format!("{what}: another webhook is already there: one path, one service"),
-                );
-            }
-            seen.push(&h.path);
-            for w in &self.f.workflows {
-                for e in &w.body.exposes {
-                    if h.path == e.path || h.path.starts_with(&format!("{}/", e.path)) {
-                        self.err(
-                            h.line,
-                            format!("{what}: `{}` is exposed at \"{}\", and what comes after its path is its own: give the webhook another path", w.name, e.path),
-                        );
-                    }
-                }
-            }
-            let known = crate::webhook::SENDERS;
-            let own = matches!(h.from.as_str(), "header" | "token");
-            if !own && !known.contains(&h.from.as_str()) {
-                let hint = near(&h.from, known.iter().copied());
-                self.err(
-                    h.line,
-                    format!(
-                        "{what}: `{}` is not a service whose signature is known by name{hint}. These are: {}. For another that signs the body with HMAC-SHA256: `from header \"X-Acme-Signature\"`; for one that sends the key itself: `from token \"X-Gitlab-Token\"`",
-                        h.from,
-                        known.map(|k| format!("`{k}`")).join(", ")
-                    ),
-                );
-            }
-            if !own && (h.event.is_some() || h.id.is_some()) {
-                self.err(
-                    h.line,
-                    format!("{what}: where `{}` says the event and the delivery is known: `event:` and `id:` are for `from header` and `from token`", h.from),
-                );
-            }
-            for (word, name) in [
-                (
-                    if h.from == "token" {
-                        "from token"
-                    } else {
-                        "from header"
-                    },
-                    own.then_some(&h.header),
-                ),
-                ("event", h.event.as_ref()),
-                ("id", h.id.as_ref()),
-            ] {
-                let Some(name) = name else { continue };
-                let plain = !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-                if !plain {
-                    self.err(
-                        h.line,
-                        format!("{what}: `{word}` takes the name of a header, letters, digits and `-`: \"X-Acme-Signature\""),
-                    );
-                }
-            }
-            if !h
-                .key
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-            {
-                self.err(
-                    h.line,
-                    format!("{what}: `key` is the NAME of a variable on the server, in capitals (`GITHUB_SECRET`), never the key itself"),
-                );
+            let what = h.what();
+            if h.heard.is_none() {
+                self.its_door(h, &mut seen);
             }
             if !self.f.roles.contains(&h.role) {
                 let hint = near(&h.role, self.f.roles.iter().map(|r| r.as_str()));
@@ -2808,7 +2734,10 @@ impl<'a> Checker<'a> {
             if h.lines.is_empty() {
                 self.err(
                     h.line,
-                    format!("{what}: it hears nothing: `on \"issues\" i: IssueEvent emit issue_changed(i)`"),
+                    match h.heard {
+                        Some(_) => format!("{what}: it says nothing of what it hears: `on any p: Parcel emit parcel_arrived(p)`"),
+                        None => format!("{what}: it hears nothing: `on \"issues\" i: IssueEvent emit issue_changed(i)`"),
+                    },
                 );
             }
             // A line after one that takes every call of its event is never
@@ -2824,7 +2753,7 @@ impl<'a> Checker<'a> {
                 if all || (!l.events.is_empty() && left.is_empty()) {
                     self.err(
                         l.line,
-                        format!("{what}: a line above hears every call this one would: an event goes to the first line that names it and whose `where` holds"),
+                        format!("{what}: a line above hears everything this one would: an event goes to the first line that names it and whose `where` holds"),
                     );
                 }
                 if let Some(e) = l.events.iter().find(|e| e.trim().is_empty()) {
@@ -2857,6 +2786,161 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Where another service calls, whose calls are taken and what shows that
+    /// they are its own.
+    fn its_door<'h>(&mut self, h: &'h crate::ast::Webhook, seen: &mut Vec<&'h str>) {
+        let what = h.what();
+        if let Err(m) = crate::endpoint::path_ok(&h.path) {
+            self.err(h.line, format!("{what}: {m}"));
+        }
+        let door = crate::mcp::PATH;
+        if h.path == door || h.path.starts_with(&format!("{door}/")) {
+            self.err(
+                    h.line,
+                    format!("{what}: `{door}` is where a program's tools are called: give the webhook another path"),
+                );
+        }
+        if seen.contains(&h.path.as_str()) {
+            self.err(
+                h.line,
+                format!("{what}: another webhook is already there: one path, one service"),
+            );
+        }
+        seen.push(&h.path);
+        for w in &self.f.workflows {
+            for e in &w.body.exposes {
+                if h.path == e.path || h.path.starts_with(&format!("{}/", e.path)) {
+                    self.err(
+                            h.line,
+                            format!("{what}: `{}` is exposed at \"{}\", and what comes after its path is its own: give the webhook another path", w.name, e.path),
+                        );
+                }
+            }
+        }
+        let known = crate::webhook::SENDERS;
+        let own = matches!(h.from.as_str(), "header" | "token");
+        if !own && !known.contains(&h.from.as_str()) {
+            let hint = near(&h.from, known.iter().copied());
+            self.err(
+                    h.line,
+                    format!(
+                        "{what}: `{}` is not a service whose signature is known by name{hint}. These are: {}. For another that signs the body with HMAC-SHA256: `from header \"X-Acme-Signature\"`; for one that sends the key itself: `from token \"X-Gitlab-Token\"`",
+                        h.from,
+                        known.map(|k| format!("`{k}`")).join(", ")
+                    ),
+                );
+        }
+        if !own && (h.event.is_some() || h.id.is_some()) {
+            self.err(
+                    h.line,
+                    format!("{what}: where `{}` says the event and the delivery is known: `event:` and `id:` are for `from header` and `from token`", h.from),
+                );
+        }
+        for (word, name) in [
+            (
+                if h.from == "token" {
+                    "from token"
+                } else {
+                    "from header"
+                },
+                own.then_some(&h.header),
+            ),
+            ("event", h.event.as_ref()),
+            ("id", h.id.as_ref()),
+        ] {
+            let Some(name) = name else { continue };
+            let plain = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if !plain {
+                self.err(
+                        h.line,
+                        format!("{what}: `{word}` takes the name of a header, letters, digits and `-`: \"X-Acme-Signature\""),
+                    );
+            }
+        }
+        if !h
+            .key
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        {
+            self.err(
+                    h.line,
+                    format!("{what}: `key` is the NAME of a variable on the server, in capitals (`GITHUB_SECRET`), never the key itself"),
+                );
+        }
+    }
+
+    /// What an `events` block says of a message broker, whichever it is.
+    fn at_broker(&mut self, d: &crate::ast::EventsDecl) {
+        let what = format!("events {}", d.name);
+        if let Some(g) = &d.group {
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+            if g.is_empty() || g.len() > 100 || !g.chars().all(plain) {
+                self.err(
+                    d.line,
+                    format!("{what}: `group` is a name of letters, digits, `-` and `_`: `group: \"desks\"`"),
+                );
+            } else if d.hears == 0 {
+                self.err(
+                    d.line,
+                    format!("{what}: `group` says which servers share what comes, and the block hears nothing: `hear \"parcels/#\" as ...`"),
+                );
+            }
+        }
+        for s in &d.sends {
+            let Some(to) = &s.to else {
+                if let Some(b) = &s.bind {
+                    self.err(
+                        s.line,
+                        format!("{what}: `send {} {b}`: `{b}` is the value in the place it goes to, and none is said: `to \"orders/{{{b}.id}}\"`", s.signal),
+                    );
+                }
+                continue;
+            };
+            let scope: Vec<HashSet<String>> = s.bind.iter().map(|b| with_it(b)).collect();
+            self.names(to, &scope, &mut vec![], s.line);
+        }
+        let f = self.f;
+        let ears = || (f.webhooks.iter()).filter(|h| h.of(&d.name));
+        let mut seen: Vec<&str> = vec![];
+        for h in ears() {
+            for t in h.heard.iter().flat_map(|x| &x.topics) {
+                if seen.contains(&t.as_str()) {
+                    self.err(
+                        h.line,
+                        format!("{what}: \"{t}\" is heard already: what differs is said by the lines in one `hear`"),
+                    );
+                }
+                seen.push(t);
+            }
+        }
+        // What a run says, the program's own workflows are told at once: heard
+        // again from the broker, it would begin them twice.
+        let kind = d.url.as_deref().and_then(crate::broker::kind_of);
+        for s in &d.sends {
+            let Some(place) = s.to.as_ref().and_then(crate::bus::fixed) else {
+                continue;
+            };
+            let back = ears().find(|h| {
+                h.lines
+                    .iter()
+                    .any(|l| l.signal == s.signal && l.events.is_empty())
+                    && h.heard.iter().flat_map(|x| &x.topics).any(|t| match kind {
+                        Some(k) => crate::broker::fits(k, t, &place),
+                        None => *t == place,
+                    })
+            });
+            if back.is_some() {
+                self.err(
+                    s.line,
+                    format!("{what}: `{0}` goes to \"{place}\", where the program hears it and says `{0}` again: whoever listens for it here would be told twice. Let what is heard be a signal of another name", s.signal),
+                );
+            }
+        }
+    }
+
     /// An `events` block: signals there are, each once, from a source that is
     /// said.
     fn events_out(&mut self) {
@@ -2875,12 +2959,21 @@ impl<'a> Checker<'a> {
                     format!("{what}: `source` says which program its events are from, as an address with no blank in it: `source: \"https://shop.example\"`"),
                 );
             }
-            if d.sends.is_empty() {
+            if d.sends.is_empty() && d.hears == 0 {
                 self.err(
                     d.line,
                     format!("{what}: it sends nothing: `send order_placed`"),
                 );
             }
+            // Of a variable, the server says it as it begins.
+            if let Some(m) = d
+                .url
+                .as_deref()
+                .and_then(|u| crate::bus::misfit(self.f, d, u))
+            {
+                self.err(d.line, format!("{what}: {m}"));
+            }
+            self.at_broker(d);
             if let Some(k) = &d.key {
                 let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
                 if !k.chars().all(name) {
@@ -2904,11 +2997,12 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            for (i, (signal, kind, line)) in d.sends.iter().enumerate() {
+            for (i, s) in d.sends.iter().enumerate() {
+                let (signal, kind, line) = (&s.signal, &s.kind, &s.line);
                 if self.f.signal(signal).is_none() {
                     let hint = near(signal, self.f.signals.iter().map(|s| s.name.as_str()));
                     self.err(*line, format!("{what}: no signal `{signal}`{hint}"));
-                } else if d.sends[..i].iter().any(|(s, ..)| s == signal) {
+                } else if d.sends[..i].iter().any(|s| &s.signal == signal) {
                     self.err(*line, format!("{what}: `{signal}` is sent already"));
                 }
                 if kind.as_ref().is_some_and(|k| !plain(k)) {

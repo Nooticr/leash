@@ -2305,6 +2305,8 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
             text("webhook"),
             text("event")
         )
+    } else if o.contains_key("events") {
+        format!("{what}, from events {} ({})", text("events"), text("event"))
     } else if text("from") == "outside" {
         format!("{what}, from outside (said by {})", text("by"))
     } else if text("from") == "gather" {
@@ -2713,7 +2715,8 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
     let program = load(path)?;
     let file = &program.file;
     let hook = webhook::find(file, at).ok_or_else(|| {
-        let have: Vec<&str> = file.webhooks.iter().map(|h| h.path.as_str()).collect();
+        let doors = file.webhooks.iter().filter(|h| h.heard.is_none());
+        let have: Vec<&str> = doors.map(|h| h.path.as_str()).collect();
         if have.is_empty() {
             "this program has no `webhook`".to_string()
         } else {

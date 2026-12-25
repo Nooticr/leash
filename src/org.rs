@@ -99,7 +99,7 @@ fn member_json(m: &Member) -> Value {
         "uses": f.uses.iter().map(|u| json!({"member": u.member, "names": u.names})).collect::<Vec<_>>(),
         "tests": f.tests.len(),
         // Where other services say that something happened, and as what.
-        "webhooks": f.webhooks.iter().map(|h| json!({
+        "webhooks": f.webhooks.iter().filter(|h| h.heard.is_none()).map(|h| json!({
             "path": h.path, "from": h.from, "as": h.role,
             "says": h.lines.iter().map(|l| l.signal.clone()).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),

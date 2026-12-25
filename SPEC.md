@@ -13774,8 +13774,56 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
 - *Whose they are.* A tenant's events carry its name in the attribute `tenant`. In a workspace, each member sends what its own runs say.
 - `policy { egress allow […] }` holds the address as it holds any other, `leash doctor` lists it with its variables, and a server does not begin while one of them is not set.
 
-Kafka, AMQP, MQTT and gRPC are not spoken: a bridge that takes CloudEvents over HTTP stands between. (Between the members of one organization, Leash
-speaks NATS itself: `--transport`, §8.)
+(Between the members of one organization, Leash carries signals itself: `--transport`, §8.)
+
+### A message broker: `events` that sends and hears
+
+```
+events shop {
+  url:    BROKER_URL                    // mqtt(s)://  amqp(s)://  nats://  tls://  kafka(s)://
+  key:    BROKER_KEY                    // optional: name:password
+  source: "https://shop.example"
+  send order_placed o as "com.example.order.placed" to "orders/{o.city}"
+  group:  "desks"                       // optional: servers that share what comes
+  hear "parcels/#" as carrier {
+    on "com.carrier.parcel" p: Parcel where p.state != "draft" emit parcel_moved(p)
+    on "parcels/raw" p: Parcel emit parcel_moved(p)
+  }
+}
+```
+
+The same block with a broker's address. The program speaks to it itself, with nothing between.
+
+| `url` | Spoken | A place is | Heard at |
+|---|---|---|---|
+| `mqtt://`, `mqtts://` | MQTT 3.1.1, QoS 1 | a topic, `orders/eu` | a topic; `+` is one level, `#` all below |
+| `amqp://`, `amqps://` (`/vhost` after the host) | AMQP 0-9-1, as RabbitMQ has it | an exchange and a routing key, `shop/orders.eu`; or a queue, `orders` | a queue there is, `orders`; or an exchange and a key, `shop/orders.*` (`#` is any number of words), for which it makes a queue of its own |
+| `nats://`, `tls://` | NATS, with JetStream where a stream keeps the subject | a subject, `orders.eu` | a subject; `*` is one word, `>` the rest |
+| `kafka://`, `kafkas://` (several hosts, with commas between) | Kafka 2.1 and later | a topic, `orders` | a topic, whole |
+
+- *`to`* is needed for each `send`, and refused where the address is a web one. It is one text. What it reads of the value, `o`, is one word of the place: a
+  value that holds the broker's own signs (`/`, `+`, `#`; `.`, `*`, `>`) or a blank is not sent, and written down as refused. Nobody who writes a value chooses another topic with it.
+- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says (not over MQTT 3.1.1, which has none).
+  The attribute `partitionkey` of a signal is Kafka's key: events with one key stay in order.
+  It is sent once the broker says that it has it (`PUBACK`, a confirm, an `ack`), at least once and in order, as over HTTP. A topic, queue or exchange that is not there is waited for.
+- *`hear`* says the place, or several, and as which role. Its lines are those of a [webhook](#what-another-service-says-webhook): the first whose event and `where` fit says the signal, and what no
+  line hears is passed over. A message that is a CloudEvent, in either form, is known by its `type`. Any other is an event of the name of its topic, and its value is what is in it, JSON or a text.
+  `received(p)` reads the attributes, and beside them `topic`, `partitionkey` and the message's own headers, in small letters and digits.
+- *Taken once it is on disk.* The broker is told that a message was taken after its signal is kept: a stop between the two brings it again. One that comes again is known by its `source` and `id`; or by
+  the id the broker gives it (`message-id`, the place in a stream or a Kafka topic). A plain message over MQTT has none, and may begin two runs.
+- *A message that cannot be read* as the line's type is written, whole and with the reason, in `runs/events/<name>.refused.jsonl`, and the next one comes. RabbitMQ is told that it was refused, and puts it where dead letters go.
+- *Who hears.* `leash serve`; of several servers over one folder, one at a time, and another when it is gone. The broker keeps the place under a name of the folder's own (`runs/events/<name>.id`): what comes while the
+  server is down is heard when it is back. It begins with what is sent from the first time it listens. With `group:`, all the servers that name it share what comes, each message going to one. A
+  NATS subject that no stream keeps is heard only while the server runs, and a server says so. What comes belongs to the default tenant.
+- *What is in it is a stranger's*, as with a webhook, and so is its id.
+- *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
+  clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`.
+- `policy { egress allow […] }` holds each host, those that a cluster names included. The connection is a direct one: no `HTTPS_PROXY` is asked.
+- A signal that goes to a place where the program hears it and says it again is refused by the compiler: whoever listens would be told twice.
+- *In a test*, `run follow from events shop "parcels/7" "com.carrier.parcel" { number: "P1", state: "out" }` is the event that comes at that topic; with no type, `run follow from events shop "parcels/raw" Parcel { … }`
+  is a message of that value. `events shop "parcels/7" … { … }` is one that comes while the run waits.
+
+Not spoken: MQTT 5, AMQP 1.0 (Azure Service Bus, ActiveMQ), Avro and Protobuf in a message, and the brokers of the clouds that are reached by their own APIs (SQS, Pub/Sub): the first by a bridge, the last by an `api`.
 
 ### A workflow reached from outside: `expose`
 

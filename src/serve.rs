@@ -185,6 +185,37 @@ impl Server {
         }
     }
 
+    /// Hears what its `events` blocks name at a message broker, from now on.
+    /// (What comes there names no tenant: it is the default one's.)
+    fn hear_events(self: &Arc<Server>) {
+        let runs = std::path::Path::new(&self.runs);
+        for ears in crate::bus::hear::all(&self.program.file, runs) {
+            let who = match self.me.is_empty() {
+                true => String::new(),
+                false => format!("[{}] ", self.me),
+            };
+            println!("leash: {who}{}", ears.says());
+            let server = self.clone();
+            std::thread::spawn(move || {
+                ears.keep(&who, crate::serve_ops::draining, |hook, event| {
+                    use crate::bus::hear::Took;
+                    let (code, body) = hears(&server, hook, event);
+                    let why = || {
+                        body["error"]
+                            .as_str()
+                            .unwrap_or("it was not taken")
+                            .to_string()
+                    };
+                    match code {
+                        200..=299 => Took::Yes,
+                        429 | 500..=599 => Took::Yet(why()),
+                        _ => Took::Refused(why()),
+                    }
+                })
+            });
+        }
+    }
+
     /// Sends the signals its `events` blocks name, from now on.
     fn send_events(&self) -> Result<(), String> {
         let runs = std::path::Path::new(&self.runs);
@@ -1382,7 +1413,7 @@ fn build_for(
     }
     // The keys other services sign with, the same way.
     let mut hooks = std::collections::HashMap::new();
-    for h in &program.file.webhooks {
+    for h in program.file.webhooks.iter().filter(|h| h.heard.is_none()) {
         if tenant != "default" {
             break;
         }
@@ -1403,7 +1434,12 @@ fn build_for(
         hooks.insert(h.path.clone(), its);
     }
     // Where its signals go: a server that could not send them says so now.
-    if let Some(why) = program.file.events.iter().find_map(crate::bus::lacks) {
+    if let Some(why) = program
+        .file
+        .events
+        .iter()
+        .find_map(|d| crate::bus::lacks(&program.file, d))
+    {
         return Err(why);
     }
     let meet = meeting(
@@ -1482,7 +1518,11 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     }
     // With no address, it is spoken to by the one who started it.
     let heard = is_default && !addr.is_empty();
-    for h in server.program.file.webhooks.iter().filter(|_| heard) {
+    if heard {
+        server.hear_events();
+    }
+    let doors = server.program.file.webhooks.iter();
+    for h in doors.filter(|h| heard && h.heard.is_none()) {
         let scheme = crate::serve_tls::scheme();
         println!(
             "leash: {tag}webhook at {scheme}://{addr}{}{} for {}, whose calls {} `{}`",
@@ -5694,14 +5734,20 @@ fn hears(server: &Arc<Server>, hook: &crate::ast::Webhook, event: &webhook::Even
         Err(m) => {
             // The program's to mend, so it is said here too and not only to
             // the service.
-            eprintln!("leash: webhook \"{}\": {m}", hook.path);
+            // (What a broker brought, the listener writes down.)
+            if hook.heard.is_none() {
+                eprintln!("leash: webhook \"{}\": {m}", hook.path);
+            }
             return (422, json!({"error": m}));
         }
     };
     let id = told
         .id
         .unwrap_or_else(|| crate::inbox::fresh_id(&line.signal));
-    let through = json!({"webhook": hook.path, "event": event.name});
+    let through = match &hook.heard {
+        None => json!({"webhook": hook.path, "event": event.name}),
+        Some(h) => json!({"events": h.block, "event": event.name}),
+    };
     let sig = Signal::told(&line.signal, &told.value, &id, now, &told.about);
     if let Err(m) = say_to_others(server, &sig, &through) {
         return (503, json!({"error": m}));
@@ -5716,11 +5762,13 @@ fn hears(server: &Arc<Server>, hook: &crate::ast::Webhook, event: &webhook::Even
         &through,
     );
     if code >= 400 {
-        eprintln!(
-            "leash: webhook \"{}\": {}",
-            hook.path,
-            body["error"].as_str().unwrap_or("")
-        );
+        if hook.heard.is_none() {
+            eprintln!(
+                "leash: webhook \"{}\": {}",
+                hook.path,
+                body["error"].as_str().unwrap_or("")
+            );
+        }
         return (code, body);
     }
     (200, body)

@@ -877,8 +877,12 @@ fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
         "no signal `payd` (did you mean `paid`?)",
     );
     refused(
-        &with("events e { url: \"kafka://x\"  source: \"a\"  send paid }"),
+        &with("events e { url: \"ftp://x\"  source: \"a\"  send paid }"),
         "over https",
+    );
+    refused(
+        &with("events e { url: \"kafka://x\"  source: \"a\"  send paid }"),
+        "`send paid` names no topic: `send paid to \"...\"`",
     );
     refused(
         &with("events e { url: E_URL  source: \"a\"  send paid  form: both }"),

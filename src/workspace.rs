@@ -2002,7 +2002,10 @@ pub fn facts(file: &File) -> Facts {
     for h in &file.webhooks {
         f.says.extend(h.lines.iter().map(|l| Says {
             signal: l.signal.clone(),
-            workflow: format!("webhook {}", h.path),
+            workflow: match h.heard {
+                Some(_) => format!("events {}", h.path),
+                None => format!("webhook {}", h.path),
+            },
             line: l.line,
         }));
     }

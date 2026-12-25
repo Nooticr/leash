@@ -23,7 +23,10 @@
 //! says something of the address or the key, not of the event: it waits, in
 //! order, and is sent again.
 
-use crate::ast::{EventsDecl, File};
+pub mod hear;
+
+use crate::ast::{EventsDecl, Expr, File, Part, Sends};
+use crate::broker::{Address, Kind, Out, Sender, Who};
 use crate::cloudevents::Sent;
 use crate::transport::{emitted, own_id, Envelope};
 use serde_json::{json, Value};
@@ -124,6 +127,9 @@ impl Ledger {
     }
 }
 
+/// How long a connection to a broker is kept with nothing to send.
+const IDLE: Duration = Duration::from_secs(30);
+
 /// Why an event was not taken.
 enum Not {
     /// It is not what the other side reads: the next one goes.
@@ -143,6 +149,14 @@ pub struct Bus {
     tenant: String,
     /// How long each journal was when all it says had been dealt with.
     seen: HashMap<PathBuf, u64>,
+    /// The connection to a message broker, by its address and key.
+    line: Option<Open>,
+}
+
+struct Open {
+    to: (String, Option<String>),
+    out: Box<dyn Sender>,
+    at: std::time::Instant,
 }
 
 /// The blocks of a program, for the runs in this folder. Each begins to count
@@ -167,6 +181,7 @@ pub fn all(
             member: member.to_string(),
             tenant: tenant.to_string(),
             seen: HashMap::new(),
+            line: None,
         })
     };
     file.events.iter().map(of).collect()
@@ -188,27 +203,145 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// What a block lacks before it can send: said as a server begins.
-pub fn lacks(d: &EventsDecl) -> Option<String> {
+/// What a block lacks before it can send or hear: said as a server begins.
+pub fn lacks(file: &Arc<File>, d: &EventsDecl) -> Option<String> {
     let names = [&d.url_var, &d.key].into_iter().flatten();
     let gone: Vec<String> = names
         .filter(|n| var(n).is_none())
         .map(|n| format!("`{n}`"))
         .collect();
-    (!gone.is_empty()).then(|| format!("events {}: {} is not set", d.name, gone.join(" and ")))
+    let of = |why: String| Some(format!("events {}: {why}", d.name));
+    if !gone.is_empty() {
+        return of(format!("{} is not set", gone.join(" and ")));
+    }
+    let url = url(d).ok()?;
+    if let Some(why) = misfit(file, d, &url) {
+        return of(why);
+    }
+    crate::broker::kind_of(&url)?;
+    let a = address(file, d, &url);
+    a.and_then(|a| a.fit()).err().and_then(of)
+}
+
+/// The address of a block.
+fn url(d: &EventsDecl) -> Result<String, String> {
+    match (&d.url, &d.url_var) {
+        (Some(u), _) => Ok(u.clone()),
+        (None, Some(v)) => match var(v) {
+            Some(u) => Ok(u.trim().to_string()),
+            None => Err(format!("`{v}` is not set")),
+        },
+        _ => Err("it has no `url`".into()),
+    }
+}
+
+/// The address of a broker, with the key it is spoken to with and what the
+/// program may speak to.
+fn address(file: &Arc<File>, d: &EventsDecl, url: &str) -> Result<Address, String> {
+    let mut a = Address::read(url, hear::key(d)?.as_deref())?;
+    a.fence = Some(crate::data_policy::Fence::new(file, None, true));
+    Ok(a)
+}
+
+/// The place a line names, if it is the same for every value.
+pub fn fixed(to: &Expr) -> Option<String> {
+    match to {
+        Expr::Lit(Value::String(s)) => Some(s.clone()),
+        Expr::Str(parts) => (parts.iter())
+            .map(|p| match p {
+                Part::Lit(s) => Some(s.as_str()),
+                Part::Expr(_) => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+/// What a block says that the address it has cannot do.
+pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
+    let Some(kind) = crate::broker::kind_of(url) else {
+        let word = match () {
+            _ if d.hears > 0 => "hear",
+            _ if d.group.is_some() => "group",
+            _ if d.of_broker() => "to",
+            _ => return None,
+        };
+        return Some(format!(
+            "`{word}` is of a message broker, and {} is none: a broker's address begins with {}",
+            crate::net::hide(url),
+            crate::broker::NAMES
+        ));
+    };
+    if d.header.is_some() {
+        return Some(format!(
+            "`header` says where the key goes in a web request: to a broker of {} it goes as the name and the password (`{}` holds `name:password`)",
+            kind.name(),
+            d.key.as_deref().unwrap_or("EVENTS_KEY"),
+        ));
+    }
+    if d.by_headers && kind == Kind::Mqtt {
+        return Some("`form: headers`: a message of MQTT 3.1.1 has none. Leave `form` out: the event is whole in the message".into());
+    }
+    for s in &d.sends {
+        let Some(to) = &s.to else {
+            return Some(format!(
+                "`send {0}` names no {1}: `send {0} to \"...\"`",
+                s.signal,
+                kind.place()
+            ));
+        };
+        if let Some(why) = fixed(to).and_then(|p| crate::broker::bad_place(kind, &p, false)) {
+            return Some(format!("`send {} to`: {why}", s.signal));
+        }
+    }
+    for h in file.webhooks.iter().filter(|h| h.of(&d.name)) {
+        for t in h.heard.iter().flat_map(|x| &x.topics) {
+            if let Some(why) = crate::broker::bad_place(kind, t, true) {
+                return Some(format!("`hear \"{t}\"`: {why}"));
+            }
+        }
+    }
+    None
+}
+
+/// Where a signal goes on this broker. What the value fills in is one word
+/// of it: who writes the value does not say to which other topic it goes.
+fn place(file: &File, kind: Kind, s: &Sends, value: &Value) -> Result<String, String> {
+    let to = s.to.as_ref().ok_or("it names no place on the broker")?;
+    let whole = match (fixed(to), to) {
+        (Some(p), _) => p,
+        (None, Expr::Str(parts)) => {
+            let vars = match &s.bind {
+                Some(b) => json!({ b.as_str(): value }),
+                None => json!({}),
+            };
+            let mut out = String::new();
+            for p in parts {
+                match p {
+                    Part::Lit(t) => out.push_str(t),
+                    Part::Expr(e) => {
+                        let v = crate::testing::eval_in(file, e, &vars)?;
+                        let text = crate::expr::text(&v);
+                        if let Some(why) = crate::broker::bad_part(kind, &text) {
+                            return Err(format!("{text:?}, which is to stand in it, {why}"));
+                        }
+                        out.push_str(&text);
+                    }
+                }
+            }
+            out
+        }
+        _ => return Err("where it goes is one text between quotes".into()),
+    };
+    match crate::broker::bad_place(kind, &whole, false) {
+        None => Ok(whole),
+        Some(why) => Err(format!("{whole:?}: {why}")),
+    }
 }
 
 impl Bus {
     pub fn name(&self) -> &str {
         &self.decl.name
-    }
-
-    fn url(&self) -> Result<String, String> {
-        match (&self.decl.url, &self.decl.url_var) {
-            (Some(u), _) => Ok(u.clone()),
-            (None, Some(v)) => var(v).ok_or_else(|| format!("`{v}` is not set")),
-            _ => Err("it has no `url`".into()),
-        }
     }
 
     /// Sends what the journals of the folder say that was not sent yet, or
@@ -306,8 +439,11 @@ impl Bus {
                 continue;
             }
             match self.one(&env) {
-                Ok(code) => {
+                Ok((code, to)) => {
                     line["code"] = json!(code);
+                    if let Some(to) = to {
+                        line["to"] = json!(to);
+                    }
                     *n += 1;
                 }
                 Err(Not::Refused(why)) => {
@@ -353,10 +489,11 @@ impl Bus {
         Ok(n)
     }
 
-    /// Posts one event, and answers with the status it was taken under.
-    fn one(&self, env: &Envelope) -> Result<u16, Not> {
+    /// Sends one event, and answers with the status it was taken under, and
+    /// where on a broker it went.
+    fn one(&mut self, env: &Envelope) -> Result<(u16, Option<String>), Not> {
         let yet = |m: String| Not::Yet(crate::redact::text(&m), None);
-        let url = self.url().map_err(yet)?;
+        let url = url(&self.decl).map_err(yet)?;
         let what = format!("events {}", self.decl.name);
         let denied = crate::data_policy::denied_to_tool(
             &self.file,
@@ -373,8 +510,13 @@ impl Bus {
                 crate::data_policy::said_kinds(&held)
             )));
         }
+        let broker = crate::broker::kind_of(&url);
+        // (To a broker, each connection is held to it.)
         let fence = crate::data_policy::Fence::new(&self.file, None, true);
-        let _pin = fence.url(&what, &url).map_err(|r| yet(r.why))?;
+        let _pin = match broker {
+            Some(_) => None,
+            None => fence.url(&what, &url).map_err(|r| yet(r.why))?,
+        };
         let mut about = env.about.clone();
         if self.tenant != crate::tenant::DEFAULT {
             about
@@ -407,6 +549,27 @@ impl Bus {
                 (vec![("content-type".into(), kind.to_string())], body)
             }
         };
+        if let Some(kind) = broker {
+            let line =
+                (self.decl.sends(&env.signal)).ok_or_else(|| yet("it is not sent".into()))?;
+            let to = place(&self.file, kind, line, &env.value)
+                .map_err(|m| Not::Refused(format!("where it goes: {m}")))?;
+            // A broker that takes an id once is told whose it is.
+            let id = match kind {
+                Kind::Nats => format!("{} {} {id}", sent.kind, sent.source),
+                _ => id.clone(),
+            };
+            let key = about.more.get("partitionkey").cloned();
+            let m = Out {
+                to: &to,
+                key: key.as_deref(),
+                id: &id,
+                headers: &headers,
+                body: &body,
+            };
+            self.give(&url, &m)?;
+            return Ok((200, Some(to)));
+        }
         if let Some(name) = &self.decl.key {
             let key = var(name).ok_or_else(|| yet(format!("`{name}` is not set")))?;
             let key = key.trim();
@@ -433,9 +596,52 @@ impl Bus {
             )
         };
         match code {
-            200..=299 => Ok(code),
+            200..=299 => Ok((code, None)),
             400 | 413 | 415 | 422 => Err(Not::Refused(why())),
             _ => Err(Not::Yet(why(), wait)),
+        }
+    }
+
+    /// Gives a message to the broker, over the connection there is, or a new
+    /// one where that has ended meanwhile.
+    fn give(&mut self, url: &str, m: &Out) -> Result<(), Not> {
+        let of = |not: crate::broker::Not| match not {
+            crate::broker::Not::Refused(m) => Not::Refused(crate::redact::text(&m)),
+            crate::broker::Not::Yet(m) => Not::Yet(crate::redact::text(&m), None),
+        };
+        let yet = |m: String| Not::Yet(crate::redact::text(&m), None);
+        let to = (url.to_string(), hear::key(&self.decl).map_err(yet)?);
+        if let Some(mut open) = self.line.take().filter(|o| o.to == to) {
+            match open.out.send(m) {
+                Err(crate::broker::Not::Yet(_)) => {}
+                said => {
+                    open.at = std::time::Instant::now();
+                    self.line = Some(open);
+                    return said.map_err(of);
+                }
+            }
+        }
+        let a = address(&self.file, &self.decl, url).map_err(yet)?;
+        let who = Who {
+            own: match self.runs.as_os_str().is_empty() {
+                true => crate::inbox::fresh_id("leash").replace('/', "-"),
+                false => hear::own(&self.runs, &self.decl.name, "out").map_err(yet)?,
+            },
+            group: None,
+        };
+        let mut out = crate::broker::sender(&a, &who).map_err(yet)?;
+        let said = out.send(m);
+        if !matches!(said, Err(crate::broker::Not::Yet(_))) {
+            let at = std::time::Instant::now();
+            self.line = Some(Open { to, out, at });
+        }
+        said.map_err(of)
+    }
+
+    /// Lets go of a connection that nothing was sent over for a while.
+    fn rest(&mut self) {
+        if self.line.as_ref().is_some_and(|o| o.at.elapsed() > IDLE) {
+            self.line = None;
         }
     }
 }
@@ -466,6 +672,7 @@ pub fn keep_sending(mut bus: Bus, wake: std::sync::mpsc::Receiver<()>, who: &str
                 continue;
             }
         }
+        bus.rest();
         // (Nobody left to wake it: the look now and then stays.)
         if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(LOOK) {
             std::thread::sleep(LOOK);

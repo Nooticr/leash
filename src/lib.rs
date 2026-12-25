@@ -22,6 +22,7 @@ pub mod away;
 mod bell;
 mod beside;
 pub mod board;
+pub mod broker;
 pub mod builtin;
 pub mod bus;
 mod by_provider;
@@ -4589,7 +4590,7 @@ impl Program {
             }
         }
         // What the calls of another service are signed with, the same way.
-        for h in &self.file.webhooks {
+        for h in self.file.webhooks.iter().filter(|h| h.heard.is_none()) {
             out.push(Need {
                 what: format!("webhook {}", h.path),
                 var: h.key.clone(),

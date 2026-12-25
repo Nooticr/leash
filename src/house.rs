@@ -511,6 +511,7 @@ fn probe(file: &File) -> Vec<String> {
     p.policy_gate_lines.clear();
     p.signals.clear();
     p.webhooks.clear();
+    p.events.clear();
     p.rule_sets.clear();
     p.agents = vec![AgentDecl {
         name: "house_probe".into(),

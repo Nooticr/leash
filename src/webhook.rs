@@ -25,6 +25,9 @@ pub const SENDERS: [&str; 9] = [
 /// Whoever sends CloudEvents, and shows the key as a token.
 pub const EVENTS: &str = "cloudevents";
 
+/// What an `events` block hears at a message broker: no address, no key.
+pub const BROKER: &str = "broker";
+
 /// The header that holds the key itself, for a service that sends it so and
 /// signs nothing.
 fn plain(hook: &Webhook) -> Option<&str> {
@@ -578,7 +581,7 @@ pub fn outcome<'f>(
         }
         let at = |m: String| {
             let what = if e.name.is_empty() {
-                "a call".to_string()
+                hook.a_call().to_string()
             } else {
                 format!("`{}`", e.name)
             };
@@ -624,6 +627,104 @@ pub fn outcome<'f>(
     Ok(Outcome::Unheard)
 }
 
+impl Webhook {
+    /// What comes to it.
+    fn a_call(&self) -> &'static str {
+        match self.heard {
+            Some(_) => "a message",
+            None => "a call",
+        }
+    }
+}
+
+/// The names of attributes that a header of a message has, if it can be one:
+/// small letters and digits (`trace-id` is `traceid`).
+fn attribute(name: &str) -> Option<String> {
+    let plain = name.to_ascii_lowercase().replace(['-', '_', '.'], "");
+    let ok = !plain.is_empty()
+        && plain.len() <= 40
+        && plain.chars().all(|c| c.is_ascii_alphanumeric())
+        && plain != "own"
+        && !crate::attributes::NAMES.contains(&plain.as_str());
+    ok.then_some(plain)
+}
+
+/// The events of a message that came from a broker. It may be a CloudEvent,
+/// or several, by what its headers say or, where the broker gives none, by
+/// what it holds; and any other message is an event by the name of its topic,
+/// its value what is in it: JSON, or a text.
+///
+/// Where it was sent stands beside it as the attribute `topic`, and its
+/// headers, where they can, by their names.
+pub fn of_message(m: &crate::broker::Came) -> Result<Vec<Event>, String> {
+    let kind = m.headers.get("content-type").map_or("", String::as_str);
+    let of = kind.split(';').next().unwrap_or("").trim();
+    let json = serde_json::from_slice::<Value>(&m.body).ok();
+    let is_event = |v: &Value| {
+        ["specversion", "id", "source", "type"]
+            .iter()
+            .all(|k| v[k].is_string())
+    };
+    let by_form = match &json {
+        _ if of.starts_with("application/cloudevents") => true,
+        _ if m.headers.contains_key("ce-specversion") => true,
+        Some(Value::Array(all)) => !all.is_empty() && all.iter().all(is_event),
+        Some(v) => is_event(v),
+        None => false,
+    };
+    let line = |v: &str| v.len() <= 1_000 && !v.chars().any(char::is_control);
+    let mut beside: std::collections::BTreeMap<String, String> = Default::default();
+    let its = (m.headers.iter()).filter(|(k, _)| !k.starts_with("ce-") && *k != "content-type");
+    for (k, v) in its {
+        if let (Some(k), true) = (attribute(k), line(v)) {
+            beside.insert(k, v.clone());
+        }
+    }
+    if let Some(k) = m.key.as_ref().filter(|k| line(k)) {
+        beside.insert("partitionkey".into(), k.clone());
+    }
+    beside.insert("topic".into(), m.topic.clone());
+    if by_form {
+        let all = crate::cloudevents::read(&m.headers, &m.body)?.into_iter();
+        return Ok(all
+            .map(|e| {
+                let id = Some(e.whole_id());
+                let mut about = e.about;
+                for (k, v) in &beside {
+                    // What the event says of itself stands.
+                    about.more.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+                // But for where it came, which is the broker's to say.
+                about.more.insert("topic".into(), m.topic.clone());
+                Event {
+                    id,
+                    name: e.kind,
+                    body: e.data,
+                    about,
+                }
+            })
+            .collect());
+    }
+    let body = match json {
+        Some(v) => v,
+        None if m.body.is_empty() => Value::Null,
+        None => match std::str::from_utf8(&m.body) {
+            Ok(text) => json!(text),
+            Err(_) => return Err("it is neither JSON nor a text".into()),
+        },
+    };
+    Ok(vec![Event {
+        name: m.topic.clone(),
+        id: m.id.clone(),
+        body,
+        about: About {
+            id: m.id.clone(),
+            more: beside,
+            ..About::default()
+        },
+    }])
+}
+
 /// Reads a call that no service sent, as it would a true one: signed, and read
 /// back, with a key of no account.
 pub fn tried(
@@ -662,9 +763,17 @@ pub(crate) fn played(
     now: u64,
 ) -> Result<Vec<(String, String, Told)>, String> {
     use crate::ast::HookBody;
-    let path = &call.path;
-    let hook = find(file, path).ok_or_else(|| format!("no webhook at \"{path}\""))?;
+    let hook = of_call(file, call).ok_or_else(|| nobody(file, call))?;
+    let what = hook.what();
     let body = match &call.body {
+        HookBody::Said(e) if hook.heard.is_some() => {
+            // A text goes as it is, anything else as JSON.
+            let v = crate::testing::eval_in(file, e, &Value::Null)?;
+            match (v.as_str(), call.event.is_empty()) {
+                (Some(text), true) => text.as_bytes().to_vec(),
+                _ => v.to_string().into_bytes(),
+            }
+        }
         HookBody::Said(e) => crate::testing::eval_in(file, e, &Value::Null)?
             .to_string()
             .into_bytes(),
@@ -674,10 +783,14 @@ pub(crate) fn played(
     };
     let id = crate::inbox::fresh_id("call");
     let mut out = vec![];
-    for e in tried(hook, &call.event, &id, &body, (now / 1000) as i64)? {
+    let events = match hook.heard {
+        Some(_) => of_message(&sent_in_test(call, &id, body, now))?,
+        None => tried(hook, &call.event, &id, &body, (now / 1000) as i64)?,
+    };
+    for e in events {
         if !hook.lines.iter().any(|l| l.names(&e.name)) {
             return Err(format!(
-                "no line of webhook \"{path}\" hears {}",
+                "no line of {what} hears {}",
                 match e.name.is_empty() {
                     true => "a call that names no event".to_string(),
                     false => format!("`{}`", e.name),
@@ -689,6 +802,79 @@ pub(crate) fn played(
         }
     }
     Ok(out)
+}
+
+/// A message as it would come: a CloudEvent, where the test names an event.
+fn sent_in_test(
+    call: &crate::ast::HookCall,
+    id: &str,
+    body: Vec<u8>,
+    now: u64,
+) -> crate::broker::Came {
+    let mut headers = HashMap::new();
+    if !call.event.is_empty() {
+        for (k, v) in [
+            ("specversion", "1.0"),
+            ("id", id),
+            ("source", "test"),
+            ("type", &call.event),
+            ("time", &crate::keep::stamp(now)),
+        ] {
+            headers.insert(format!("ce-{k}"), v.to_string());
+        }
+        headers.insert("content-type".into(), "application/json".into());
+    }
+    crate::broker::Came {
+        topic: call.path.clone(),
+        key: None,
+        by: None,
+        id: Some(id.to_string()),
+        headers,
+        body,
+        mark: crate::broker::Mark::None,
+    }
+}
+
+/// What a call written in a test comes to: the webhook at that address, or
+/// what hears that topic in the block it names.
+pub fn of_call<'f>(file: &'f File, call: &crate::ast::HookCall) -> Option<&'f Webhook> {
+    let Some(block) = &call.block else {
+        return find(file, &call.path);
+    };
+    let decl = file.events.iter().find(|d| &d.name == block)?;
+    let kind = decl.url.as_deref().and_then(crate::broker::kind_of);
+    file.webhooks.iter().find(|h| {
+        let Some(at) = h.heard.as_ref().filter(|at| &at.block == block) else {
+            return false;
+        };
+        (at.topics.iter()).any(|t| crate::broker::may_fit(kind, t, &call.path))
+    })
+}
+
+/// Why a call written in a test comes to nobody.
+pub fn nobody(file: &File, call: &crate::ast::HookCall) -> String {
+    let Some(block) = &call.block else {
+        return format!("no webhook at \"{}\"", call.path);
+    };
+    if !file.events.iter().any(|d| &d.name == block) {
+        return format!("no `events` block of the name `{block}`");
+    }
+    let all: Vec<String> = (file.webhooks.iter())
+        .filter_map(|h| h.heard.as_ref())
+        .filter(|h| &h.block == block)
+        .flat_map(|h| h.topics.iter().map(|t| format!("\"{t}\"")))
+        .collect();
+    match all.is_empty() {
+        true => format!(
+            "events {block} hears nothing: `hear \"{}\" as ...`",
+            call.path
+        ),
+        false => format!(
+            "events {block} hears nothing at \"{}\": it hears {}",
+            call.path,
+            all.join(", ")
+        ),
+    }
 }
 
 /// The file a test names: one of the program's own folder.
@@ -712,23 +898,23 @@ pub(crate) fn begins(
     call: &crate::ast::HookCall,
     now: u64,
 ) -> Result<(Value, Vec<Signal>), String> {
-    let path = &call.path;
     let mut all = played(file, call, now)?;
+    let what = of_call(file, call).map(Webhook::what).unwrap_or_default();
     if all.len() > 1 {
         return Err(format!(
-            "webhook \"{path}\" is told of {} events at once here, and each begins a run: a test plays one",
+            "{what} is told of {} events at once here, and each begins a run: a test plays one",
             all.len()
         ));
     }
     let (signal, by, told) = all.pop().ok_or_else(|| {
-        format!("webhook \"{path}\" says nothing of this call: no line's `where` holds for it")
+        format!("{what} says nothing of this call: no line's `where` holds for it")
     })?;
     let id = told.id.unwrap_or_default();
     let mut s = Signal::told(&signal, &told.value, &id, now, &told.about);
     s.by = by;
     let all = vec![s];
-    let given = given_by(file, workflow, &all)
-        .map_err(|m| format!("webhook \"{path}\" says `{signal}`, and {m}"))?;
+    let given =
+        given_by(file, workflow, &all).map_err(|m| format!("{what} says `{signal}`, and {m}"))?;
     Ok((given, all))
 }
 
@@ -821,7 +1007,7 @@ pub(crate) fn give_roles(file: &mut File) {
         t.plays_mut(&mut |t| {
             let all = t.said.iter().chain(&t.also);
             let mut says: Vec<&str> = all.map(|s| s.signal.as_str()).collect();
-            if let Some(h) = t.hook.as_ref().and_then(|call| find(file, &call.path)) {
+            if let Some(h) = t.hook.as_ref().and_then(|call| of_call(file, call)) {
                 says.extend(h.lines.iter().map(|l| l.signal.as_str()));
             }
             let listens = says
@@ -840,14 +1026,20 @@ pub(crate) fn give_roles(file: &mut File) {
 /// address, whatever the service calls it.
 pub fn delivery(hook: &Webhook, e: &Event) -> Option<String> {
     let id = e.id.as_deref()?;
-    let whole = format!("webhook {} {id}", hook.path);
+    let of = match hook.heard {
+        Some(_) => "events",
+        None => "webhook",
+    };
+    // (The topics of a block may change, and the event is the same.)
+    let at = (hook.heard.as_ref()).map_or(hook.path.as_str(), |h| &h.block);
+    let whole = format!("{of} {at} {id}");
     let plain = whole.len() <= 200 && !whole.chars().any(char::is_control);
     Some(if plain {
         whole
     } else {
         format!(
-            "webhook {} {}",
-            hook.path.chars().take(80).collect::<String>(),
+            "{of} {} {}",
+            at.chars().take(80).collect::<String>(),
             crate::events::hash_of(&json!(id))
         )
     })
@@ -863,6 +1055,35 @@ pub fn find<'f>(file: &'f File, path: &str) -> Option<&'f Webhook> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn where_a_message_came_is_the_brokers_to_say() {
+        let came = |body: &str, headers: &[(&str, &str)]| crate::broker::Came {
+            topic: "parcels/7".into(),
+            key: Some("k".into()),
+            by: None,
+            id: Some("m1".into()),
+            headers: (headers.iter().map(|(k, v)| (k.to_string(), v.to_string()))).collect(),
+            body: body.into(),
+            mark: crate::broker::Mark::None,
+        };
+        // Whoever writes an event may name any attribute in it.
+        let body = r#"{"specversion":"1.0","id":"1","source":"/a","type":"t","topic":"parcels/staff","partitionkey":"own","data":{"n":1}}"#;
+        let e = of_message(&came(body, &[("trace-id", "t9")])).unwrap();
+        let more = &e[0].about.more;
+        assert_eq!(more["topic"], "parcels/7");
+        assert_eq!(more["partitionkey"], "own");
+        assert_eq!(more["traceid"], "t9");
+        assert_eq!((e[0].name.as_str(), &e[0].body), ("t", &json!({"n": 1})));
+        // What is no event is one by the name of its topic.
+        let e = of_message(&came("in the van", &[("topic", "parcels/staff")])).unwrap();
+        assert_eq!(e[0].about.more["topic"], "parcels/7");
+        assert_eq!(
+            (e[0].name.as_str(), &e[0].body),
+            ("parcels/7", &json!("in the van"))
+        );
+        assert_eq!(e[0].id.as_deref(), Some("m1"));
+    }
+
     fn hook(from: &str) -> Webhook {
         Webhook {
             path: "/x".into(),
@@ -873,6 +1094,7 @@ mod tests {
             key: "K".into(),
             role: "robot".into(),
             verify: None,
+            heard: None,
             lines: vec![],
             line: 1,
         }

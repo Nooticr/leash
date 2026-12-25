@@ -1593,16 +1593,44 @@ pub struct EventsDecl {
     /// `ids: own`: an event has the id its signal was given, as it is, with
     /// nothing before it; unsaid (`whole`), `order_placed/A-17`.
     pub own_ids: bool,
-    /// Each signal, and the `type` its events have: its name when unsaid.
-    pub sends: Vec<(String, Option<String>, usize)>,
+    /// `group: "desks"`: what several servers hear a broker under, each
+    /// message going to one of them.
+    pub group: Option<String>,
+    pub sends: Vec<Sends>,
+    /// What it hears (`hear "parcels/#" as carrier { ... }`) stands among the
+    /// webhooks of the program, each with its `heard`: here, how many.
+    pub hears: usize,
+    pub line: usize,
+}
+
+/// `send order_placed o as "com.example.order.placed" to "orders/{o.id}"`.
+#[derive(Debug, Clone)]
+pub struct Sends {
+    pub signal: String,
+    /// What the value is called in the place it goes to.
+    pub bind: Option<String>,
+    /// The `type` its events have: the signal's name when unsaid.
+    pub kind: Option<String>,
+    /// The topic, the queue or the subject, on a message broker.
+    pub to: Option<Expr>,
     pub line: usize,
 }
 
 impl EventsDecl {
+    /// How the events of a signal go, if they do.
+    pub fn sends(&self, signal: &str) -> Option<&Sends> {
+        self.sends.iter().find(|s| s.signal == signal)
+    }
+
     /// The `type` of the events of a signal, if it is sent.
     pub fn kind_of(&self, signal: &str) -> Option<&str> {
-        let (s, kind, _) = self.sends.iter().find(|(s, ..)| s == signal)?;
-        Some(kind.as_deref().unwrap_or(s))
+        let s = self.sends(signal)?;
+        Some(s.kind.as_deref().unwrap_or(&s.signal))
+    }
+
+    /// Whether it says something that only a message broker has.
+    pub fn of_broker(&self) -> bool {
+        self.hears > 0 || self.group.is_some() || self.sends.iter().any(|s| s.to.is_some())
     }
 }
 
@@ -1633,8 +1661,34 @@ pub struct Webhook {
     /// `verify: WHATSAPP_VERIFY`: the variable that holds the word a service
     /// says when it first looks at the address (`GET ?hub.challenge=...`).
     pub verify: Option<String>,
+    /// Of an `events` block: what it hears at a message broker. No address of
+    /// the server is this one's then, and no key.
+    pub heard: Option<Hears>,
     pub lines: Vec<Heard>,
     pub line: usize,
+}
+
+/// `hear "parcels/#", "letters/#" as carrier { ... }`, in `events shop`.
+#[derive(Debug, Clone)]
+pub struct Hears {
+    pub block: String,
+    pub topics: Vec<String>,
+}
+
+impl Webhook {
+    /// Whether it is what this `events` block hears.
+    pub fn of(&self, block: &str) -> bool {
+        self.heard.as_ref().is_some_and(|h| h.block == block)
+    }
+
+    /// What it is, for whoever reads of it: `webhook "/github"`, or `events
+    /// shop, hear "parcels/#"`.
+    pub fn what(&self) -> String {
+        match &self.heard {
+            None => format!("webhook \"{}\"", self.path),
+            Some(_) => format!("events {}", self.path),
+        }
+    }
 }
 
 /// `on "pull_request" p: PullEvent where p.action == "opened" emit
@@ -6554,6 +6608,9 @@ pub struct TestDecl {
 #[derive(Debug, Clone)]
 pub struct HookCall {
     pub path: String,
+    /// `events shop "parcels/7" ...`: of a broker, the block that hears it;
+    /// the topic is the `path`.
+    pub block: Option<String>,
     /// What the service says happened, where it says so in a header.
     pub event: String,
     pub body: HookBody,

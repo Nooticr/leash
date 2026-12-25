@@ -687,7 +687,7 @@ pub fn all(file: &File) -> Vec<(&Workflow, &Expose)> {
 /// Whether a program can be reached by others than its operator: a workflow
 /// is exposed, or another service calls it.
 pub fn has_door(file: &File) -> bool {
-    !file.webhooks.is_empty()
+    file.webhooks.iter().any(|h| h.heard.is_none())
         || file
             .workflows
             .iter()

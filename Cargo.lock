@@ -1111,6 +1111,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustyline",
+ "ruzstd",
  "serde_json",
  "sha2 0.10.9",
  "sha3",
@@ -1908,6 +1909,15 @@ dependencies = [
  "unicode-width",
  "utf8parse",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]

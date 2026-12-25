@@ -252,8 +252,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     } else {
                         l.events.join(", ")
                     };
-                    it.facts
-                        .push(("said by".into(), format!("webhook {} ({what})", h.path)));
+                    it.facts.push((
+                        "said by".into(),
+                        match h.heard {
+                            Some(_) => format!("events {} ({what})", h.path),
+                            None => format!("webhook {} ({what})", h.path),
+                        },
+                    ));
                 }
             }
         }
