@@ -1,0 +1,69 @@
+// E32 Content Enricher: the page's own example (queue EntityIDs, a table, queue EntityUpdates), and its other sources.
+use roles { owner, clerk }
+
+type EntityId { id: Text }
+type Entity   { id: Text, Amount: Text, Type: Text, Customer: Text }
+type Update   { id: Text, Amount: Text, Type: Text, Customer: Text, at: Text }
+
+queue entity_ids:     EntityId by id
+queue entity_updates: Update by id
+
+api table {
+  url: "http://127.0.0.1:21494"
+  tool batch_get(ids: List<Text>) -> List<Entity>  reads post "/batch"  "The entities of these ids; an id that is not there gives none."
+}
+
+// batches of up to ten; an id the table does not know is said, and gives no message
+workflow enrich() -> Int {
+  on ready entity_ids as owner
+  batch = for e in entity_ids.ready limit 10 { yield e.id }
+  if batch.is_empty { return 0 }
+  call batch_get(ids: batch) -> found: List<Entity>
+  let at = now()
+  for id in batch {
+    let e = found.find(f => f.id == id)
+    if e == none { close entity_ids EntityId { id: id } blocked "no such entity" } else {
+      add entity_updates Update { id: id, Amount: e.Amount, Type: e.Type, Customer: e.Customer, at: at }
+      close entity_ids EntityId { id: id } done
+    }
+  }
+  return found.len
+}
+
+workflow put(ids: List<Text>) -> Int { for id in ids { add entity_ids EntityId { id: id } }  return ids.len }
+
+test "two ids, enriched from the table; a third is unknown" {
+  clock "2026-12-15T10:00:00Z"
+  tool batch_get returns [Entity { id: "123", Amount: "12.34", Type: "Order", Customer: "Pete's Pizza" }, Entity { id: "456", Amount: "22.22", Type: "Order", Customer: "Mary's Muffins" }]
+  run put(ids: ["123", "456", "789"]) as owner
+  run enrich() as owner
+  expect called batch_get(ids: ["123", "456", "789"]) 1 times
+  expect entity_updates.len == 2
+  expect entity_updates.at(2)?.Customer == "Mary's Muffins"
+  expect entity_updates.first.at == "2026-12-15T10:00:00Z"
+  expect entity_ids.count(i => i.state == "blocked") == 1
+}
+
+// ---- the other sources: computation, a file, the environment, a person
+type Address { id: Text, name: Text, zip: Text, city: Text? }
+type Full    { id: Text, name: Text, zip: Text, city: Text, state: Text, size: Int, seen: Text }
+type Zip     { zip: Text, state: Text, name: Text }
+
+fn state_of(zip: Text) -> Text? = Zip.from_csv(read("data/zips.csv")).find(z => z.zip == zip)?.name
+
+workflow complete(a: Address) -> Full {
+  access { run: [owner]  decide: [clerk] }
+  let at = now()
+  city = if a.city == none {
+    ask clerk -> typed: Text { label: "The city of this customer is missing"  show: a }
+    yield typed
+  } else { yield a.city }
+  return Full { id: a.id, name: a.name, zip: a.zip, city: city, state: state_of(a.zip) ?? "?", size: (a.name + a.zip + city).len, seen: at }
+}
+
+test "state from a file, size computed, time from the machine, city from a person" {
+  clock "2026-12-15T10:00:00Z"
+  run complete(a: Address { id: "a1", name: "Ana", zip: "94105", city: none }) as owner
+  answer typed with provide "San Francisco"
+  expect result == Full { id: "a1", name: "Ana", zip: "94105", city: "San Francisco", state: "California", size: 21, seen: "2026-12-15T10:00:00Z" }
+}

@@ -1,0 +1,91 @@
+// E28: the list of steps is worked out for each message, goes with it, and each step hands it to the next on the list.
+use roles { owner, plant }
+
+type Step = "decrypt" | "check" | "translate" | "store"
+type Msg { id: Text, body: Text, sealed: Bool, lang: Text }
+type Routed { msg: Msg, slip: List<Step>, done: List<Step> }
+
+signal msg_in: Msg
+signal routed: Routed
+signal finished: Routed
+
+fn when(on: Bool, s: Step) -> List<Step> = if on { [s] } else { [] }
+fn slip_for(m: Msg) -> List<Step> =
+  when(m.sealed, "decrypt") + when(true, "check") + when(m.lang != "en", "translate") + when(true, "store")
+
+fn passed_on(r: Routed, m: Msg) -> Routed =
+  Routed { msg: m, slip: r.slip.skip(1), done: r.done + r.slip.take(1) }
+
+// computes the slip, and sends the message to the first step
+// (Written `x.slip.first != "decrypt"`. What may be none is not compared here either, since.)
+workflow begin(m: Msg) -> Int {
+  on signal msg_in as plant
+  let r = Routed { msg: m, slip: slip_for(m), done: [] }
+  if r.slip.is_empty { emit finished(r) } else { emit routed(r) }
+  return r.slip.len
+}
+
+// each component reads the slip: is it my turn? it does its part and passes the message on
+workflow decrypt(r: Routed) -> Text {
+  on signal routed as plant skip x when !x.slip.take(1).contains("decrypt")
+  depth: 10
+  run next(passed_on(r, r.msg.with_body("open:{r.msg.body}")))
+  return "decrypt"
+}
+workflow check(r: Routed) -> Text {
+  on signal routed as plant skip x when !x.slip.take(1).contains("check")
+  depth: 10
+  ensure r.msg.body.contains("open") || !r.msg.sealed else "it is still sealed"
+  run next(passed_on(r, r.msg))
+  return "check"
+}
+workflow translate(r: Routed) -> Text {
+  on signal routed as plant skip x when !x.slip.take(1).contains("translate")
+  depth: 10
+  run next(passed_on(r, r.msg.with_body("en:{r.msg.body}")))
+  return "translate"
+}
+workflow store(r: Routed) -> Text {
+  on signal routed as plant skip x when !x.slip.take(1).contains("store")
+  depth: 10
+  run next(passed_on(r, r.msg))
+  return "store"
+}
+workflow next(r: Routed) -> Int {
+  if r.slip.is_empty { emit finished(r) } else { emit routed(r) }
+  return r.slip.len
+}
+impl Msg { fn with_body(self, b: Text) -> Msg = Msg { ...self, body: b } }
+
+// the same from one place: the slip is a list of the run
+workflow through(m: Msg) -> Text {
+  for s in slip_for(m) {
+    match s {
+      "decrypt" => { say "decrypt" }
+      "check" => { say "check" }
+      "translate" => { say "translate" }
+      "store" => { say "store" }
+    }
+  }
+  return slip_for(m).join(">")
+}
+
+test "each message has its own slip" {
+  run through(m: { id: "1", body: "x", sealed: true, lang: "fr" }) as owner
+  expect result == "decrypt>check>translate>store"
+  expect said "translate"
+}
+test "a shorter one" {
+  run through(m: { id: "2", body: "x", sealed: false, lang: "en" }) as owner
+  expect result == "check>store"
+  expect !said "translate"
+}
+test "a step passes it to the next of the list" {
+  run decrypt(r: { msg: { id: "1", body: "x", sealed: true, lang: "en" }, slip: ["decrypt", "check", "store"], done: [] }) as plant
+  expect emitted routed(slip: ["check", "store"], done: ["decrypt"])
+}
+test "a step that fails does not pass it on" {
+  run check(r: { msg: { id: "1", body: "x", sealed: true, lang: "en" }, slip: ["check", "store"], done: [] }) as plant
+  expect failed "still sealed"
+  expect !emitted routed
+}

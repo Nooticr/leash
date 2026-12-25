@@ -1,0 +1,80 @@
+// E28 Routing Slip.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Step = "decrypt" | "authenticate" | "dedup" | "enrich"
+type Message { id: Text, text: Text, encrypted: Bool, partner: Bool }
+type Travelling { message: Message, slip: List<Step>, done: List<Text> }
+
+// "a special component into the beginning of the process that computes the list of required steps for each message"
+fn slip_of(m: Message) -> List<Step> =
+  (if m.encrypted { ["decrypt"] } else { [] }).union(if m.partner { ["authenticate"] } else { [] }).union(["dedup"])
+
+// A. The slip travels with the message, and each component passes it to the next: a signal is the channel between them.
+signal go: Travelling
+signal finished: Travelling
+fn next(t: Travelling, by: Text, text: Text) -> Travelling = Travelling { ...t, message: Message { ...t.message, text: text }, slip: t.slip.skip(1), done: t.done.union([by]) }
+
+workflow enter(m: Message) -> List<Step> {
+  let slip = slip_of(m)
+  emit go(Travelling { message: m, slip: slip, done: [] })
+  return slip
+}
+// (Written `t.slip.first != "decrypt"`. What may be none is not compared here either, since.)
+workflow decrypt(t: Travelling) -> Text {
+  on signal go as system skip t when !t.slip.take(1).contains("decrypt")
+  depth: 10
+  let after = next(t, "decrypt", t.message.text.upper)
+  if after.slip.is_empty { emit finished(after) } else { emit go(after) }
+  return "ok"
+}
+workflow authenticate(t: Travelling) -> Text {
+  on signal go as system skip t when !t.slip.take(1).contains("authenticate")
+  depth: 10
+  let after = next(t, "authenticate", "{t.message.text}!")
+  if after.slip.is_empty { emit finished(after) } else { emit go(after) }
+  return "ok"
+}
+workflow dedup(t: Travelling) -> Text {
+  on signal go as system skip t when !t.slip.take(1).contains("dedup")
+  depth: 10
+  let after = next(t, "dedup", t.message.text)
+  if after.slip.is_empty { emit finished(after) } else { emit go(after) }
+  return "ok"
+}
+test "the slip is computed from the message" {
+  run enter(m: Message { id: "1", text: "abc", encrypted: true, partner: true }) as system
+  expect result == ["decrypt", "authenticate", "dedup"]
+  expect begun decrypt
+  expect begun authenticate 0 times
+}
+test "each passes it to the next, and the last one is done" {
+  run authenticate(t: Travelling { message: { id: "1", text: "abc", encrypted: false, partner: true }, slip: ["authenticate", "dedup"], done: ["decrypt"] }) as system
+  expect begun dedup
+  expect begun decrypt 0 times
+  expect !emitted finished
+  run dedup(t: Travelling { message: { id: "1", text: "abc", encrypted: false, partner: true }, slip: ["dedup"], done: ["decrypt", "authenticate"] }) as system
+  expect emitted finished
+}
+
+// B. One workflow walks the slip. The steps are addresses of other systems, unknown when this was written.
+type Text1 { text: Text }
+api steps { tries: 1  tool process(to: Url, message: Text1) -> Text1 once post "{to}" body message "One step of processing." }
+workflow walk(text: Text, slip: List<Url>) -> Text {
+  let out = for to in slip {
+    call process(to: to, message: Text1 { text: previous(got)?.text ?? text }) -> got: Text1
+    yield got.text
+  }
+  return out.last ?? text
+}
+test "through each in turn, with what the one before made" {
+  run walk(text: "m", slip: ["http://127.0.0.1/step/a", "http://127.0.0.1/step/b"]) as system
+  tool process when to == "http://127.0.0.1/step/a" returns Text1 { text: "m>a" }
+  tool process when to == "http://127.0.0.1/step/b" && message.text == "m>a" returns Text1 { text: "m>a>b" }
+  expect result == "m>a>b"
+}
+test "a step that fails: the ones after it never see the message" {
+  run walk(text: "m", slip: ["http://127.0.0.1/step/a", "http://127.0.0.1/step/b"]) as system
+  tool process when to == "http://127.0.0.1/step/a" fails "422 no"
+  expect failed
+  expect called process 1 times
+}

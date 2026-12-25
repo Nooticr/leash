@@ -1,0 +1,22 @@
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:21301"
+  tool a() -> Text get "/a" "A."
+  tool b() -> Text get "/b" "B."
+}
+workflow two() -> Text {
+  call a() -> x: Text
+  call b() -> y: Text
+  return "{x}{y}"
+}
+main() -> Text {
+  r = repeat up to 3 until part != none { run two() -> part { on fail { skip } }  yield part }
+  return r ?? "none"
+}
+test "again" {
+  run main() as owner
+  tool a returns "x"
+  tool b fails "404 none" then returns "y"
+  expect result == "xy"
+  expect called a 2 times
+}

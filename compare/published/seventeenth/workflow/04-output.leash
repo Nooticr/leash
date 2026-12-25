@@ -1,0 +1,43 @@
+use roles { owner }
+type Receipt { id: Text, cents: Int, lines: List<Text> }
+
+/// output.as: what comes back is shaped; output.schema: the type after `->`, and `ensure`.
+workflow buy(items: List<Text>, cents: Int) -> Receipt {
+  let raw: Json = { order: { id: "A-1", total: cents }, junk: "x" }
+  let r = Receipt { id: raw.at("order.id")?.text ?? "", cents: raw.at("order.total")?.int ?? 0, lines: items.map(i => i.upper) }
+  ensure r.cents > 0 else "a receipt has a price"
+  return r
+}
+
+api shop {
+  url: "http://127.0.0.1:21301"
+  tool pet(id: Int) -> Json get "/v2/pet/{id}" "One pet."
+  tool typed(id: Int) -> Pet get "/v2/pet/{id}" "One pet, held to its type."
+}
+type Pet { id: Int, name: Text }
+
+/// a task's own output: held to its type where it comes back, then shaped
+workflow name_of(id: Int) -> Text {
+  call typed(id: id) -> p: Pet
+  let name = p.name.upper
+  return name
+}
+
+test "the output is shaped" {
+  run buy(items: ["tea"], cents: 300) as owner
+  expect result == Receipt { id: "A-1", cents: 300, lines: ["TEA"] }
+}
+test "an output that does not hold is no output" {
+  run buy(items: ["tea"], cents: 0) as owner
+  expect failed "has a price"
+}
+test "a task's output" {
+  run name_of(id: 1) as owner
+  tool typed returns Pet { id: 1, name: "Milou" }
+  expect result == "MILOU"
+}
+test "a task's output of the wrong shape" {
+  run name_of(id: 1) as owner
+  tool typed returns { id: "one" }
+  expect failed
+}

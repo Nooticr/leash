@@ -1,0 +1,25 @@
+/// Order pet
+/// Takes the order of a pet and says it is **placed**.
+use roles { owner }
+
+/// The order of one pet.
+workflow order_pet(pet: Text = "Milou") -> Text {
+  label: "Order a pet"
+  return "{pet} is ordered"
+}
+
+/// Says which plan it runs under.
+workflow which() -> Text {
+  let v = run_version()
+  return v
+}
+
+test "it runs, and has a version of its own" {
+  run order_pet() as owner
+  expect result == "Milou is ordered"
+}
+
+test "the version is the fingerprint of the plan" {
+  run which() as owner
+  expect result.len > 8
+}

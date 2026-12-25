@@ -1,0 +1,9 @@
+use roles { owner, customer }
+use bus { place_order, invoiced }
+notes page { paid: List<Text> = [] }
+workflow checkout(id: Text, customer: Text, cents: Int) -> Text {
+  access { run: [owner, customer] }
+  emit place_order(Order { id: id, customer: customer, cents: cents, country: "IT" })
+  return "thank you"
+}
+workflow show_invoice(i: Invoice) -> Text { on signal invoiced as owner  note page.paid += "{i.order}: {i.cents.to_money}"  return i.order }

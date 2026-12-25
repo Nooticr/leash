@@ -1,0 +1,57 @@
+// E55 Channel Purger
+use roles { owner, ops, client }
+
+type Msg { id: Text, customer: Text, body: Text }
+queue inbox: Msg by id
+
+workflow put(id: Text, customer: Text) -> Text { add inbox Msg { id: id, customer: customer, body: "x" }  return id }
+
+// a set of messages, by what is in them; the others are looked at and let go
+workflow purge(customer: Text) -> Int {
+  gone = for m in inbox.ready limit 1000 {
+    if m.customer == customer { close inbox m blocked "purged"  yield 1 }
+    else { add inbox m "not one of these" }     // without this, three purges and `on ready` begins nothing for it any more
+  }
+  return gone.len
+}
+// one, by its id, taken by nobody
+workflow purge_one(id: Text) -> Text {
+  let s = inbox.status(id)
+  if s.state == "none" { return "none" }
+  close inbox Msg { id: id, customer: "", body: "" } blocked "purged"
+  return "purged"
+}
+workflow consume() -> List<Text> { got = for m in inbox.ready limit 1000 { close inbox m done  yield "{m.id}:{m.attempts}" }  return got }
+
+test "by a field" {
+  run put(id: "m1", customer: "a") as ops
+  run put(id: "m2", customer: "b") as ops
+  run put(id: "m3", customer: "a") as ops
+  run purge(customer: "a") as ops
+  expect result == 2
+  run consume() as ops
+  expect result == ["m2:2"]          // it was in the purger's hands once
+}
+test "by its id" {
+  run put(id: "m1", customer: "a") as ops
+  run put(id: "m2", customer: "b") as ops
+  run purge_one(id: "m1") as ops
+  run consume() as ops
+  expect result == ["m2:1"]
+}
+
+// the page's story: a left-over reply on the reply channel. A wait `from now` does not hear it; an id is not even needed.
+type Reply { to: Text, text: Text }
+signal reply: Reply
+workflow requestor() -> Text {
+  wait 1s
+  wait for signal reply from now timeout 1h -> r
+  return r?.text ?? "none"
+}
+test "a left-over reply is not taken for ours" {
+  run requestor() as client
+  signal reply(Reply { to: "?", text: "left over" })
+  later 1s
+  signal reply(Reply { to: "me", text: "ours" })
+  expect result == "ours"
+}

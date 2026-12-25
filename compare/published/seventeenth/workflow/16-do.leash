@@ -1,0 +1,29 @@
+use roles { owner }
+workflow one(x: Int) -> Int { return x + 1 }
+main(x: Int = 1) -> Text {
+  let a = x * 2
+  run one(a) -> b
+  say "b is {b}"
+  let c = b * 10
+  return "{a} {b} {c}"
+}
+workflow stops() -> Text {
+  say "first"
+  fail "here"
+}
+workflow outer() -> Text {
+  run stops() -> s
+  say "never"
+  return s
+}
+test "in the order written, each reads the one before" {
+  run main(x: 3) as owner
+  expect said "b is 7"
+  expect result == "6 7 70"
+}
+test "one that fails ends the rest" {
+  run outer() as owner
+  expect said "first"
+  expect !said "never"
+  expect failed "here"
+}

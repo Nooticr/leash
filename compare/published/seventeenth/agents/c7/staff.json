@@ -1,0 +1,7 @@
+[
+  {"name": "ana", "role": "clerk", "region": "north", "limit": 100000},
+  {"name": "bo",  "role": "clerk", "region": "north", "limit": 100000},
+  {"name": "cy",  "role": "clerk", "region": "south", "limit": 500000},
+  {"name": "dee", "role": "clerk", "region": "south", "limit": 100000},
+  {"name": "mo",  "role": "manager", "region": "north", "limit": 9000000}
+]

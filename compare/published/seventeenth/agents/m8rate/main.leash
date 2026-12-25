@@ -1,0 +1,16 @@
+use roles { owner }
+agent a { provider: http  url: "http://127.0.0.1:21133/money"  tries: 1 }
+policy { limit turns 2 per sliding 3s else wait }
+main() -> Int {
+  xs = for n in [1, 2, 3, 4] parallel 4 {
+    task t -> x: Int { by: a  goal: "{n}"  ensure x > 0  on fail { retry 1  notify owner "x"  abort } }
+    yield x
+  }
+  return xs.sum
+}
+test "two at once, and the others wait for room instead of failing" {
+  run main() as owner
+  task t returns 1
+  expect event wait.started 2 times
+  expect result == 4
+}

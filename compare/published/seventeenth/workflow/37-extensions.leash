@@ -1,0 +1,27 @@
+use roles { owner }
+handlers app { url: "http://127.0.0.1:21301/echo"  use: [audit] }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+api shop {
+  url: "http://127.0.0.1:21301"
+  tool pet(id: Int) -> Json get "/v2/pet/{id}" "One pet."
+}
+workflow inner() -> Json { call pet(id: 1) -> p: Json  return p }
+main() -> Text {
+  before task { notify owner "before a task" }
+  after task { notify owner "after a task" }
+  on event tool.called { notify owner "a call began" }
+  on event tool.returned { call audit  notify owner "a call ended" }
+  run inner() -> p
+  call pet(id: 2) -> q: Json
+  task greet -> t: Text { by: writer  goal: "Greet."  ensure t.len < 100 }
+  return t
+}
+test "around every call and task, also in what it runs" {
+  run main() as owner
+  tool pet returns { id: 1 }
+  task greet returns "hello"
+  expect notified owner "a call began" 2 times
+  expect notified owner "a call ended" 2 times
+  expect notified owner "before a task" 1 time
+  expect notified owner "after a task" 1 time
+}

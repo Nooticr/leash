@@ -1,0 +1,42 @@
+// E24 once more, with the loop that takes signals as they come.
+use roles { system, owner }
+type Bid { auction: Text, who: Text, score: Int }
+signal bid: Bid
+signal market_closed: Text
+notes box per run { shut: Bool = false }
+type Ended { who: Text, of: Int }
+
+// the first bid opens the auction; the others join the loop as they come; the first one stays until it is over
+workflow auction(opening: Bid, enough: Int = 1000, minutes: Int = 10) -> Ended {
+  on signal bid as system
+  one per opening.auction
+  bids = for b in [opening] and each signal bid where b.auction == opening.auction until box.shut parallel 100 {
+    if b == opening {
+      race { wait minutes * 1m } or { wait for signal market_closed where day != "" -> day } or { wait until box.shut }
+      note box.shut = true
+    }
+    yield b
+  } once early.any(b => b.score >= enough) as early { note box.shut = true }
+  let best = bids.max_by(b => b.score)
+  return Ended { who: best?.who ?? "", of: bids.len }
+}
+test "after ten minutes, the best of those that came" {
+  run auction(opening: Bid { auction: "x", who: "Ana", score: 3 }) as system
+  signal bid(Bid { auction: "y", who: "Zoe", score: 99 })
+  signal bid(Bid { auction: "x", who: "Bo", score: 7 })
+  signal bid(Bid { auction: "x", who: "Cy", score: 5 })
+  later 10m
+  expect result.who == "Bo"
+  expect result.of == 3
+}
+test "a very good one ends it" {
+  run auction(opening: Bid { auction: "x", who: "Ana", score: 3 }, enough: 90) as system
+  signal bid(Bid { auction: "x", who: "Bo", score: 95 })
+  expect result.who == "Bo"
+}
+test "a word from outside ends it" {
+  run auction(opening: Bid { auction: "x", who: "Ana", score: 3 }) as system
+  signal bid(Bid { auction: "x", who: "Bo", score: 7 })
+  signal market_closed("Friday")
+  expect result.of == 2
+}

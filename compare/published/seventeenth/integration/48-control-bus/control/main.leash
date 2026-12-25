@@ -1,0 +1,43 @@
+// The control bus: its channels, and the console.
+use roles { owner, ops }
+
+public type Beat   { component: Text, at: Text, handled: Int, minutes: Int }
+public type Fault  { component: Text, message: Text, why: Text }
+public type Config { component: Text, rate: Int, paused: Bool }
+
+public signal heartbeat: Beat  priority low
+public signal fault:     Fault priority urgent
+public signal configure: Config
+
+memory components: Beat by component { keep 30d }
+notes console { faults: List<Text> = [] }
+
+workflow keep(b: Beat) -> Text { on signal heartbeat as ops  remember components(b.component) { at: b.at  handled: b.handled  minutes: b.minutes }  return b.component }
+workflow note_fault(f: Fault) -> Text {
+  on signal fault as ops
+  note console.faults += "{f.component} {f.message}: {f.why}"
+  notify ops "{f.component} failed on {f.message}: {f.why}"
+  return f.message
+}
+
+// a component that says nothing for three minutes
+workflow look() -> List<Text> {
+  schedule every 1m as ops
+  let at = now()
+  recall components where components.at.minutes_until(at) >= 3 -> silent
+  if silent.exists { notify ops "no heartbeat from {silent.map(c => c.component).join(", ")}" }
+  return silent.map(c => c.component)
+}
+
+test "a silent component is told of, a live one is not" {
+  clock "2026-12-15T10:00:00Z"
+  run keep(b: Beat { component: "worker", at: "2026-12-15T10:00:00Z", handled: 1, minutes: 1 }) as ops
+  later 2m
+  run look() as ops
+  expect result == []
+  later 2m
+  run keep(b: Beat { component: "intake", at: "2026-12-15T10:04:00Z", handled: 1, minutes: 1 }) as ops
+  run look() as ops
+  expect result == ["worker"]
+  expect notified ops "no heartbeat from worker"
+}

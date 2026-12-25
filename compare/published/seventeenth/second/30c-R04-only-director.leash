@@ -1,0 +1,14 @@
+// authorised, but the routing does not give it to them: a colleague gives it to them
+use roles { owner, clerk, director }
+workflow loan(id: Text) -> Text {
+  access { run: [owner]  answer finalise: [director] }
+  ask clerk -> finalise: Text { label: "Finalise the loan"  show: id }
+  return "{finalise}, by {work(finalise).role}"
+}
+test "a clerk hands it to the director, whom it was not put to" {
+  run loan(id: "7") as owner
+  answer finalise with claim as clerk who ana
+  answer finalise with pass "eva" as clerk who ana
+  answer finalise with provide "ok" as director who eva
+  expect result == "ok, by director"
+}

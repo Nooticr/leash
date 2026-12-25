@@ -1,0 +1,34 @@
+use roles { owner }
+api bank {
+  url: "http://127.0.0.1:21304"
+  oauth { token: "http://127.0.0.1:21304/token"  client: BANK_ID  secret: BANK_SECRET  scopes: ["read", "pay"] }
+  tool balance(id: Int) -> Json get "/bank/{id}" "Balance."
+}
+api again {
+  url: "http://127.0.0.1:21304"
+  oauth { token: "http://127.0.0.1:21304/token"  client: BANK_ID  refresh: BANK_REFRESH }
+  tool balance_r(id: Int) -> Json get "/bank/{id}" "Balance."
+}
+api door {
+  url: "http://127.0.0.1:21304"
+  key: BASIC_WHOLE
+  header: "Authorization"
+  tool enter() -> Json get "/basic" "Enters."
+}
+api old {
+  url: "http://127.0.0.1:21304"
+  key: BASIC_WHOLE
+  tool digest() -> Json get "/digest" "Enters."
+}
+main() -> Text {
+  let all = for i in range(1, 4) { call balance(id: i) -> b: Json  yield b.at("with")?.text ?? "?" }
+  call enter() -> e: Json
+  return "{all.join(" ")} {e.at("ok")?.bool ?? false}"
+}
+workflow refresh_() -> Json { call balance_r(id: 1) -> b: Json  return b }
+workflow dig() -> Json { call digest() -> b: Json  return b }
+test "refused, and said" {
+  run dig() as owner
+  tool digest fails "401 who"
+  expect failed "401"
+}

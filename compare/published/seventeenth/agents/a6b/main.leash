@@ -1,0 +1,28 @@
+// The other way round: one utterance is one recording. The program itself has it written down, answered and read aloud.
+use roles { owner, caller }
+type Lang = "en" | "de" | "fr"
+agent ear   { provider: openai  url: "http://127.0.0.1:21145/v1"  model: "stt"  does: speech_to_text }
+agent mouth { provider: openai  url: "http://127.0.0.1:21145/v1"  model: "tts"  does: text_to_speech  voice: "anna" }
+agent brain { provider: http  url: "http://127.0.0.1:21145/turn"  system: "You answer the phone." }
+session talk by who { window 20 turns  keep 30d }
+workflow utterance(speech: Audio, who: Text) -> Audio {
+  expose "/voice" as caller { open: yes }
+  access { run: [caller, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "{who} was not answered"  abort }
+  task hear -> said: Text? { by: ear  reads: [speech]  ensure said == none || said.words >= 1 }
+  task reply -> a: Text { by: brain  history: talk  reads: [talk(who)]  goal: "{said ?? "(silence)"}"  remembers: talk(who) { user: said ?? "", assistant: a }  ensure a.words <= 60 }
+  task speak -> spoken: Audio { by: mouth  goal: "{a}"  ensure spoken.exists }
+  return spoken
+}
+test "heard, answered, spoken, and remembered" {
+  run utterance(speech: "a.wav", who: "+331") as caller
+  task hear returns "I am Ana"
+  task reply returns "Hello Ana"
+  task speak returns "hello.wav"
+  expect result == "hello.wav"
+  run utterance(speech: "b.wav", who: "+331") as caller
+  task hear returns "Who am I?"
+  task reply returns "Ana"
+  task speak returns "ana.wav"
+  expect told reply "I am Ana"
+}

@@ -1,0 +1,56 @@
+// E08 Messaging Bridge: Leash's own signals on one side, Redis on the other, by Redis' own client (no connector in the language).
+//   signal order_placed  ->  list `orders`  (JSON becomes `id;sku;count`)
+//   list `shipped` (`id;tracking`)  ->  signal order_shipped
+use roles { owner, bridge }
+
+type Order    { id: Text, sku: Text, count: Int }
+type Shipment { id: Text, tracking: Text }
+
+signal order_placed:  Order
+signal order_shipped: Shipment
+
+tools redis { allow: [redis-cli] timeout: 40s }
+
+fn cli(args: List<Text>) -> List<Text> = ["-p", "21440", "--raw", ...args]
+
+// the map of channels, and the formats
+fn as_line(o: Order) -> Text = "{o.id};{o.sku};{o.count}"
+fn shipment(line: Text) -> Shipment = Shipment { id: line.split(";").at(1), tracking: line.split(";").at(2) }
+
+workflow outward(o: Order) -> Text {
+  on signal order_placed as bridge
+  calls { on fail { retry 5 backoff 1s } }
+  call redis_cli(args: cli(["LPUSH", "orders", as_line(o)])) -> n: Text
+  return n.trim
+}
+
+// one run that waits for what comes, takes it into a list of work, says the signal, and only then forgets it
+workflow inward() -> Int {
+  schedule at start as bridge
+  n = repeat up to 20 until m == "" {
+    call redis_cli(args: cli(["BLMOVE", "shipped", "shipped:in-hand", "LEFT", "RIGHT", "5"])) -> raw: Text
+    let m = raw.trim.vouch("a line of our own warehouse")
+    if m != "" {
+      emit order_shipped(shipment(m))
+      call redis_cli(args: cli(["LREM", "shipped:in-hand", "1", m]))
+    }
+    yield 1
+  }
+  begin again()
+}
+
+notes seen { shipped: List<Text> = [] }
+workflow heard(s: Shipment) -> Text { on signal order_shipped as owner  note seen.shipped += s.tracking  return s.id }
+
+test "out: the other system's format on the corresponding channel" {
+  tool redis_cli returns "1\n"
+  run outward(o: Order { id: "o1", sku: "tea", count: 2 }) as bridge
+  expect called redis_cli(args: ["-p", "21440", "--raw", "LPUSH", "orders", "o1;tea;2"]) 1 times
+}
+
+test "in: a line there is a signal here" {
+  tool redis_cli when args.contains("BLMOVE") returns "o1;TRK-1\n" then returns "\n"
+  tool redis_cli when args.contains("LREM") returns "1\n"
+  run inward() as bridge
+  expect emitted order_shipped(id: "o1", tracking: "TRK-1") 1 times
+}

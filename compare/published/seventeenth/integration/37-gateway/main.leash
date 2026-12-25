@@ -1,0 +1,10 @@
+use roles { clerk, system }
+// The application: nothing here of signals, ids or timeouts.
+workflow lend(ssn: Text, cents: Int) -> Text {
+  run gateway::credit::get_credit_score(ssn: ssn) -> score
+  return if score > 500 { "yes: {score}" } else { "no: {score}" }
+}
+workflow lend_all(people: List<Text>) -> Int {
+  let scores = for p in people parallel 5 { run gateway::credit::get_credit_score(ssn: p) -> s  yield s }
+  return scores.sum
+}

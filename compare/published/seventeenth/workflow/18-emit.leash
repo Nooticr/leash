@@ -1,0 +1,19 @@
+use roles { owner, shop }
+type Client { firstName: Text, lastName: Text }
+type Item { breed: Text, quantity: Int }
+type Placed { client: Client, items: List<Item> }
+signal order_placed: Placed
+main() -> Text {
+  emit order_placed(Placed { client: Client { firstName: "Cruella", lastName: "de Vil" }, items: [Item { breed: "dalmatian", quantity: 101 }] })
+  return "ok"
+}
+workflow hears(p: Placed) -> Text {
+  on signal order_placed as shop
+  let r = received.first
+  return "{p.client.lastName}: {p.items.map(i => i.quantity).sum} {r?.id ?? ""} {r?.by ?? ""}"
+}
+test "it is said, and heard" {
+  run main() as owner
+  expect emitted order_placed(items: [Item { breed: "dalmatian", quantity: 101 }])
+  expect begun hears
+}

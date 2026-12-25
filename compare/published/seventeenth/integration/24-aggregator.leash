@@ -1,0 +1,125 @@
+// E24 Aggregator, one workflow for each way of the page to know that a set is complete.
+use roles { system, owner }
+type Line { order: Text, at: Int, of: Int, cents: Int }
+type Bill { order: Text, cents: Int, lines: Int }
+signal line: Line
+signal bill: Bill
+
+// "Wait for all": the first line of an order begins its aggregate, the others go to it. Each says how many there are.
+workflow gather_order(first: Line) -> Bill {
+  on signal line as system
+  one per first.order
+  notes { sent: Bool = false }
+  if sent { return Bill { order: first.order, cents: 0, lines: 0 } }        // one that comes after the set was complete
+  let missing = range(1, first.of).filter(n => n != first.at)
+  rest = for n in missing parallel 100 {
+    wait for signal line where l.order == first.order && l.at == n timeout 1h -> l
+    if l == none { fail "order {first.order}: line {n} did not come within the hour" }
+    yield l
+  }
+  let all = [first].union(rest)
+  let b = Bill { order: first.order, cents: all.sum_by(l => l.cents), lines: all.len }
+  note sent = true
+  emit bill(b)
+  return b
+}
+test "three lines of an order, in any order, are one bill; those of another order are not in it" {
+  run gather_order(first: Line { order: "A", at: 2, of: 3, cents: 20 }) as system
+  signal line(Line { order: "B", at: 1, of: 2, cents: 999 })
+  signal line(Line { order: "A", at: 3, of: 3, cents: 30 })
+  signal line(Line { order: "A", at: 1, of: 3, cents: 10 })
+  expect emitted bill(order: "A", cents: 60, lines: 3)
+}
+test "one is missing: an error after the hour" {
+  run gather_order(first: Line { order: "A", at: 2, of: 3, cents: 20 }) as system
+  signal line(Line { order: "A", at: 3, of: 3, cents: 30 })
+  later 1h
+  expect failed "line 1 did not come"
+  expect !emitted bill
+}
+test "the same line twice under another id is not the third line" {
+  run gather_order(first: Line { order: "A", at: 1, of: 3, cents: 20 }) as system
+  signal line(Line { order: "A", at: 2, of: 3, cents: 30 })
+  signal line(Line { order: "A", at: 2, of: 3, cents: 30 })
+  expect waiting
+  expect !emitted bill
+}
+
+// "Time Out": what has come within the time, and a decision on it. "Time Out with Override": sooner, if one is good enough.
+type Bid { auction: Text, who: Text, score: Int }
+signal bid: Bid
+signal market_closed: Text
+workflow best_bid(auction: Text, at_most: Int = 50) -> Text {
+  let begun = now()
+  let closes = begun.add_minutes(10)
+  bids = for n in range(1, at_most) parallel at_most {
+    race {
+      wait for signal bid where b.auction == auction -> b
+      yield b
+    } or { wait until closes }
+  }
+  if bids.is_empty { fail "nobody bid in auction {auction}" }
+  return bids.max_by(b => b.score)?.who ?? ""
+}
+test "after ten minutes, the best of those that came" {
+  run best_bid(auction: "x") as system
+  signal bid(Bid { auction: "x", who: "Ana", score: 3 })
+  signal bid(Bid { auction: "y", who: "Zoe", score: 99 })
+  signal bid(Bid { auction: "x", who: "Bo", score: 7 })
+  later 10m
+  expect result == "Bo"
+}
+test "nobody at all" {
+  run best_bid(auction: "x") as system
+  later 10m
+  expect failed "nobody bid"
+}
+
+// One loop that ends by whichever of these comes first: the time, a score, a number of them, a word from outside.
+enum News { Came(bid: Bid)  Closed }
+type Ended { who: Text, of: Int, why: Text }
+workflow auction(auction: Text, enough: Int = 1000, wanted: Int = 100, minutes: Int = 10) -> Ended {
+  let begun = now()
+  let closes = begun.add_minutes(minutes)
+  bids = repeat until news == Closed || held.any(b => b.score >= enough) || held.len >= wanted {
+    news = race {
+      wait for signal bid where b.auction == auction -> b
+      yield Came(b)
+    } or {
+      wait for signal market_closed where day != "" -> day
+      yield Closed
+    } or {
+      wait until closes
+      yield Closed
+    }
+    let held = (previous(held) ?? []).union(match news { Came(b) => [b], Closed => [] })
+    yield held
+  }
+  let best = bids.sort_by(b => 0 - b.score).first
+  return Ended { who: best?.who ?? "nobody", of: bids.len, why: if bids.len >= wanted { "enough" } else { "closed" } }
+}
+test "override: a very good one ends it at once" {
+  run auction(auction: "x", enough: 90) as system
+  signal bid(Bid { auction: "x", who: "Ana", score: 3 })
+  signal bid(Bid { auction: "x", who: "Bo", score: 95 })
+  expect result.who == "Bo"
+  expect result.of == 2
+}
+test "first best: the first one, and no other" {
+  run auction(auction: "x", wanted: 1) as system
+  signal bid(Bid { auction: "x", who: "Ana", score: 3 })
+  expect result.who == "Ana"
+}
+test "an event from outside ends it" {
+  run auction(auction: "x", minutes: 600) as system
+  signal bid(Bid { auction: "x", who: "Ana", score: 3 })
+  signal bid(Bid { auction: "x", who: "Bo", score: 7 })
+  signal market_closed("Friday")
+  expect result.who == "Bo"
+  expect result.of == 2
+}
+test "the time ends it, with nobody" {
+  run auction(auction: "x") as system
+  later 10m
+  expect result.who == "nobody"
+}

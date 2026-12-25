@@ -1,0 +1,42 @@
+use roles { owner }
+
+/// functions: named, reused
+fn vat(cents: Int) -> Int = cents * 20 / 100
+/// timeouts: by name, through an fn
+fn patience() -> Int = 20
+
+/// authentication: named by the variable that holds it, but written in each api
+api shop {
+  url: "http://127.0.0.1:21301/v2"
+  key: SHOP_TOKEN
+  tool pet(id: Int) -> Json get "/pet/{id}" "One pet."
+  tool tag(id: Int) -> Json post "/pet/{id}/tag" "Tags it."
+}
+
+/// a retry policy, reused by whoever runs this workflow, not by its name
+workflow get_pet(id: Int) -> Json {
+  calls { within: patience() * 1s  on fail transient { retry 3 backoff 1s up to 10s jitter } }
+  call pet(id: id) -> p: Json
+  return p
+}
+
+workflow a() -> Int {
+  run get_pet(id: 1) -> p
+  return vat(p.at("cents")?.int ?? 0)
+}
+workflow b() -> Int {
+  run get_pet(id: 2) -> p
+  return p.at("cents")?.int ?? 0
+}
+
+test "a function and a policy are used by two" {
+  run a() as owner
+  tool pet fails "503 busy" then returns { cents: 100 }
+  expect result == 20
+  expect called pet
+}
+test "the other" {
+  run b() as owner
+  tool pet fails "503 busy" then fails "503 busy" then returns { cents: 100 }
+  expect result == 100
+}

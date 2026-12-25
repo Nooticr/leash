@@ -1,0 +1,15 @@
+use roles { owner }
+use tools { calc }
+type Pet { id: Int, name: Text, vet: Text? }
+
+main(pets: List<Pet>, doc: Json) -> Text {
+  let ill = pets.filter(p => p.vet.exists).map(p => p.name.upper).join(",")      // jq: map(select(.vet)) | …
+  let first = doc.at("order.lines.1.name")?.text ?? "none"                       // jq: .order.lines[0].name
+  let sum = (doc.at("order.lines")?.items ?? []).filter_map(l => l.at("n")?.int).sum
+  let many = if sum > 2 { "many" } else { "few" }
+  return "{ill} {first} {sum} {many}"
+}
+test "expressions over what the run holds" {
+  run main(pets: [Pet { id: 1, name: "Milou", vet: "Ana" }, Pet { id: 2, name: "Idefix" }], doc: { order: { lines: [{ name: "tea", n: 2 }, { name: "cup", n: 1 }] } }) as owner
+  expect result == "MILOU tea 3 many"
+}

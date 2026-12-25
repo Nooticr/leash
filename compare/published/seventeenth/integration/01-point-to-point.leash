@@ -1,0 +1,61 @@
+// E01 Point-to-Point Channel, E03 Datatype Channel, E55 Channel Purger (the tests of E55 are for real, see RATINGS.md)
+use roles { owner, trader, clerk }
+
+type StockTrade { id: Text, symbol: Text, shares: Int }
+type Quote      { id: Text, symbol: Text, price: Int }
+
+queue trades: StockTrade by id for clerk
+queue quotes: Quote by id
+
+// The sender: it knows the type, and so the channel.
+workflow send(t: StockTrade) -> Text {
+  access { run: [owner, trader] }
+  add trades t "a new trade"
+  return "sent"
+}
+
+workflow send_quote(q: Quote) -> Text {
+  add quotes q "a new quote"
+  return "sent"
+}
+
+// Two receivers of the same channel, that know nothing of each other.
+workflow receiver_a() -> List<Text> {
+  on ready trades as clerk
+  got = for t in trades.ready limit 1 {
+    close trades t done "bought {t.shares} {t.symbol}"
+    yield t.id
+  }
+  say "a took {got.join(", ")}"
+  return got
+}
+
+workflow receiver_b() -> List<Text> {
+  on ready trades as clerk
+  got = for t in trades.ready limit 1 {
+    close trades t done "sold {t.shares} {t.symbol}"
+    yield t.id
+  }
+  say "b took {got.join(", ")}"
+  return got
+}
+
+test "each message is consumed by one receiver only" {
+  run send(t: StockTrade { id: "t1", symbol: "ABC", shares: 5 }) as trader
+  run send(t: StockTrade { id: "t2", symbol: "XYZ", shares: 7 }) as trader
+  run receiver_a() as owner
+  expect result == ["t1"]
+  run receiver_b() as owner
+  expect result == ["t2"]
+  run receiver_a() as owner
+  expect result == []
+}
+
+test "a message that comes twice is one message" {
+  run send(t: StockTrade { id: "t1", symbol: "ABC", shares: 5 }) as trader
+  run send(t: StockTrade { id: "t1", symbol: "ABC", shares: 5 }) as trader
+  run receiver_a() as owner
+  expect result == ["t1"]
+  run receiver_b() as owner
+  expect result == []
+}

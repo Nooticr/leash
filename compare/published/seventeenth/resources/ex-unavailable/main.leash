@@ -1,0 +1,81 @@
+// Exception type: Resource Unavailability.
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, can: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+agent quick { provider: openai  url: "http://127.0.0.1:21203/v1"  key: STANDIN_KEY  model: "m" }
+agent spare { provider: openai  url: "http://127.0.0.1:21204/v1"  key: STANDIN_KEY  model: "m" }
+
+api archive {
+  url: "http://127.0.0.1:21205"
+  tool dossier(id: Text) -> Text reads get "/dossiers/{id}" "What is known of a case."
+}
+
+lock machine
+
+// (1) Nobody meets the criteria when the work is to be given out.
+workflow translate(text: Text, language: Text) -> Text {
+  ask clerk(staff.filter(p => p.can.contains(language)).map(p => p.name)) -> said: Text {
+    label: "What does it say?"
+    show:  text
+  }
+  return "{said}, by {work(said).who}"
+}
+
+workflow letter(text: Text, language: Text) -> Text {
+  run translate(text, language) -> said { on fail { skip } }
+  if said.exists { return said }
+  ask manager -> other: Text { label: "Nobody here reads it: what do we do?"  show: language }
+  return "manager: {other}"
+}
+
+// (2) Whoever had it is no longer there: said once, and handled by the engine.
+workflow case(id: Text) -> Text {
+  ask clerk("ana") -> seen: Text { label: "What is broken?"  show: id }
+  return "{seen}, by {work(seen).who}"
+}
+
+// (3) An agent, a tool, a machine that is not there.
+workflow machines(id: Text) -> Text {
+  agent: quick
+  on fail { retry 1  escalate to spare  notify owner "nobody writes"  abort }
+  call dossier(id: id) -> known: Text? { on fail unavailable { retry 1 backoff 1s  notify owner "{source} is not there"  skip } }
+  task sum -> line: Text { goal: "Sum up: {known ?? id}"  ensure line.words >= 1 }
+  let cut = hold machine within 0s { yield "cut" } else { yield "no machine" }
+  return "{line} / {known ?? "no dossier"} / {cut}"
+}
+
+test "1: somebody can" {
+  run letter(text: "Bonjour", language: "French") as owner
+  answer said with provide "Hello" as clerk who ana
+  expect result == "Hello, by ana"
+}
+test "1: nobody can, and the program does otherwise" {
+  run letter(text: "Hej", language: "Danish") as owner
+  answer other with provide "send it back" as manager who mo
+  expect result == "manager: send it back"
+}
+test "2: ana falls ill with it in hand, bo stands in" {
+  run case(id: "C-1") as owner
+  answer seen with begin as clerk who ana
+  away ana for 5d cover bo
+  answer seen with provide "a tile" as clerk who bo
+  expect result == "a tile, by bo"
+}
+test "2: she was ill before it was put, and nobody stands in: any clerk" {
+  away ana for 5d
+  run case(id: "C-1") as owner
+  answer seen with provide "a tile" as clerk who bo
+  expect result == "a tile, by bo"
+}
+test "3: what is not there is gone on without, or another takes over" {
+  given machine held
+  run machines(id: "C-1") as owner
+  tool dossier fails "connection refused"
+  task sum fails "connection refused" then fails "connection refused" then returns "fine"
+  expect asked spare
+  expect notified owner "archive is not there"
+  expect result == "fine / no dossier / no machine"
+}

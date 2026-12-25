@@ -1,0 +1,26 @@
+use roles { owner }
+type Order { id: Text, kind: Text }
+/// The page's example: electronic, physical, or anything else
+workflow process(order: Order) -> Text {
+  match order.kind {
+    "electronic" => { say "processing payment"  say "fulfilling order" }
+    "physical"   => { say "shipping" }
+    _            => { say "log warning"  return "unknown order type" }
+  }
+  return "done {order.id}"
+}
+/// cases that are conditions
+workflow priced(n: Int) -> Text {
+  let how = match n {
+    0 => "free"
+    x if x < 10 => "few"
+    x if x > 1000 => "very many"
+    _ => "many"
+  }
+  if n > 5 { return "{how}, over five" } else { return how }
+}
+test "electronic" { run process(order: Order { id: "1", kind: "electronic" }) as owner  expect said "fulfilling order"  expect !said "shipping"  expect result == "done 1" }
+test "physical" { run process(order: Order { id: "1", kind: "physical" }) as owner  expect said "shipping"  expect !said "processing payment" }
+test "neither: the default" { run process(order: Order { id: "1", kind: "gift" }) as owner  expect said "log warning"  expect result == "unknown order type" }
+test "conditions" { run priced(n: 2000) as owner  expect result == "very many, over five" }
+test "conditions, first that holds" { run priced(n: 3) as owner  expect result == "few" }

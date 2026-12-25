@@ -1,0 +1,152 @@
+use roles { owner, clerk }
+
+policy {
+  limit turns 60 per sliding 1m else wait        // one model service for all: what does not fit waits
+  migrate waiting runs auto
+}
+
+type Claim { id: Text, text: Text untrusted }
+type Facts { item: Text, cents: Int, sure: Int }
+type View  { side: Text, risk: Int, why: Text }
+
+api depot { url: "http://127.0.0.1:21130"  timeout: 5s  quiet: 2s  tries: 1
+  tool value(item: Text) -> Int reads get "/value/{item}" "What an item is worth, in cents."
+}
+
+agent reader { provider: http  url: "http://127.0.0.1:21130/reader"  system: "You read claims."  tries: 1  quiet: 3s  rest: 10m after 2 failures }
+agent spare  { provider: http  url: "http://127.0.0.1:21131/spare"   system: "You read claims."  tries: 1 }
+agent fraud  { provider: http  url: "http://127.0.0.1:21131/fraud"   system: "You look for fraud."  tries: 1 }
+agent legal  { provider: http  url: "http://127.0.0.1:21132/legal"   system: "You read the policy."  tries: 1 }
+agent money  { provider: http  url: "http://127.0.0.1:21133/money"   system: "You weigh the sum."  tries: 1 }
+
+// The breaker of a tool's service, by hand: `rest` is an agent's alone.
+notes depot_health { failed: Int = 0, open_until: Text = "" }
+
+workflow worth(item: Text) -> Int? {
+  let at = now()
+  if depot_health.open_until != "" && at.minutes_until(depot_health.open_until) > 0 { return none }
+  call value(item: item) -> cents: Int? { on fail transient { retry 1 }  on fail { skip } }
+  if cents.exists { note depot_health.failed = 0 } else {
+    note depot_health.failed += 1
+    if depot_health.failed >= 2 { note depot_health.open_until = at.add_minutes(10) }
+  }
+  return cents
+}
+
+workflow claim(c: Claim) -> Text {
+  access { run: [clerk, owner]  decide: [owner, clerk] }
+  on error { notify owner "claim {c.id} stopped: {failure_reason}" }
+
+  // Timeout, retry with a growing pause, another agent on another service, and then a person.
+  task read_it -> f: Facts {
+    by:     reader
+    goal:   "What is claimed? {c.text}"
+    within: 20s
+    ensure f.cents > 0        else "a sum above nothing"
+    ensure c.text.contains(f.item) else "an item the claim names"
+    on fail transient { retry 1 backoff 2s }
+    on fail { retry 1  escalate to spare  ask clerk "Nobody could read claim {c.id}" { retry | provide | abort } }
+  }
+
+  // Low confidence is not passed on: whoever wrote it is asked.
+  sum = if f.sure < 6 {
+    ask clerk -> cents: Int { label: "What is the sum? The claim is not clear"  show: { claim: c.text, read: f }  ensure cents > 0 }
+    yield cents
+  } else { yield f.cents }
+
+  run worth(f.item) -> listed
+
+  // Three views side by side; one that fails is set aside, and named with its reason and its kind.
+  views = for a in [fraud, legal, money] parallel 3 isolated as lost with kind {
+    task look -> v: View {
+      by:     a
+      goal:   "Your view of {f.item} at {sum} cents. Listed at: {listed}"
+      within: 10s
+      ensure v.risk >= 0 && v.risk <= 10
+      ensure v.why.words >= 2
+      on fail transient { retry 1 backoff 1s }
+      on fail { retry 1  notify owner "{failure}: {failure_reason}"  abort }
+    }
+    yield v
+  }
+  ensure views.len >= 2 else "one view alone is not enough"
+  let missing = lost.map((n, why, kind) => "{["fraud", "legal", "money"].at(n)} ({kind})")
+  let worst = views.map(v => v.risk).max ?? 10
+  return "{c.id} has risk {worst} of {views.len} views; missing: {if missing.is_empty { "none" } else { missing.join(", ") }}; listed: {listed}"
+}
+
+test "a view that fails is set aside, and the result says which" {
+  run claim(c: { id: "C-1", text: "My lamp fell, 40 euros" }) as clerk
+  task read_it returns { item: "lamp", cents: 4000, sure: 9 }
+  tool value returns 4200
+  task look when a == fraud returns { side: "fraud", risk: 2, why: "nothing odd" }
+  task look when a == legal fails "503 down"
+  task look when a == money returns { side: "money", risk: 3, why: "small sum" }
+  expect result.contains("risk 3 of 2 views; missing: legal (transient)")
+  expect notified owner "transient"
+}
+
+test "two views of three missing: it stops, and says why" {
+  run claim(c: { id: "C-1", text: "My lamp fell, 40 euros" }) as clerk
+  task read_it returns { item: "lamp", cents: 4000, sure: 9 }
+  tool value returns 4200
+  task look when a == fraud returns { side: "fraud", risk: 2, why: "nothing odd" }
+  task look fails "503 down"
+  expect failed "one view alone is not enough"
+  expect notified owner "claim C-1 stopped"
+}
+
+test "a silent service is given up, tried again, and another agent takes over" {
+  run claim(c: { id: "C-1", text: "My lamp fell, 40 euros" }) as clerk
+  task read_it fails "503 busy" then fails "503 busy" then returns { item: "lamp", cents: 4000, sure: 9 }
+  tool value returns 4200
+  task look returns { side: "x", risk: 1, why: "all is well" }
+  expect asked spare in read_it
+  expect event agent.rests
+  expect done
+}
+
+test "malformed is refused and asked again, off topic too" {
+  run claim(c: { id: "C-1", text: "My lamp fell, 40 euros" }) as clerk
+  task read_it returns { item: "boat", cents: 4000, sure: 9 } then returns { item: "lamp", cents: 4000, sure: 9 }
+  tool value returns 4200
+  task look returns { side: "x", risk: 1, why: "all is well" }
+  expect event ensure.failed in read_it
+  expect done
+}
+
+test "not sure: a person clears it up before it goes on" {
+  run claim(c: { id: "C-1", text: "My lamp fell, 40 or 400" }) as clerk
+  task read_it returns { item: "lamp", cents: 4000, sure: 3 }
+  answer cents with provide 40000 as clerk
+  tool value returns 4200
+  task look returns { side: "x", risk: 1, why: "all is well" }
+  expect told look "40000 cents"
+}
+
+test "the reader's service rests over runs, and the others go to the spare at once" {
+  task read_it when c.id == "C-1" fails "503" then fails "503" then returns { item: "lamp", cents: 1, sure: 9 }
+  task read_it returns { item: "lamp", cents: 1, sure: 9 }
+  task look returns { side: "x", risk: 1, why: "all is well" }
+  tool value returns 1
+  run claim(c: { id: "C-1", text: "lamp" }) as clerk
+  run claim(c: { id: "C-2", text: "lamp" }) as clerk
+  expect !asked reader
+  later 11m
+  run claim(c: { id: "C-3", text: "lamp" }) as clerk
+  expect asked reader
+}
+
+test "the breaker made by hand for a tool: open after two, closed after ten minutes" {
+  run worth(item: "a") as owner
+  tool value fails "503"
+  expect result == none
+  run worth(item: "b") as owner
+  tool value fails "503"
+  run worth(item: "c") as owner
+  expect !called value
+  later 11m
+  run worth(item: "d") as owner
+  tool value returns 5
+  expect result == 5
+}

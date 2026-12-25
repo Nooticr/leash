@@ -1,0 +1,45 @@
+use roles { owner }
+api hospital {
+  url: "https://fake-hospital.com/api/v3"
+  tool call_nurse(patientId: Int, room: Int) -> Text once put "/alert/nurses" "Calls a nurse."
+  tool call_doctor(patientId: Int, room: Int) -> Text once put "/alert/doctor" "Calls a doctor."
+}
+/// The page's example: whoever answers first
+workflow raise_alarm(patientId: Int, room: Int) -> Text {
+  who = race {
+    call call_nurse(patientId: patientId, room: room) -> n: Text
+    yield n
+  } or {
+    call call_doctor(patientId: patientId, room: room) -> d: Text
+    yield d
+  }
+  return who
+}
+/// not competing: all of them
+workflow both(patientId: Int, room: Int) -> List<Text> {
+  parallel nurse { call call_nurse(patientId: patientId, room: room) -> n: Text }
+  and doctor { call call_doctor(patientId: patientId, room: room) -> d: Text }
+  return [n, d]
+}
+test "the doctor is faster" {
+  run raise_alarm(patientId: 1, room: 2) as owner
+  tool call_nurse takes 30s returns "nurse"
+  tool call_doctor takes 10s returns "doctor"
+  later 10s
+  expect waiting               // the nurse was called too, and a call that acts is waited for
+  later 20s
+  expect result == "doctor"
+}
+test "both, side by side: 30 seconds and not 40" {
+  run both(patientId: 1, room: 2) as owner
+  tool call_nurse takes 30s returns "nurse"
+  tool call_doctor takes 10s returns "doctor"
+  later 30s
+  expect result == ["nurse", "doctor"]
+}
+test "one that fails fails the fork" {
+  run both(patientId: 1, room: 2) as owner
+  tool call_nurse fails "500 broken"
+  tool call_doctor takes 10s returns "doctor"
+  expect failed
+}

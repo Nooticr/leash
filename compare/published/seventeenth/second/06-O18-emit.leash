@@ -1,0 +1,41 @@
+// O18: say that something happened, to whoever listens; and, by hand, as a CloudEvent to another system.
+use roles { owner, shop }
+
+type Placed { id: Text, cents: Int }
+signal placed: Placed
+
+api events {
+  url: "http://127.0.0.1:21610"
+  key: BROKER_KEY
+  tool send(event: Json) -> Text once post "/topics/orders" body event "Hands an event to the broker's bridge."
+}
+
+fn cloud_event(id: Text, at: Text, p: Placed) -> Json =
+  { specversion: "1.0", id: id, source: "/shop/orders", type: "org.shop.order.placed.v1", time: at, subject: p.id, datacontenttype: "application/json", data: { id: p.id, cents: p.cents } }
+
+workflow place(id: Text, cents: Int) -> Text {
+  access { run: [owner, shop] }
+  emit placed(Placed { id: id, cents: cents })              // to every Leash workflow that listens
+  let eid = uuid()
+  let at = now()
+  call send(event: cloud_event(eid, at, Placed { id: id, cents: cents })) -> r: Text   // to the others: an envelope made by hand
+  return r
+}
+
+workflow pack(p: Placed) -> Text { on signal placed as shop  say "packing {p.id}"  return p.id }
+workflow bill(p: Placed) -> Int { on signal placed as shop  say "billing {p.cents}"  return p.cents }
+
+test "every listener begins, and the outside is told" {
+  clock "2027-01-01T00:00:00Z"
+  run place(id: "o1", cents: 500) as owner
+  tool send returns "stored"
+  expect emitted placed(id: "o1", cents: 500)
+  expect begun pack
+  expect begun bill
+  expect called send 1 times
+  expect result == "stored"
+}
+test "the envelope" {
+  run bill(p: { id: "o1", cents: 5 }) as shop
+  expect cloud_event("e1", "2027-01-01T00:00:00Z", Placed { id: "o1", cents: 5 }).at("type")?.text == "org.shop.order.placed.v1"
+}

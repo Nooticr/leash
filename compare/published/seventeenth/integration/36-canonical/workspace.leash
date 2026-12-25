@@ -1,0 +1,2 @@
+// E36 Canonical Data Model: each application speaks the common format on the wire, and its own at home.
+workspace sales { goal: "One customer, in every system"  members: ["model", "crm", "shop", "ledger"]  outside: [] }

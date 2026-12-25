@@ -1,0 +1,98 @@
+// Resource 28, Escalation: the system gives the work to others, to have it done.
+use roles { owner, accountant, cfo }
+
+type News { id: Text, what: Text }
+signal news: News
+
+// By a deadline.
+workflow review(id: Text, first: Text = "accountant") -> Text {
+  access { run: [owner]  pass: [holder, owner] }
+  ask accountant(first) -> earnings: Text {
+    label: "Review the earnings"
+    show:  id
+    pass to cfo after 2d
+    suspend up to 5d
+  }
+  return "{earnings}, by {work(earnings).who}"
+}
+
+// By the program, for a reason of its own.
+workflow pressed(id: Text) -> Text {
+  race {
+    ask accountant -> earnings: Text { label: "Review the earnings"  show: id }
+    return "{earnings}, by {work(earnings).who}"
+  } or {
+    wait for signal news where n.id == id -> n
+    pass earnings to cfo "the board meets today" -> moved
+    say "moved: {moved}"
+    wait 30d
+    return "nobody"
+  }
+}
+
+// An item of a queue.
+type Job { id: Text, what: Text }
+queue jobs: Job by id for accountant, cfo
+signal late: Job
+
+workflow file(id: Text) -> Text {
+  let j = Job { id: id, what: "earnings" }
+  add jobs j due in 2d else emit late(j)
+  return id
+}
+workflow overdue(j: Job) -> Text {
+  on signal late as owner
+  pass jobs j to cfo "it is late" -> moved
+  return "{moved}"
+}
+
+test "offered to all, and nobody took it" {
+  run review(id: "Q1") as owner
+  later 2d
+  answer earnings with provide "x" as accountant who ana refused "cfo"
+  answer earnings with provide "fine" as cfo who carl
+  expect result == "fine, by carl"
+}
+test "allocated to ana alone, not begun" {
+  run review(id: "Q1", first: "ana") as owner
+  later 2d
+  answer earnings with provide "x" as accountant who ana refused "cfo"
+  answer earnings with provide "fine" as cfo who carl
+  expect result == "fine, by carl"
+}
+test "begun by ana, and half done" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with draft "up" as accountant who ana
+  later 2d
+  answer earnings with provide "x" as accountant who ana refused "cfo"
+  answer earnings with provide "fine" as cfo who carl
+  expect result == "fine, by carl"
+}
+test "suspended: the program moves it all the same" {
+  run pressed(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with suspend as accountant who ana
+  signal news(News { id: "Q1", what: "board" })
+  answer earnings with provide "x" as accountant who ana refused
+  answer earnings with provide "fine" as cfo who carl
+  expect said "moved: true"
+  expect result == "fine, by carl"
+}
+test "an administrator does it by hand" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with pass "bo" as owner who olga
+  answer earnings with provide "fine" as accountant who bo
+  expect result == "fine, by bo"
+}
+test "an item of a queue, in ana's hands when it is due" {
+  run file(id: "J1") as owner
+  take jobs "J1" as accountant who ana
+  later 2d
+  expect begun overdue
+  run overdue(j: Job { id: "J1", what: "earnings" }) as owner
+  expect result == "true"
+  close jobs "J1" done as cfo who carl
+  expect jobs.first.state == "done"
+}

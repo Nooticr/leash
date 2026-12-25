@@ -1,0 +1,75 @@
+// Resource 28: "Review earnings" was with the financial accountant; the deadline is over; it is the CFO's now, and no longer theirs.
+use roles { owner, accountant, cfo, admin }
+
+type Review { id: Text }
+signal load: Review
+
+workflow review(id: Text) -> Text {
+  access { run: [owner]  answer earnings: [accountant, cfo]  pass: [holder, admin]  offered: [admin]  taken: [admin] }
+  race {
+    ask accountant -> earnings: Text {
+      label: "Review the earnings"
+      show: id
+      pass to accountant("bo") after 1d
+      pass to cfo after 2d
+      timeout 9d then abort
+    }
+    return "{earnings} ({work(earnings).role} {work(earnings).who})"
+  } or {
+    // before any deadline: the program evens out the load
+    repeat until false { wait for signal load where l.id == id -> l  pass earnings to cfo "the accountants have too much" -> moved  say "moved: {moved}" }
+  }
+  return "never"
+}
+
+test "offered: after a day it is Bo's alone, after two the CFO's" {
+  run review(id: "Q1") as owner
+  later 1d
+  answer earnings with provide "x" as accountant who ana refused "bo"
+  later 1d
+  answer earnings with provide "x" as accountant who bo refused "cfo"
+  answer earnings with provide "fine" as cfo who cleo
+  expect result == "fine (cfo cleo)"
+}
+test "in somebody's hands" {
+  run review(id: "Q1") as owner
+  answer earnings with claim as accountant who ana
+  later 1d
+  answer earnings with provide "x" as accountant who ana refused "bo"
+  answer earnings with provide "fine" as accountant who bo
+  expect result == "fine (accountant bo)"
+}
+test "begun, with half an answer: it goes with it" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with draft "half" as accountant who ana
+  later 2d
+  answer earnings with provide "x" as accountant who ana refused "cfo"
+  answer earnings with provide "fine" as cfo who cleo
+  expect result == "fine (cfo cleo)"
+}
+test "by hand, by whoever administers, in whatever state" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with pass "bo" as admin who ada
+  answer earnings with provide "x" as accountant who ana refused "bo"
+  answer earnings with provide "fine" as accountant who bo
+  expect result == "fine (accountant bo)"
+}
+test "by the program, to even out the load" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  signal load({ id: "Q1" })
+  answer earnings with provide "x" as accountant who ana refused "cfo"
+  answer earnings with provide "fine" as cfo who cleo
+  expect said "moved: true"
+  expect result == "fine (cfo cleo)"
+}
+test "by hand, to somebody of another role" {
+  run review(id: "Q1") as owner
+  answer earnings with begin as accountant who ana
+  answer earnings with pass "cleo" as admin who ada
+  answer earnings with provide "x" as accountant who ana refused "cleo"
+  answer earnings with provide "fine" as cfo who cleo
+  expect result == "fine (cfo cleo)"
+}

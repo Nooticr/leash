@@ -1,0 +1,43 @@
+use roles { owner }
+type Quote { item: Text, total: Int }
+agent pricing(item: Text) {
+  provider: remote
+  url: "http://127.0.0.1:21302/quote"
+  key: PRICING_KEY
+  timeout: 30s
+  on fail { retry 1  notify owner "No price for {item}"  abort }
+}
+/// message/send, by an agent
+main(item: Text = "cup") -> Int {
+  q: Quote = task price { by: pricing(item)  goal: "Price {item}"  ensure q.total > 0 }
+  return q.total
+}
+/// the other methods, by hand: JSON-RPC in an api of my own
+api a2a {
+  url: "http://127.0.0.1:21302/quote"
+  headers { "A2A-Version": "1.0" }
+  tool rpc(jsonrpc: Text, id: Int, method: Text, params: Json) -> Json post "/a2a" "One call of the protocol."
+}
+workflow by_hand(item: Text = "cup") -> Text {
+  call rpc(jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { messageId: "m-{run_key(item)}", role: "ROLE_USER", parts: [{ data: { item: item, count: 2 } }] }, configuration: { returnImmediately: true } }) -> sent: Json
+  let task_id = sent.at("result.task.id")?.text ?? ""
+  last = repeat up to 10 until ended {
+    wait 1s
+    call rpc(jsonrpc: "2.0", id: 2, method: "GetTask", params: { id: task_id }) -> got: Json
+    let ended = (got.at("result.status.state")?.text ?? "").contains("COMPLETED")
+    yield got
+  }
+  return "{task_id} {last.at("result.status.state")?.text ?? ""}"
+}
+fn run_key(t: Text) -> Text = t.lower
+test "an agent prices it" {
+  run main() as owner
+  task price returns Quote { item: "cup", total: 700 }
+  expect result == 700
+}
+test "no agent, no price" {
+  run main() as owner
+  task price fails "503 down"
+  expect failed
+  expect notified owner "No price for cup"
+}

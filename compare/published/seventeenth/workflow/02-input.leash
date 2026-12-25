@@ -1,0 +1,47 @@
+use roles { owner }
+
+/// What the workflow takes: held to this type before anything runs.
+type Pet { id: Int, name: Text, kind: Text? }
+type Order { pet: Pet, amount: Number, note: Text? }
+
+/// The whole workflow: schema by the type, further rules by `require`,
+/// and `input.from` by a `let` that shapes what came.
+workflow place(order: Order) -> Text {
+  require order.amount > 0 else "the amount is over zero"
+  let pet = order.pet                         // input.from: ${ .order.pet }
+  run feed(pet: Pet { ...pet, name: pet.name.upper }) -> fed   // a task`s own input, shaped where it is called
+  return fed
+}
+
+/// A task with an input of its own, held to its own type and rule.
+workflow feed(pet: Pet) -> Text {
+  require pet.name.len >= 2 else "a name has two letters"
+  return "{pet.name} the {pet.kind ?? "dog"} is fed"
+}
+
+/// A document whose schema is only known as JSON: a type is held to it.
+workflow loose(doc: Json) -> Text {
+  let order = Order.from_json(doc)
+  return order.pet.name
+}
+
+test "the input is shaped and handed on" {
+  run place(order: Order { pet: Pet { id: 1, name: "Milou" }, amount: 12.5 }) as owner
+  expect result == "MILOU the dog is fed"
+}
+test "what does not hold is refused before anything runs" {
+  run place(order: Order { pet: Pet { id: 1, name: "Milou" }, amount: 0 }) as owner
+  expect refused "over zero"
+}
+test "a nested input that does not hold fails there" {
+  run place(order: Order { pet: Pet { id: 1, name: "M" }, amount: 1 }) as owner
+  expect failed "two letters"
+}
+test "a JSON of the wrong shape" {
+  run loose(doc: { pet: { id: "x", name: "Milou" }, amount: 3 }) as owner
+  expect failed "id"
+}
+test "a JSON of the right shape" {
+  run loose(doc: { pet: { id: 7, name: "Milou" }, amount: 3 }) as owner
+  expect result == "Milou"
+}

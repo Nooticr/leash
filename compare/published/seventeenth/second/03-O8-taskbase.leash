@@ -1,0 +1,59 @@
+// O8: what every step may have: a condition, an input made for it and held to a shape, an output reshaped and held
+// to a shape, something kept for later steps, a time limit, what comes next, words about it.
+use roles { owner }
+
+type Raw { id: Int, name: Text, secret: Text }
+
+api shop {
+  url: "https://shop.example"
+  tool find(q: Text) -> Raw get "/find" "Finds one."
+  tool ship(name: Text) -> Text once post "/ship" "Ships it."
+}
+
+agent clerk { provider: anthropic model: "claude-haiku-5-5" }
+
+notes orders per run { kept: Text = "", seen: Int = 0 }
+
+workflow order(q: Text, ship_it: Bool) -> Text {
+  agent: clerk
+  /// Looks the order up: what it says is for whoever reads the plan
+  call find(q: q.lower) -> raw: Raw? { within: 2s  on fail { retry 1  skip } }
+  if raw == none { return "ended early" }                // then: exit
+  let name = raw.name.trim                               // output.as
+  ensure name != "" else "a name"                        // output.schema
+  note orders.kept = name                                // export.as
+  task greet -> words: Text? {
+    label: "Greet the buyer"
+    goal: "Greet {name}"
+    within: 30s
+    require ship_it else skip                            // if
+    ensure (words?.words ?? 0) <= 5 else "short"
+  }
+  let n = if ship_it { call ship(name: orders.kept) -> p: Text  yield p } else { yield "-" } // if
+  return "{orders.kept}: {words ?? "-"} {n}"
+}
+
+test "each part of a step at work" {
+  run order(q: "ANA", ship_it: true) as owner
+  tool find when q == "ana" returns { id: 1, name: " Ana ", secret: "s" }
+  task greet returns "Hello Ana"
+  tool ship when name == "Ana" returns "P1"
+  expect result == "Ana: Hello Ana P1"
+}
+test "the condition does not hold: the steps are left out" {
+  run order(q: "ANA", ship_it: false) as owner
+  tool find returns { id: 1, name: " Ana ", secret: "s" }
+  expect result == "Ana: - -"
+  expect called ship 0 times
+}
+test "over its time, and the workflow ends there" {
+  run order(q: "ANA", ship_it: true) as owner
+  tool find takes 3s returns { id: 1, name: "Ana", secret: "s" }
+  later 10s
+  expect result == "ended early"
+}
+test "an output of the wrong shape" {
+  run order(q: "x", ship_it: true) as owner
+  tool find returns { id: 1, name: "  ", secret: "s" }
+  expect failed "a name"
+}

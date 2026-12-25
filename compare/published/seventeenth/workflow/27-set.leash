@@ -1,0 +1,14 @@
+use roles { owner }
+type Shape { shape: Text, size: Int, fill: Fill? }
+type Fill { red: Int, green: Int }
+main(shape: Text = "circle", size: Int = 3) -> Shape {
+  let s = Shape { shape: shape, size: size * 2, fill: Fill { red: size, green: 69 } }
+  let d: Json = { startEvent: { by: s.shape, n: s.size } }
+  say d.with("startEvent.n", 1).to_json
+  return Shape { ...s, size: d.at("startEvent.n")?.int ?? 0 }
+}
+test "set, read and changed" {
+  run main(shape: "ring", size: 4) as owner
+  expect said "\"n\": 1"
+  expect result == Shape { shape: "ring", size: 8, fill: Fill { red: 4, green: 69 } }
+}

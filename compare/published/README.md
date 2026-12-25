@@ -1,16 +1,17 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In sixteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In seventeen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 394 in which twenty others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 537 in which twenty-six others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 138 with direct support and 14 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
-publish, readers found 47 with direct support and 5 with partial support. None is without any.
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 142 with direct support and 10 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+publish, 49 and 3; of the 55 Enterprise Integration Patterns, 47 and 8. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
+Open Workflow Specification, a reader found 12 in full, 25 in part, and 2 not at all. Much of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
 
@@ -492,6 +493,47 @@ question was put anew and what the first person had begun was lost.
 within a time, with what was declined (4, 9); somebody `away` with a cover, work that begins anew after a time, and a program that passes an open question on with what was begun
 ([Work given to people](../../docs/src/ch11-08-people.md)). Speech, 6, 29 and RBK are as they were. Nobody has rated any of this again. The faults they found are mended; the worst was a judge whose address is in a variable: what
 runs had read and given went to its maker's address instead. One reader found it by its own trial runs, which sent words of its own making, with a key that is none, towards a provider's address before it saw it.
+
+### The seventeenth: messages between systems, and a whole other language
+
+Three things were rated: what had changed since the sixteenth (8 patterns for agents, 13 of the initiative's); the 55 [Enterprise Integration Patterns](https://www.enterpriseintegrationpatterns.com/patterns/messaging/toc.html)
+that every message broker is measured by; and the [Open Workflow Specification](https://open-workflow-specification.org/) of the Cloud Native Computing Foundation, a language for workflows, thing by thing of its reference: 39. The
+criterion was that of the sixteenth. For the specification it is a hard one: `+` only where each property that its reference lists for the thing can be said, or something that does the same.
+
+| | Rated | `+` | `+/-` | `-` |
+|---|---|---|---|---|
+| Patterns for agents, those that changed | 8 | 5 | 3 | 0 |
+| Of the initiative's, those that changed | 13 | 10 | 3 | 0 |
+| Enterprise Integration Patterns | 55 | 47 | 8 | 0 |
+| Open Workflow Specification | 39 | 12 | 25 | 2 |
+| **All** | **115** | **74** | **39** | **2** |
+
+**A second reader** rated 29 of them, drawn before anybody began, and gave another rating to 3: expressions `+` for `+/-`, AsyncAPI `+/-` for `-`, and running a workflow by name and version `+/-` for `+`.
+
+Their words are in [`agents`](seventeenth/agents/RATINGS.md), [`resources`](seventeenth/resources/RATINGS.md), [`workflow`](seventeenth/workflow/RATINGS.md), integration patterns
+[1 to 18, 31 to 36, 48 to 55](seventeenth/integration/RATINGS-01-18-31-36-48-55.md) and [19 to 30, 37 to 47](seventeenth/integration/RATINGS-19-30-37-47.md), and the
+[second reading](seventeenth/second/RATINGS.md), beside 143 programs. What they wrote to show what the compiler refuses, or a fault alone, is not here, nor are five that read a package from a folder of theirs.
+
+What they found partly met or missing, and why:
+
+- **Agents.** A person cannot lead a conversation of agents, or be one of its speakers (Microsoft's group chat). A tool whose service is down was asked again by every run (its reliability). Sound does not come and go
+  while it is made (AWS, speech).
+- **The initiative's.** As in the sixteenth: 29, *Resource Unavailability* and RBK. Data 6, resources 4 and 9 and the exception SRS are `+` since.
+- **Integration patterns.** No broker's own protocol (8). A signal had no time after which it is worth nothing (17), no envelope whose content is sealed (31), no record of the ways it had come (51); what is left over
+  could not be cleared by a condition (55). A rule that arrives as data is worked out by code of the program's own (21). Several steps on what the program keeps were not all or nothing (39). A
+  worker could not take from a queue only what it wants (44).
+- **The specification.** No gRPC (11) and no AsyncAPI (12). Of the 25 in part, most lacked one or two properties: no version, title or tags of a program (1), no named policies for retries and failures (3), no wait that grows by a
+  fixed step (30), no headers of the reply and no `HEAD` (9), no OpenAPI document read (10), no `stdin` for a program (23, 24, 26), no `basic`, `digest` or token exchange (33), a failure that is a
+  text and not a value (21, 29, 35), no attributes on a signal and no CloudEvents (18, 20, 36), no JSON Schema read (39), no `goto` (32), no second language for expressions (7).
+
+They also found some thirty faults and unclear messages; those that gave a wrong result are mended.
+
+**Since:** [`rest`](../../docs/src/ch10-02-kinds.md#the-service-of-a-tool) of an `api` or of tools; [expiry, attributes, CloudEvents and `trail`](../../docs/src/ch11-01-signals.md) (17, 51, 18, 20, 36);
+[`seal` and `sign`](../../docs/src/ch12-04-locks.md) (31); [`together`](../../docs/src/ch12-03-notes.md) (39); a condition on what is taken from a queue, and what is left over cleared (44, 55); a program's version, title and tags (1);
+[failure policies by name, failures as values](../../docs/src/ch10-01-on-fail.md) (3, 21, 29, 30, 35); headers of a reply, `HEAD` and a redirect read, and [an OpenAPI document written out as an `api`](../../docs/src/ch08-01-declaring.md) by `leash tools add` (9, 10); `stdin`, `env` and what a
+process gave back (23, 24, 26); four more ways to sign in (33); [rules in a type, and a type from a JSON Schema](../../docs/src/ch03-02-types.md) (39). A broker is reached through a gateway that speaks HTTP, which the book now says how
+to do. As they were: 8, 21 (the pattern), 29, *Resource Unavailability*, RBK, speech, gRPC, containers, `goto`, a second expression language, and a person who leads a talk. Nobody has rated any of this again. Two programs compared what may be none,
+which is refused in a listener's `skip` too since, and say it otherwise, each with a line that tells so.
 
 ## What it was worth
 

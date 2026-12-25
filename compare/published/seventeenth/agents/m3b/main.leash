@@ -1,0 +1,43 @@
+// Group chat whose manager is a person. `speakers` takes agents only and its leader is the task's agent,
+// so the round, the floor and the thread are made by hand here.
+use roles { owner, employee }
+
+type Who = "community" | "environment" | "budget" | "nobody"
+type Move { to: Who, say: Text }
+type Side = "user" | "assistant"
+type Said { role: Side, text: Text }
+
+agent community   { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Community engagement." }
+agent environment { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Environmental planning." }
+agent budget      { provider: http  url: "http://127.0.0.1:21110/turn"  system: "Budget and operations." }
+
+fn desk(w: Who) -> Agent = match w { "environment" => environment  "budget" => budget  _ => community }
+
+workflow led(proposal: Text) -> Text {
+  access { run: [owner, employee]  decide: [employee] }
+  on fail { retry 1  notify owner "stopped"  abort }
+  thread = repeat up to 12 until move.to == "nobody" {
+    let before = previous(now) ?? []
+    ask employee -> move: Move { label: "Who speaks next, and on what?"  show: before.map(s => s.text) }
+    let asked = [...before, Said { role: "user", text: "(employee) {move.say}" }]
+    said = if move.to != "nobody" {
+      let who = desk(move.to)
+      task speak -> words: Text { by: who  history: asked  goal: "You have the floor on: {proposal}. Answer in words."  ensure words.words <= 120 }
+      yield [Said { role: "user", text: "({move.to}) {words}" }]
+    } else { yield [] }
+    let now = [...asked, ...said]
+    yield now
+  }
+  return thread.map(s => s.text).join("\n")
+}
+
+test "a person gives the floor, and each reads all that was said" {
+  run led(proposal: "a playground") as employee
+  answer move when round == 1 with provide { to: "environment", say: "Does the place bear it?" }
+  answer move when round == 2 with provide { to: "budget", say: "Environment says no. The south lawn?" }
+  answer move when round == 3 with provide { to: "nobody", say: "The south lawn it is." }
+  task speak when round == 1 returns "No, orchids."
+  task speak when round == 2 returns "It costs the same."
+  expect told speak "(environment) No, orchids."
+  expect result.ends_with("(employee) The south lawn it is.")
+}

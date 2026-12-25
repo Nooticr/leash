@@ -1,0 +1,69 @@
+// E07 Channel Adapter: an application (a shop with a REST API) put on the channels `customer_new` and `credit_changed`.
+use roles { owner, shop }
+
+type Customer { id: Text, name: Text, city: Text }
+type Credit   { customer: Text, limit: Int }
+
+signal customer_new: Customer
+signal credit_changed: Credit
+
+api app {
+  url: "http://127.0.0.1:21491"
+  tries: 2
+  tool customers() -> List<Customer>  get "/customers"  "The application's customers, newest last."
+  tool set_limit(customer: Text, limit: Int) -> Text  once put "/customers/{customer}/limit"  "Change a customer's credit limit."
+}
+
+// the application's database, by its own client
+tools db { allow: [psql] timeout: 10s }
+
+// out of the application: its data becomes messages …
+watch c: Customer in customers() every 1m as shop by c.id from start emit customer_new(c)
+// … or the application calls by itself
+webhook "/app/customers" from token "X-App-Token" key APP_TOKEN as shop {
+  event: "X-Event"
+  id:    "X-Id"
+  on "customer.new" c: Customer emit customer_new(c)
+}
+
+// into the application: a message invokes its functionality
+workflow apply_credit(c: Credit) -> Text {
+  on signal credit_changed as shop
+  calls { on fail transient, unavailable { retry 3 backoff 1s } }
+  call set_limit(customer: c.customer, limit: c.limit) -> said: Text
+  return said
+}
+
+notes seen { customers: List<Text> untrusted = [] }
+workflow heard(c: Customer) -> Text { on signal customer_new as owner  note seen.customers += c.id  return c.name }
+
+// at the layer of its data
+workflow cities() -> List<Text> {
+  call psql(args: ["-X", "-A", "-t", "-c", "select city from customers order by id"]) -> rows: Text
+  return rows.trim.lines
+}
+
+// (A second look is only right for real: in a test, a `watch` forgets what it saw; see bugs/watch-two-looks.leash.)
+test "the application's data is published, once for each" {
+  tool customers returns [Customer { id: "c1", name: "Ana", city: "Rome" }, Customer { id: "c2", name: "Bo", city: "Oslo" }]
+  run watch_customer_new() as shop
+  expect emitted customer_new(id: "c1") 1 times
+  expect emitted customer_new(id: "c2") 1 times
+}
+
+test "the application calls" {
+  run heard from webhook "/app/customers" "customer.new" { id: "c3", name: "Cy", city: "Bonn" }
+  expect result == "Cy"
+}
+
+test "a message invokes the application's function" {
+  tool set_limit returns "ok"
+  run apply_credit(c: Credit { customer: "c1", limit: 500 }) as shop
+  expect called set_limit(customer: "c1", limit: 500) 1 times
+}
+
+test "its database" {
+  tool psql returns "Rome\nOslo\n"
+  run cities() as owner
+  expect result == ["Rome", "Oslo"]
+}

@@ -1,0 +1,6 @@
+// E09 Message Bus: programs that share a model and a command set, and know the bus, not one another.
+workspace enterprise {
+  goal: "Orders go through, whatever system takes part"
+  members: ["bus", "shop", "billing", "erp"]
+  outside: [place_order]
+}

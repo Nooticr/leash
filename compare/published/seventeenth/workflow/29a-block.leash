@@ -1,0 +1,41 @@
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:21301"
+  tool a() -> Text get "/a" "A."
+  tool b() -> Text get "/b" "B."
+}
+/// try over several steps: they stand in a workflow of their own
+workflow two() -> Text {
+  call a() -> x: Text
+  call b() -> y: Text
+  return "{x}{y}"
+}
+main() -> Text {
+  run two() -> r { on fail { skip } }
+  if !r.exists { return "caught: {work(r).failed ?? ""}" }
+  return r
+}
+/// or in a race of one way, which says the kind
+workflow with_kind() -> Text {
+  out = race isolated as lost with kind {
+    call a() -> x: Text
+    call b() -> y: Text
+    yield "{x}{y}"
+  } or {
+    wait 1s
+    yield "caught"
+  }
+  return "{out} {lost.len} {lost.first?.2 ?? ""}"
+}
+test "caught, whichever step it was" {
+  run main() as owner
+  tool a returns "x"
+  tool b fails "404 none"
+  expect result.starts_with("caught:")
+}
+test "with its kind" {
+  run with_kind() as owner
+  tool a returns "x"
+  tool b fails "404 none"
+  expect result == "caught 1 capability"
+}

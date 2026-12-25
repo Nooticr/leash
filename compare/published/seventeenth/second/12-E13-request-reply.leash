@@ -1,0 +1,58 @@
+// E13: a request and its reply, each on its own channel; and the short way, held on the line.
+use roles { owner, buyer, seller }
+
+type Ask { id: Text, item: Text }
+type Reply { re: Text, cents: Int }
+signal price_asked: Ask
+signal price_given: Reply
+
+api seller { url: "http://127.0.0.1:21640"  key: SELLER_KEY  tool price(item: Text) -> Text get "/price/{item}" "What it costs." }
+
+// requestor, asynchronous: parked until its own reply comes
+workflow buy(item: Text) -> Text {
+  access { run: [buyer, owner] }
+  let id = uuid()
+  emit price_asked(Ask { id: id, item: item })
+  wait for signal price_given where r.re == id timeout 1h -> r
+  return match r { none => "{item}: no reply", v => "{item} costs {v.cents}" }
+}
+
+// replier
+workflow reply(a: Ask) -> Int {
+  on signal price_asked as seller
+  wait 3s
+  let cents = a.item.len * 100
+  emit price_given(Reply { re: a.id, cents: cents })
+  return cents
+}
+
+// requestor, synchronous: another system is asked and the run holds the line
+workflow buy_now(item: Text) -> Text {
+  access { run: [buyer, owner] }
+  call price(item: item) -> p: Text? { within: 5s  on fail { retry 1  skip } }
+  return p ?? "no reply"
+}
+// replier, synchronous, for any other system
+workflow quote(item: Text) -> Int { route get "/quote/{item}" as buyer { open: yes  wait: 10s }  wait 2s  return item.len * 100 }
+
+test "the reply that is mine, and not the one to somebody else" {
+  given id = "q1"
+  run buy(item: "lamp") as buyer
+  expect emitted price_asked(id: "q1", item: "lamp")
+  signal price_given({ re: "q2", cents: 9 })
+  expect waiting
+  signal price_given({ re: "q1", cents: 400 })
+  expect result == "lamp costs 400"
+}
+test "no reply in time, and a late one" {
+  given id = "q1"
+  run buy(item: "lamp") as buyer
+  later 1h
+  expect result == "lamp: no reply"
+}
+test "the line is held, and it fails" {
+  run buy_now(item: "lamp") as buyer
+  tool price takes 9s returns "400"
+  later 1m
+  expect result == "no reply"
+}

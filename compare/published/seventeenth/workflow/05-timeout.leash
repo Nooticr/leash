@@ -1,0 +1,88 @@
+use roles { owner }
+
+/// The timeouts of the program, by name (in seconds).
+fn patience() -> Int = 30
+fn whole() -> Int = 600
+
+api bank {
+  url: "http://127.0.0.1:21301"
+  tool balance(id: Text) -> Int get "/balance/{id}" "The balance."
+}
+
+/// A timeout on one call: past it, the try is a failure that can be caught.
+workflow one_call(id: Text) -> Text {
+  call balance(id: id) -> n: Int? {
+    within: patience() * 1s
+    on fail { skip }
+  }
+  return "{n ?? -1}: {work(n).failed ?? "fine"}"
+}
+
+/// A timeout on several steps: they are stopped, whatever they are at.
+workflow block(id: Text) -> Text {
+  said = race {
+    call balance(id: id) -> n: Int
+    ask owner -> ok: Approval { label: "Pay?"  show: n }
+    yield "paid {n}"
+  } or {
+    wait patience() * 1s
+    yield "too late"
+  }
+  return said
+}
+
+workflow long(id: Text) -> Int {
+  on cancel { notify owner "stopped {id}" }
+  ask owner -> n: Int { label: "How much?"  show: id }
+  return n
+}
+
+/// A timeout on the whole workflow, which then fails.
+workflow all(id: Text) -> Int {
+  done = race {
+    run long(id: id) -> n
+    yield n
+  } or {
+    wait whole() * 1s
+    fail "timed out after {whole()} seconds"
+  }
+  return done
+}
+
+test "a call in time" {
+  run one_call(id: "a") as owner
+  tool balance takes 20s returns 7
+  later 20s
+  expect result.starts_with("7")
+}
+test "a call past its time" {
+  run one_call(id: "a") as owner
+  tool balance takes 40s returns 7
+  later 40s
+  expect result.starts_with("-1")
+}
+test "a block past its time" {
+  run block(id: "a") as owner
+  tool balance returns 7
+  later 31s
+  expect result == "too late"
+}
+test "a block in time" {
+  run block(id: "a") as owner
+  tool balance returns 7
+  later 5s
+  answer ok with approve
+  expect result == "paid 7"
+}
+test "a workflow past its time fails, and what was under way is stopped" {
+  run all(id: "a") as owner
+  later 11m
+  expect notified owner "stopped a"
+  expect failed "timed out after 600"
+}
+test "a workflow in time" {
+  run all(id: "a") as owner
+  later 9m
+  answer n with provide 3
+  expect result == 3
+}

@@ -1,0 +1,2 @@
+// E48 Control Bus: every component is on two sets of channels, the application's and the control bus'.
+workspace plant { goal: "Orders flow, and somebody can see that they do"  members: ["control", "intake", "worker"]  outside: [order_in, configure] }

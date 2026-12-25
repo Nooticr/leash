@@ -1,0 +1,76 @@
+use roles { owner }
+type Temp { patient: Text, value: Number }
+type Bpm { patient: Text, value: Int }
+signal temperature: Temp
+signal bpm: Bpm
+signal over: Text
+
+/// all: the page's example, both must have come, in any order
+workflow all_of() -> Text {
+  parallel t {
+    wait for signal temperature where a.value > 38 timeout 1d -> a
+  } and b {
+    wait for signal bpm where b1.value < 60 || b1.value > 100 timeout 1d -> b1
+  }
+  return "{a?.value ?? 0} {b1?.value ?? 0}"
+}
+/// all, correlated: the second is of the same patient as the first
+workflow correlated() -> Text {
+  wait for signal temperature where a.value > 38 timeout 1d -> a
+  let who = a?.patient ?? ""
+  wait for signal bpm where b.patient == who timeout 1d -> b
+  return "{who} {b?.value ?? 0}"
+}
+/// any, once
+workflow any_of() -> Text {
+  got = race {
+    wait for signal temperature -> a
+    yield "temperature {a.value}"
+  } or {
+    wait for signal bpm timeout 1d -> b
+    yield "bpm {b?.value ?? 0}"
+  }
+  return got
+}
+/// any until another event, with foreach (item and at)
+workflow each_until() -> List<Text> {
+  note log.lines = []
+  race {
+    repeat until false {
+      wait for signal temperature -> t
+      note log.lines = log.lines + ["{round}: {t.patient}"]
+    }
+  } or {
+    wait for signal over timeout 1d -> o
+  }
+  return log.lines
+}
+notes log per run { lines: List<Text> = [] }
+
+test "both, the second kind first" {
+  run all_of() as owner
+  signal bpm(Bpm { patient: "x", value: 120 })
+  signal temperature(Temp { patient: "x", value: 37 })
+  expect waiting
+  signal temperature(Temp { patient: "x", value: 39 })
+  expect result == "39 120"
+}
+test "of the same patient, though it came first" {
+  run correlated() as owner
+  signal bpm(Bpm { patient: "x", value: 120 })
+  signal bpm(Bpm { patient: "y", value: 50 })
+  signal temperature(Temp { patient: "y", value: 39 })
+  expect result == "y 50"
+}
+test "any" {
+  run any_of() as owner
+  signal bpm(Bpm { patient: "x", value: 61 })
+  expect result == "bpm 61"
+}
+test "until it is over" {
+  run each_until() as owner
+  signal temperature(Temp { patient: "x", value: 39 })
+  signal temperature(Temp { patient: "y", value: 40 })
+  signal over("now")
+  expect result == ["1: x", "2: y"]
+}

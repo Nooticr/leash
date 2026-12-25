@@ -1,0 +1,76 @@
+// E29 Process Manager: the loan broker. One run for each request keeps its state and decides what comes next.
+use roles { customer, owner, system }
+policy { egress allow ["http://127.0.0.1"] }
+type Request { id: Text, customer: Text, cents: Int, months: Int }
+type Credit { id: Text, score: Int }
+type Quote { bank: Text, rate: Number }
+type Loan { cents: Int, months: Int }
+signal wanted: Request                // the trigger message
+signal scored: Credit                 // the reply of processing unit A, which says whose it is
+signal booked: Text
+type AskCredit { id: Text, customer: Text }
+api units {
+  url: "http://127.0.0.1:21510"  tries: 3
+  tool request_score(id: Text, customer: Text) -> Text once post "/ch/score" "Asks the credit bureau; the answer comes as a signal."
+  tool book(id: Text, bank: Text) -> Text once post "/ch/book" "Books the loan."
+}
+api banks { tries: 1  tool ask_quote(to: Url, loan: Loan) -> Quote reads post "{to}" body loan "Asks one bank for a rate." }
+notes config { small: Url = "http://127.0.0.1:21510/bank/corner/10/6.0", large: List<Url> = ["http://127.0.0.1:21510/bank/acme/50/4.1", "http://127.0.0.1:21510/bank/best/80/3.2"] }
+
+workflow broker(r: Request) -> Text {
+  on signal wanted as system
+  one per r.id
+  shows Text
+  show "asking the bureau"
+  call request_score(id: r.id, customer: r.customer) -> asked: Text
+  wait for signal scored where c.id == r.id timeout 2d -> c
+  if c == none { notify owner "{r.id}: the bureau is silent"  return "{r.id}: no score" }
+  show "scored {c.score}"
+  if c.score < 300 { return "{r.id}: refused" }                                    // the next step depends on what came
+  if c.score < 500 { ask owner -> ok: Approval { label: "Lend to them?"  show: r } }
+  let who = if r.cents < 100000 { [config.small] } else { config.large }            // one bank, or several at once
+  let got = for b in who parallel 5 isolated as lost {
+    call ask_quote(to: b, loan: Loan { cents: r.cents, months: r.months }) -> q: Quote { within: 5s }
+    yield q
+  }
+  let best = got.min_by(q => q.rate)
+  if best == none { return "{r.id}: no bank" }
+  show "best {best.bank}"
+  call book(id: r.id, bank: best.bank) -> done: Text
+  return "{r.id}: {best.bank}"
+}
+test "a large loan goes to several banks" {
+  run broker(r: Request { id: "1", customer: "Ana", cents: 500000, months: 12 }) as system
+  tool request_score returns "ok"
+  signal scored(Credit { id: "2", score: 100 })
+  signal scored(Credit { id: "1", score: 700 })
+  tool ask_quote when to.contains("acme") returns Quote { bank: "acme", rate: 4.1 }
+  tool ask_quote when to.contains("best") returns Quote { bank: "best", rate: 3.2 }
+  tool book returns "ok"
+  expect result == "1: best"
+  expect called ask_quote 2 times
+}
+test "a small one to one bank, once the owner agrees" {
+  run broker(r: Request { id: "1", customer: "Ana", cents: 5000, months: 12 }) as system
+  tool request_score returns "ok"
+  signal scored(Credit { id: "1", score: 400 })
+  answer ok with approve
+  tool ask_quote returns Quote { bank: "corner", rate: 6.0 }
+  tool book returns "ok"
+  expect result == "1: corner"
+  expect called ask_quote 1 times
+}
+test "a poor score ends it before any bank is asked" {
+  run broker(r: Request { id: "1", customer: "Ana", cents: 5000, months: 12 }) as system
+  tool request_score returns "ok"
+  signal scored(Credit { id: "1", score: 200 })
+  expect result == "1: refused"
+  expect !called ask_quote
+}
+test "the bureau is silent" {
+  run broker(r: Request { id: "1", customer: "Ana", cents: 5000, months: 12 }) as system
+  tool request_score returns "ok"
+  later 2d
+  expect result == "1: no score"
+  expect notified owner "silent"
+}

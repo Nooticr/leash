@@ -1,0 +1,64 @@
+// E21 Dynamic Router: the recipients say on a control channel that they are there and what they take.
+use roles { system }
+type Message { id: Text, kind: Text, cents: Int, text: Text }
+
+// A condition a recipient sends: data, which this program must read by itself
+type Test = "is" | "at_least" | "at_most"
+type Condition { field: Text, test: Test, value: Text }
+type Recipient { name: Text, to: Url, takes: List<Condition> }
+type Gone { name: Text }
+
+signal arrived: Message        // input
+signal here: Recipient         // control channel
+signal gone: Gone
+signal unroutable: Message
+
+notes router { base: Map<Text, Recipient> = {} }
+lock rule_base
+
+fn field_of(m: Message, name: Text) -> Text? = match name { "kind" => m.kind, "cents" => "{m.cents}", "text" => m.text, _ => none }
+fn holds(c: Condition, m: Message) -> Bool = match c.test {
+  "is"       => (field_of(m, c.field) ?? "") == c.value
+  "at_least" => (field_of(m, c.field)?.to_int ?? -1) >= (c.value.to_int ?? 0)
+  "at_most"  => (field_of(m, c.field)?.to_int ?? 0) <= (c.value.to_int ?? 0)
+}
+fn fits(r: Recipient, m: Message) -> Bool = r.takes.all(c => holds(c, m))
+
+api channels {
+  tries: 1
+  tool send(to: Url, message: Message) -> Text once post "{to}" body message "Puts a message in a channel."
+}
+policy { egress allow ["http://127.0.0.1"] }
+
+workflow register(r: Recipient) -> Int {
+  on signal here as system
+  hold rule_base { note router.base = router.base.with(r.name, r) }
+  return router.base.len
+}
+workflow unregister(g: Gone) -> Int {
+  on signal gone as system
+  hold rule_base { note router.base = router.base.without(g.name) }
+  return router.base.len
+}
+workflow route(m: Message) -> Text {
+  on signal arrived as system
+  let r = router.base.values.find(r => fits(r, m))
+  if r == none { emit unroutable(m)  return "nobody" }
+  call send(to: r.to, message: m) -> ok: Text
+  return r.name
+}
+
+test "a message goes to the one whose rules hold" {
+  run register(r: Recipient { name: "small", to: "http://127.0.0.1:21510/ch/small", takes: [{ field: "kind", test: "is", value: "loan" }, { field: "cents", test: "at_most", value: "1000" }] }) as system
+  run register(r: Recipient { name: "big", to: "http://127.0.0.1:21510/ch/big", takes: [{ field: "kind", test: "is", value: "loan" }, { field: "cents", test: "at_least", value: "1001" }] }) as system
+  run route(m: Message { id: "1", kind: "loan", cents: 5000, text: "" }) as system
+  tool send returns "ok"
+  expect result == "big"
+  run route(m: Message { id: "2", kind: "loan", cents: 500, text: "" }) as system
+  tool send returns "ok"
+  expect result == "small"
+  run unregister(g: Gone { name: "small" }) as system
+  run route(m: Message { id: "3", kind: "loan", cents: 500, text: "" }) as system
+  expect result == "nobody"
+  expect emitted unroutable(id: "3")
+}

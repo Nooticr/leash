@@ -114,6 +114,12 @@ fn the_fourth_raters_programs_still_pass() {
     rated("sixteenth", 133, 398);
 }
 
+/// The seventeenth's: Enterprise Integration Patterns and the Open Workflow Specification, for the first time.
+#[test]
+fn the_fifth_raters_programs_still_pass() {
+    rated("seventeenth", 143, 401);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [
@@ -122,6 +128,8 @@ fn rated(round: &str, all: usize, tests: usize) {
         "resources",
         "exceptions",
         "agents",
+        "integration",
+        "workflow",
         "second",
     ];
     for part in parts
@@ -129,7 +137,15 @@ fn rated(round: &str, all: usize, tests: usize) {
         .filter(|part| std::path::Path::new(&format!("compare/published/{round}/{part}")).is_dir())
         .map(|part| format!("{round}/{part}"))
     {
-        for file in folders(&part) {
+        // The programs of a workspace are played each by itself.
+        let members = folders(&part)
+            .into_iter()
+            .filter(|f| std::path::Path::new(f).join("workspace.leash").is_file())
+            .flat_map(|f| folders(f.trim_start_matches("compare/published/")));
+        for file in folders(&part).into_iter().chain(members) {
+            if file.ends_with("workspace.leash") {
+                continue;
+            }
             let whole = std::path::Path::new(&file).join("main.leash").is_file();
             if !file.ends_with(".leash") && !whole {
                 continue;

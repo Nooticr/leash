@@ -1,0 +1,42 @@
+// E44 Selective Consumer.
+use roles { system, clerk }
+type Job { id: Text, kind: Text, cents: Int }
+type Seen { id: Text, by: Text }
+
+// A. Publish-subscribe: each subscriber says what it wants; the rest of the copies are dropped.
+signal order: Job
+signal seen: Seen
+workflow big(j: Job) -> Text { on signal order as system skip j when j.cents < 1000  emit seen(Seen { id: j.id, by: "big" })  return "big" }
+workflow small(j: Job) -> Text { on signal order as system skip j when j.cents >= 1000  emit seen(Seen { id: j.id, by: "small" })  return "small" }
+// B. One that asks for a message of its kind, and leaves the others to others; they wait as long as the signal is kept
+workflow one_letter() -> Text {
+  wait for signal order where j.kind == "letter" timeout 1h -> j
+  return j?.id ?? "none"
+}
+test "takes the one that fits, not the one before it" {
+  run one_letter() as system
+  signal order(Job { id: "1", kind: "parcel", cents: 5 })
+  signal order(Job { id: "2", kind: "letter", cents: 5 })
+  expect result == "2"
+}
+
+// C. A queue has no selector: a run takes what is ready, looks, and leaves what is not for it.
+queue jobs: Job by id for clerk
+workflow put(js: List<Job>) -> Int { for j in js { add jobs j }  return js.len }
+workflow letters_only() -> List<Text> {
+  got = for j in jobs.ready limit 1 {
+    if j.kind != "letter" { continue }
+    close jobs j done
+    yield j.id
+  }
+  return got
+}
+test "what is not for it stands in its way" {
+  run put(js: [Job { id: "1", kind: "parcel", cents: 5 }, Job { id: "2", kind: "letter", cents: 5 }]) as system
+  run letters_only() as system
+  expect result == []
+  expect jobs.filter(j => j.id == "1").first.attempts == 1
+  run letters_only() as system
+  expect result == []                                 // the same parcel again: the letter behind it is never reached
+  expect jobs.filter(j => j.id == "1").first.attempts == 2
+}

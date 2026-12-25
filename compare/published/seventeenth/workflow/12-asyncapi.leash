@@ -1,0 +1,55 @@
+use roles { owner }
+type Light { id: Text, lumens: Int }
+/// What a bridge beside Leash hands in from the broker, with POST /signals.
+signal lit: Light
+
+/// Publishing: to a gateway that speaks HTTP (`http` is one of the protocols), not to a broker.
+api gateway {
+  url: "http://127.0.0.1:21301"
+  headers { "X-Channel": "lights" }
+  tool publish(lumens: Int) -> Json once post "/echo" "Publishes a message."
+}
+
+/// consume.amount: 3, consume.for: 1h, a filter, and `foreach` with its `at`
+workflow three(min: Int) -> List<Text> {
+  let seen = race {
+    let got = for i in range(1, 3) {
+      wait for signal lit where m.lumens >= min timeout 1d -> m
+      yield "{i}:{m?.lumens ?? 0}"
+    }
+    yield got
+  } or {
+    wait 1h
+    yield ["too late"]
+  }
+  return seen
+}
+/// consume.until: a condition on the message
+workflow until_dark() -> Text {
+  last = repeat up to 1000 until dark {
+    wait for signal lit timeout 1d -> m
+    let dark = (m?.lumens ?? 0) == 0
+    yield m?.id ?? ""
+  }
+  return last
+}
+test "three that fit" {
+  run three(min: 5) as owner
+  signal lit(Light { id: "a", lumens: 9 })
+  signal lit(Light { id: "b", lumens: 1 })
+  signal lit(Light { id: "c", lumens: 8 })
+  signal lit(Light { id: "d", lumens: 7 })
+  expect result == ["1:9", "2:8", "3:7"]
+}
+test "for an hour" {
+  run three(min: 5) as owner
+  signal lit(Light { id: "a", lumens: 9 })
+  later 1h
+  expect result == ["too late"]
+}
+test "until a message says so" {
+  run until_dark() as owner
+  signal lit(Light { id: "a", lumens: 9 })
+  signal lit(Light { id: "b", lumens: 0 })
+  expect result == "b"
+}

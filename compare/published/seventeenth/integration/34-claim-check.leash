@@ -1,0 +1,42 @@
+// E34 Claim Check: the luggage is stored under a key of its own; the message goes on with the key.
+use roles { owner, desk }
+
+type Trip    { passenger: Text, flight: Text, photos: List<Text>, papers: Text }
+type Light   { passenger: Text, flight: Text, claim: Text }
+type Luggage { claim: Text, photos: List<Text>, papers: Text }
+
+memory luggage: Luggage by claim { keep 30d  erase on request }
+
+signal checked: Light
+signal arrived: Light
+
+workflow check_in(t: Trip) -> Text {
+  let claim = uuid()
+  remember luggage(claim) { photos: t.photos  papers: t.papers }
+  emit checked(Light { passenger: t.passenger, flight: t.flight, claim: claim })
+  return claim
+}
+// a step on the way: it sees the light message only
+workflow route_it(m: Light) -> Text { on signal checked as desk  emit arrived(m)  return m.flight }
+
+workflow give_back(m: Light) -> Trip {
+  on signal arrived as desk
+  recall luggage(m.claim) -> found
+  ensure found != none else "no luggage under {m.claim}"
+  forget luggage(m.claim)
+  return Trip { passenger: m.passenger, flight: m.flight, photos: found.photos, papers: found.papers }
+}
+
+test "checked, carried light, given back once" {
+  given claim = "tag-1"
+  run check_in(t: Trip { passenger: "Ana", flight: "LX1", photos: ["p1", "p2"], papers: "a long text" }) as owner
+  expect emitted checked(passenger: "Ana", flight: "LX1", claim: "tag-1") 1 times
+  run give_back(m: Light { passenger: "Ana", flight: "LX1", claim: "tag-1" }) as desk
+  expect result == Trip { passenger: "Ana", flight: "LX1", photos: ["p1", "p2"], papers: "a long text" }
+  run give_back(m: Light { passenger: "Ana", flight: "LX1", claim: "tag-1" }) as desk
+  expect failed "no luggage under tag-1"
+}
+test "a tag that is not one" {
+  run give_back(m: Light { passenger: "Bo", flight: "LX1", claim: "tag-9" }) as desk
+  expect failed "no luggage"
+}

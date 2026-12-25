@@ -1,0 +1,128 @@
+// E04 Invalid Message Channel, E05 Dead Letter Channel, E17 Message Expiration
+use roles { owner, sender, admin }
+
+type Order { id: Text, sku: Text, count: Int }
+type Improper { key: Text, message: Json, why: Text }
+
+// ---- E04: the receiver moves what makes no sense to a channel of its own
+signal order_in: Json
+queue invalid_orders: Improper by key for admin
+
+workflow read_order(j: Json) -> Order {
+  let o = Order.from_json(j)
+  ensure o.count > 0 else "an order of {o.count}"
+  return o
+}
+
+workflow receive(j: Json) -> Text {
+  on signal order_in as admin
+  run read_order(j) -> order { on fail { skip } }
+  if order == none {
+    let why = work(order).failed ?? "?"
+    add invalid_orders Improper { key: received.first?.id ?? j.to_json.sha256, message: j, why: why } "{why}"
+    return "invalid: {why}"
+  }
+  return "order {order.id}: {order.count} x {order.sku}"
+}
+
+// the error handler on the special channel
+workflow diagnose() -> List<Text> {
+  on ready invalid_orders as admin
+  seen = for m in invalid_orders.ready { close invalid_orders m done "looked at"  yield m.why }
+  return seen
+}
+
+test "a proper order goes through" {
+  run receive(j: { id: "o1", sku: "tea", count: 2 }) as admin
+  expect result == "order o1: 2 x tea"
+  run diagnose() as admin
+  expect result == []
+}
+
+test "a message that makes no sense goes to the invalid channel, and its receiver goes on" {
+  run receive(j: { id: "o2", colour: "red" }) as admin
+  expect result.starts_with("invalid: ")
+  expect invalid_orders.first.message == { id: "o2", colour: "red" }
+  run diagnose() as admin
+  expect result.len == 1
+  expect result.first?.contains("sku") ?? false
+}
+
+test "nor does one whose fields fit and whose meaning does not" {
+  run receive(j: { id: "o3", sku: "tea", count: 0 }) as admin
+  expect result.contains("an order of 0")
+}
+
+// ---- E05: what cannot be delivered. The queue itself sets a message aside after so many failed runs; the target
+//      system is down (`tool deliver fails`).
+api partner {
+  url: "http://127.0.0.1:21490"
+  tries: 1
+  tool deliver(id: Text, sku: Text) -> Text  post "/orders"  "Hand the order over."
+}
+
+queue outbox: Order by id at most 2 attempts
+
+workflow put(o: Order) -> Text { add outbox o "new"  return "put" }
+
+workflow deliver_all() -> List<Text> {
+  on ready outbox as owner
+  on error { notify admin "an order cannot be delivered: {failure_reason}" }
+  sent = for o in outbox.ready limit 1 {
+    call deliver(id: o.id, sku: o.sku) -> said: Text
+    close outbox o done "{said}"
+    yield o.id
+  }
+  return sent
+}
+
+test "after its second failure a message lies aside, with why; nobody is given it" {
+  tool deliver fails "503 down"
+  run put(o: Order { id: "o1", sku: "tea", count: 1 }) as owner
+  run deliver_all() as owner
+  expect failed
+  expect outbox.first.aside == false
+  later 10m
+  run deliver_all() as owner
+  expect failed
+  expect event queue.aside
+  later 1d
+  run deliver_all() as owner
+  expect done
+  expect result == []
+  expect outbox.first.aside == true
+  expect outbox.first.attempts == 2
+}
+
+// The same, moved to a queue of its own name, which a workflow listens to (Kafka Connect's `errors.deadletterqueue`).
+type Dead { id: Text, from: Text, message: Order, why: Text, tries: Int }
+queue dead_letters: Dead by id for admin
+
+queue orders2: Order by id
+workflow put2(o: Order) -> Text { add orders2 o "new"  return "put" }
+workflow deliver2() -> Int {
+  let max = 3
+  sent = for o in orders2.ready limit 5 {
+    call deliver(id: o.id, sku: o.sku) -> said: Text? { on fail { skip } }
+    if said.exists { close orders2 o done  yield 1 }
+    else if o.attempts >= max {
+      add dead_letters Dead { id: o.id, from: "orders2", message: Order { id: o.id, sku: o.sku, count: o.count }, why: "undeliverable", tries: o.attempts }
+      close orders2 o blocked "moved to dead_letters"
+    } else { defer orders2 o for 1m "not delivered" }
+  }
+  return sent.len
+}
+
+test "moved to a named dead letter queue after three tries" {
+  tool deliver fails "503 down"
+  run put2(o: Order { id: "o9", sku: "tea", count: 1 }) as owner
+  run deliver2() as owner
+  later 2m
+  run deliver2() as owner
+  expect orders2.first.state == "deferred"
+  later 2m
+  run deliver2() as owner
+  expect orders2.first.state == "blocked"
+  expect dead_letters.first.from == "orders2"
+  expect dead_letters.first.tries == 3
+}

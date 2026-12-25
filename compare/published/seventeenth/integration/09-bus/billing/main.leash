@@ -1,0 +1,3 @@
+use roles { owner, billing }
+use bus { order_placed, invoiced }
+workflow bill(o: Order) -> Text { on signal order_placed as billing  emit invoiced(Invoice { order: o.id, cents: o.cents })  return o.id }

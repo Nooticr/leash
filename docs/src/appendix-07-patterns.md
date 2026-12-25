@@ -27,7 +27,9 @@ a region (25), what is begun again while it is still under way (28, 31, 33) and 
 one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
 has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
-Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support.
+Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
+[in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
+Patterns, 47 of 55 with direct support and 8 with partial support, and the Open Workflow Specification, a language of its own: 12 of its 39 things in full, 25 in part, 2 not at all.
 
 ## Splitting, choosing and coming together
 

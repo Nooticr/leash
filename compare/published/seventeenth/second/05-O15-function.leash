@@ -1,0 +1,26 @@
+// O15: a function called by name with arguments: one of the program's own, and one kept elsewhere for many programs (a package).
+use roles { owner }
+
+package lib from "pkg/lib"
+
+fn area(w: Int, h: Int) -> Int = w * h
+
+workflow room(w: Int, h: Int) -> Text {
+  ensure area(w, h) > 0 else "a room has some area"
+  return lib::shown(area(w, h))
+}
+
+main(w: Int = 3, h: Int = 4) {
+  run room(w: w, h: h) -> here
+  run lib::greet(name: "Ana") -> there
+  return "{here}, {there}"
+}
+
+test "both are called with what they need" {
+  run main() as owner
+  expect result == "12 m2, Hello Ana"
+}
+test "a function that fails takes its caller down" {
+  run main(w: 0) as owner
+  expect failed "some area"
+}

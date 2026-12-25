@@ -1,0 +1,77 @@
+// E22: the recipients of a message are worked out from it, and each gets a copy. E32: what a message lacks is added.
+use roles { owner, sales, clerk }
+
+policy { egress allow ["http://127.0.0.1", "*.example.com"] }
+
+type Request { id: Text, product: Text, amount: Int, also: List<Text> }
+type Supplier { name: Text, address: Url, sells: List<Text>, up_to: Int }
+signal request_in: Request
+
+notes book { suppliers: List<Supplier> = [] }          // a table somebody can change while it runs
+
+api out { tries: 1  tool send(to: Url, request: Request) -> Text once post "{to}" body request "Hands on a request for a price." }
+api crm { url: "http://127.0.0.1:21650"  key: CRM_KEY  tool city_of(zip: Text) -> Text get "/zip/{zip}" "The city of a zip." }
+
+fn recipients(r: Request, all: List<Supplier>) -> List<Supplier> =
+  all.filter(s => s.sells.contains(r.product) && r.amount <= s.up_to || r.also.contains(s.name))
+
+workflow hand_out(r: Request) -> Text {
+  on signal request_in as sales
+  let to = recipients(r, book.suppliers)
+  if to.is_empty { notify owner "nobody for {r.id}"  return "nobody" }
+  sent = for s in to parallel 5 isolated as lost {
+    call send(to: s.address, request: r) -> ok: Text
+    yield s.name
+  }
+  if !lost.is_empty { notify owner "{r.id} did not reach: {lost.map((n, why) => to.at(n).name).join(", ")}" }
+  return "sent to {sent.join(", ")}"
+}
+
+workflow supplier(name: Text, address: Url, sells: List<Text>, up_to: Int) -> Int {
+  note book.suppliers += Supplier { name: name, address: address, sells: sells, up_to: up_to }
+  return book.suppliers.len
+}
+
+test "those it concerns, each a copy, and one that is away does not keep the others from it" {
+  given book.suppliers = [
+    { name: "ana", address: "https://a.example.com/in", sells: ["wood"], up_to: 100 },
+    { name: "bo", address: "https://b.example.com/in", sells: ["wood", "glass"], up_to: 10 },
+    { name: "cy", address: "https://c.example.com/in", sells: ["wood"], up_to: 500 },
+    { name: "di", address: "https://d.example.com/in", sells: ["glass"], up_to: 500 }]
+  run hand_out(r: { id: "R1", product: "wood", amount: 50, also: ["di"] }) as sales
+  tool send when to == "https://c.example.com/in" fails "HTTP 503"
+  tool send returns "ok"
+  expect result == "sent to ana, di"
+  expect called send(to: "https://a.example.com/in", request: { id: "R1", product: "wood", amount: 50, also: ["di"] })
+  expect called send(to: "https://b.example.com/in") 0 times
+  expect notified owner "R1 did not reach: cy"
+}
+test "nobody" {
+  run hand_out(r: { id: "R2", product: "tin", amount: 5, also: [] }) as sales
+  expect result == "nobody"
+}
+
+// E32: by computation, from the surroundings, from another system, from a person
+type Slim { zip: Text, lines: List<Int> }
+type Full { zip: Text, lines: List<Int>, total: Int, city: Text, seen_at: Text, phone: Text }
+workflow enrich(m: Slim) -> Full {
+  call city_of(zip: m.zip) -> found: Text? { on fail { retry 1  skip } }
+  let city = found ?? "unknown"
+  let at = now()
+  ask clerk -> phone: Text? { label: "Which phone number do they have?"  show: m.zip  timeout 1d then skip }
+  return Full { ...m, total: m.lines.sum, city: city, seen_at: at, phone: phone ?? "-" }
+}
+test "all four sources" {
+  clock "2027-01-01T08:00:00Z"
+  run enrich(m: { zip: "69001", lines: [2, 3] }) as owner
+  tool city_of when zip == "69001" returns "Lyon"
+  answer phone with provide "0472" as clerk
+  expect result == Full { zip: "69001", lines: [2, 3], total: 5, city: "Lyon", seen_at: "2027-01-01T08:00:00Z", phone: "0472" }
+}
+test "the other system is down and nobody answers" {
+  run enrich(m: { zip: "69001", lines: [] }) as owner
+  tool city_of fails "503" then fails "503"
+  later 1d
+  expect result.city == "unknown"
+  expect result.phone == "-"
+}

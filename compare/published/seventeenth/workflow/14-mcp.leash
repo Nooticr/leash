@@ -1,0 +1,29 @@
+use roles { owner }
+tools web {
+  url: "http://127.0.0.1:21303/mcp"
+  headers { "X-Team": "pets" }
+  timeout: 5s
+  tool add(a: Int, b: Int) -> Int "Adds two numbers."
+  tool doc(name: Text) -> Text resource "docs://{name}" "A document."
+}
+tools near {
+  command: "python3"
+  args: ["-I", "standin/mcp.py"]
+  env: [MCP_LOG]
+  tool add_here(a: Int, b: Int) -> Int "Adds here."
+}
+main(a: Int = 2) -> Text {
+  call add(a: a, b: 3) -> n: Int
+  call doc(name: "terms") -> t: Text
+  return "{n} {t}"
+}
+workflow stdio() -> Int {
+  call add_here(a: 1, b: 1) -> n: Int
+  return n
+}
+test "adds and reads" {
+  run main() as owner
+  tool add when a == 2 returns 5
+  tool doc returns "hello"
+  expect result == "5 hello"
+}

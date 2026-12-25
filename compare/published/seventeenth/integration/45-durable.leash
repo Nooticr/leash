@@ -1,0 +1,28 @@
+// E45 Durable Subscriber: two subscribers of one channel; what is said while one is away is kept for it.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Price { stock: Text, n: Int, cents: Int }
+signal price: Price kept 30d
+api out { url: "http://127.0.0.1:21510"  tries: 1  tool got(who: Text, p: Price) -> Text once post "/ch/{who}" body p "Says who has seen what." }
+
+workflow always(p: Price) -> Text { on signal price as system  one per p.stock  call got(who: "always", p: p) -> ok: Text  return "{p.n}" }
+workflow sometimes(p: Price) -> Text { on signal price as system  one per p.stock  call got(who: "sometimes", p: p) -> ok: Text  return "{p.n}" }
+
+// one life that hears them one after the other, busy in between
+workflow reader(stock: Text = "X", upto: Int = 3) -> List<Int> {
+  let seen = for i in range(1, upto) {
+    wait for signal price where p.stock == stock timeout 1h -> p
+    wait 2s                                          // busy: what comes now waits for the next round
+    yield p?.n ?? 0
+  }
+  return seen
+}
+test "three that come at once are read one after the other, none is lost" {
+  run reader() as system
+  signal price(Price { stock: "X", n: 1, cents: 5 })
+  signal price(Price { stock: "X", n: 2, cents: 5 })
+  signal price(Price { stock: "Y", n: 9, cents: 5 })
+  signal price(Price { stock: "X", n: 3, cents: 5 })
+  later 10s
+  expect result == [1, 2, 3]
+}

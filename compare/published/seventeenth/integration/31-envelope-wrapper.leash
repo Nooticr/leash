@@ -1,0 +1,47 @@
+// E31 Envelope Wrapper: a system that knows nothing of headers takes part in an exchange that asks for them.
+use roles { owner, app, link }
+
+type Header   { id: Text, kind: Text, sent: Text, from: Text, digest: Text }
+type Envelope { header: Header, body: Text }          // the body is the application's own data, in base64
+
+type Payment { iban: Text, cents: Int }
+
+signal wire: Envelope                                  // the messaging infrastructure
+
+// the source and the wrapper
+workflow send(p: Payment) -> Text {
+  access { run: [owner, app] }
+  let id = uuid()
+  let at = now()
+  let body = p.to_json.to_base64
+  emit wire(Envelope { header: Header { id: id, kind: "payment", sent: at, from: "till", digest: body.sha256 }, body: body })
+  return id
+}
+
+// the unwrapper, and the recipient, which sees its data only
+fn unwrapped(e: Envelope) -> Payment? = if e.header.digest == e.body.sha256 && e.body.from_base64.exists { Payment.from_json(e.body.from_base64) } else { none }
+
+workflow recipient(p: Payment) -> Text { return "{p.iban}: {p.cents.to_money}" }
+
+workflow receive(e: Envelope) -> Text {
+  on signal wire as link
+  let p = unwrapped(e)
+  ensure p != none else "the envelope {e.header.id} was tampered with"
+  run recipient(p) -> done
+  return done
+}
+
+test "wrapped as the infrastructure asks" {
+  given id = "m-1"
+  clock "2026-12-15T10:00:00Z"
+  run send(p: Payment { iban: "DE02", cents: 1250 }) as app
+  expect emitted wire(header: Header { id: "m-1", kind: "payment", sent: "2026-12-15T10:00:00Z", from: "till", digest: Payment { iban: "DE02", cents: 1250 }.to_json.to_base64.sha256 }) 1 times
+}
+test "unwrapped at the destination" {
+  run receive(e: Envelope { header: Header { id: "m-1", kind: "payment", sent: "", from: "till", digest: Payment { iban: "DE02", cents: 1250 }.to_json.to_base64.sha256 }, body: Payment { iban: "DE02", cents: 1250 }.to_json.to_base64 }) as link
+  expect result == "DE02: 12.50"
+}
+test "a body that is not what the header says" {
+  run receive(e: Envelope { header: Header { id: "m-1", kind: "payment", sent: "", from: "till", digest: "00" }, body: "eyJ9" }) as link
+  expect failed "tampered"
+}

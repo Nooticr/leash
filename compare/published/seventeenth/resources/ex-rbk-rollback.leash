@@ -1,0 +1,53 @@
+// Recovery action RBK, rollback.
+use roles { owner, clerk }
+
+notes stock { mugs: Int = 5, log: List<Text> = [] }
+// The data of the case, to see whether going back restores it.
+notes case per run { done: List<Text> = [] }
+
+// Each step says how it is reversed: the engine keeps the record, and plays them, the last first.
+workflow pack(id: Text, box: Text) -> Text {
+  note stock.mugs -= 1
+  note case.done += "reserved"
+  undo { note stock.mugs += 1  note stock.log += "{id}: mug put back" }
+  note stock.log += "{id}: label {box}"
+  note case.done += "labelled {box}"
+  undo { note stock.log += "{id}: label {box} void" }
+  if box == "small" { fail "it does not fit" }
+  return box
+}
+
+// The program goes back to where `pack` began, and does it over.
+workflow order(id: Text) -> Text {
+  run pack(id, "small") -> first { on fail { skip } }
+  if first.exists { return first }
+  run pack(id, "large") -> second
+  return "{second}, {case.done.len} on the case"
+}
+
+// One case with a step of it to go back to, by hand (ex-rbk-real.sh).
+workflow parcel(id: Text) -> Text {
+  note stock.mugs -= 1
+  undo { note stock.mugs += 1 }
+  ask clerk -> address: Text { label: "Where to?"  show: id }
+  note stock.log += "{id}: label {address}"
+  note case.done += "labelled {address}"
+  undo { note stock.log += "{id}: label {address} void" }
+  ask clerk -> sent: Bool { label: "Is it on its way?"  show: case.done }
+  return "{address} {sent} {case.done.join(";")}"
+}
+
+test "RBK: a part that failed is reversed, the last first, and played again" {
+  run order(id: "o1") as owner
+  expect stock.mugs == 4
+  expect stock.log == ["o1: label small", "o1: label small void", "o1: mug put back", "o1: label large"]
+}
+test "RBK: the case goes back to a step by hand" {
+  run parcel(id: "o1") as owner
+  answer address with provide "Paris" as clerk
+  expect waiting
+  fork before address
+  answer address with provide "Oslo" as clerk
+  answer sent with provide true as clerk
+  expect result == "Oslo true labelled Oslo"
+}

@@ -1,0 +1,133 @@
+// A user task whose assignee turns out to be unavailable: a message interrupts it, and it is somebody else's.
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, region: Text, limit: Int }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+type Claim   { id: Text, region: Text, cents: Int }
+type Absence { claim: Text, who: Text, why: Text }
+
+signal unavailable: Absence          // the message
+
+api hr {
+  url: "http://127.0.0.1:21180"
+  timeout: 5s
+  tool stand_in(who: Text, claim: Text) -> Text get "/stand-in" "Who stands in for somebody."
+}
+
+// The rules: the first line that holds.
+fn by_rule(staff: List<Staff>, c: Claim, out: List<Text>) -> Text? {
+  let here = staff.filter(p => p.role == "clerk" && !out.contains(p.name))
+  if c.cents > 100000 { here.filter(p => p.limit >= c.cents).first?.name }
+  else { here.filter(p => p.region == c.region).first?.name ?? here.first?.name }
+}
+
+// Solution 1: a service says who.
+workflow by_service(c: Claim, assignee: Text = "ana") -> Text {
+  race {
+    ask clerk(assignee) -> decision: Approval { label: "Pay this claim?"  show: c }
+    return "{c.id}: decided by {work(decision).who}"
+  } or {
+    repeat up to 10 until false {
+      wait for signal unavailable where a.claim == c.id -> a
+      call stand_in(who: a.who, claim: c.id) -> next: Text? { on fail transient { retry 2 backoff 1s }  on fail { skip } }
+      if next == none { pass decision to manager "nobody stands in for {a.who}" }
+      else { pass decision to next "{a.who}: {a.why}" }
+    }
+    fail "handed on too often"
+  }
+}
+
+// Solution 2: rules say who.
+workflow by_rules(c: Claim) -> Text {
+  let first = by_rule(staff, c, []) ?? "ana"
+  race {
+    ask clerk(first) -> decision: Approval { label: "Pay this claim?"  show: c }
+    return "{c.id}: decided by {work(decision).who}"
+  } or {
+    repeat up to 10 until false {
+      wait for signal unavailable where a.claim == c.id -> a
+      let out = (previous(out) ?? []) + [a.who]
+      let next = by_rule(staff, c, out)
+      if next == none { pass decision to manager "no clerk is left for {c.id}" }
+      else { pass decision to next fresh "{a.who}: {a.why}" }
+    }
+    fail "handed on too often"
+  }
+}
+
+// Solution 3: the engine works it out: whoever is there and has the least open.
+workflow by_itself(c: Claim, assignee: Text = "ana") -> Text {
+  race {
+    ask clerk(assignee) -> decision: Approval { label: "Pay this claim?"  show: c }
+    return "{c.id}: decided by {work(decision).who}"
+  } or {
+    repeat up to 10 until false {
+      wait for signal unavailable where a.claim == c.id -> a
+      let next = least_busy(staff.filter(p => p.role == "clerk" && p.name != a.who).map(p => p.name))
+      pass decision to next "{a.who}: {a.why}"
+    }
+    fail "handed on too often"
+  }
+}
+
+test "1: the message comes, the service names Bo, and Ana can answer no more" {
+  run by_service(c: Claim { id: "C-1", region: "north", cents: 4000 }) as owner
+  answer decision with claim as clerk who ana
+  answer decision with draft "looks right" as clerk who ana
+  answer decision with approve as clerk who bo refused "for ana"
+  signal unavailable(Absence { claim: "C-1", who: "ana", why: "ill" })
+  tool stand_in returns "bo"
+  answer decision with approve as clerk who ana refused "bo"
+  answer decision with approve as clerk who bo
+  expect called stand_in(who: "ana", claim: "C-1")
+  expect result == "C-1: decided by bo"
+}
+
+test "1: Bo is unavailable too, the service knows of nobody, and it is a manager's" {
+  run by_service(c: Claim { id: "C-1", region: "north", cents: 4000 }) as owner
+  signal unavailable(Absence { claim: "C-1", who: "ana", why: "ill" })
+  signal unavailable(Absence { claim: "C-1", who: "bo", why: "at sea" })
+  tool stand_in when who == "ana" returns "bo"
+  tool stand_in when who == "bo" fails "404 nobody"
+  answer decision with approve as clerk who bo refused "manager"
+  answer decision with approve as manager who mo
+  expect result == "C-1: decided by mo"
+}
+
+test "a message about another claim moves nothing" {
+  run by_service(c: Claim { id: "C-1", region: "north", cents: 4000 }) as owner
+  signal unavailable(Absence { claim: "C-2", who: "ana", why: "ill" })
+  expect !called stand_in
+  answer decision with approve as clerk who ana
+  expect result == "C-1: decided by ana"
+}
+
+test "2: a large claim goes to the one who may, then to a manager, as the rules say" {
+  run by_rules(c: Claim { id: "C-9", region: "north", cents: 400000 }) as owner
+  answer decision with approve as clerk who ana refused "cy"
+  signal unavailable(Absence { claim: "C-9", who: "cy", why: "left us" })
+  answer decision with approve as clerk who cy refused "manager"
+  answer decision with reject as manager who mo
+  expect failed "rejected"
+}
+
+test "2: in the same region first, and never back to one who was out" {
+  run by_rules(c: Claim { id: "C-3", region: "south", cents: 900 }) as owner
+  signal unavailable(Absence { claim: "C-3", who: "cy", why: "ill" })
+  signal unavailable(Absence { claim: "C-3", who: "dee", why: "ill" })
+  answer decision with approve as clerk who dee refused "ana"
+  answer decision with approve as clerk who ana
+  expect result == "C-3: decided by ana"
+}
+
+test "3: whoever is there and has the least open" {
+  run by_itself(c: Claim { id: "C-4", region: "north", cents: 900 }, assignee: "bo") as owner
+  run by_itself(c: Claim { id: "C-5", region: "north", cents: 900 }) as owner
+  away cy for 3d
+  signal unavailable(Absence { claim: "C-5", who: "ana", why: "ill" })
+  answer decision with approve as clerk who bo refused "dee"
+  answer decision with approve as clerk who dee
+  expect result == "C-5: decided by dee"
+}

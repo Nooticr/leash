@@ -1,0 +1,99 @@
+// A saga with no coordinator: every service listens for the event before it, and undoes its own part when it hears that a later one failed.
+use roles { owner, shop }
+
+type Order    { id: Text, sku: Text, cents: Int, address: Text }
+type Reserved { order: Order, reservation: Text }
+type Paid     { order: Order, reservation: Text, payment: Text }
+type Broken   { order: Order, step: Text, why: Text, reservation: Text?, payment: Text? }
+
+signal placed:         Order
+signal stock_reserved: Reserved
+signal payment_taken:  Paid
+signal shipped:        Paid
+signal broken:         Broken     // a step could not be done: who did something before it undoes it
+signal undone:         Broken
+
+api services {
+  url: "http://127.0.0.1:21160"
+  timeout: 5s
+  tool reserve(order: Text, sku: Text) -> Text        once by order       post "/stock/reserve"   "Reserves."
+  tool release_stock(reservation: Text) -> Text       once by reservation post "/stock/release"   "Lets a reservation go."
+  tool authorize(order: Text, cents: Int) -> Text     once by order       post "/payments"        "Authorizes a payment."
+  tool cancel_payment(payment: Text) -> Text          once by payment     post "/payments/cancel" "Cancels a payment."
+  tool ship(order: Text, address: Text) -> Text       once by order       post "/shipping"        "Creates a shipping order."
+}
+
+workflow inventory(o: Order) -> Text {
+  on signal placed as shop
+  call reserve(order: o.id, sku: o.sku) -> r: Text? { on fail transient { retry 2 backoff 1s }  on fail { skip } }
+  if r == none { emit broken(Broken { order: o, step: "inventory", why: "could not be reserved", reservation: none, payment: none })  return "no stock" }
+  emit stock_reserved(Reserved { order: o, reservation: r })
+  return r
+}
+
+workflow payment(s: Reserved) -> Text {
+  on signal stock_reserved as shop
+  call authorize(order: s.order.id, cents: s.order.cents) -> p: Text? { on fail transient { retry 2 backoff 1s }  on fail { skip } }
+  if p == none { emit broken(Broken { order: s.order, step: "payment", why: "refused", reservation: s.reservation, payment: none })  return "refused" }
+  emit payment_taken(Paid { order: s.order, reservation: s.reservation, payment: p })
+  return p
+}
+
+workflow shipping(s: Paid) -> Text {
+  on signal payment_taken as shop
+  call ship(order: s.order.id, address: s.order.address) -> t: Text? { on fail transient { retry 2 backoff 1s }  on fail { skip } }
+  if t == none { emit broken(Broken { order: s.order, step: "shipping", why: "no carrier", reservation: s.reservation, payment: s.payment })  return "not shipped" }
+  emit shipped(s)
+  return t
+}
+
+// The compensations, each with the service whose work it takes back.
+workflow payment_back(b: Broken) -> Text {
+  on signal broken as shop
+  calls { on fail transient { retry 5 backoff 1s } }
+  on error { notify owner "the payment of {b.order.id} is still taken" }
+  if b.payment == none { return "nothing was paid" }
+  call cancel_payment(payment: b.payment) -> ok: Text
+  return ok
+}
+workflow stock_back(b: Broken) -> Text {
+  on signal broken as shop
+  calls { on fail transient { retry 5 backoff 1s } }
+  on error { notify owner "the stock of {b.order.id} is still reserved" }
+  if b.reservation == none { return "nothing was reserved" }
+  call release_stock(reservation: b.reservation) -> ok: Text
+  emit undone(b)
+  return ok
+}
+
+test "each step says its event, and the next one begins by it" {
+  run inventory(o: Order { id: "o1", sku: "mug", cents: 900, address: "Lyon" }) as shop
+  tool reserve returns "r-1"
+  expect emitted stock_reserved
+  expect begun payment(s: Reserved { order: Order { id: "o1", sku: "mug", cents: 900, address: "Lyon" }, reservation: "r-1" })
+  expect !emitted broken
+}
+
+test "step 3 fails: the event goes to the two that did something before it" {
+  run shipping(s: Paid { order: Order { id: "o1", sku: "mug", cents: 900, address: "Mars" }, reservation: "r-1", payment: "p-1" }) as shop
+  tool ship fails "422 no carrier goes there"
+  expect !emitted shipped
+  expect emitted broken
+  expect begun payment_back
+  expect begun stock_back
+}
+
+test "the payment is cancelled and the stock released" {
+  run payment_back(b: Broken { order: Order { id: "o1", sku: "mug", cents: 900, address: "Mars" }, step: "shipping", why: "x", reservation: "r-1", payment: "p-1" }) as shop
+  tool cancel_payment fails "503" then returns "cancelled"
+  expect called cancel_payment(payment: "p-1")
+  run stock_back(b: Broken { order: Order { id: "o1", sku: "mug", cents: 900, address: "Mars" }, step: "shipping", why: "x", reservation: "r-1", payment: "p-1" }) as shop
+  tool release_stock returns "released"
+  expect called release_stock(reservation: "r-1")
+  expect emitted undone
+}
+
+test "a refused payment releases the stock, and no payment is cancelled" {
+  run payment_back(b: Broken { order: Order { id: "o1", sku: "mug", cents: 900, address: "Mars" }, step: "payment", why: "x", reservation: "r-1", payment: none }) as shop
+  expect !called cancel_payment
+}

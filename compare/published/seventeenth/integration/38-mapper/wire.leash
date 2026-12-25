@@ -1,0 +1,4 @@
+// The messaging side: knows nothing of the domain's objects.
+type CustomerMessage { ref: Text, full_name: Text, amount: Text, origin: Text }
+signal customer_out: CustomerMessage
+signal customer_in: CustomerMessage

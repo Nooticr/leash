@@ -1,0 +1,30 @@
+use roles { owner }
+type Conf { shop: Text, limit: Int }
+type Pet { id: Int, name: Text }
+/// a file beside the program
+import "names.json" as conf: Conf
+/// an endpoint, with its authentication; addresses with parts to fill in
+api store {
+  url: "http://127.0.0.1:21301"
+  key: STORE_KEY
+  tool pet(id: Int) -> Pet get "/v2/pet/{id}" "One pet."
+  tool echo(path: Text, status: Text?, page: Int?) -> Json get "/echo?p={+path}" "Any path."
+}
+/// an address worked out by the program: with no key
+policy { egress allow ["http://127.0.0.1"] }
+api any { tool read(at: Url) -> Json get "{at}" "An address of its own." }
+main(id: Int = 3) -> Text {
+  call pet(id: id) -> p: Pet
+  let base = "http://127.0.0.1:21301"
+  let at: Url = "{base}/v2/pet/{id + 1}"
+  call read(at: at) -> q: Json
+  call echo(path: "a/b c", status: "x&y", page: none) -> e: Json
+  return "{conf.shop} {p.name} {q.at("id")?.int ?? 0} {e.at("query")?.to_json ?? ""}"
+}
+test "filled in" {
+  run main(id: 5) as owner
+  tool pet when id == 5 returns Pet { id: 5, name: "Milou" }
+  tool read when at == "http://127.0.0.1:21301/v2/pet/6" returns { id: 6 }
+  tool echo returns { query: {} }
+  expect result.starts_with("petstore Milou 6")
+}

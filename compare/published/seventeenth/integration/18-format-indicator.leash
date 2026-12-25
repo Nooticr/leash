@@ -1,0 +1,56 @@
+// E18 Format Indicator: a version number, a foreign key to a format document, and the document in the message.
+use roles { owner, app }
+
+type AddressV1 { name: Text, address: Text }                       // "Via Roma 1, 00184 Rome"
+type AddressV2 { name: Text, street: Text, zip: Text, city: Text }
+type Address   { name: Text, street: Text, zip: Text, city: Text }
+
+signal address_changed: Json
+
+fn from_v1(a: AddressV1) -> Address = Address {
+  name: a.name, street: a.address.split(", ").at(1),
+  zip: a.address.split(", ").at(2).split(" ").at(1), city: a.address.split(", ").at(2).split(" ").at(2)
+}
+fn from_v2(a: AddressV2) -> Address = Address { name: a.name, street: a.street, zip: a.zip, city: a.city }
+
+workflow receive(m: Json) -> Address {
+  on signal address_changed as app
+  let body = m.at("body") ?? {}
+  return match m.at("format")?.text ?? "1" {        // the first senders said none
+    "1" => from_v1(AddressV1.from_json(body))
+    "2" => from_v2(AddressV2.from_json(body))
+    _   => by_document(body, m)
+  }
+}
+
+// a format document: what each of our fields is called there. In the message (`schema`), or known by its name.
+fn known() -> Json = Map { "urn:address:de": { name: "Name", street: "Strasse", zip: "PLZ", city: "Ort" } }
+fn document(m: Json) -> Json = m.at("schema") ?? known().get(m.at("format")?.text ?? "") ?? {}
+fn field(body: Json, doc: Json, name: Text) -> Text = body.get(doc.at(name)?.text ?? name)?.text ?? ""
+fn by_document(body: Json, m: Json) -> Address = Address {
+  name: field(body, document(m), "name"), street: field(body, document(m), "street"),
+  zip: field(body, document(m), "zip"), city: field(body, document(m), "city")
+}
+
+test "version 1, and none said" {
+  run receive(m: { format: "1", body: { name: "Ana", address: "Via Roma 1, 00184 Rome" } }) as app
+  expect result == Address { name: "Ana", street: "Via Roma 1", zip: "00184", city: "Rome" }
+  run receive(m: { body: { name: "Ana", address: "Via Roma 1, 00184 Rome" } }) as app
+  expect result.city == "Rome"
+}
+test "version 2" {
+  run receive(m: { format: "2", body: { name: "Ana", street: "Via Roma 1", zip: "00184", city: "Rome" } }) as app
+  expect result.zip == "00184"
+}
+test "a name of a format document" {
+  run receive(m: { format: "urn:address:de", body: { Name: "Bo", Strasse: "Weg 2", PLZ: "10115", Ort: "Berlin" } }) as app
+  expect result == Address { name: "Bo", street: "Weg 2", zip: "10115", city: "Berlin" }
+}
+test "the document in the message" {
+  run receive(m: { format: "embedded", schema: { name: "n", street: "s", zip: "z", city: "c" }, body: { n: "Cy", s: "Rue 3", z: "75001", c: "Paris" } }) as app
+  expect result.city == "Paris"
+}
+test "a version whose message is not what it says" {
+  run receive(m: { format: "2", body: { name: "Ana", address: "Via Roma 1, 00184 Rome" } }) as app
+  expect failed "street"
+}

@@ -1,0 +1,26 @@
+use roles { owner }
+use tools { run_js, run_python, run_shell }
+tools here { allow: [node, python3]  root: "scripts"  timeout: 20s }
+/// The page's example: javascript, with an argument
+workflow js(message: Text = "Hello \"world\"") -> Text {
+  call run_js(code: "const message = {message.to_json}; console.log(message)") -> out: Text
+  return out.trim
+}
+workflow py(n: Int = 20) -> Text {
+  call run_python(code: "print({n} * 2 + 2)") -> out: Text
+  return out.trim
+}
+workflow breaks() -> Text {
+  call run_python(code: "import sys; print('half'); sys.exit('went wrong')") -> out: Text
+  return out.trim
+}
+/// source: a script of the program's own folder, with arguments
+workflow from_source(name: Text = "Ana") -> Text {
+  call node(args: ["hello.js", name]) -> out: Text
+  return out.trim
+}
+test "what is handed in reaches the code" {
+  run js(message: "hi") as owner
+  tool run_js when code.contains("message = \"hi\"") returns "hi\n"
+  expect result == "hi"
+}

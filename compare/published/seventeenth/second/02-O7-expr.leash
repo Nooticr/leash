@@ -1,0 +1,38 @@
+// O7: expressions worked out while the run goes on: in conditions, in the inputs and outputs of steps,
+// inside texts; and what they may read of the run itself.
+use roles { owner }
+
+type Line { sku: Text, price: Int, n: Int }
+type Customer { email: Text, vip: Bool }
+type Order { id: Text, lines: List<Line>, customer: Customer }
+
+api shop {
+  url: "https://shop.example"
+  tool book(id: Text, total: Int, note: Text) -> Json post "/book" "Books an order."
+}
+
+workflow order(o: Order, raw: Json) -> Json {
+  let total = o.lines.map(l => l.price * l.n).sum
+  let dear = o.lines.filter(l => l.price > 50).map(l => l.sku)
+  let rid = run_id()
+  let at = now()
+  if total > 100 && !o.customer.vip || dear.contains("x") { say "large: {total}, dear {dear.join(",")}" }
+  call book(id: o.id, total: total, note: "{o.customer.email.lower} {raw.at("a.b.2")?.int ?? 0}") -> r: Json
+  return { id: o.id, status: r.at("status")?.text ?? "?", total: total, has_id: rid != "", began: started.to_date.exists, now: at.is_moment }
+}
+
+test "conditions, data in and data out are worked out" {
+  run order(o: Order { id: "7", lines: [Line { sku: "x", price: 60, n: 2 }, Line { sku: "y", price: 1, n: 3 }], customer: { email: "ANA@X.ORG", vip: true } }, raw: { a: { b: [1, 9] } }) as owner
+  tool book when total == 123 returns { status: "ok" }
+  expect said "large: 123, dear x"
+  expect called book(id: "7", total: 123, note: "ana@x.org 9")
+  expect result.at("status")?.text == "ok"
+  expect result.at("total")?.int == 123
+  expect result.at("has_id")?.bool == true
+}
+test "what is not there is none, and does not stop the run" {
+  run order(o: Order { id: "8", lines: [], customer: { email: "b", vip: false } }, raw: 3) as owner
+  tool book returns {}
+  expect result.at("status")?.text == "?"
+  expect called book(id: "8", total: 0, note: "b 0")
+}

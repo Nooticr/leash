@@ -1,0 +1,14 @@
+use roles { owner }
+use model { customer_changed }
+type CrmContact { nr: Int, full_name: Text, mail: Text, land: Text }        // the CRM's own
+fn out(k: CrmContact) -> Customer = Customer { id: "c{k.nr}", first: k.full_name.split(", ").at(2), last: k.full_name.split(", ").at(1), email: k.mail, country: k.land }
+fn home(c: Customer) -> CrmContact = CrmContact { nr: c.id.digits.to_int ?? 0, full_name: "{c.last}, {c.first}", mail: c.email, land: c.country }
+memory contacts: CrmContact by nr { keep 3650d }
+workflow edited(k: CrmContact) -> Text { emit customer_changed(out(k))  return "said" }
+workflow learned(c: Customer) -> CrmContact { on signal customer_changed as owner  let k = home(c)  remember contacts(k.nr) { full_name: k.full_name  mail: k.mail  land: k.land }  return home(c) }
+test "both ways" {
+  run edited(k: CrmContact { nr: 7, full_name: "Rossi, Ana", mail: "ana@x.example", land: "IT" }) as owner
+  expect emitted customer_changed(id: "c7", first: "Ana", last: "Rossi", email: "ana@x.example", country: "IT") 1 times
+  run learned(c: Customer { id: "c7", first: "Ana", last: "Rossi", email: "ana@x.example", country: "IT" }) as owner
+  expect result == CrmContact { nr: 7, full_name: "Rossi, Ana", mail: "ana@x.example", land: "IT" }
+}

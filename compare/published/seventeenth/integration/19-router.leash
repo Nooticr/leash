@@ -1,0 +1,123 @@
+// E19 Content-Based Router, E20 Message Filter.
+use roles { owner, system }
+
+type Message { id: Text, kind: Text, text: Text, rush: Bool? }
+type Dead { message: Message, why: Text }
+
+signal arrived: Message            // the input channel
+signal widgets: Message            // direct:widget
+signal gadgets: Message            // direct:gadget
+signal others:  Message            // direct:other
+signal hurried: Message
+signal errors:  Dead               // mock:error
+
+// The router of the page (Camel): by a field's value, by whether a field is there, and a channel for the rest.
+workflow choose(m: Message) -> Text {
+  if m.text == "" { fail "an empty message" }
+  if m.rush != none { emit hurried(m)  return "hurried" }
+  to = match m.kind {
+    "widget" => { emit widgets(m)  yield "widget" }
+    "gadget" => { emit gadgets(m)  yield "gadget" }
+    _        => { emit others(m)   yield "other" }
+  }
+  return to
+}
+workflow route(m: Message) -> Text {
+  on signal arrived as system
+  run choose(m) -> to { on fail { skip } }
+  if to == none { emit errors(Dead { message: m, why: work(to).failed ?? "" }) }
+  return to ?? "error"
+}
+
+test "a widget goes to widgets and nowhere else" {
+  run route(m: Message { id: "1", kind: "widget", text: "Hello" }) as system
+  expect emitted widgets(id: "1")
+  expect !emitted gadgets
+  expect !emitted others
+}
+test "a gadget" {
+  run route(m: Message { id: "2", kind: "gadget", text: "Hello" }) as system
+  expect emitted gadgets(id: "2")
+  expect !emitted widgets
+}
+test "otherwise" {
+  run route(m: Message { id: "3", kind: "gizmo", text: "Hello" }) as system
+  expect emitted others(id: "3")
+}
+test "a field that is there" {
+  run route(m: Message { id: "4", kind: "widget", text: "Hello", rush: true }) as system
+  expect emitted hurried(id: "4")
+  expect !emitted widgets
+}
+test "what fails goes to the error channel" {
+  run route(m: Message { id: "5", kind: "widget", text: "" }) as system
+  expect result == "error"
+  expect emitted errors
+  expect !emitted widgets
+}
+
+// "a configurable rules engine that computes the destination channel": the rules are kept, and changed while it runs.
+// The destination channels are addresses of other systems.
+type RouteRule { kind: Text, to: Url }
+notes table { rules: List<RouteRule> = [] }
+api channels {
+  tries: 2
+  tool send(to: Url, message: Message) -> Text once post "{to}" body message "Puts a message in a channel of another system."
+}
+policy { egress allow ["http://127.0.0.1"] }
+
+workflow route_by_table(m: Message) -> Text {
+  let rule = table.rules.find(r => r.kind == m.kind)
+  if rule == none { emit others(m)  return "other" }
+  call send(to: rule.to, message: m) -> ok: Text? { on fail { skip } }
+  if ok == none { emit errors(Dead { message: m, why: work(ok).failed ?? "" })  return "error" }
+  return rule.to
+}
+test "a rule set while it runs decides" {
+  given table.rules = [RouteRule { kind: "widget", to: "http://127.0.0.1:21510/ch/w1" }]
+  run route_by_table(m: Message { id: "1", kind: "widget", text: "Hello" }) as owner
+  tool send returns "ok"
+  expect called send(to: "http://127.0.0.1:21510/ch/w1")
+  given table.rules = [RouteRule { kind: "widget", to: "http://127.0.0.1:21510/ch/w2" }]
+  run route_by_table(m: Message { id: "2", kind: "widget", text: "Hello" }) as owner
+  tool send fails "503 down"
+  expect called send(to: "http://127.0.0.1:21510/ch/w2")
+  expect emitted errors
+}
+
+// E20: only what fits goes on; the rest is dropped. One output channel.
+signal readings: Message
+signal wanted: Message
+workflow keep_widgets(m: Message) -> Text {
+  on signal readings as system skip m when m.kind != "widget"
+  emit wanted(m)
+  return "passed"
+}
+// RabbitMQ's direct exchange: two subscribers of one channel, each with its binding key (here one with two keys)
+workflow widget_queue(m: Message) -> Text {
+  on signal readings as system skip m when m.kind != "widget"
+  say "Widget Received '{m.text}'"
+  return m.id
+}
+workflow gadget_queue(m: Message) -> Text {
+  on signal readings as system skip m when !["gadget", "gizmo"].contains(m.kind)
+  say "Gadget Received '{m.text}'"
+  return m.id
+}
+workflow publish(key: Text, text: Text) -> Text {
+  emit readings(Message { id: "p", kind: key, text: text })
+  return key
+}
+test "each subscriber gets what its key lets through" {
+  run publish(key: "widget", text: "Hello EIP Widget!") as owner
+  expect begun widget_queue
+  expect begun keep_widgets
+  expect begun gadget_queue 0 times
+  run publish(key: "gadget", text: "Hello EIP Gadget!") as owner
+  expect begun gadget_queue
+  expect begun widget_queue 0 times
+  expect begun keep_widgets 0 times
+  run publish(key: "other", text: "x") as owner
+  expect begun gadget_queue 0 times
+  expect begun widget_queue 0 times
+}

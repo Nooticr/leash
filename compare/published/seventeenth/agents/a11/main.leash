@@ -1,0 +1,149 @@
+// Peers with an inbox each and a board they share. Nobody tells them who is next: each writes to whom it needs.
+use roles { owner, peer }
+
+type Who = "researcher" | "coder" | "tester"
+type Note { id: Text, from: Text, text: Text }
+type Finding { by: Text, text: Text }
+type Bid { fit: Int, plan: Text }
+
+queue for_researcher: Note by id at most 2 attempts
+queue for_coder:      Note by id at most 2 attempts
+queue for_tester:     Note by id at most 2 attempts
+
+notes board { goal: Text = "", findings: List<Finding> = [], sent: Int = 0 }
+
+agent researcher { provider: http  url: "http://127.0.0.1:21150/turn"  system: "You research."      can: ["finding out"]  tools: [write_to] }
+agent coder      { provider: http  url: "http://127.0.0.1:21150/turn"  system: "You write code."    can: ["code"]  tools: [write_to] }
+agent tester     { provider: http  url: "http://127.0.0.1:21150/turn"  system: "You test and object." can: ["tests"]  tools: [write_to] }
+agent explainer  { provider: http  url: "http://127.0.0.1:21150/turn"  system: "You write the answer from what the others found." }
+agent supervisor { provider: http  url: "http://127.0.0.1:21150/turn"  system: "You judge the answer against the goal." }
+
+/// Writes to another member of the team: a question, an objection or a piece of work you propose to them.
+workflow write_to(to: Who, from: Who, text: Text) -> Text {
+  access { run: [owner, peer] }
+  if board.sent >= 12 { return "The team has written enough: go on with what is on the board." }
+  note board.sent += 1
+  let id = uuid()
+  let m = Note { id: id, from: from, text: text }
+  match to {
+    "researcher" => { add for_researcher m }
+    "coder"      => { add for_coder m }
+    "tester"     => { add for_tester m }
+  }
+  return "sent to {to}"
+}
+
+workflow answer(me: Agent, m: Note) -> Text {
+  access { run: [owner, peer] }
+  on fail transient { retry 2 backoff 1s }
+  on fail { retry 1  notify owner "{me} could not answer {m.from}"  abort }
+  task think -> f: Text {
+    by:     me
+    goal:   "The team's goal: {board.goal}\nOn the board: {board.findings}\n{m.from} writes to you: {m.text}\nAnswer for the board in a few sentences. Where another should go on, write to them."
+    within: 2m
+    ensure f.words >= 2 && f.words <= 120
+  }
+  note board.findings += Finding { by: me.name, text: f }
+  return f
+}
+
+workflow researcher_desk() -> Int {
+  on ready for_researcher as peer
+  access { run: [owner, peer] }
+  for m in for_researcher.ready limit 3 { run answer(researcher, Note { ...m }) -> f  close for_researcher m done }
+  return 1
+}
+workflow coder_desk() -> Int {
+  on ready for_coder as peer
+  access { run: [owner, peer] }
+  for m in for_coder.ready limit 3 { run answer(coder, Note { ...m }) -> f  close for_coder m done }
+  return 1
+}
+workflow tester_desk() -> Int {
+  on ready for_tester as peer
+  access { run: [owner, peer] }
+  for m in for_tester.ready limit 3 { run answer(tester, Note { ...m }) -> f  close for_tester m done }
+  return 1
+}
+
+// The goal comes from a user. Who begins is settled by what each says of itself.
+workflow solve(goal: Text) -> Text {
+  on fail { retry 1  notify owner "no answer to {goal}"  abort }
+  access { run: [owner] }
+  note board.goal = goal
+  note board.findings = []
+  note board.sent = 0
+  bids = for a in [researcher, coder, tester] parallel 3 isolated as _absent {
+    task bid -> b: Bid { by: a  goal: "How well could you begin with this, from 0 to 10, and how? {goal}"  tools: []  ensure b.fit >= 0 && b.fit <= 10  ensure b.plan.words >= 2 }
+    yield (a.name, b)
+  }
+  let best = bids.sort_by((n, b) => -b.fit).first
+  let id = uuid()
+  let start = Note { id: id, from: "user", text: "Begin: {goal}. Your plan: {best?.1?.plan ?? "none"}" }
+  match best?.0 ?? "researcher" {
+    "coder"  => { add for_coder start }
+    "tester" => { add for_tester start }
+    _        => { add for_researcher start }
+  }
+  wait until for_researcher.figures().open + for_coder.figures().open + for_tester.figures().open == 0 timeout 30m -> settled
+  task conclude -> final: Text {
+    by:       explainer
+    goal:     "The goal: {goal}\nWhat the team found: {board.findings}\n{if settled { "" } else { "They ran out of time: say what is open." }}\nWrite the answer."
+    speakers: [researcher, coder, tester] up to 3
+    ensure final.words >= 5 && final.words <= 300
+    ensure judge by supervisor "The answer meets the goal and leaves out nothing that is on the board"
+  }
+  return final
+}
+
+test "the one who bids highest begins, and whom it writes to goes on" {
+  run solve(goal: "An example of a REST API") as owner
+  task bid when a == researcher returns { fit: 4, plan: "Look up the docs" }
+  task bid when a == coder returns { fit: 9, plan: "Write the example first" }
+  task bid when a == tester returns { fit: 2, plan: "Wait for something" }
+  expect for_coder.first.text.contains("Write the example first")
+  expect for_researcher.len == 0
+  run coder_desk() as peer
+  task think calls write_to(to: "tester", from: "coder", text: "Does this hold with an empty list?") returns "GET /items answers a list."
+  expect board.findings.len == 1
+  expect for_tester.first.from == "coder"
+  expect for_coder.first.state == "done"
+}
+
+test "an objection sends work back, and the one asked reads what is on the board" {
+  given board.goal = "An example of a REST API"
+  given board.findings = [Finding { by: "coder", text: "GET /items answers a list." }]
+  given queue for_tester has [{ id: "1", from: "coder", text: "Does this hold with an empty list?" }]
+  run tester_desk() as peer
+  task think calls write_to(to: "coder", from: "tester", text: "With nothing in it, it answers 500.") returns "It fails on an empty list."
+  expect told think "GET /items answers a list."
+  expect for_coder.first.text == "With nothing in it, it answers 500."
+}
+
+test "they can not write to one another for ever" {
+  given board.sent = 12
+  run write_to(to: "coder", from: "tester", text: "And again") as peer
+  expect for_coder.len == 0
+  expect result.contains("written enough")
+}
+
+test "one who does not answer is tried again, then told of, and its item goes back" {
+  given queue for_tester has [{ id: "1", from: "coder", text: "Try this" }]
+  run tester_desk() as peer
+  task think fails "timed out"
+  expect failed
+  expect for_tester.first.state != "done"
+}
+
+test "one who is away does not keep the others from beginning, and the answer is judged" {
+  run solve(goal: "An example of a REST API") as owner
+  task bid when a == researcher fails "503 down"
+  task bid when a == coder fails "503 down"
+  task bid when a == tester returns { fit: 1, plan: "Write a failing test" }
+  later 31m
+  judge conclude returns false "It leaves out the empty list"
+  judge conclude returns true
+  task conclude returns "An example with GET /items, and nothing more." then returns "An example with GET /items, which also answers an empty list."
+  expect for_tester.len == 1
+  expect told conclude "They ran out of time"
+}

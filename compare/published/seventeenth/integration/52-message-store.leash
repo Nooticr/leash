@@ -1,0 +1,53 @@
+// E52 Message Store: a duplicate of each message's key fields, in one place, to report on. The flow does not wait for it.
+use roles { owner, app, ops }
+
+type Order   { id: Text, customer: Text, cents: Int }
+type Invoice { id: Text, order: Text, cents: Int }
+signal order_in: Order
+signal invoiced: Invoice
+
+type Kept { key: Text, channel: Text, message: Text, day: Text, at: Text, by: Text, about: Text }
+memory store: Kept by key { keep 90d }
+
+// the flow, which knows nothing of the store
+workflow bill(o: Order) -> Text { on signal order_in as app  emit invoiced(Invoice { id: "i-{o.id}", order: o.id, cents: o.cents })  return o.id }
+
+// the taps, one for each channel
+workflow keep_order(o: Order) -> Text {
+  on signal order_in as ops
+  let r = received.first
+  if r != none { run keep("order_in", r.id, r.at, r.by, o.id) }
+  return o.id
+}
+workflow keep_invoice(i: Invoice) -> Text {
+  on signal invoiced as ops
+  let r = received.first
+  if r != none { run keep("invoiced", r.id, r.at, r.by, i.order) }
+  return i.id
+}
+workflow keep(channel: Text, message: Text, at: Text, by: Text, about: Text) -> Text {
+  let key = "{channel}/{message}"
+  remember store(key) { channel: channel  message: message  day: at.first_chars(10)  at: at  by: by  about: about }
+  return key
+}
+
+// the reports
+workflow of_order(order: Text) -> List<Text> {
+  recall store where store.about == order -> all
+  return all.sort_by(k => k.at).map(k => k.channel)
+}
+workflow count(day: Text) -> List<Text> {
+  recall store where store.day == day top 10000 -> all
+  return all.group_by(k => k.channel).map((c, ks) => "{c}: {ks.len}").sort
+}
+
+test "each message once, and what the reports say" {
+  run keep(channel: "order_in", message: "m1", at: "2026-12-15T10:00:00Z", by: "app", about: "o1") as ops
+  run keep(channel: "order_in", message: "m2", at: "2026-12-15T10:00:01Z", by: "app", about: "o2") as ops
+  run keep(channel: "invoiced", message: "m3", at: "2026-12-15T10:00:02Z", by: "app", about: "o1") as ops
+  run keep(channel: "invoiced", message: "m3", at: "2026-12-15T10:00:02Z", by: "app", about: "o1") as ops
+  run count(day: "2026-12-15") as owner
+  expect result == ["invoiced: 1", "order_in: 2"]
+  run of_order(order: "o1") as owner
+  expect result == ["order_in", "invoiced"]
+}

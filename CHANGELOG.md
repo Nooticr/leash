@@ -25,6 +25,10 @@ What stopped the others, and what else a program may meet:
 
 - *In a program.* `?.` and `??` on what an earlier line shows is there are refused, as they were on what is never `none`: take them out. Names in `use roles { … }` stand
   apart by a comma. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
+  The condition of a listener (`on signal order as clerk skip o when …`) is held to the types like any other: ask what may be none before you compare it. A set of the machine's programs (`allow: [...]`) that is given untrusted text
+  names those that only read, `reads: [...]`.
+- *Words that are the language's now.* `together` where a `{` follows; `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =`, unless the program has an `fn` of that name; a line `require …` in a type, unless a `:` follows; a type
+  `Hop` in a program that reads `received(…).trail`.
 - *In a request.* A list of plain values in a query is sent once for each value, `status=open&status=held`, where it was the text `["open","held"]`. An input
   of an `api` tool with `= none` that is none is left out of a JSON body, where it was `null`.
 - *In a test.* Say what a tool answers when a scripted task calls it (`tool search returns …`): it was passed over. A call is written with the inputs the tool has. A second answer
@@ -382,6 +386,10 @@ run it came from, which went on: an order had two. The new run takes the old one
 
 **Forgetting somebody over HTTP forgets them.** `GET` and `DELETE /memory/customer/ana%40shop.com` looked for a subject called `ana%40shop.com`, found none and answered 200: what was remembered of `ana@shop.com`
 stayed. A name in such an address is read as it is meant, in `/once/…` too.
+
+**What the seventeenth readers met.** Six more rated what had changed, the 55 Enterprise Integration Patterns (47 with direct support, 8 with partial support) and the Open Workflow Specification, a language of
+its own, thing by thing: of 39, 12 in full, 25 in part, and 2 not at all, gRPC and AsyncAPI ([their words and programs](compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language)). Most of what
+they missed is above.
 
 **What the sixteenth readers met.** Six more rated what the initiative lists for data, resources and exceptions, and for the first time the patterns that Google Cloud, Microsoft and AWS publish for agents, and the processes
 of Camunda: 149 of these 161 with direct support, 12 with partial support, none with none ([their words and programs](compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents)).

@@ -1,0 +1,56 @@
+// Resource 9, History-based distribution.
+use roles { owner, surgeon, operator }
+
+// The surgeon who has completed the most of these gets the next one.
+workflow bypass(patient: Text, surgeons: List<Text>) -> Text {
+  let past = worked(surgeons, of: "bypass.finalise")
+  let best = past.sort_by(p => 0 - p.done).first()?.who ?? "surgeon"
+  ask surgeon(best) -> finalise: Bool { label: "Finalise the heart bypass"  show: patient }
+  return "{patient}: {best}"
+}
+
+// Whoever has been at it the least, in minutes, over the last three months.
+workflow core(site: Text, drills: List<Text>) -> Text {
+  let past = worked(drills, within: 90d)
+  let idle = past.sort_by(p => p.done * p.minutes).first()?.who ?? "operator"
+  ask operator(idle) -> extracted: Bool { label: "Extract the core"  show: site }
+  return "{site}: {idle}"
+}
+
+test "history made by the runs before" {
+  run bypass(patient: "P-1", surgeons: ["ana"]) as owner
+  answer finalise with provide true as surgeon who ana
+  run bypass(patient: "P-2", surgeons: ["bo"]) as owner
+  answer finalise with provide true as surgeon who bo
+  run bypass(patient: "P-3", surgeons: ["bo"]) as owner
+  answer finalise with provide true as surgeon who bo
+  run bypass(patient: "P-4", surgeons: ["ana", "bo"]) as owner
+  answer finalise with provide true as surgeon who ana refused "bo"
+  answer finalise with provide true as surgeon who bo
+  expect result == "P-4: bo"
+}
+
+test "the least used over three months, and what is older does not count" {
+  run core(site: "S-1", drills: ["d1"]) as owner
+  later 60m
+  answer extracted with provide true as operator who d1
+  run core(site: "S-2", drills: ["d2"]) as owner
+  later 10m
+  answer extracted with provide true as operator who d2
+  run core(site: "S-3", drills: ["d1", "d2"]) as owner
+  answer extracted with provide true as operator who d2
+  expect result == "S-3: d2"
+}
+
+test "after ninety days the hour of d1 is forgotten" {
+  run core(site: "S-1", drills: ["d1"]) as owner
+  later 60m
+  answer extracted with provide true as operator who d1
+  later 91d
+  run core(site: "S-2", drills: ["d2"]) as owner
+  later 10m
+  answer extracted with provide true as operator who d2
+  run core(site: "S-3", drills: ["d2", "d1"]) as owner
+  answer extracted with provide true as operator who d1
+  expect result == "S-3: d1"
+}

@@ -1,0 +1,62 @@
+// O3: parts kept once and named: functions, conditions, tools with their key and time limit,
+// an agent with its failure policy, one policy for all the calls of a workflow.
+use roles { owner }
+
+api shop {
+  url: "https://shop.example/api"
+  key: SHOP_KEY
+  timeout: 5s
+  tool stock(item: Text) -> Int get "/stock/{item}" "How many are left."
+  tool parcel(order: Text) -> Text once post "/parcels" "Orders a parcel, and gives its number."
+}
+
+agent clerk {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  on fail { retry 2  notify owner "the clerk did not manage: {failure_reason}"  abort }
+}
+
+fn label(order: Text, n: Text) -> Text = "{order}#{n}"
+rule short(t: Text) = t.words <= 10
+
+task thank(order: Text) -> words: Text {
+  goal: "Thank the buyer of {order}"
+  ensure short(words) else "at most ten words"
+}
+
+workflow one(order: Text) -> Text {
+  agent: clerk
+  calls { within: 20s  on fail transient { retry 3 backoff 1s }  on fail { notify owner "{order} stands still"  abort } }
+  call parcel(order: order) -> n: Text
+  run thank(order) -> t
+  return "{label(order, n)}: {t}"
+}
+
+workflow two(item: Text) -> Text {
+  agent: clerk
+  // the policy of `one` has to be written again here
+  calls { within: 20s  on fail transient { retry 3 backoff 1s }  on fail { notify owner "{item} stands still"  abort } }
+  call stock(item: item) -> left: Int
+  run thank(item) -> t
+  return "{left}: {t}"
+}
+
+test "both workflows use the one task, and its check" {
+  run one(order: "A1") as owner
+  tool parcel fails "503 busy" then returns "P9"
+  task thank returns "one two three four five six seven eight nine ten eleven" then returns "Thank you"
+  expect result == "A1#P9: Thank you"
+}
+test "the second workflow too" {
+  run two(item: "lamp") as owner
+  tool stock returns 3
+  task thank returns "Thank you"
+  expect result == "3: Thank you"
+}
+test "the agent's policy holds in both" {
+  run two(item: "lamp") as owner
+  tool stock returns 3
+  task thank fails "gone" then fails "gone" then fails "gone"
+  expect failed
+  expect notified owner "the clerk did not manage"
+}

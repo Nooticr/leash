@@ -1,0 +1,56 @@
+// E47 Service Activator.
+use roles { app, system, clerk }
+type Order { sku: Text, count: Int }
+type Request { id: Text, service: Text, order: Order }
+type Reply { id: Text, cents: Int?, error: Text? }
+signal requested: Request
+signal replied: Reply
+signal order_told: Order                    // one-way: no answer wanted
+
+// The services: nothing here of messages.
+fn price(sku: Text) -> Int? = match sku { "mug" => 900, "pen" => 150, _ => none }
+workflow quote(order: Order) -> Int {
+  let each = price(order.sku)
+  if each == none { fail "no {order.sku} here" }
+  return each * order.count
+}
+workflow refund(order: Order) -> Int {
+  run quote(order: order) -> cents
+  return 0 - cents
+}
+notes stock { sold: Int = 0 }
+workflow sell(order: Order) -> Int { note stock.sold += order.count  return stock.sold }
+
+// The activator for messages: works out which service, calls it, sends the reply.
+workflow activate(m: Request) -> Text {
+  on signal requested as system
+  cents = match m.service {
+    "quote"  => { run quote(order: m.order) -> n { on fail { skip } }  yield n }
+    "refund" => { run refund(order: m.order) -> n { on fail { skip } }  yield n }
+    _        => { yield none }
+  }
+  emit replied(Reply { id: m.id, cents: cents, error: if cents == none { "{m.service}: could not" } else { none } })
+  return m.service
+}
+workflow activate_one_way(o: Order) -> Text { on signal order_told as system  run sell(order: o) -> n  return "{n}" }
+// The same service over HTTP, for those who want no messages.
+workflow quote_http(order: Order) -> Int { expose "/quote" as app { open: yes  wait: 5s }  run quote(order: order) -> n  return n }
+
+test "a message activates the service and the answer is a message" {
+  run activate(m: Request { id: "1", service: "quote", order: { sku: "mug", count: 2 } }) as system
+  expect emitted replied(id: "1", cents: 1800)
+  run activate(m: Request { id: "2", service: "refund", order: { sku: "pen", count: 2 } }) as system
+  expect emitted replied(id: "2", cents: -300)
+  run activate(m: Request { id: "3", service: "quote", order: { sku: "hat", count: 2 } }) as system
+  expect emitted replied(id: "3", error: "quote: could not")
+}
+test "the same service with no message" {
+  run quote(order: Order { sku: "mug", count: 1 }) as clerk
+  expect result == 900
+  expect !emitted replied
+}
+test "one-way" {
+  run activate_one_way(o: Order { sku: "mug", count: 3 }) as system
+  expect stock.sold == 3
+  expect !emitted replied
+}

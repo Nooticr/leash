@@ -1,0 +1,81 @@
+// E39 Transactional Client.
+use roles { system, owner, billing }
+policy { egress allow ["http://127.0.0.1"] }
+type Msg { id: Text, text: Text }
+signal order_came: Msg
+signal confirmed: Msg
+queue inbox: Msg by id
+queue outbox: Msg by id
+api shop { url: "http://127.0.0.1:21510"  tries: 1  tool store(m: Msg) -> Text once post "/slow/store/3000" body m "Writes the order in the shop's own system." }
+
+// sender: two messages, or none
+workflow send_two(a: Msg, b: Msg, bad: Bool) -> Text {
+  emit order_came(a)
+  add outbox a
+  ensure !bad else "something went wrong between the two"
+  emit order_came(b)
+  add outbox b
+  return "sent"
+}
+workflow put(m: Msg) -> Text { add inbox m  return "put" }
+// receiver: take, work, and only then is it gone; and what it sends belongs to the same transaction
+workflow receive() -> Int {
+  on ready inbox as system
+  for j in inbox.ready limit 1 {
+    emit confirmed(Msg { ...j })
+    call store(m: Msg { ...j }) -> ok: Text { on fail { abort } }
+    close inbox j done
+  }
+  return 1
+}
+test "commit: both are there" {
+  run send_two(a: Msg { id: "1", text: "a" }, b: Msg { id: "2", text: "b" }, bad: false) as system
+  expect emitted order_came 2 times
+  expect outbox.len == 2
+}
+// what one can write instead: work first, and everything that is sent stands in one message, or at the very end
+type Both { a: Msg, b: Msg }
+signal both_came: Both
+workflow send_together(a: Msg, b: Msg, bad: Bool) -> Text {
+  ensure !bad else "something went wrong between the two"
+  emit both_came(Both { a: a, b: b })
+  return "sent"
+}
+// or takes back by code of its own what is already on its way: whoever was faster has it
+workflow send_and_undo(a: Msg, bad: Bool) -> Text {
+  add outbox a
+  undo { close outbox a blocked "taken back" }
+  ensure !bad else "something went wrong"
+  return "sent"
+}
+test "one message for both" {
+  run send_together(a: Msg { id: "1", text: "a" }, b: Msg { id: "2", text: "b" }, bad: true) as system
+  expect failed
+  expect !emitted both_came
+}
+test "undone by hand" {
+  run send_and_undo(a: Msg { id: "1", text: "a" }, bad: true) as system
+  expect failed
+  expect outbox.first.state != "ready"
+}
+test "no rollback: the run failed, and the first message is out all the same" {
+  run send_two(a: Msg { id: "1", text: "a" }, b: Msg { id: "2", text: "b" }, bad: true) as system
+  expect failed
+  expect emitted order_came 1 times
+  expect outbox.first.state == "ready"
+}
+test "received and not closed: it goes back" {
+  run put(m: Msg { id: "1", text: "a" }) as system
+  run receive() as system
+  tool store fails "422 no"
+  expect failed
+  expect inbox.first.state != "done"
+  expect inbox.first.attempts == 1
+}
+test "nor on the side of the receiver: the message went back, and its answer is out" {
+  run put(m: Msg { id: "1", text: "a" }) as system
+  run receive() as system
+  tool store fails "422 no"
+  expect failed
+  expect emitted confirmed 1 times
+}

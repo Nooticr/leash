@@ -1,0 +1,53 @@
+// E25 Resequencer: parts of a stream that come in any order go out in order.
+use roles { system, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Part { stream: Text, seq: Int, last: Bool, text: Text }
+signal part: Part kept 30d
+signal in_order: Part
+api out { url: "http://127.0.0.1:21510"  tries: 1  tool deliver(part: Part) -> Text once post "/ch/ordered" body part "The next component." }
+
+workflow resequence(first: Part) -> Int {
+  on signal part as system
+  one per first.stream
+  last = repeat until p.last || round == 500 {
+    let n = round
+    p = if n == first.seq { yield first } else {
+      wait for signal part where x.stream == first.stream && x.seq == n timeout 1h -> x
+      if x == none { fail "stream {first.stream}: part {n} never came" }
+      yield x
+    }
+    emit in_order(p)                 // the output channel...
+    call deliver(part: p) -> ok: Text       // ... or straight to the next component
+    yield n
+  }
+  return last
+}
+workflow consume(p: Part) -> Text {        // one that takes the output channel in its order
+  on signal in_order as system
+  one per p.stream
+  call deliver(part: p) -> ok: Text
+  return "{p.seq}"
+}
+test "3, 1, 4, 2 comes out as 1, 2, 3, 4" {
+  tool deliver returns "ok"
+  run resequence(first: Part { stream: "s", seq: 3, last: false, text: "c" }) as system
+  signal part(Part { stream: "s", seq: 4, last: true, text: "d" })
+  signal part(Part { stream: "s", seq: 1, last: false, text: "a" })
+  signal part(Part { stream: "other", seq: 2, last: false, text: "z" })
+  signal part(Part { stream: "s", seq: 2, last: false, text: "b" })
+  expect result == 4
+}
+test "in the order of the numbers" {
+  tool deliver returns "ok"
+  run resequence(first: Part { stream: "s", seq: 2, last: true, text: "b" }) as system
+  signal part(Part { stream: "s", seq: 1, last: false, text: "a" })
+  expect emitted in_order(seq: 1)
+  expect called deliver(part: Part { stream: "s", seq: 1, last: false, text: "a" }) then deliver(part: Part { stream: "s", seq: 2, last: true, text: "b" })
+}
+test "one never comes" {
+  tool deliver returns "ok"
+  run resequence(first: Part { stream: "s", seq: 2, last: true, text: "b" }) as system
+  later 1h
+  expect failed "part 1 never came"
+  expect !called deliver
+}

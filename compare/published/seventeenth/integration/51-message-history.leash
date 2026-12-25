@@ -1,0 +1,52 @@
+// E51 Message History: nothing in the language attaches one; the header, the list and each entry are the program's own.
+use roles { owner, app }
+
+type Hop     { component: Text, at: Text, run: Text, from: List<Hop> }       // `from`: the histories an aggregate was made of
+type Header  { id: Text, history: List<Hop> }
+type Quote   { header: Header, vendor: Text, cents: Int }
+type Best    { header: Header, vendor: Text, cents: Int }
+
+signal quote_asked: Quote
+signal quote_checked: Quote
+signal best_quote: Best
+
+fn passed(h: Header, component: Text, at: Text, by: Text) -> Header =
+  Header { id: h.id, history: [...h.history, Hop { component: component, at: at, run: by, from: [] }] }
+fn line(h: List<Hop>) -> Text = h.map(x => if x.from.is_empty { x.component } else { "{x.component}({line(x.from)})" }).join(" > ")
+
+workflow originate(vendor: Text, cents: Int) -> Text {
+  let id = uuid()
+  let at = now()
+  let me = run_id()
+  emit quote_asked(Quote { header: passed(Header { id: id, history: [] }, "originate", at, me), vendor: vendor, cents: cents })
+  return id
+}
+workflow check_it(q: Quote) -> Text {
+  on signal quote_asked as app
+  let at = now()
+  let me = run_id()
+  emit quote_checked(Quote { header: passed(q.header, "check_it", at, me), vendor: q.vendor, cents: q.cents })
+  return q.vendor
+}
+workflow best(qs: List<Quote>) -> Text {
+  on signal quote_checked as app gather 10s
+  let at = now()
+  let me = run_id()
+  let b = qs.min_by(q => q.cents)
+  if b == none { return "none" }
+  let hop = Hop { component: "best", at: at, run: me, from: qs.flat_map(q => q.header.history) }
+  emit best_quote(Best { header: Header { id: b.header.id, history: [hop] }, vendor: b.vendor, cents: b.cents })
+  return b.vendor
+}
+workflow end(b: Best) -> Text { on signal best_quote as owner  return line(b.header.history) }
+
+test "each component adds itself" {
+  run check_it(q: Quote { header: Header { id: "m", history: [Hop { component: "originate", at: "t0", run: "r0", from: [] }] }, vendor: "a", cents: 5 }) as app
+  clock "2026-12-15T10:00:00Z"
+  given me = "r1"
+  expect emitted quote_checked(vendor: "a", header: Header { id: "m", history: [Hop { component: "originate", at: "t0", run: "r0", from: [] }, Hop { component: "check_it", at: "2026-12-15T10:00:00Z", run: "r1", from: [] }] }) 1 times
+}
+test "an aggregate holds the histories of what it was made of" {
+  run end(b: Best { header: Header { id: "m", history: [Hop { component: "best", at: "", run: "", from: [Hop { component: "originate", at: "", run: "", from: [] }, Hop { component: "check_it", at: "", run: "", from: [] }] }] }, vendor: "a", cents: 5 }) as owner
+  expect result == "best(originate > check_it)"
+}

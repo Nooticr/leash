@@ -1,0 +1,53 @@
+// Data 6, Folder Data: named folders of data, each open to the cases that nominate it (m to n).
+use roles { owner, clerk }
+
+type Folder {
+  id:       Text
+  reserves: Int          // the current cash reserves
+  notes:    List<Text>
+}
+
+// One record for each folder. A case is told at its start which ones are its own.
+memory folder: Folder by id
+
+// What the case is bound to, for every part of it.
+notes bound per run {
+  budget: Text = ""
+}
+
+// A part of the case, not handed the folder: it reads which one from the binding.
+workflow take(cents: Int) -> Int {
+  remember folder(bound.budget) { reserves: folder.reserves - cents }
+  recall folder(bound.budget) -> now
+  return now?.reserves ?? 0
+}
+
+workflow travel(who: Text, cents: Int, budget: Text, also: Text? = none) -> Text {
+  note bound.budget = budget
+  recall folder(budget) -> before
+  ask clerk -> ok: Bool { label: "Approve this travel request?"  show: before }
+  if !ok { return "refused" }
+  run take(cents) -> left
+  if also.exists {
+    remember folder(also) { notes: folder.notes + ["{who} travels, {left} left in {budget}"] }
+  }
+  return "{who}: {left} left in {budget}"
+}
+
+test "two cases of one folder share it, a third has another, and one has two" {
+  given folder("A") = Folder { id: "A", reserves: 1000, notes: [] }
+  given folder("B") = Folder { id: "B", reserves: 50, notes: [] }
+  // case 1 is under way, and waits, while case 2 spends
+  run travel(who: "ana", cents: 300, budget: "A") as owner
+  expect waiting
+  run travel(who: "bo", cents: 500, budget: "A") as owner
+  answer ok when who == "bo" with provide true as clerk
+  expect result == "bo: 500 left in A"
+  // case 3 has B, and A as well
+  run travel(who: "cy", cents: 10, budget: "B", also: "A") as owner
+  answer ok when who == "cy" with provide true as clerk
+  expect result == "cy: 40 left in B"
+  expect folder.filter(f => f.id == "A").first.notes == ["cy travels, 40 left in B"]
+  expect folder.filter(f => f.id == "A").first.reserves == 500
+  expect folder.filter(f => f.id == "B").first.reserves == 40
+}

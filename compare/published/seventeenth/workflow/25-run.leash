@@ -1,0 +1,28 @@
+use roles { owner }
+type User { username: Text, email: Text }
+/// The page's register-customer
+workflow register_customer(user: User) -> Text {
+  require user.email.contains("@") else "an email has an @"
+  return "customer {user.username}"
+}
+main(user: User) -> Text {
+  run register_customer(user: user) -> said          // await: true
+  return said
+}
+/// await: false
+workflow later_(user: User) -> Text {
+  spawn register_customer(user: user) -> id
+  return "begun {id.exists}"
+}
+test "waited for" {
+  run main(user: User { username: "ana", email: "a@b" }) as owner
+  expect result == "customer ana"
+}
+test "its input is held to its own rule" {
+  run main(user: User { username: "ana", email: "ab" }) as owner
+  expect failed "has an @"
+}
+test "not waited for" {
+  run later_(user: User { username: "ana", email: "a@b" }) as owner
+  expect begun register_customer(user: User { username: "ana", email: "a@b" })
+}

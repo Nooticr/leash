@@ -1,0 +1,120 @@
+// The same for thoughts: each prompt is a step of its own, begun by the event of the one before it; what is not good goes back to an earlier one.
+use roles { owner, desk }
+
+type Way = "answer" | "again" | "replan" | "rethink"
+type Thread {                       // what goes with every event
+  id: Text
+  query: Text
+  hypothesis: Text?
+  plan: List<Text>
+  found: List<Text>
+  lessons: List<Text>               // why something was given up, for whoever does it anew
+  turns: Int
+}
+type Verdict { way: Way, why: Text }
+
+signal asked:       Thread
+signal interpreted: Thread
+signal planned:     Thread
+signal executed:    Thread
+signal answered:    Thread
+
+notes chain { answers: List<Text> = [] }
+
+agent reader   { provider: http  url: "http://127.0.0.1:21170/turn"  system: "You say what a question is after." }
+agent planner  { provider: http  url: "http://127.0.0.1:21170/turn"  system: "You plan." }
+agent worker   { provider: http  url: "http://127.0.0.1:21170/turn"  system: "You carry out one step with the tools."  tools: [search] }
+agent examiner { provider: http  url: "http://127.0.0.1:21170/turn"  system: "You judge what was found." }
+
+api archive {
+  url: "http://127.0.0.1:21170"
+  timeout: 5s
+  tool search(words: Text) -> List<Text> get "/search" "Searches the archive."
+}
+
+
+workflow interpret(t: Thread) -> Text {
+  on signal asked as desk
+  on fail { retry 1  notify owner "{t.id} stopped"  abort }
+  task read -> h: Text { by: reader  goal: "What is behind this question: {t.query}\nWhat did not work before: {t.lessons}"  ensure h.words >= 2 }
+  emit interpreted(Thread { ...t, hypothesis: h })
+  return h
+}
+
+workflow plan(t: Thread) -> Int {
+  on signal interpreted as desk
+  on fail { retry 1  notify owner "{t.id} stopped"  abort }
+  task make_plan -> steps: List<Text> { by: planner  goal: "Plan the work for: {t.query}\nHypothesis: {t.hypothesis}\nWhat did not work before: {t.lessons}"  ensure steps.len >= 1 && steps.len <= 4 }
+  emit planned(Thread { ...t, plan: steps })
+  return steps.len
+}
+
+workflow execute(t: Thread) -> Int {
+  on signal planned as desk
+  on fail { retry 1  notify owner "{t.id} stopped"  abort }
+  found = for s in t.plan isolated as lost {
+    task do_step -> f: Text { by: worker  goal: "Do this: {s}"  ensure f.words >= 1 }
+    yield f
+  }
+  emit executed(Thread { ...t, found: found, lessons: t.lessons + lost.map((_i, why) => "a step failed: {why}") })
+  return found.len
+}
+
+// The examiner answers, or sends the thread back to the step that was wrong. At most 6 times round.
+workflow refine(t: Thread) -> Way {
+  on signal executed as desk
+  depth: 8
+  on fail { retry 1  notify owner "{t.id} stopped"  abort }
+  task examine -> v: Verdict {
+    by: examiner
+    goal: "The question: {t.query}\nHypothesis: {t.hypothesis}\nPlan: {t.plan}\nFound: {t.found}\nLessons: {t.lessons}\nanswer: it is enough. again: the same plan, done once more. replan: another plan. rethink: the hypothesis is wrong."
+    ensure v.why.words >= 1
+  }
+  let next = Thread { ...t, turns: t.turns + 1, lessons: t.lessons + [v.why] }
+  if v.way == "answer" || next.turns >= 6 {
+    task compose -> a: Text { by: reader  goal: "Answer {t.query} from {t.found}. {if v.way == "answer" { "" } else { "Say what is still open: {v.why}" }}"  ensure a.words >= 1 }
+    note chain.answers += a
+    emit answered(next)
+  } else {
+    match v.way {
+      "rethink" => { emit asked(Thread { ...next, hypothesis: none, plan: [], found: [] }) }
+      "replan"  => { emit interpreted(Thread { ...next, plan: [], found: [] }) }
+      _         => { emit planned(next) }
+    }
+  }
+  return v.way
+}
+
+test "a step says what it found, a tool that fails is a lesson and not the end" {
+  run execute(t: Thread { id: "1", query: "Why did sales fall?", hypothesis: "The price", plan: ["prices", "stock"], found: [], lessons: [], turns: 0 }) as desk
+  tool search fails "503 down"
+  task do_step when s == "prices" fails "503 busy"
+  task do_step when s == "stock" calls search(words: "stock") then returns "The archive is down"
+  expect event tool.returned
+  expect result == 1
+  expect emitted executed
+}
+
+test "a wrong hypothesis goes back to the first prompt, with what was learnt" {
+  run refine(t: Thread { id: "1", query: "Why did sales fall?", hypothesis: "The price", plan: ["prices"], found: ["The price is as it was"], lessons: [], turns: 0 }) as desk
+  task examine returns { way: "rethink", why: "The price did not change" }
+  expect emitted asked
+  expect begun interpret(t: Thread { id: "1", query: "Why did sales fall?", hypothesis: none, plan: [], found: [], lessons: ["The price did not change"], turns: 1 })
+  expect !emitted answered
+}
+
+test "a poor plan goes back to the planner, and to no one before" {
+  run refine(t: Thread { id: "1", query: "Why did sales fall?", hypothesis: "Stock", plan: ["prices"], found: [], lessons: [], turns: 2 }) as desk
+  task examine returns { way: "replan", why: "Look at the stock" }
+  expect begun plan
+  expect !begun interpret
+}
+
+test "it does not go round for ever: the sixth time it says what is open" {
+  run refine(t: Thread { id: "1", query: "Why did sales fall?", hypothesis: "Stock", plan: ["prices"], found: [], lessons: [], turns: 5 }) as desk
+  task examine returns { way: "replan", why: "Still nothing on stock" }
+  task compose returns "Not known: nothing on stock was found."
+  expect told compose "what is still open: Still nothing on stock"
+  expect emitted answered
+  expect !begun plan
+}

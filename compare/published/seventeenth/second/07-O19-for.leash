@@ -1,0 +1,43 @@
+// O19: for each pet of a list, with its index, while a vet is there: wait for the visit, and keep what came of it.
+use roles { owner, vet }
+
+type Pet { id: Int, name: Text }
+type Visit { pet: Int, vet: Text?, note: Text }
+signal checkup_done: Visit
+
+workflow checkup(pets: List<Pet>, desk: Text? = "ana") -> List<Text> {
+  access { run: [owner, vet] }
+  notes = for (at, pet) in pets.enumerate {
+    if desk == none { break }                       // while: .vet != null
+    say "waiting for {pet.name}, number {at}"
+    wait for signal checkup_done where v.pet == pet.id timeout 14d -> v
+    yield "{at} {pet.name}: {v?.note ?? "never came"}"
+  }
+  return notes
+}
+
+// a condition that changes as the loop goes on: stop once the budget is spent
+workflow spend(prices: List<Int>, budget: Int) -> List<Int> {
+  let sums = prices.enumerate.map((i, p) => prices.take(i - 1).sum)
+  bought = for (i, p) in prices.enumerate {
+    if sums.at(i) + p > budget { break }
+    yield p
+  }
+  return bought
+}
+
+test "one after the other, each with its place" {
+  run checkup(pets: [{ id: 1, name: "Rex" }, { id: 2, name: "Tom" }]) as owner
+  signal checkup_done({ pet: 2, vet: "ana", note: "too early, kept" })
+  signal checkup_done({ pet: 1, vet: "ana", note: "well" })
+  expect result == ["1 Rex: well", "2 Tom: too early, kept"]
+}
+test "not while there is no vet" {
+  run checkup(pets: [{ id: 1, name: "Rex" }], desk: none) as owner
+  expect result == []
+}
+test "it ends as the condition no longer holds" {
+  run spend(prices: [5, 4, 3, 1], budget: 10) as owner
+  expect result == [5, 4]
+}
+test "an empty list" { run spend(prices: [], budget: 10) as owner  expect result == [] }

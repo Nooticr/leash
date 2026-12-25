@@ -1,0 +1,41 @@
+use roles { owner }
+type Vet { name: Text, fax: Text }
+api shop {
+  url: "http://127.0.0.1:21301"
+  tool vet(pet: Text) -> Json get "/vet/{pet}" "The vet of a pet."
+  tool book(vet: Text) -> Text once post "/book" "Books a vet."
+}
+workflow visit(pet: Text, ill: Bool) -> Text {
+  let said = if ill {                                         // if:
+    call vet(pet: pet.lower) -> raw: Json { within: 5s }      // input: and timeout:
+    let v = Vet.from_json(raw.at("data") ?? {})               // output: schema and as
+    call book(vet: v.name) -> number: Text
+    yield "{number}{v.fax}"                                   // export: what the steps after it read
+  } else { yield "is well" }
+  return "{pet} {said}"
+}
+/// one that is left out by `if`, on one line
+workflow short(ill: Bool) -> Text {
+  parallel first { let a = "x" } and second after first if ill { let b = "y" }
+  return "{a}{b ?? "-"}"
+}
+test "left out" {
+  run visit(pet: "Milou", ill: false) as owner
+  expect result == "Milou is well"
+  expect called book 0 times
+}
+test "played, and what it made is read later" {
+  run visit(pet: "Milou", ill: true) as owner
+  tool vet when pet == "milou" returns { data: { name: "Ana", fax: "12" } }
+  tool book when vet == "Ana" returns "nr 5"
+  expect result == "Milou nr 512"
+}
+test "its output is held to a schema" {
+  run visit(pet: "Milou", ill: true) as owner
+  tool vet returns { data: { name: "Ana" } }
+  expect failed "fax"
+}
+test "one-line if" {
+  run short(ill: false) as owner
+  expect result == "x-"
+}

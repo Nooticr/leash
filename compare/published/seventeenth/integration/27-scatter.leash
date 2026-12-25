@@ -1,0 +1,41 @@
+// E27 Scatter-Gather, by a list of recipients (the auction is in 27-auction/).
+use roles { customer, owner }
+policy { egress allow ["http://127.0.0.1"] }
+type Loan { cents: Int, months: Int }
+type Quote { bank: Text, rate: Number }
+type Offer { best: Quote?, of: Int, failed: List<Text> }
+api banks {
+  tries: 1
+  tool ask_quote(to: Url, loan: Loan) -> Quote reads post "{to}" body loan "Asks one bank for a rate."
+}
+/// everyone, with a time for each; what fails is set aside and said
+workflow quotes(loan: Loan, from: List<Url>, enough: Int = 100) -> Offer {
+  let got = for b in from parallel 20 first enough isolated as lost {
+    call ask_quote(to: b, loan: loan) -> q: Quote { within: 2s }
+    yield q
+  }
+  return Offer { best: got.min_by(q => q.rate), of: got.len, failed: lost.map(l => l.1) }
+}
+test "the best of those that answer" {
+  run quotes(loan: Loan { cents: 100, months: 12 }, from: ["http://127.0.0.1/a", "http://127.0.0.1/b", "http://127.0.0.1/c"]) as customer
+  tool ask_quote when to == "http://127.0.0.1/a" returns Quote { bank: "a", rate: 4.5 }
+  tool ask_quote when to == "http://127.0.0.1/b" returns Quote { bank: "b", rate: 3.9 }
+  tool ask_quote when to == "http://127.0.0.1/c" takes 10s returns Quote { bank: "c", rate: 1.0 }
+  later 10s
+  expect result.best?.bank == "b"
+  expect result.of == 2
+  expect result.failed.len == 1
+}
+test "first best" {
+  run quotes(loan: Loan { cents: 100, months: 12 }, from: ["http://127.0.0.1/a", "http://127.0.0.1/b"], enough: 1) as customer
+  tool ask_quote when to == "http://127.0.0.1/a" takes 1s returns Quote { bank: "a", rate: 4.5 }
+  tool ask_quote when to == "http://127.0.0.1/b" returns Quote { bank: "b", rate: 3.9 }
+  later 1s
+  expect result.best?.bank == "b"
+  expect result.of == 1
+}
+test "nobody answers" {
+  run quotes(loan: Loan { cents: 100, months: 12 }, from: ["http://127.0.0.1/a"]) as customer
+  tool ask_quote fails "503 down"
+  expect result.best == none
+}

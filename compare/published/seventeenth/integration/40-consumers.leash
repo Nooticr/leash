@@ -1,0 +1,54 @@
+// E40 Polling Consumer, E41 Event-Driven Consumer, E42 Competing Consumers, E43 Message Dispatcher, E44 Selective Consumer.
+use roles { system, owner, clerk }
+policy { egress allow ["http://127.0.0.1"] }
+type Job { id: Text, kind: Text, ms: Int }
+queue jobs: Job by id for clerk
+signal said: Job
+api out {
+  url: "http://127.0.0.1:21510"  tries: 1
+  tool work(kind: Text, ms: Int, id: Text) -> Text once post "/slow/{kind}/{ms}" "Does the work of one message."
+  tool next_of(q: Text) -> Job? reads get "/next/{q}" "The next message of another system's queue, or none."
+}
+workflow put(js: List<Job>) -> Int { for j in js { add jobs j }  return js.len }
+
+// E40. Asks when it is ready to: one message at a time, waits for the next as long as it says, or not at all.
+workflow poll(at_most: Int = 3) -> Text {
+  let done = for n in range(1, at_most) {
+    race { wait until jobs.figures().ready > 0 } or { wait 10s }     // the receive that blocks, ten seconds at most
+    got = for j in jobs.ready limit 1 {                              // the receive that does not
+      call work(kind: j.kind, ms: j.ms, id: j.id) -> ok: Text
+      close jobs j done
+      yield j.id
+    }
+    yield got.first ?? "nothing"
+  }
+  return done.join(" ")
+}
+// the same, of a queue that another system holds: asked every 200 ms, and gone on until it is empty
+workflow poll_other(q: Text) -> Int {
+  n = repeat until got == none || round == 200 {
+    call next_of(q: q) -> got: Job?
+    if got != none { call work(kind: got.kind, ms: got.ms, id: got.id) -> ok: Text }
+    yield round
+  }
+  return n - 1
+}
+test "one at a time, when it is ready for it, and then no more" {
+  run put(js: [Job { id: "1", kind: "a", ms: 0 }, Job { id: "2", kind: "a", ms: 0 }]) as system
+  run poll() as system
+  tool work returns "ok"
+  later 10s
+  expect result == "1 2 nothing"
+}
+test "nothing for ten seconds" {
+  run poll(at_most: 1) as system
+  later 10s
+  expect result == "nothing"
+}
+test "another system's queue, until it is empty" {
+  run poll_other(q: "x") as system
+  tool next_of returns Job { id: "1", kind: "a", ms: 0 } then returns Job { id: "2", kind: "a", ms: 0 } then returns none
+  tool work returns "ok"
+  expect result == 2
+  expect called work 2 times
+}

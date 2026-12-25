@@ -1,0 +1,8 @@
+use roles { clerk }
+use broker { loan_wanted, quoted }
+workflow quote(w: Wanted) -> Text {
+  on signal loan_wanted as clerk skip w when w.cents < 0
+  wait 8s
+  emit quoted(Quote { wanted: w.id, bank: "slowb", rate: 1.0 })
+  return "quoted"
+}
