@@ -3990,6 +3990,10 @@ impl<'s> Parser<'s> {
                 self.headers(&mut e.headers)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
+            } else if (self.is_kw("basic") || self.is_kw("digest"))
+                && matches!(self.peek_n(1), Tok::Sym("{"))
+            {
+                self.login(&mut e)?;
             } else if self.is_kw("x402") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.x402(&mut e)?;
             } else if self.setting("timeout")? {
@@ -4254,6 +4258,56 @@ impl<'s> Parser<'s> {
         Ok(())
     }
 
+    /// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, or `digest`.
+    fn login(&mut self, e: &mut Endpoint) -> PResult<()> {
+        let line = self.line();
+        let digest = self.is_kw("digest");
+        let how = if digest { "digest" } else { "basic" };
+        self.bump();
+        if e.login.is_some() {
+            return Err(format!(
+                "line {line}: `{}` has a name and a password twice",
+                e.name
+            ));
+        }
+        let mut l = Login {
+            digest,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("user")? {
+                match self.peek() {
+                    Tok::Str(_) => l.name = Some(self.string()?),
+                    _ => l.user = self.key_var()?,
+                }
+            } else if self.setting("password")? {
+                if let Tok::Str(_) = self.peek() {
+                    return Err(format!(
+                        "line {at}: `password` names the variable of the machine that holds it (`password: SHOP_PASSWORD`): a password is not written in a program"
+                    ));
+                }
+                l.password = self.key_var()?;
+            } else {
+                return Err(format!(
+                    "line {at}: `{how}` holds `user` (a name, or the variable that holds it) and `password` (a variable)"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if l.password.var.is_empty() || l.name.is_none() && l.user.var.is_empty() {
+            return Err(format!(
+                "line {line}: `{how}` of `{}` holds a `user` and a `password`: `{how} {{ user: SHOP_USER  password: SHOP_PASSWORD }}`",
+                e.name
+            ));
+        }
+        e.login = Some(l);
+        Ok(())
+    }
+
     /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
     ///   secret: SHOP_CLIENT_SECRET  refresh: SHOP_REFRESH per tenant
     ///   scopes: ["orders:write"] }`: how the engine signs in to the set.
@@ -4284,12 +4338,27 @@ impl<'s> Parser<'s> {
                     "line {at}: `{key}` is an address on `https://`: a secret goes there"
                 ))
             };
-            if !matches!(
-                key.as_str(),
-                "token" | "client" | "secret" | "refresh" | "scopes" | "resource"
-            ) {
+            const HOLDS: [&str; 16] = [
+                "token",
+                "issuer",
+                "client",
+                "secret",
+                "secret_in",
+                "signs",
+                "kid",
+                "refresh",
+                "user",
+                "password",
+                "subject",
+                "actor",
+                "grant",
+                "scopes",
+                "audience",
+                "resource",
+            ];
+            if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `scopes: [\"...\"]` and `resource`"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, `secret_in`, `grant`, `scopes: [\"...\"]`, `audience` and `resource`"
                 ));
             }
             self.bump();
@@ -4299,7 +4368,30 @@ impl<'s> Parser<'s> {
                     return self.stop("`token` is the address of the sign-in service, in quotes: `token: \"https://auth.example.com/oauth/token\"`. A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`")
                 }
                 "token" => o.token = address(self)?,
+                "issuer" => o.issuer = Some(address(self)?),
                 "resource" => o.resource = Some(address(self)?),
+                "audience" => o.audience = Some(self.string()?),
+                "kid" => o.kid = Some(self.string()?),
+                "secret_in" => {
+                    o.secret_in = match self.ident()?.as_str() {
+                        "header" => SecretIn::Header,
+                        "form" => SecretIn::Form,
+                        "signature" => SecretIn::Signature,
+                        w => {
+                            return Err(format!(
+                                "line {at}: `secret_in: {w}`: the secret goes in a `header` or in the `form`, or a statement is signed with it (`signature`)"
+                            ))
+                        }
+                    }
+                }
+                "grant" => match self.ident()?.as_str() {
+                    "assertion" => o.assertion = true,
+                    w => {
+                        return Err(format!(
+                            "line {at}: `grant: {w}`: how it asks is known by what it holds (`refresh`; `user` and `password`; `subject`; none of these, in the program's own name), and `grant: assertion` says that the statement it `signs` is what it asks with"
+                        ))
+                    }
+                },
                 "scopes" => {
                     self.expect_sym("[")?;
                     while !self.is_sym("]") {
@@ -4309,11 +4401,41 @@ impl<'s> Parser<'s> {
                     }
                     self.expect_sym("]")?;
                 }
+                "subject" | "actor" => {
+                    let k = self.key_var()?;
+                    let kind = match self.eat_kw("as") {
+                        true => self.ident()?,
+                        false => "access_token".into(),
+                    };
+                    let kinds = [
+                        "access_token",
+                        "refresh_token",
+                        "id_token",
+                        "jwt",
+                        "saml1",
+                        "saml2",
+                    ];
+                    if !kinds.contains(&kind.as_str()) {
+                        return Err(format!(
+                            "line {at}: `{key}: {} as {kind}`: a token is one of {}",
+                            k.var,
+                            kinds.join(", ")
+                        ));
+                    }
+                    let given = Some((k, format!("urn:ietf:params:oauth:token-type:{kind}")));
+                    match key.as_str() {
+                        "subject" => o.subject = given,
+                        _ => o.actor = given,
+                    }
+                }
                 _ => {
                     let k = self.key_var()?;
                     match key.as_str() {
                         "client" => o.client = k,
                         "secret" => o.secret = Some(k),
+                        "signs" => o.signs = Some(k),
+                        "user" => o.user = Some(k),
+                        "password" => o.password = Some(k),
                         _ => o.refresh = Some(k),
                     }
                 }
@@ -4321,21 +4443,68 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
-        for (what, missing) in [
-            ("token: \"https://...\"", o.token.is_empty()),
-            ("client: MY_CLIENT_ID", o.client.var.is_empty()),
+        let said = |m: String| Err(format!("line {line}: `oauth` of `{}` {m}", e.name));
+        let on_behalf: Vec<&str> = [
+            (o.refresh.is_some(), "refresh"),
+            (o.password.is_some(), "password"),
+            (o.subject.is_some(), "subject"),
+            (o.assertion, "grant: assertion"),
+        ]
+        .into_iter()
+        .filter_map(|(there, w)| there.then_some(w))
+        .collect();
+        if let [a, b, ..] = on_behalf.as_slice() {
+            return said(format!(
+                "has both `{a}` and `{b}`: each is a way of asking, and it asks in one"
+            ));
+        }
+        for (wrong, what) in [
+            (
+                o.token.is_empty() && o.issuer.is_none(),
+                "has no `token: \"https://...\"`",
+            ),
+            (
+                !o.token.is_empty() && o.issuer.is_some(),
+                "has both `token` and `issuer`: the one is where it signs in, the other says where that is",
+            ),
+            (o.client.var.is_empty(), "has no `client: MY_CLIENT_ID`"),
             // A client that keeps no secret may hold a token it was given;
             // one that asks in its own name is known by its secret.
             (
-                "secret: MY_CLIENT_SECRET",
-                o.secret.is_none() && o.refresh.is_none(),
+                o.secret.is_none() && o.signs.is_none() && matches!(on_behalf.as_slice(), [] | ["grant: assertion"]),
+                "has no `secret: MY_CLIENT_SECRET` (or `signs: MY_PRIVATE_KEY`, for a service that knows it by its key)",
+            ),
+            (
+                o.secret.is_some() && o.signs.is_some(),
+                "has both `secret` and `signs`: a client is known by its secret, or by what it signs",
+            ),
+            (
+                o.assertion && o.signs.is_none(),
+                "has a `grant: assertion` and no `signs: MY_PRIVATE_KEY`: the statement it asks with is signed",
+            ),
+            (
+                o.kid.is_some() && o.signs.is_none(),
+                "has a `kid`, the name of the key it `signs` with, and no `signs`",
+            ),
+            (
+                o.secret_in != SecretIn::Any && o.secret.is_none(),
+                "has a `secret_in` and no `secret`",
+            ),
+            (
+                o.password.is_some() && o.user.is_none(),
+                "has a `password` and no `user`: whose it is",
+            ),
+            (
+                o.user.is_some() && o.password.is_none() && !o.assertion,
+                "has a `user` and no `password` (or a `grant: assertion`, which acts for them)",
+            ),
+            (
+                o.actor.is_some() && o.subject.is_none(),
+                "has an `actor` and no `subject`: whom it acts for",
             ),
         ] {
-            if missing {
-                return Err(format!(
-                    "line {line}: `oauth` of `{}` has no `{what}`",
-                    e.name
-                ));
+            if wrong {
+                return said(what.into());
             }
         }
         e.oauth = Some(o);
@@ -4849,6 +5018,14 @@ impl<'s> Parser<'s> {
             let key_line = self.line();
             if !handlers && self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.oauth(&mut e)?;
+                self.eat_sym(",");
+                continue;
+            }
+            if !handlers
+                && (self.is_kw("basic") || self.is_kw("digest"))
+                && matches!(self.peek_n(1), Tok::Sym("{"))
+            {
+                self.login(&mut e)?;
                 self.eat_sym(",");
                 continue;
             }

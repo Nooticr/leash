@@ -3,7 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, OAuth, Place, Repeats, Type};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, Login, OAuth, Place, Repeats, Type};
 use crate::host::{
     open_spec, Call, EarlierCall, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest,
 };
@@ -779,8 +779,12 @@ impl LiveHost {
             if let Some(k) = key_set.as_ref().filter(|_| keyed.is_none()) {
                 req = match &ep.header {
                     Some(h) => req.set(h, k),
-                    None => req.set("authorization", &format!("Bearer {k}")),
+                    None => req.set("authorization", &carried(ep, k)),
                 };
+            }
+            // A name and a password that are hashed, with this very request.
+            if let Some(h) = self.digested(ep, &method, to, body.as_deref())? {
+                req = req.set("authorization", &h);
             }
             for h in &ep.headers {
                 req = req.set(&h.name, h.text.as_deref().unwrap_or_default());
@@ -913,6 +917,18 @@ impl LiveHost {
                 {
                     renewed = true;
                     key_set = self.key_for(ep)?;
+                }
+                // The service gives a number to answer with, or another in
+                // place of one it has had enough of.
+                Err(ureq::Error::Status(401, r))
+                    if !renewed && ep.login.as_ref().is_some_and(|l| l.digest) =>
+                {
+                    renewed = true;
+                    let lines = r.all("www-authenticate");
+                    let asked = crate::login::Asked::of(&lines).ok_or_else(|| {
+                        format!("HTTP 401 from {method} {shown}: it does not ask for a `digest` that can be answered (MD5 or SHA-256)")
+                    })?;
+                    crate::login::hold(&self.service(ep), asked);
                 }
                 // The service asks to be paid for this request.
                 Err(ureq::Error::Status(402, r))
@@ -3531,7 +3547,7 @@ impl LiveHost {
         let limit = Some(call_limit(ep));
         let mut headers = vec![("accept", "application/json, text/event-stream".to_string())];
         if let Some(k) = self.key_for(ep)? {
-            headers.push(("authorization", format!("Bearer {k}")));
+            headers.push(("authorization", carried(ep, &k)));
         }
         // Theirs, held: the sessions are written to while they are sent.
         let fixed = ep.headers.clone();
@@ -3841,6 +3857,15 @@ impl LiveHost {
     }
 }
 
+/// What `Authorization` says for a set: a key or a token, or a name and a
+/// password, which say themselves what they are.
+fn carried(ep: &Endpoint, k: &str) -> String {
+    match ep.login {
+        Some(_) => k.to_string(),
+        None => format!("Bearer {k}"),
+    }
+}
+
 impl LiveHost {
     /// The key a call to this set carries. A set that takes a key per tenant
     /// (`key: X per tenant`) carries the tenant's own (`tenant::key`), and for
@@ -3863,10 +3888,79 @@ impl LiveHost {
             crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
             return Ok(Some(token));
         }
+        if let Some(l) = ep.login.as_ref().filter(|l| !l.digest) {
+            let (user, password) = self.named(ep, l)?;
+            let both = crate::login::basic(&user, &password)?;
+            crate::redact::register_tenant_key(&format!("{} password", ep.name), &both[6..]);
+            return Ok(Some(both));
+        }
         match ep.key.as_deref().filter(|v| !v.is_empty()) {
             Some(var) => self.own_key(ep, var, ep.key_per_tenant),
             None => Ok(None),
         }
+    }
+
+    /// The value of a variable that a set is signed in to with.
+    fn held(&self, ep: &Endpoint, k: &KeyVar) -> Result<String, String> {
+        self.own_key(ep, &k.var, k.per_tenant)?
+            .ok_or_else(|| format!("`{}` signs in with {}, which is not set", ep.name, k.var))
+    }
+
+    /// The name and the password a service is asked with.
+    fn named(&self, ep: &Endpoint, l: &Login) -> Result<(String, String), String> {
+        let user = match &l.name {
+            Some(n) => n.clone(),
+            None => self.held(ep, &l.user)?,
+        };
+        let both = (user, self.held(ep, &l.password)?);
+        match [&both.0, &both.1]
+            .iter()
+            .any(|s| s.contains(char::is_control))
+        {
+            true => Err(format!(
+                "`{}`: a name or a password holds a line break, or a character that is none",
+                ep.name
+            )),
+            false => Ok(both),
+        }
+    }
+
+    /// One service, as whoever this copy of the engine works for.
+    fn service(&self, ep: &Endpoint) -> String {
+        format!(
+            "{} {} {}",
+            self.tenant,
+            ep.name,
+            ep.url.as_deref().unwrap_or("")
+        )
+    }
+
+    /// What `digest` sends with a request, once the service gave a number.
+    fn digested(
+        &self,
+        ep: &Endpoint,
+        method: &str,
+        url: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Option<String>, String> {
+        let Some(l) = ep.login.as_ref().filter(|l| l.digest) else {
+            return Ok(None);
+        };
+        let (user, password) = self.named(ep, l)?;
+        crate::net::guard(url, true)?;
+        let Some((asked, nth)) = crate::login::held(&self.service(ep)) else {
+            return Ok(None);
+        };
+        let at = url::Url::parse(url).map_err(|e| format!("{}: {e}", crate::net::hide(url)))?;
+        let target = match at.query() {
+            Some(q) => format!("{}?{q}", at.path()),
+            None => at.path().to_string(),
+        };
+        let own = crate::login::own_number();
+        let body = body.unwrap_or_default();
+        Ok(Some(asked.answer(
+            &user, &password, method, &target, body, nth, &own,
+        )))
     }
 
     /// What a call may pay with, when its set is paid by the call and the tool
@@ -3932,16 +4026,39 @@ impl LiveHost {
 
     /// What the engine signs in to a set with, for the tenant it works for.
     fn sign_in(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
-        let held = |k: &KeyVar| -> Result<String, String> {
-            self.own_key(ep, &k.var, k.per_tenant)?
-                .ok_or_else(|| format!("`{}` signs in with {}, which is not set", ep.name, k.var))
+        use crate::oauth::Behalf;
+        let held = |k: &KeyVar| self.held(ep, k);
+        let token = |(k, kind): &(KeyVar, String)| held(k).map(|t| (t, kind.clone()));
+        let user = o.user.as_ref().map(held).transpose()?;
+        let behalf = match (&o.refresh, &o.password, &o.subject) {
+            (Some(r), ..) => Behalf::Refresh(held(r)?),
+            (_, Some(p), _) => Behalf::Person {
+                user: user.unwrap_or_default(),
+                password: held(p)?,
+            },
+            (_, _, Some(s)) => Behalf::Exchange {
+                subject: token(s)?,
+                actor: o.actor.as_ref().map(token).transpose()?,
+            },
+            _ if o.assertion => Behalf::Signed(user),
+            _ => Behalf::Own,
         };
         Ok(crate::oauth::Asks {
-            at: o.token.clone(),
+            at: match &o.issuer {
+                Some(issuer) => self.sign_in_of(issuer)?,
+                None => o.token.clone(),
+            },
             client: held(&o.client)?,
             secret: o.secret.as_ref().map(held).transpose()?,
-            refresh: o.refresh.as_ref().map(held).transpose()?,
+            secret_in: o.secret_in,
+            signs: match &o.signs {
+                Some(k) => Some((held(k)?, k.var.clone())),
+                None => None,
+            },
+            kid: o.kid.clone(),
+            behalf,
             scopes: o.scopes.clone(),
+            audience: o.audience.clone(),
             // An MCP server's token is asked for that server (its
             // authorization, RFC 8707): no other can use it.
             resource: o
@@ -3949,6 +4066,58 @@ impl LiveHost {
                 .clone()
                 .or_else(|| ep.url.clone().filter(|_| ep.apis.is_empty())),
         })
+    }
+
+    /// Where a place that one signs in at says that its sign-in is. The
+    /// policy's `egress` holds that address as one the program wrote.
+    fn sign_in_of(&self, issuer: &str) -> Result<String, String> {
+        type Known = HashMap<String, (std::time::Instant, String)>;
+        static KNOWN: std::sync::OnceLock<std::sync::Mutex<Known>> = std::sync::OnceLock::new();
+        let known = || {
+            let all = KNOWN.get_or_init(Default::default).lock();
+            all.unwrap_or_else(|e| e.into_inner())
+        };
+        let fresh = |(when, at): &(std::time::Instant, String)| {
+            (when.elapsed() < Duration::from_secs(600)).then(|| at.clone())
+        };
+        let had = known().get(issuer).and_then(fresh);
+        let at = match had {
+            Some(at) => at,
+            None => {
+                let said = crate::signed::describes(issuer, &|url| {
+                    crate::signed::request(url, None, None)
+                })?;
+                let shown = crate::net::hide(issuer);
+                let at = said["token_endpoint"]
+                    .as_str()
+                    .ok_or_else(|| format!("{shown} does not say where its sign-in is"))?;
+                if !(at.starts_with("https://")
+                    || at.starts_with("http://")
+                        && crate::net::is_local(at)
+                        && crate::net::is_local(issuer))
+                {
+                    return Err(format!("the sign-in of {shown} is not on https://"));
+                }
+                let entry = (std::time::Instant::now(), at.to_string());
+                known().insert(issuer.to_string(), entry);
+                at.to_string()
+            }
+        };
+        let rules = crate::egress::rules(&self.file, None);
+        let refused = rules.refuses_url(&at).or_else(|| {
+            let looked = rules
+                .deny_private
+                .then(|| crate::egress::resolve_public(&at));
+            looked.and_then(Result::err)
+        });
+        match refused {
+            Some(why) => Err(format!(
+                "{} signs in at {}: {why}",
+                crate::net::hide(issuer),
+                crate::net::hide(&at)
+            )),
+            None => Ok(at),
+        }
     }
 
     /// The service answered that it does not know the token it was sent.

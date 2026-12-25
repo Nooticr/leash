@@ -1191,6 +1191,33 @@ impl<'a> Checker<'a> {
             }
         }
         for e in &self.f.tools {
+            if let Some(l) = &e.login {
+                let how = if l.digest { "digest" } else { "basic" };
+                for (there, other) in [
+                    (e.key.is_some(), "key"),
+                    (e.oauth.is_some(), "oauth"),
+                    (e.header.is_some(), "header"),
+                    (e.query.is_some(), "query"),
+                ] {
+                    if there {
+                        self.err(
+                            l.line,
+                            format!("`{}` has both `{how}` and `{other}`: a service is asked with a name and a password, or with a key", e.name),
+                        );
+                    }
+                }
+                if e.command.is_some() {
+                    self.err(
+                        l.line,
+                        format!("`{}` is started on this machine: it is not signed in to, it is given its keys with `env: [...]`", e.name),
+                    );
+                } else if l.digest && e.apis.is_empty() {
+                    self.err(
+                        l.line,
+                        format!("`digest` is for an `api`: the server of `tools {}` speaks MCP, which asks for a token (`oauth`, `key`) or for `basic`", e.name),
+                    );
+                }
+            }
             if let Some(o) = &e.oauth {
                 if e.key.is_some() {
                     self.err(
@@ -1654,7 +1681,9 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            if given && (e.key.is_some() || e.oauth.is_some() || e.x402.is_some()) {
+            if given
+                && (e.key.is_some() || e.oauth.is_some() || e.login.is_some() || e.x402.is_some())
+            {
                 self.err(
                     e.line,
                     format!("api `{}`: a key goes to the one service it is for, and here the address comes with each call: whoever gives it would be sent the key", e.name),

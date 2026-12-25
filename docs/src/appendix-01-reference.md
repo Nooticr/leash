@@ -2297,7 +2297,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 ```leash,fragment
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
-  [key: <VARIABLE> [per tenant] | oauth { ... }]
+  [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... }]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
@@ -2434,7 +2434,13 @@ main(site: Text = "https://nord.example/about") {
 ```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
-  [key: <VARIABLE> [per tenant] | oauth { token: "<sign-in address>" client: <VARIABLE> [secret: <VARIABLE>] [refresh: <VARIABLE>] [scopes: ["<scope>", ...]] }]
+  [key: <VARIABLE> [per tenant]
+   | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
+   | oauth { token: "<sign-in address>" | issuer: "<address>"
+             client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"]]
+             [refresh: <VARIABLE> | user: <VARIABLE> password: <VARIABLE> | subject: <VARIABLE> [as <kind>] [actor: <VARIABLE> [as <kind>]]
+              | grant: assertion [user: <VARIABLE>]]
+             [scopes: ["<scope>", ...]] [audience: "<service>"] [resource: "<address>"] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
@@ -2462,7 +2468,8 @@ one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as he
 is its name once for each value. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
-request beside it. With `oauth`, the engine signs in for a token and sends that. With `x402`, it pays a
+request beside it. With `basic` a name and a password are sent with every request, with `digest` they are proved and not sent. With `oauth`,
+the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch` or

@@ -404,7 +404,7 @@ pub fn destinations(f: &File) -> Vec<Dest> {
     for (e, o) in f.tools.iter().filter_map(|e| Some((e, e.oauth.as_ref()?))) {
         out.push(Dest {
             what: format!("tools {} (its sign-in)", e.name),
-            url: o.token.clone(),
+            url: o.at().to_string(),
             literal: true,
             var: None,
             agent: None,
@@ -509,7 +509,7 @@ pub fn side_urls(f: &File, full: &str) -> Vec<(&'static str, String)> {
     let Some(e) = f.tools.iter().find(|e| e.name == set) else {
         return vec![];
     };
-    let signs_in = e.oauth.iter().map(|o| ("signs in", o.token.clone()));
+    let signs_in = e.oauth.iter().map(|o| ("signs in", o.at().to_string()));
     let keys = e
         .mandate
         .iter()

@@ -1555,6 +1555,31 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+### A name and a password: `basic`, `digest`
+
+```
+api stock {
+  url: "https://stock.example.com"
+  basic { user: "shop-17"  password: STOCK_PASSWORD per tenant }      // sent with every request
+  tool left(sku: Text) -> Int get "/left/{sku}" "How many are left."
+}
+api door {
+  url: "https://door.example.com"
+  digest { user: DOOR_USER  password: DOOR_PASSWORD }                 // proved with every request, and never sent
+  tool open(id: Text) -> Text once by id post "/doors/{id}/open" "Opens a door."
+}
+```
+
+In place of `key:`, for a service that is asked with a name and a password.
+
+- `basic` sends both in `Authorization: Basic` (RFC 7617). It is let in for an `api` and for an MCP server at a `url`.
+- `digest` is for an `api`: the service gives a number, and each request carries the hash of the number, the name, the
+  password and the request (RFC 7616). MD5 and SHA-256, each with `-sess`, and `qop` `auth` or `auth-int`; the strongest that the
+  service offers is taken. The number is kept and counted on, so that one request in many is asked twice.
+- `user` is a variable, or the name in quotes; `password` is a variable, as a key is, listed by `leash doctor` and taken out
+  of what is written down. Either may be `per tenant`.
+- The compiler refuses them beside `key`, `oauth`, `header` or `query`, and for a server that is started on this machine.
+
 ### Signing in: `oauth`
 
 ```
@@ -1573,18 +1598,40 @@ api orders {
 
 In place of `key:`, for a service that wants a token that lasts an hour and not
 a key that lasts for ever. The engine asks the sign-in address for one (OAuth,
-the client credentials grant, or the refresh token grant when there is a
-`refresh`), sends it as `Authorization: Bearer`, or in the `header:` an api
+the client credentials grant, or another of the table below), sends it as `Authorization: Bearer`, or in the `header:` an api
 names, and asks for the next a minute before it runs out. A service that
 answers 401 is sent another token once. Steps side by side share one.
+
+In whose name it asks is known by what the block holds, one way at a time:
+
+| The block holds | It asks |
+|---|---|
+| none of these | in the program's own name (`client_credentials`) |
+| `refresh: VARIABLE` | on behalf of somebody who signed in elsewhere (`refresh_token`) |
+| `user: VARIABLE  password: VARIABLE` | with somebody's name and password (`password`): for a service that has no other way |
+| `subject: VARIABLE [as jwt]`, and `actor: VARIABLE [as …]` if somebody acts for them | for a token of the service in place of one that is held (token exchange, RFC 8693). The kinds are `access_token` (if unsaid), `refresh_token`, `id_token`, `jwt`, `saml1` and `saml2` |
+| `signs: PRIVATE_KEY  grant: assertion`, and `user:` if it acts for one | with a statement that it signs (RFC 7523), as the accounts of a service at Google or Salesforce do; the scopes are said in the statement |
+
+How it says who it is:
+
+- `secret:` goes in a header, and once more in the form where that is refused. `secret_in: header` or `form` sends it that way
+  and no other; with `secret_in: signature` it is not sent, a statement is signed with it (`client_secret_jwt`, HS256).
+- `signs: PRIVATE_KEY`, in place of `secret`, signs a statement with a private key (`private_key_jwt`): one of RSA (RS256) or of
+  the curve P-256 (ES256), in PEM, on one line with `\n` where a variable holds no more. `kid: "…"` is the key's name at the service.
+  Each statement is good for five minutes, for that address alone, and is never sent twice.
+- `audience: "…"` and `resource: "https://…"` say what service the token is for, as the sign-in wants it said.
+
+`issuer: "https://login.example.com"` in place of `token:` is the place that says where its sign-in is, at
+`/.well-known/openid-configuration` or `/.well-known/oauth-authorization-server`: the engine reads it and keeps it for ten minutes. The
+address it names must be on `https://`, and the policy's `egress` holds it as one that the program wrote.
 
 - **A client that has no secret** leaves `secret:` out: an application that somebody signed in to with no more than its name (a
   public client, as MCP servers and command lines register) has a `refresh:`, and its `client` is sent beside it.
 - **A token is a key.** It is held in memory, never written to a journal nor
-  shown to a model, and taken out of an error that repeats it. `client`,
-  `secret` and `refresh` are listed by `leash doctor`; each may be `per tenant`.
-- **Where the secret goes is written in the program**, on `https://`. A service
-  is never asked where to sign in: one that lies would be sent the secret. The
+  shown to a model, and taken out of an error that repeats it. Every variable
+  of the block is listed by `leash doctor`; each may be `per tenant`.
+- **Where the secret goes is written in the program**, on `https://`: the address, or the `issuer` that names it. The service
+  that is called is never asked where to sign in: one that lies would be sent the secret. The
   policy's `egress` holds the sign-in address as it does the service's.
 - **For an MCP server**, the token is asked for that server (`resource`, its
   `url` unless the block says another), so that no other can use it.

@@ -213,6 +213,14 @@ fn declarations(file: &File) -> u32 {
                             format!(" {o:?}")
                         })
                         .unwrap_or_default()
+                    + &e.login
+                        .as_ref()
+                        .map(|l| {
+                            let mut l = l.clone();
+                            l.line = 0;
+                            format!(" {l:?}")
+                        })
+                        .unwrap_or_default()
                     + &e.x402
                         .as_ref()
                         .map(|x| {

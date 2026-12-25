@@ -76,6 +76,7 @@ pub mod lexer;
 pub mod link;
 pub mod live;
 pub mod lock;
+mod login;
 pub mod losses;
 pub mod lsp;
 pub mod machine;

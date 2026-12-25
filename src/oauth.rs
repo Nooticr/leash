@@ -1,14 +1,17 @@
 //! Signing in to a service that asks for a short-lived token instead of a
 //! key (`oauth { ... }` in a `tools` or `api` block, SPEC §3, *Signing in*).
 //!
-//! The engine asks the program's own sign-in address for a token (OAuth 2.1:
-//! client credentials, or a refresh token someone was given), keeps it in
-//! memory until shortly before it runs out, and sends it where a key would
+//! The engine asks the program's own sign-in address for a token (in its own
+//! name, with a refresh token someone was given, with somebody's name and
+//! password, for a token of somebody's, or with a statement it signs), keeps
+//! it in memory until shortly before it runs out, and sends it where a key would
 //! have gone. A token is a key: no journal, message or model sees it. Only a
 //! refresh token that the service gave in place of the one it was sent is
 //! written down, in a file for this user alone: the one before it is good for
 //! nothing any more, and the next run would have no other.
 
+use crate::ast::SecretIn;
+use crate::login::Key;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -24,10 +27,111 @@ pub struct Asks {
     /// None: a client that keeps none, and is known by its name alone (a
     /// public client, OAuth 2.1).
     pub secret: Option<String>,
-    pub refresh: Option<String>,
+    pub secret_in: SecretIn,
+    /// The private key it signs with, the variable that holds it, and the
+    /// name the key has at the service.
+    pub signs: Option<(String, String)>,
+    pub kid: Option<String>,
+    pub behalf: Behalf,
     pub scopes: Vec<String>,
-    /// The service the token is for (RFC 8707).
+    /// The service the token is for (RFC 8707), and as others call it.
     pub resource: Option<String>,
+    pub audience: Option<String>,
+}
+
+/// In whose name it asks.
+#[derive(Default)]
+pub enum Behalf {
+    /// The program's own.
+    #[default]
+    Own,
+    Refresh(String),
+    Person {
+        user: String,
+        password: String,
+    },
+    /// The token held, and the kind it is; the same of who acts for them.
+    Exchange {
+        subject: (String, String),
+        actor: Option<(String, String)>,
+    },
+    /// With what it signs: in its own name, or in that of a user it may act for.
+    Signed(Option<String>),
+}
+
+impl Asks {
+    fn refresh(&self) -> Option<&String> {
+        match &self.behalf {
+            Behalf::Refresh(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// What is asked, but for who asks: the fields of the form.
+    fn grant(&self, refresh: Option<&str>) -> Result<Vec<(&'static str, String)>, String> {
+        let mut form = vec![];
+        let mut say = |k: &'static str, v: &str| form.push((k, v.to_string()));
+        match &self.behalf {
+            Behalf::Own => say("grant_type", "client_credentials"),
+            Behalf::Refresh(first) => {
+                say("grant_type", "refresh_token");
+                say("refresh_token", refresh.unwrap_or(first));
+            }
+            Behalf::Person { user, password } => {
+                say("grant_type", "password");
+                say("username", user);
+                say("password", password);
+            }
+            Behalf::Exchange { subject, actor } => {
+                say(
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:token-exchange",
+                );
+                say("subject_token", &subject.0);
+                say("subject_token_type", &subject.1);
+                if let Some((token, kind)) = actor {
+                    say("actor_token", token);
+                    say("actor_token_type", kind);
+                }
+            }
+            Behalf::Signed(user) => {
+                say("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer");
+                let scopes = self.scopes.join(" ");
+                let stated = self.stated(user.as_deref(), Some(&scopes))?;
+                say("assertion", &stated);
+            }
+        }
+        // A signed statement says itself what it is asked for.
+        if !matches!(self.behalf, Behalf::Signed(_)) && !self.scopes.is_empty() {
+            say("scope", &self.scopes.join(" "));
+        }
+        if let Some(r) = &self.resource {
+            say("resource", r);
+        }
+        if let Some(a) = &self.audience {
+            say("audience", a);
+        }
+        Ok(form)
+    }
+
+    /// A statement of who asks, signed (RFC 7523): good for five minutes, and
+    /// for this address alone.
+    fn stated(&self, user: Option<&str>, scope: Option<&str>) -> Result<String, String> {
+        let key = match (&self.signs, &self.secret) {
+            (Some((key, var)), _) => Key::read(key, var)?,
+            (None, Some(secret)) => Key::Shared(secret.as_bytes().to_vec()),
+            (None, None) => return Err("there is nothing to sign with".into()),
+        };
+        let now = crate::inbox::now_ms() / 1000;
+        let mut claims = serde_json::json!({
+            "iss": self.client, "sub": user.unwrap_or(&self.client), "aud": self.at,
+            "iat": now, "exp": now + 300, "jti": crate::login::own_number(),
+        });
+        if let Some(s) = scope.filter(|s| !s.is_empty()) {
+            claims["scope"] = s.into();
+        }
+        key.sign(self.kid.as_deref(), &claims)
+    }
 }
 
 struct Held {
@@ -39,6 +143,25 @@ struct Held {
 
 type Slot = Arc<Mutex<Option<Held>>>;
 
+impl Asks {
+    /// What else tells one that asks from another.
+    fn more(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = vec![];
+        out.extend(self.signs.iter().map(|(k, _)| k.as_str()));
+        out.extend(self.audience.as_deref());
+        match &self.behalf {
+            Behalf::Own | Behalf::Refresh(_) => {}
+            Behalf::Person { user, password } => out.extend(["person", user, password]),
+            Behalf::Exchange { subject, actor } => {
+                out.extend(["exchange", &subject.0, &subject.1]);
+                out.extend(actor.iter().flat_map(|(t, k)| [t.as_str(), k.as_str()]));
+            }
+            Behalf::Signed(user) => out.extend(["signed", user.as_deref().unwrap_or("")]),
+        }
+        out
+    }
+}
+
 /// Who asked for what, as one name: no part of it can be read back.
 fn name_of(a: &Asks) -> String {
     let mut h = Sha256::new();
@@ -47,10 +170,13 @@ fn name_of(a: &Asks) -> String {
         a.at.as_str(),
         &a.client,
         a.secret.as_deref().unwrap_or(""),
-        a.refresh.as_deref().unwrap_or(""),
+        a.refresh().map_or("", String::as_str),
         &scopes,
         a.resource.as_deref().unwrap_or(""),
-    ] {
+    ]
+    .into_iter()
+    .chain(a.more())
+    {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part.as_bytes());
     }
@@ -120,43 +246,50 @@ pub fn token(
     }
     // Another process may be doing the same: a refresh token that is good
     // once is sent by one of them, and the other reads what it was given.
-    let _turn = a.refresh.as_ref().and_then(|_| {
+    let _turn = a.refresh().and_then(|_| {
         folders.iter().find_map(|f| {
             let lock = f.join(format!("{KEPT_FILE}.lock"));
             crate::durable::hold(&lock, Duration::from_secs(120), "the sign-in").ok()
         })
     });
-    let refresh = a.refresh.as_ref().map(|first| {
+    let refresh = a.refresh().map(|first| {
         kept(&name, folders)
             .or_else(|| held.as_ref().and_then(|h| h.refresh.clone()))
             .unwrap_or_else(|| first.clone())
     });
-    let mut form = match &refresh {
-        Some(r) => vec![("grant_type", "refresh_token"), ("refresh_token", r)],
-        None => vec![("grant_type", "client_credentials")],
-    };
-    let scopes = a.scopes.join(" ");
-    if !scopes.is_empty() {
-        form.push(("scope", &scopes));
-    }
-    if let Some(r) = &a.resource {
-        form.push(("resource", r));
-    }
+    let mut form = a.grant(refresh.as_deref())?;
     // The client's name and secret go in a header, as every server must take
     // them (RFC 6749, 2.3.1); some only read them in the form.
     use base64::Engine as _;
-    let basic = a.secret.as_ref().map(|secret| {
+    let in_header = matches!(a.secret_in, SecretIn::Any | SecretIn::Header);
+    let basic = a.secret.as_ref().filter(|_| in_header).map(|secret| {
         let both = format!("{}:{}", encoded(&a.client), encoded(secret));
         let both = base64::engine::general_purpose::STANDARD.encode(both);
         format!("Basic {both}")
     });
-    if basic.is_none() {
-        form.push(("client_id", &a.client));
+    let signed_for = matches!(a.behalf, Behalf::Signed(_));
+    if basic.is_none() && !signed_for {
+        form.push(("client_id", a.client.clone()));
+    }
+    match (&a.secret, a.secret_in) {
+        (Some(secret), SecretIn::Form) => form.push(("client_secret", secret.clone())),
+        // Who asks is signed too: with a key of its own, or with the secret.
+        (Some(_), SecretIn::Signature) | (None, _)
+            if !signed_for && (a.signs.is_some() || a.secret.is_some()) =>
+        {
+            form.push((
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".into(),
+            ));
+            form.push(("client_assertion", a.stated(None, None)?));
+        }
+        _ => {}
     }
     let mut said = post(&written(&form), basic.as_deref())?;
-    if let Some(secret) = a.secret.as_ref().filter(|_| matches!(said.0, 400 | 401)) {
-        form.push(("client_id", &a.client));
-        form.push(("client_secret", secret));
+    let either = a.secret.as_ref().filter(|_| a.secret_in == SecretIn::Any);
+    if let Some(secret) = either.filter(|_| matches!(said.0, 400 | 401)) {
+        form.push(("client_id", a.client.clone()));
+        form.push(("client_secret", secret.clone()));
         let again = post(&written(&form), None)?;
         if again.0 < 300 || said.0 == 401 {
             said = again;
@@ -164,7 +297,7 @@ pub fn token(
     }
     let new = read(said, &a.at)?;
     let token = new.token.clone();
-    let next = new.refresh.filter(|_| a.refresh.is_some());
+    let next = new.refresh.filter(|_| a.refresh().is_some());
     if let Some(r) = next.as_ref().filter(|r| Some(*r) != refresh.as_ref()) {
         crate::redact::register_tenant_key("refresh token", r);
         let done: Vec<_> = folders.iter().map(|f| keep(&name, r, f)).collect();
@@ -234,7 +367,7 @@ fn encoded(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
-fn written(form: &[(&str, &str)]) -> String {
+fn written(form: &[(&str, String)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(form)
         .finish()

@@ -5463,14 +5463,81 @@ pub struct KeyVar {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OAuth {
     /// The sign-in address, written out: where the secret is sent is the
-    /// program's to say, never the service's.
+    /// program's to say, never the service's. Empty with an `issuer`.
     pub token: String,
+    /// The place where one signs in, which says itself where its sign-in
+    /// address is (OpenID Connect Discovery, RFC 8414).
+    pub issuer: Option<String>,
     pub client: KeyVar,
     /// None: a client that keeps none, given a refresh token.
     pub secret: Option<KeyVar>,
+    pub secret_in: SecretIn,
+    /// The private key that the client signs who it is with, in place of a
+    /// secret (`private_key_jwt`), and the name it has there.
+    pub signs: Option<KeyVar>,
+    pub kid: Option<String>,
     pub refresh: Option<KeyVar>,
+    /// In somebody's name, with their password.
+    pub user: Option<KeyVar>,
+    pub password: Option<KeyVar>,
+    /// A token of somebody's, exchanged for one for this service (RFC 8693),
+    /// with the kind it is; and whose hands it is in.
+    pub subject: Option<(KeyVar, String)>,
+    pub actor: Option<(KeyVar, String)>,
+    /// `grant: assertion`: the signed statement is what is asked with
+    /// (RFC 7523, as the accounts of a service do).
+    pub assertion: bool,
     pub scopes: Vec<String>,
+    pub audience: Option<String>,
     pub resource: Option<String>,
+    pub line: usize,
+}
+
+/// How a client's secret goes to the sign-in address.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum SecretIn {
+    /// In a header, and in the form where that is refused.
+    #[default]
+    Any,
+    Header,
+    Form,
+    /// It is not sent: a statement is signed with it (`client_secret_jwt`).
+    Signature,
+}
+
+impl OAuth {
+    /// The variables that hold what it signs in with.
+    pub fn vars(&self) -> Vec<&KeyVar> {
+        [
+            Some(&self.client).filter(|c| !c.var.is_empty()),
+            self.secret.as_ref(),
+            self.signs.as_ref(),
+            self.refresh.as_ref(),
+            self.user.as_ref(),
+            self.password.as_ref(),
+            self.subject.as_ref().map(|(k, _)| k),
+            self.actor.as_ref().map(|(k, _)| k),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// The address that is written, of the sign-in or of who says where it is.
+    pub fn at(&self) -> &str {
+        self.issuer.as_deref().unwrap_or(&self.token)
+    }
+}
+
+/// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, `digest { ... }`: a
+/// service that is asked with a name and a password (`src/login.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Login {
+    pub digest: bool,
+    /// The name: a variable, or as it is written.
+    pub user: KeyVar,
+    pub name: Option<String>,
+    pub password: KeyVar,
     pub line: usize,
 }
 
@@ -5541,6 +5608,9 @@ pub struct Endpoint {
     pub key_per_tenant: bool,
     /// `oauth { ... }`: signed in to, instead of a `key`.
     pub oauth: Option<OAuth>,
+    /// `basic { ... }`, `digest { ... }`: a name and a password, instead of a
+    /// `key`.
+    pub login: Option<Login>,
     /// `x402 { ... }`: paid by the call.
     pub x402: Option<X402>,
     /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
@@ -5644,12 +5714,9 @@ pub struct Endpoint {
 impl Endpoint {
     /// The names of the variables that hold the set's keys.
     pub fn keys(&self) -> Vec<&str> {
-        let o = self.oauth.iter().flat_map(|o| {
-            [Some(&o.client), o.secret.as_ref(), o.refresh.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(|k| k.var.as_str())
-        });
+        let o = self.oauth.iter().flat_map(OAuth::vars);
+        let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
+        let o = (o.chain(l).map(|k| k.var.as_str())).filter(|v| !v.is_empty());
         let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
         let signs = self.mandate.iter().map(|m| m.key.var.as_str());
         self.key

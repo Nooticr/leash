@@ -150,6 +150,14 @@ places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 - An MCP server started with `command:` that stopped reading ended the engine when it was spoken to again, with every run it was playing and with nothing said (2.8.0 too). That is a failure of the one call.
 - `leash test --from` tells the calls of a program apart by their arguments: `tool sh when args == ["-c", "ls"] returns …`.
 
+**An `api` signs in as its service wants: `basic { user: …  password: … }`, `digest { … }`, and more of `oauth`.** There was a key, or OAuth with a
+secret or a refresh token. Now ([A service that wants more than a key](docs/src/ch08-01-declaring.md#a-service-that-wants-more-than-a-key)):
+- **A name and a password**, sent (`basic`, for tool servers too) or proved with every request and never sent (`digest`).
+- **OAuth in more names than the program's**: with somebody's name and password, for a token in place of one that is held (`subject: THEIR_TOKEN as jwt  actor: …`), or with a
+  signed statement (`signs: PRIVATE_KEY  grant: assertion`), as an account of a service at Google does.
+- **A client that signs who it is** (`signs: PRIVATE_KEY  kid: "…"`, or `secret_in: signature`), and one whose secret goes one way only (`secret_in: header`, `form`).
+- **`issuer: "https://login.example.com"`** in place of `token:`: the place says where its sign-in is, and the policy's `egress` holds what it says. `audience: "…"` says which service the token is for.
+
 **A program reads a workbook: `Client.from_csv(sheet("clients.xlsx", "Clients"))`**, `.xlsx` and `.ods`, each cell in its own column and by what it holds: a day is `2026-03-14`.
 `sheets(path)` names its sheets, and `read(path)` gives the one of a workbook that has no other. ([Files of the program](docs/src/std/functions.md#files-of-the-program))
 - **A spreadsheet shown to a model had its cells moved**: an empty cell was left out, so what followed stood under the wrong heading, and a day was a number (`46095`). **2.8.0 has this**: an agent

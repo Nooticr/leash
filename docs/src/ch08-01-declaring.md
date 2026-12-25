@@ -36,7 +36,7 @@ The form of the block:
 ```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
-  [key: <VARIABLE>]
+  [key: <VARIABLE> | basic { ... } | digest { ... } | oauth { ... }]
   [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
@@ -58,7 +58,8 @@ api <name> {
   takes its key in the address says under which name: `query: "api_key"` sends
   `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal. A service that wants
   another word than `Bearer` before it (`Authorization: Token ...`, `Bot ...`) has the word in the variable: with
-  `header: "Authorization"`, what `SHOP_KEY` holds is sent as it is.
+  `header: "Authorization"`, what `SHOP_KEY` holds is sent as it is. For a name and a password, or a
+  sign-in, see [below](#a-service-that-wants-more-than-a-key).
 - `headers { "Notion-Version": "2022-06-28" }` is what the service wants said in every
   request, whatever the call: a text, or the NAME of a variable (`"X-Org": ORG_ID`). `"Accept": "text/plain"` asks for
   another form of the answer, where the service offers several.
@@ -327,6 +328,71 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
 - a `get` follows a redirect, five at most, and each is held to the same;
 - with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
   says more of `egress`.
+
+### A service that wants more than a key
+
+Some services are asked with a name and a password, and many want a sign-in that gives a token for an hour (OAuth). Each has a block that takes the
+place of `key:`:
+
+```leash
+api stock {
+  url: "https://stock.example.com"
+  basic { user: "shop-17"  password: STOCK_PASSWORD }
+  tool left(sku: Text) -> Int get "/left/{sku}" "How many are left."
+}
+api carrier {
+  url: "https://api.carrier.example.com"
+  oauth { issuer: "https://login.carrier.example.com"  client: CARRIER_ID  secret: CARRIER_SECRET  scopes: ["parcels:write"] }
+  tool collect(sku: Text, count: Int) -> Text once by sku post "/collections" "Has a parcel collected."
+}
+api sheets {
+  url: "https://sheets.example.com"
+  oauth {
+    token: "https://login.sheets.example.com/token"
+    client: SHEETS_ACCOUNT  signs: SHEETS_PRIVATE_KEY  kid: "2026-12"
+    grant: assertion  scopes: ["sheets.append"]
+  }
+  tool note(sku: Text, left: Int) -> Text post "/rows" "Adds a row."
+}
+
+main(sku: Text) -> Text {
+  call left(sku: sku) -> left: Int
+  if left < 10 { return "enough to wait for: {left}" }
+  call collect(sku: sku, count: left) -> collection: Text
+  call note(sku: sku, left: left) -> row: Text
+  return collection
+}
+
+test "what is left is collected" {
+  tool left returns 12
+  tool collect returns "tomorrow at 9"
+  tool note returns "row 7"
+  run main(sku: "lamp")
+  expect result == "tomorrow at 9"
+  expect called collect(sku: "lamp", count: 12) 1 times
+}
+```
+
+<span class="caption">Listing 8-9b: three services, each signed in to in its own way</span>
+
+| The service wants | Write |
+|---|---|
+| a name and a password with every request | `basic { user: STOCK_USER  password: STOCK_PASSWORD }` |
+| the same, never sent as they are | `digest { user: …  password: … }` |
+| a token, for the program itself | `oauth { token: "https://…/token"  client: ID  secret: SECRET }` |
+| a token, for somebody who signed in elsewhere | the same with `refresh: REFRESH_TOKEN` |
+| a token, for a name and a password | the same with `user: NAME  password: PASSWORD` |
+| its own token in place of another you hold | the same with `subject: THEIR_TOKEN as jwt` |
+| a client that signs who it is | `signs: PRIVATE_KEY  kid: "…"` in place of `secret:` |
+| an account of the service (Google, Salesforce) | `signs: PRIVATE_KEY  grant: assertion`, and `user: WHOM` if it acts for one |
+
+`issuer:` in place of `token:` is the place that says itself where its sign-in is, as most companies' do. `audience: "…"` or
+`resource: "https://…"` says which service the token is for, where the sign-in wants to be told. `secret_in: form` sends the secret in the form and not
+in a header; unsaid, the engine tries the header, then the form.
+
+Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
+refused. The token is asked for once, kept in memory while it is good, and is on no journal. A tool server
+(`tools`) takes `oauth` and `basic` too. In a test nothing is signed in to: `tool left returns 12` answers.
 
 ### A service that takes a form: `as form`
 

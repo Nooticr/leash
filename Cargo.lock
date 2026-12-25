@@ -1100,6 +1100,7 @@ dependencies = [
  "indexmap",
  "k256",
  "libc",
+ "md-5 0.10.6",
  "mysql",
  "pdf-extract",
  "postgres",

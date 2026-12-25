@@ -13,6 +13,8 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 # The map `serde_json` keeps its objects in, for the values an evaluation shares.
 indexmap = "2"
 sha2 = "0.10"
+# A service that asks for a digest of a name and a password may know no other hash.
+md-5 = "0.10"
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"

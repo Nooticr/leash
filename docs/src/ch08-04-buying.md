@@ -231,7 +231,8 @@ api bank {
 ```
 
 The engine asks for the token, keeps it while it is good, and asks again when it
-is not. Neither the secret nor the token is on a journal.
+is not. Neither the secret nor the token is on a journal. Other ways of signing in (a signed statement, a name and a password, a token
+that is exchanged) are in [Declaring tools](ch08-01-declaring.md#a-service-that-wants-more-than-a-key).
 
 With `refresh: BANK_REFRESH` it acts for a person who signed in elsewhere. A client that was given no secret (a command line,
 an application on a telephone) leaves `secret:` out then. Many
@@ -259,8 +260,8 @@ is the whole of it, with a test for each way it must not pay.
 
 ## What is not done
 
-- *No sign-in in a browser.* `oauth` signs in as the program, or with a refresh
-  token you already have. No page asks a person to.
+- *No sign-in in a browser.* `oauth` signs in as the program, or with a token or a
+  password you already have. No page asks a person to.
 - *No mandate given ahead of time.* An agent cannot yet carry one that lets it
   buy alone within bounds, and a buyer's own wallet cannot be the signer.
 - *Version 2 of x402 only*, its `exact` scheme, on networks and tokens that
