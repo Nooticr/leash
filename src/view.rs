@@ -243,6 +243,22 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.children = steps(f, &l.steps, addr, &format!("{idx}[{c}]"), depth);
                 out.push(n);
             }
+            Step::Listen(l) => {
+                let c = letter(addr, idx);
+                let mut n = Node::new(format!("{addr}{idx}"), "listen", Kind::Workflow);
+                n.is_loop = Some(Loop {
+                    def: l.def,
+                    letter: c,
+                    parallel: None,
+                    what: l.called(),
+                    repeat: true,
+                });
+                for (k, ear) in l.ears.iter().enumerate() {
+                    let at = format!("{idx}[{c}][{k}]");
+                    n.children.extend(steps(f, &ear.steps, addr, &at, depth));
+                }
+                out.push(n);
+            }
             Step::Repeat(r) => {
                 let c = letter(addr, idx);
                 let mut n = Node::new(format!("{addr}{idx}"), "repeat", Kind::Workflow);
@@ -724,7 +740,7 @@ impl View {
                 self.loops
                     .insert((addr, def), (d["count"].as_u64().unwrap_or(0), parallel));
             }
-            "repeat.round" => {
+            "repeat.round" | "listen.round" => {
                 let def = d["def"].as_u64().unwrap_or(0) as u32;
                 let r = self.rounds.entry((addr, def)).or_default();
                 *r = (*r).max(d["round"].as_u64().unwrap_or(0));

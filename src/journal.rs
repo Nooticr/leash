@@ -2740,6 +2740,7 @@ pub fn fmt_event(ev: &Value) -> String {
                 "not yet"
             }
         ),
+        "listen.begun" | "listen.round" | "listen.over" => listen_told(ev),
         "repeat.round" => format!(
             "round {} of {}: {}",
             d["round"],
@@ -3065,6 +3066,36 @@ pub fn left_early(d: &Value, how: &str) -> String {
     match d["item"].as_u64() {
         Some(i) => format!("{word} in item {} of {}", i + 1, d["of"]),
         None => format!("{word} in round {}", d["round"]),
+    }
+}
+
+/// Where a `listen` stands, in words.
+pub fn listen_told(ev: &Value) -> String {
+    let d = &ev["data"];
+    let signal = || d["signal"].as_str().unwrap_or("").to_string();
+    match ev["kind"].as_str() {
+        Some("listen.begun") => {
+            let all = d["hears"].as_array().into_iter().flatten();
+            let names: Vec<&str> = all.filter_map(Value::as_str).collect();
+            format!("hears {}", names.join(", "))
+        }
+        Some("listen.round") => format!("signal {} (`{}`) is dealt with", d["round"], signal()),
+        _ => {
+            let n = match d["rounds"].as_u64().unwrap_or(0) {
+                0 => "nothing came".to_string(),
+                1 => "1 signal came".to_string(),
+                n => format!("{n} signals came"),
+            };
+            let why = match d["why"].as_str().unwrap_or("") {
+                "signal" => format!("`{}` was the last", signal()),
+                "until" => format!("{} holds", d["until"].as_str().unwrap_or("its condition")),
+                "timeout" => "its time is over".to_string(),
+                "quiet" => "it was quiet for so long".to_string(),
+                "return" => "the workflow returned".to_string(),
+                _ => "it was left by a `break`".to_string(),
+            };
+            format!("{n}; {why}")
+        }
     }
 }
 

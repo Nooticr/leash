@@ -162,7 +162,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 186] = [
+pub const EVENT_KINDS: [&str; 189] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -326,6 +326,9 @@ pub const EVENT_KINDS: [&str; 186] = [
     "loop.enough",
     "loop.grew",
     "loop.closed",
+    "listen.begun",
+    "listen.round",
+    "listen.over",
     "branch.begun",
     "branch.skipped",
     "branch.stopped",
@@ -4609,6 +4612,7 @@ impl<'a> Checker<'a> {
                     out.extend(r.isolated.clone());
                 }
                 Step::Repeat(r) => out.extend(r.bind.clone()),
+                Step::Listen(l) => out.extend(l.bind.clone()),
                 Step::Hold(h) => {
                     out.extend(h.bind.clone());
                     out.extend(h.who.clone());
@@ -5330,6 +5334,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Branches(_)
                     | Step::Race(_)
+                    | Step::Listen(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -5374,6 +5379,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Branches(_)
                     | Step::Race(_)
+                    | Step::Listen(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -6767,6 +6773,71 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `heard = listen timeout 7d { on order -> o { ... } ... }`.
+    fn listen(&mut self, l: &'a crate::ast::Hearing, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        for (t, _) in l.timeout.iter().chain(&l.quiet) {
+            if let Some(e) = t.value() {
+                self.names(e, scopes, &mut vec![], l.line);
+            }
+        }
+        if (scopes.iter()).any(|sc| sc.contains("round") && !sc.contains(ROUND_COUNTER)) {
+            self.err(l.line, "`round` is already a name here: inside a `listen` it is which signal this is, from 1, so rename the other".into());
+        }
+        // What was heard so far is read under the name of the whole.
+        let mut here = HashSet::from(["round".to_string(), ROUND_COUNTER.to_string()]);
+        here.extend(l.bind.clone());
+        scopes.push(here);
+        self.loops.push((HashSet::new(), false));
+        self.leave.push(None);
+        for ear in &l.ears {
+            scopes.push(HashSet::new());
+            self.steps(&ear.steps, scopes, inh, true);
+            scopes.pop();
+        }
+        self.leave.pop();
+        self.loops.pop();
+        if let Some((until, _)) = &l.until {
+            let before = self.errs.len();
+            self.names(until, scopes, &mut vec![], l.line);
+            let came = l.ears.iter().filter_map(|e| e.wait());
+            let mut said: Vec<(String, String)> = came
+                .map(|w| {
+                    let n = &w.out_name;
+                    (n.clone(), format!("`{n}` is one kind of signal, and `until` is asked after each, whatever it was: `yield` what it should read (`{} = listen ... until {}.len == 3`), or leave with a `break` where `{n}` is dealt with", l.bind.as_deref().unwrap_or("heard"), l.bind.as_deref().unwrap_or("heard")))
+                })
+                .collect();
+            if let Expr::Var(n) = until {
+                if self.f.signal(n).is_some() {
+                    said.push((n.clone(), format!("`{n}` is a signal: `until signal {n}` ends the `listen` with it, and a condition has no word before it (`until heard.len == 3`)")));
+                }
+            }
+            for (name, how) in said {
+                let read = format!("`{name}` is read before anything produces it");
+                for e in &mut self.errs[before..] {
+                    if let Some(i) = e.find(&read) {
+                        e.truncate(i);
+                        e.push_str(&how);
+                    }
+                }
+            }
+        }
+        scopes.pop();
+        let gives = l.ears.iter().any(|e| yields(&e.steps, false));
+        match &l.bind {
+            Some(b) => {
+                if !gives {
+                    self.err(l.line, format!("`{b} = listen ...` never yields: `{b}` lists what is yielded for each signal"));
+                }
+                self.bind(scopes, b, l.line);
+            }
+            None if gives => self.err(
+                l.line,
+                "this `listen` yields values: give it a name (`heard = listen ...`)".into(),
+            ),
+            None => {}
+        }
+    }
+
     fn plain_policy(&mut self, acts: &[Action], line: usize, kinds_too: bool) {
         let mut heard = false;
         // The order written is the order played: retries, then who is told,
@@ -7092,6 +7163,7 @@ impl<'a> Checker<'a> {
                     | Step::Parallel(..)
                     | Step::Branches(_)
                     | Step::Race(_)
+                    | Step::Listen(_)
                     | Step::Hold(_)
                     | Step::Undo(_)
                     | Step::Seq(_) => {
@@ -8497,6 +8569,7 @@ impl<'a> Checker<'a> {
                         self.bind(scopes, b, r.line);
                     }
                 }
+                Step::Listen(l) => self.listen(l, scopes, inh),
                 Step::Repeat(r) => {
                     match &r.max {
                         Width::Fixed(n) if !r.unbounded && *n < 1 => {

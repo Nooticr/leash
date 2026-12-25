@@ -648,7 +648,7 @@ fn steps(
             Step::WaitSignal(w) => out.push(
                 Node::new(
                     at(w.num),
-                    &w.out_name,
+                    w.called(),
                     "wait",
                     "wait    ",
                     match w.open {
@@ -822,6 +822,37 @@ fn steps(
                     );
                     els.children = steps(f, &i.els, addr, depth + 1, idx, agent);
                     n.children.push(els);
+                }
+                out.push(n);
+            }
+            Step::Listen(l) => {
+                let letter = letter(addr, idx);
+                let mut n = Node::new(
+                    format!("{addr}{idx}"),
+                    &l.called(),
+                    "listen",
+                    "",
+                    l.ends_on(),
+                    depth,
+                    l.line,
+                )
+                .with("until", json!(l.ends_on()))
+                .with("seq", json!(l.seq));
+                for (k, ear) in l.ears.iter().enumerate() {
+                    let at = format!("{idx}[{letter}][{k}]");
+                    let (signal, line) = ear.wait().map_or(("", l.line), |w| (&w.signal, w.line));
+                    let word = if ear.ends { "until" } else { "on" };
+                    let mut way = Node::new(
+                        format!("{addr}{at}"),
+                        &format!("{word} {signal}"),
+                        "way",
+                        "",
+                        String::new(),
+                        depth + 1,
+                        line,
+                    );
+                    way.children = steps(f, &ear.steps, addr, depth + 2, &at, agent);
+                    n.children.push(way);
                 }
                 out.push(n);
             }
@@ -1088,6 +1119,7 @@ fn mark(
             | "branch"
             | "for"
             | "repeat"
+            | "listen"
             | "parallel"
             | "race"
             | "way"

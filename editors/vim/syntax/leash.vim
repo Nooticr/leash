@@ -49,6 +49,9 @@ syn keyword leashStatement   return yield await fail abort retry wait hold
 " `fail "none left" as validation code "out_of_stock" title "Out of stock"`:
 " names elsewhere.
 syn match   leashStatement   "\<\%(try\|together\)\>\ze\s*\%({\|within\>\)"
+" `listen from now timeout 7d quiet 1h { on order -> o { ... } until signal closed }`
+syn match   leashStatement   "\<listen\>\ze\s*\%({\|\%(from\s\+now\|timeout\|quiet\)\>\)"
+syn match   leashKeyword     "\%(\<listen\>.*\)\@<=\<quiet\>"
 " `connect calendar for user`, and `given calendar not connected` in a test.
 syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
 syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"

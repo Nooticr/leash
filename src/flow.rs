@@ -481,6 +481,13 @@ impl<'f> Walk<'f> {
                     inner.yields = r.bind.clone();
                     self.steps(&r.steps, &inner);
                 }
+                Step::Listen(l) => {
+                    let mut inner = at.clone();
+                    inner.yields = l.bind.clone();
+                    for ear in &l.ears {
+                        self.steps(&ear.steps, &inner);
+                    }
+                }
                 Step::Follow(f) => {
                     self.steps(&f.look, at);
                     self.steps(&f.steps, at);

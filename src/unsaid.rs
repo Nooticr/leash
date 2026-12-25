@@ -261,6 +261,19 @@ fn steps<'a>(
                 steps(file, &r.steps, agent, policy, depth + 1, &mut inner, out);
                 flush(depth + 1, &mut inner, out);
             }
+            Step::Listen(l) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}{}", l.called()));
+                out.push(format!(
+                    "{pad}    one after the other, in the order they came; over with: {}",
+                    l.ends_on()
+                ));
+                for ear in &l.ears {
+                    let mut inner = vec![];
+                    steps(file, ear.does(), agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
+            }
             Step::Race(r) => {
                 flush(depth, notes, out);
                 out.push(format!("{pad}race"));
@@ -418,6 +431,7 @@ fn heard_afresh(steps: &[Step]) -> Vec<String> {
                         Step::If(x) => &x.bind,
                         Step::Repeat(x) => &x.bind,
                         Step::Race(x) => &x.bind,
+                        Step::Listen(x) => &x.bind,
                         Step::Hold(x) => &x.bind,
                         _ => &None,
                     };

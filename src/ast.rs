@@ -992,6 +992,11 @@ impl Step {
                 }
                 out.push(&mut r.until);
             }
+            Step::Listen(l) => {
+                out.extend(l.until.iter_mut().map(|(e, _)| e));
+                let times = l.timeout.iter_mut().chain(&mut l.quiet);
+                out.extend(times.filter_map(|(t, _)| t.value_mut()));
+            }
             Step::Ensure(e, ..) => e.exprs_mut(&mut out),
             Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
             Step::Call(c) => {
@@ -1144,6 +1149,7 @@ impl Step {
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             Step::Branches(b) => b.list.iter_mut().map(|b| &mut b.steps).collect(),
             Step::Race(r) => r.ways.iter_mut().collect(),
+            Step::Listen(l) => l.ears.iter_mut().map(|e| &mut e.steps).collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             Step::Undo(u) => vec![&mut u.steps],
             Step::Task(t) if !t.needs.is_empty() => vec![&mut t.needs],
@@ -2124,6 +2130,17 @@ pub struct WaitSignal {
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl WaitSignal {
+    /// Its name in a plan: what the program calls what comes, or else the
+    /// signal itself (`listen` hears some it gives no name to).
+    pub fn called(&self) -> &str {
+        match self.out_name.starts_with('\u{b7}') {
+            true => &self.signal,
+            false => &self.out_name,
+        }
+    }
 }
 
 /// `fixes.status(id)`, or `fixes.figures()` (no key), or `loans(id)`, inside
@@ -4613,6 +4630,78 @@ pub struct Race {
     pub def: u32,
 }
 
+/// `listen timeout 7d { on order -> o { ... } }`: takes the signals that come, one
+/// after the other in the order they came, and plays for each the steps
+/// written for its kind, until one that `ends` it has come, a condition
+/// holds, or the time is over.
+#[derive(Debug, Clone)]
+pub struct Hearing {
+    /// The list of what its steps yielded, in that order.
+    pub bind: Option<String>,
+    pub ears: Vec<Ear>,
+    /// `until heard.len >= 3`: asked after each has been dealt with.
+    pub until: Option<(Expr, String)>,
+    /// `timeout 7d`: how long in all, and as written.
+    pub timeout: Option<(Lasts, String)>,
+    /// `quiet 1h`: how long nothing may come.
+    pub quiet: Option<(Lasts, String)>,
+    /// `from now`: what came before it began is not for it.
+    pub fresh: bool,
+    pub line: usize,
+    /// Which block of its workflow this is, as for an `if`.
+    pub seq: usize,
+    /// Its head alone: what is done with the next may change while it waits.
+    pub def: u32,
+}
+
+/// One kind of signal a `listen` hears.
+#[derive(Debug, Clone)]
+pub struct Ear {
+    /// The wait for it, and what is done with each.
+    pub steps: Vec<Step>,
+    /// `until signal closed -> c`: with this one the listening is over.
+    pub ends: bool,
+}
+
+impl Ear {
+    /// The wait its steps begin with.
+    pub fn wait(&self) -> Option<&WaitSignal> {
+        match self.steps.first() {
+            Some(Step::WaitSignal(w)) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// What is done with each: all but the wait.
+    pub fn does(&self) -> &[Step] {
+        self.steps.get(1..).unwrap_or(&[])
+    }
+}
+
+impl Hearing {
+    /// `listen for order, refund`.
+    pub fn called(&self) -> String {
+        let all = self.ears.iter().filter(|e| !e.ends);
+        let names: Vec<&str> = all
+            .filter_map(|e| Some(e.wait()?.signal.as_str()))
+            .collect();
+        format!("listen for {}", names.join(", "))
+    }
+
+    /// What ends it, as written: `until signal closed, until heard.len >= 3,
+    /// timeout 7d`.
+    pub fn ends_on(&self) -> String {
+        let ends = self.ears.iter().filter(|e| e.ends);
+        let mut all: Vec<String> = ends
+            .filter_map(|e| Some(format!("until signal {}", e.wait()?.signal)))
+            .collect();
+        all.extend(self.until.iter().map(|(_, src)| format!("until {src}")));
+        all.extend(self.timeout.iter().map(|(_, t)| format!("timeout {t}")));
+        all.extend(self.quiet.iter().map(|(_, t)| format!("quiet {t}")));
+        all.join(", ")
+    }
+}
+
 /// When an `isolated` loop takes its failures for something every item will
 /// meet (a service that is down, a key revoked) rather than one item's: it
 /// stops beginning items and fails, instead of ending `done` with each item
@@ -5008,6 +5097,8 @@ pub enum Step {
     /// `wait for signal name where ... timeout 3d -> reply`
     WaitSignal(WaitSignal),
     WaitHeld(Box<WaitHeld>),
+    /// `listen timeout 7d { on order -> o { ... } until signal closed }`
+    Listen(Box<Hearing>),
     /// `follow tool(...) -> now: T every 30m for 2d until ... { ... }`
     Follow(Follow),
     /// What a top-level `watch` plays, on its schedule.
@@ -5041,6 +5132,7 @@ impl Step {
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             Step::Branches(b) => b.list.iter().map(|b| b.steps.as_slice()).collect(),
             Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
+            Step::Listen(l) => l.ears.iter().map(|e| e.steps.as_slice()).collect(),
             Step::Undo(u) => vec![&u.steps],
             Step::Task(t) if !t.needs.is_empty() => vec![&t.needs],
             Step::Hold(h) => std::iter::once(&h.steps)
@@ -5062,6 +5154,13 @@ impl Step {
             )),
             Step::WaitHeld(w) if w.open => Some((w.line, format!("{} timeout 3d", w.shown()))),
             Step::Race(_) => None,
+            Step::Listen(l) if l.timeout.is_none() && l.quiet.is_none() => {
+                Some((l.line, "listen timeout 3d { ... }".to_string()))
+            }
+            Step::Listen(l) => {
+                let does = l.ears.iter().flat_map(Ear::does);
+                does.into_iter().find_map(Step::waits_open)
+            }
             // Nor does a branch wait for ever that another may stop.
             Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
                 .flat_map(|b| &b.steps)
@@ -5108,6 +5207,7 @@ impl Step {
             | Step::Parallel(..)
             | Step::Branches(_)
             | Step::Race(_)
+            | Step::Listen(_)
             | Step::Ensure(..)
             | Step::Return(..)
             | Step::Yield(..)
@@ -5131,6 +5231,7 @@ impl Step {
             Step::If(i) => i.line,
             Step::Repeat(r) => r.line,
             Step::Race(r) => r.line,
+            Step::Listen(l) => l.line,
             Step::Branches(b) => b.line,
             Step::Parallel(_, l)
             | Step::Ensure(_, l, _, _)
@@ -5174,6 +5275,7 @@ impl Step {
             Step::Repeat(r) => format!("repeat until {}", r.src),
             Step::Parallel(..) | Step::Branches(_) => "parallel".into(),
             Step::Race(_) => "race".into(),
+            Step::Listen(l) => l.called(),
             Step::Ensure(e, ..) => format!("ensure {}", e.src()),
             Step::Return(..) => "return".into(),
             Step::Yield(..) => "yield".into(),

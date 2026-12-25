@@ -373,6 +373,70 @@ the end of the wait, so it needs no `timeout` of its own, and `bill` is there fo
 every way waits for a signal, one of them says a `timeout`. The run is parked just the same, and wakes on the first. [Side by
 side, and whichever comes first](ch11-05-side-by-side.md) covers it.
 
+## Hearing several signals until it is over: `listen`
+
+One signal is often not the whole story. A patient on a ward sends temperatures and pulses for days, until the day they go home. `listen`
+hears several kinds of signal, one after the other, and says for each what is done with it:
+
+*Listing 11-59: a patient is watched until they go home (main.leash)*
+
+```leash
+use roles { nurse }
+
+type Temperature { patient: Text, celsius: Number }
+type Pulse { patient: Text, beats: Int }
+
+signal temperature: Temperature
+signal pulse: Pulse
+signal discharged: Text
+
+workflow watch_over(patient: Text) -> Text {
+  chart = listen timeout 30d quiet 12h {
+    on temperature where t.patient == patient -> t {
+      if t.celsius < 38 { continue }
+      yield "fever {t.celsius}"
+    }
+    on pulse where p.patient == patient -> p {
+      if p.beats > 120 { notify nurse "{patient}: {p.beats} beats a minute" }
+      yield "pulse {p.beats}"
+    }
+    until signal discharged where d == patient -> d
+    until chart.len >= 100
+  }
+  return chart.join(", ")
+}
+
+test "from the first fever until they go home" {
+  run watch_over(patient: "Ana") as nurse
+  signal temperature(Temperature { patient: "Ana", celsius: 39.2 })
+  signal pulse(Pulse { patient: "Louis", beats: 70 })
+  signal pulse(Pulse { patient: "Ana", beats: 130 })
+  signal temperature(Temperature { patient: "Ana", celsius: 36.8 })
+  expect waiting
+  signal discharged("Ana")
+  expect notified nurse "130 beats"
+  expect result == "fever 39.2, pulse 130"
+}
+
+test "nothing for half a day" {
+  run watch_over(patient: "Ana") as nurse
+  signal pulse(Pulse { patient: "Ana", beats: 70 })
+  later 12h
+  expect result == "pulse 70"
+}
+```
+
+- **In the order they came.** Each round takes the first signal that fits one of them. One that comes while the steps of another are played waits its turn. So two
+  readings are never dealt with at once: for that, a loop goes on with [`and each signal`](ch11-05-side-by-side.md#items-that-come-while-it-goes-on).
+- **It is over** with the signal of an `until signal`, which may have steps of its own; when the condition of `until` holds, which is asked after each round; after the
+  `timeout`, however much comes; once it was `quiet` for so long; or with a `break`. The run goes on after it either way. It needs a `timeout` or a `quiet`, or
+  another way of a `race` to end it.
+- **What it gives** is the list of what was yielded. The steps and the condition read it under its own name while it grows (`chart.len`), and `round` is which
+  signal this is, from 1. A `continue` goes on to the next.
+- `listen from now timeout 1h { … }` leaves out what came before it began.
+
+Between two signals the run is parked, for days if need be. Stopped in the middle and picked up, it goes on with the signal it was at and takes none twice.
+
 ## Waiting until something holds: `wait until`
 
 What a run waits for is not always told. Often it is there to be read: the stock is no longer

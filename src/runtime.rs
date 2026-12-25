@@ -27,6 +27,7 @@ mod hold;
 mod kept;
 mod learn;
 mod lent;
+mod listen;
 mod looks;
 mod moves;
 mod nap;
@@ -5876,6 +5877,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::Listen(l) => match self.listen(l, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
                 Step::Race(r) => match self.race_step(r, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),
@@ -16388,36 +16393,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .map(|e| e["data"].clone())
             .unwrap_or(Value::Null);
         let until = waiting["until"].as_u64().unwrap_or(0);
-        if let (Some(name), Some(inbox)) = (w.signal, self.inbox.clone()) {
-            let since = self.journal.with(|j| crate::inbox::began(&j.events));
+        {
             let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
-            let taken = self.journal.with(|j| j.taken());
-            let mut found: R<Option<(crate::inbox::Signal, Value)>> = Ok(None);
-            let now = self.clock();
-            inbox
-                .look(name, since, until, &taken, &mut |s| {
-                    let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
-                    if !fits || s.gone(now) {
-                        return true;
-                    }
-                    let with = crate::attributes::record(self.file, name, &s.brief(), false);
-                    match self.is_awaited(w, name, s, &with) {
-                        Ok(false) => return true,
-                        Ok(true) => found = Ok(Some((s.clone(), with))),
-                        Err(e) => found = Err(e),
-                    }
-                    false
-                })
-                .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
-            drop(taken);
-            if let Some((s, with)) = found? {
-                // This line is what makes the signal this run's: from here the
-                // journal answers, not the inbox.
-                let mut d = json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
-                                   "n": s.nth, "by": s.by, "round": round, "def": w.def});
-                s.about.write(&mut d);
-                self.emit(a, p, "signal.received", round, d);
-                return Ok(Some((s.value, with)));
+            if let Some((s, with)) = self.there_for(w, &waiting)? {
+                return Ok(Some((self.takes(a, p, round, w.def, s), with)));
             }
         }
         if self.clock() >= until {
@@ -16431,6 +16410,49 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(None);
         }
         Err(Stop::Waiting)
+    }
+
+    /// The first signal in the inbox that is this wait's (`waiting`: what it
+    /// wrote down as it began), and what came with it. Nothing is taken.
+    fn there_for(
+        &mut self,
+        w: &SigWait,
+        waiting: &Value,
+    ) -> R<Option<(crate::inbox::Signal, Value)>> {
+        let (Some(name), Some(inbox)) = (w.signal, self.inbox.clone()) else {
+            return Ok(None);
+        };
+        let until = waiting["until"].as_u64().unwrap_or(0);
+        let since = self.journal.with(|j| crate::inbox::began(&j.events));
+        let taken = self.journal.with(|j| j.taken());
+        let mut found: R<Option<(crate::inbox::Signal, Value)>> = Ok(None);
+        let now = self.clock();
+        inbox
+            .look(name, since, until, &taken, &mut |s| {
+                let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
+                if !fits || s.gone(now) {
+                    return true;
+                }
+                let with = crate::attributes::record(self.file, name, &s.brief(), false);
+                match self.is_awaited(w, name, s, &with) {
+                    Ok(false) => return true,
+                    Ok(true) => found = Ok(Some((s.clone(), with))),
+                    Err(e) => found = Err(e),
+                }
+                false
+            })
+            .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+        found
+    }
+
+    /// Makes a signal this run's. The line is the commit: from here the
+    /// journal answers, not the inbox.
+    fn takes(&mut self, a: &str, p: &str, round: u32, def: u32, s: crate::inbox::Signal) -> Value {
+        let mut d = json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
+                           "n": s.nth, "by": s.by, "round": round, "def": def});
+        s.about.write(&mut d);
+        self.emit(a, p, "signal.received", round, d);
+        s.value
     }
 
     /// Whether a signal is one that the `where` of the wait holds for.

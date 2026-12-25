@@ -36,10 +36,10 @@ pub(super) fn nobody_answered(word: &str, after: &str) -> String {
 }
 
 /// The first words of the steps, for one that is a letter or two away.
-pub(super) const STEPS: [&str; 30] = [
+pub(super) const STEPS: [&str; 31] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post", "hold", "race", "undo", "stop", "together", "connect",
+    "fail", "workflow", "post", "hold", "race", "undo", "stop", "together", "connect", "listen",
 ];
 
 /// The first words of what a file declares, for the same.
@@ -565,6 +565,7 @@ impl Parser<'_> {
             "transaction" | "atomic" | "atomically" => format!(
                 "there is no `{w}`: `together {{ close jobs j done  add bills b  emit billed(b) }}` keeps and says all of it, or nothing"
             ),
+            "listen" => "`listen` is followed by how long it goes on, and by what it hears: `listen timeout 7d { on order -> o { ... }  until signal closed -> c }`; one signal is `wait for signal order timeout 3d -> o`".into(),
             "together" => "`together` is followed by its steps: `together { close jobs j done  add bills b  emit billed(b) }`: all of it is kept and said, or nothing".into(),
             "rollback" | "compensate" | "revert" => format!(
                 "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"

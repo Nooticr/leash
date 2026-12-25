@@ -597,7 +597,7 @@ fn anew(f: &File) -> Vec<(usize, String)> {
                     }
                     Step::Undo(_) | Step::Workflow(_) => {}
                     s => {
-                        let again = matches!(s, Step::Repeat(_))
+                        let again = matches!(s, Step::Repeat(_) | Step::Listen(_))
                             || matches!(s, Step::For(f) if f.again.is_none());
                         for b in s.blocks() {
                             self.steps(b, looped || again);

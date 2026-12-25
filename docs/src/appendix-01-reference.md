@@ -5266,6 +5266,47 @@ main(tid: Text = "t-17") {
 
 [SPEC §6, Waiting for a signal](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-for-a-signal-wait-for-signal)
 
+### listen
+
+```leash,fragment
+[<name> =] listen [from now] [timeout <duration>] [quiet <duration>] {
+  on <signal> [where <condition>] [-> <name>] { <steps> }
+  [until signal <signal> [where <condition>] [-> <name>] [{ <steps> }]]
+  [until <condition>]
+}
+```
+
+**Meaning.** Hears several kinds of signal, one after the other in the order
+they came, and plays for each the steps of its `on`. Any number of `on` and of `until signal`, and one
+condition.
+
+- It is over with the signal of an `until signal`, when the condition holds (asked after each), after
+  `timeout`, once nothing came for `quiet`, or with a `break`. None of them fails the run.
+- One of `timeout` and `quiet` must be there, from 1 second to 10 years, except in a way of a `race` or in a branch that another one stops. Both may be
+  worked out.
+- `<name>` is the list of what the steps yielded. Inside, it is the list so far, and `round` counts the signals from 1.
+- What comes while the steps are played is taken after them. `from now` leaves out what came before it began.
+- `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 1 000 000 if not).
+
+**Example.**
+
+```leash
+signal reading: Int
+signal closed: Text
+
+main(least: Int = 3) {
+  seen = listen timeout 1d quiet 1h {
+    on reading where r > 0 -> r { yield r }
+    until signal closed
+    until seen.len >= least
+  }
+  return "{seen.len}: {seen.sum}"
+}
+```
+
+See [Hearing several signals until it is over](ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen).
+[SPEC §6, Hearing several kinds of signal](https://github.com/nooticr/leash/blob/main/SPEC.md#hearing-several-kinds-of-signal-until-it-is-over-listen)
+
 ### follow
 
 ```leash,fragment

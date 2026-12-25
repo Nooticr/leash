@@ -34,6 +34,7 @@ function draw(model) {
     parallel: '<path d="M4 2v12M8 2v12M12 2v12"/>',
     start: '<path d="M4 2v12M12 2v12M4 8h8"/>',
     race: '<path d="M4 14V2.5M4 3h8.5l-2 3 2 3H4"/>',
+    listen: '<path d="M3 9.5a5 5 0 0 1 10 0M5.5 9.5a2.5 2.5 0 0 1 5 0"/><circle cx="8" cy="11.5" r="1.2"/>',
     together: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 8.2l1.8 1.8 3.4-3.8"/>',
     hold: '<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>',
     now: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/>',
@@ -202,6 +203,7 @@ function draw(model) {
       case "way":
         return flow(kids);
       case "race":
+      case "listen":
       case "parallel":
       case "start": {
         // The ways of a race have `or` between them; the others all end.

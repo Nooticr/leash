@@ -49,6 +49,9 @@ const POINTS: &[&str] = &[
     "signal.timeout",
     "branch.taken",
     "repeat.round",
+    "listen.begun",
+    "listen.round",
+    "listen.over",
     "loop.expanded",
     "loop.broke",
     "loop.enough",
@@ -144,6 +147,7 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                 "signal.timeout" => "nothing came in time".to_string(),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),
+                "listen.begun" | "listen.round" | "listen.over" => crate::journal::listen_told(e),
                 "loop.broke" => crate::journal::left_early(d, "broke"),
                 "race.won" | "race.failed" | "loop.enough" | "block.left" => {
                     crate::journal::race_told(e)
@@ -973,8 +977,11 @@ fn steps_named(file: &File, list: &[Step], name: &str, looped: bool, out: &mut V
             // Another workflow, whose steps are its own.
             Step::Workflow(w) => ("run", &w.name, &w.name, w.num, w.out_type.clone()),
             other => {
-                let looped =
-                    looped || matches!(other, Step::For(_) | Step::Repeat(_) | Step::Follow(_));
+                let looped = looped
+                    || matches!(
+                        other,
+                        Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Follow(_)
+                    );
                 for b in other.blocks() {
                     steps_named(file, b, name, looped, out);
                 }
@@ -1028,8 +1035,11 @@ fn lets_of(list: &[Step], name: &str, looped: bool, out: &mut Vec<(usize, bool)>
             // Another workflow, whose names are its own.
             Step::Workflow(_) => {}
             other => {
-                let looped =
-                    looped || matches!(other, Step::For(_) | Step::Repeat(_) | Step::Follow(_));
+                let looped = looped
+                    || matches!(
+                        other,
+                        Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Follow(_)
+                    );
                 for b in other.blocks() {
                     lets_of(b, name, looped, out);
                 }

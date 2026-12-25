@@ -449,7 +449,11 @@ pub fn seal(file: &mut File) {
                 }
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
-                Step::Hold(_) | Step::Race(_) | Step::Branches(_) | Step::Undo(_) => {
+                Step::Hold(_)
+                | Step::Race(_)
+                | Step::Listen(_)
+                | Step::Branches(_)
+                | Step::Undo(_) => {
                     for b in s.blocks_mut() {
                         steps(b, types);
                     }
@@ -697,6 +701,12 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                 );
                 places(file, &r.steps, addr, &format!("{idx}[]"), out);
             }
+            Step::Listen(l) => {
+                out.insert(format!("{addr}{idx}#{}", l.seq), (l.called(), l.def));
+                for ear in &l.ears {
+                    places(file, &ear.steps, addr, &format!("{idx}[][]"), out);
+                }
+            }
             Step::If(i) => {
                 let label = format!("if {}", i.src);
                 out.insert(
@@ -844,6 +854,11 @@ fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<
             Step::Race(r) => {
                 for b in &r.ways {
                     points(file, b, addr, &format!("{idx}[]"), out);
+                }
+            }
+            Step::Listen(l) => {
+                for ear in &l.ears {
+                    points(file, &ear.steps, addr, &format!("{idx}[][]"), out);
                 }
             }
             Step::Branches(b) => {

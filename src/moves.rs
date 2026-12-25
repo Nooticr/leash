@@ -43,7 +43,10 @@ fn walk<'f>(steps: &'f [Step], at: &[Node], found: &mut Found<'f>) {
             _ => {}
         }
         let of = s as *const Step as usize;
-        let rounds = matches!(s, Step::For(_) | Step::Repeat(_) | Step::Follow(_));
+        let rounds = matches!(
+            s,
+            Step::For(_) | Step::Repeat(_) | Step::Listen(_) | Step::Follow(_)
+        );
         if let Step::Parallel(all, _) = s {
             for (lane, one) in all.iter().enumerate() {
                 let mut to = at.to_vec();

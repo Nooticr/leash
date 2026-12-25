@@ -7048,7 +7048,7 @@ stood for, and each limit says so when it is reached:
 | `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
-| `limit rounds` | the rounds of one `repeat until` with no `up to` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
+| `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
@@ -7752,6 +7752,36 @@ can do both.
 - **Stopped while waiting**: wound up as a run that waits on a person (§11).
 - **Tests**: `signal customer_replied(Reply { … })` sends the signal while
   the run waits, `later 3d` brings the timeout on.
+
+### Hearing several kinds of signal until it is over: `listen`
+
+```
+log = listen timeout 12h quiet 2h {
+  on temperature where t.patient == id -> t { yield "{round}. {t.celsius}" }
+  on pulse where p.patient == id -> p {
+    call record(beats: p.beats) -> kept: Text
+    yield "{round}. {p.beats}"
+  }
+  until signal discharged where d.patient == id -> d { say "sent home by {received(d).by}" }
+  until log.len >= 100
+}
+```
+
+- **One after the other, in the order they came.** Each round takes the first signal that one of the `on` (or `until signal`) fits and
+  plays its steps. What comes meanwhile is there for the next round. A signal that two of them fit is the first one's.
+  `where` and `-> name` are those of `wait for signal`; `-> name` may be left out. `on signal temperature` says the same as `on temperature`.
+- **What ends it**: the signal of an `until signal …`, once its steps (it needs none) are played; the condition of `until …` (one),
+  asked after each round; `timeout`, how long in all; `quiet`, how long nothing may come, counted anew from the end of each round; a `break`. None of
+  them is a failure. `continue` goes on to the next signal, `return` ends the workflow.
+- It has a `timeout` or a `quiet` (1 second to 10 years, and either may be worked out), unless it stands in a way of a `race`, or in a branch that another one stops.
+- **What it gives** is the list of what its steps yielded, in that order, all of one type; a round that yields nothing adds nothing. In its steps and in its
+  condition its own name reads the list so far, and `round` is which signal this is, from 1.
+- `listen from now …` leaves out what came before it began. Without it, it hears what a `wait for signal` would.
+- No more than `limit rounds` (§8) signals: past it, the run fails.
+- **On record**: `listen.begun` (what it hears, until when), for each round a `signal.waiting` for each of them and the one
+  `signal.received` that decides it, `listen.round`, and `listen.over` with why (`signal`, `until`, `timeout`, `quiet`, `break`, `return`). A run picked up takes no signal twice
+  and asks no condition again. Parked, it is `waiting`, with one line of `waits_for` for each.
+- To play what comes side by side, `for … and each signal`; a run of its own for each, `on signal`.
 
 ### Waiting until something holds: `wait until`
 

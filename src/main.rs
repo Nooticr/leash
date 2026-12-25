@@ -5779,8 +5779,22 @@ fn timer_said(journal: Option<&str>) -> String {
         );
     }
     if let Some(first) = waits.first() {
+        // Several at once, as in a `listen`, or the ways of a `race`: the
+        // first is named with its time, and the others beside it.
+        let mut others: Vec<&str> = vec![];
+        for w in &waits[1..] {
+            let name = w["signal"].as_str().unwrap_or("");
+            let said = others.contains(&name) || first["signal"] == name;
+            if !name.is_empty() && !said {
+                others.push(name);
+            }
+        }
+        let others = match others.len() {
+            0 => String::new(),
+            _ => format!(" (and for {})", others.join(", ")),
+        };
         return format!(
-            "{}; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal {}`",
+            "{}{others}; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal {}`",
             waiting_for_said(&status, first),
             journal.unwrap_or("RUN.jsonl")
         );

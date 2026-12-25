@@ -232,7 +232,11 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
                     out.insert((root.into(), at(w.num)), ("wait".into(), "wait", w.line));
                 }
                 Step::Parallel(list, _) | Step::Seq(list) => steps(p, list, addr, root, out, depth),
-                Step::Hold(_) | Step::Race(_) | Step::Branches(_) | Step::Undo(_) => {
+                Step::Hold(_)
+                | Step::Race(_)
+                | Step::Listen(_)
+                | Step::Branches(_)
+                | Step::Undo(_) => {
                     for b in s.blocks() {
                         steps(p, b, addr, root, out, depth);
                     }

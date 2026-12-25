@@ -195,6 +195,9 @@ has a `version:`, `tags:` and `metadata:` of its own, a task `metadata:`. A run 
 - `leash: "2.8"` says which Leash it is written for; an earlier one refuses it in one line.
 - `let me = this_run()` reads all of it in a run, with the run's id, workflow and start.
 
+**Several kinds of signal, one after the other, until it is over: `chart = listen timeout 30d quiet 12h { on temperature -> t { … }  on pulse -> p { … }  until signal discharged -> d }`.** ([listen](docs/src/ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen))
+Each signal is taken in the order it came, whatever its kind, and what its steps yield makes a list. It is over with a signal, a condition over what was heard (`until chart.len >= 100`), a time, or a silence.
+
 **`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
 took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).
 

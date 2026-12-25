@@ -35,6 +35,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.lasts(&w.long, &w.timeout, "timeout", MOST_MS, takes)
     }
 
+    /// How long a `listen` goes on, or may be quiet.
+    pub(super) fn heard_within(&mut self, how: &Lasts, time: &str, word: &str) -> R<u64> {
+        let takes = "a signal is waited for up to 10 years (3650d)";
+        Ok(self.lasts(how, time, word, MOST_MS, takes)?.0)
+    }
+
     /// `within: 2m`, `quiet: 20s`: how long an attempt or a try may take, and
     /// may say nothing, worked out as it begins.
     pub(super) fn limits_of(&mut self, w: Option<&Within>, q: Option<&Within>) -> R<Limits> {

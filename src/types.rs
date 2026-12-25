@@ -7377,6 +7377,58 @@ impl<'a> Typer<'a> {
                     bind(scopes, b, Some(set_aside(r.isolated_with)), None);
                 }
             }
+            Step::Listen(l) => {
+                for (t, _) in l.timeout.iter().chain(&l.quiet) {
+                    self.lasts(t, scopes, l.line, "it listens for");
+                }
+                let mut round = HashMap::from([("round".to_string(), Some(Type::Int))]);
+                // What was heard so far has the type of the whole, which the
+                // first reading finds and the second goes by.
+                let (errs, told) = (self.errs.len(), told());
+                let lists = |t: Type| Type::List(Box::new(t));
+                let mut found: (Ty, Option<String>) = (None, None);
+                for second in [false, true] {
+                    if second {
+                        self.errs.truncate(errs);
+                        forget(told);
+                        (self.lit, self.one_mix) = (None, None);
+                    }
+                    if let Some(b) = &l.bind {
+                        round.insert(b.clone(), found.0.clone().map(lists));
+                    }
+                    scopes.push(round.clone());
+                    self.yields.push(vec![]);
+                    self.yield_mix.push(None);
+                    for ear in &l.ears {
+                        scopes.push(HashMap::new());
+                        self.steps(&ear.steps, scopes, out, wf);
+                        scopes.pop();
+                    }
+                    scopes.pop();
+                    let types = self.yields.pop().unwrap_or_default();
+                    let mix = self.yield_mix.pop().flatten();
+                    let what = "one signal of this `listen`";
+                    let mix = self.alike(&types, l.line, what, &l.bind, mix);
+                    found = (Self::yielded(types), mix);
+                    // Read once, where nothing reads what was heard so far.
+                    if found.0.is_none() || l.bind.is_none() {
+                        break;
+                    }
+                }
+                let all = found.0.map(lists);
+                if let Some((until, src)) = &l.until {
+                    if let Some(b) = &l.bind {
+                        round.insert(b.clone(), all.clone());
+                    }
+                    scopes.push(round);
+                    let cond = self.expr(until, scopes, &mut vec![], l.line);
+                    self.boolean(&cond, l.line, &format!("`until {src}`"));
+                    scopes.pop();
+                }
+                if let Some(b) = &l.bind {
+                    bind(scopes, b, all, found.1);
+                }
+            }
             Step::If(i) => {
                 let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);
                 self.boolean(&cond, i.line, &format!("`if {}`", i.src));

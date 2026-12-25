@@ -235,7 +235,7 @@ impl Index {
                 "loop.expanded" if ev["data"]["count"].as_u64().unwrap_or(0) > 0 => {
                     ix.entered.insert(at);
                 }
-                "repeat.round" => {
+                "repeat.round" | "listen.round" => {
                     ix.entered.insert(at);
                 }
                 "loop.broke" => {
@@ -443,6 +443,17 @@ impl<'a> Marker<'a> {
                         let won = won.is_some_and(|w| w.contains(&k.to_string()));
                         self.mark(key(way, THEN), won);
                         self.steps(way, addr, entered, looped);
+                    }
+                }
+                Step::Listen(l) => {
+                    for ear in &l.ears {
+                        let came = |w: &crate::ast::WaitSignal| {
+                            let a = format!("{addr}.{}", w.num);
+                            self.ix.has(&a, "signal.received")
+                        };
+                        let came = ear.wait().is_some_and(came);
+                        let looped = Some((l.seq as u64, false));
+                        self.steps(&ear.steps, addr, entered && came, looped);
                     }
                 }
                 Step::If(i) => {
@@ -815,6 +826,11 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&f.steps, &policy, true);
                 }
                 Step::Repeat(r) => self.steps(&r.steps, policy, true),
+                Step::Listen(l) => {
+                    for ear in &l.ears {
+                        self.steps(&ear.steps, policy, true);
+                    }
+                }
                 Step::Ensure(en, line, _, _) => {
                     self.push(key(s, STEP), false, format!("ensure {}", en.src()), *line)
                 }

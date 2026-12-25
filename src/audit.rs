@@ -36,6 +36,10 @@ struct Walker<'a> {
     decided: HashMap<(String, u64), HashSet<usize>>,
     /// (address, block number) -> for each round played, whether its condition was met.
     rounds: HashMap<(String, u64), Vec<bool>>,
+    /// What each round of a `listen` heard, by its place among what it
+    /// hears; and those that are over.
+    heard: HashMap<(String, u64), Vec<usize>>,
+    over: HashSet<(String, u64)>,
     /// (address, step number) -> for each look a `follow` made, whether its
     /// steps were played after it.
     looks: HashMap<(String, u64), Vec<bool>>,
@@ -96,6 +100,8 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         branches: HashMap::new(),
         decided: HashMap::new(),
         rounds: HashMap::new(),
+        heard: HashMap::new(),
+        over: HashSet::new(),
         looks: HashMap::new(),
         began: HashMap::new(),
         stopped: HashSet::new(),
@@ -171,6 +177,14 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 .entry(at_line)
                 .or_default()
                 .push(ev["data"]["met"] == true),
+            "listen.round" => w
+                .heard
+                .entry(at_line)
+                .or_default()
+                .push(ev["data"]["way"].as_u64().unwrap_or(0) as usize),
+            "listen.over" => {
+                w.over.insert(at_line);
+            }
             _ => {}
         }
         w.at.entry((addr, kind)).or_insert(i);
@@ -565,6 +579,33 @@ impl Walker<'_> {
                     }
                     self.left = left;
                     after = end;
+                }
+                Step::Listen(l) => {
+                    let key = (format!("{addr}{idx}"), l.seq as u64);
+                    let mut heard = self.heard.get(&key).cloned().unwrap_or_default();
+                    // One that is being dealt with is owed as well.
+                    let n = heard.len();
+                    let under_way = l.ears.iter().position(|e| {
+                        let a = |w: &crate::ast::WaitSignal| format!("{addr}.{}{idx}[{n}][", w.num);
+                        let k = l.ears.iter().position(|o| std::ptr::eq(o, e));
+                        let at = e.wait().zip(k).map(|(w, k)| format!("{}{k}]", a(w)));
+                        let came = at.map(|at| (at, "signal.received".to_string()));
+                        came.is_some_and(|c| self.at.contains_key(&c))
+                    });
+                    heard.extend(under_way);
+                    let mut left = None;
+                    for (i, k) in heard.iter().enumerate() {
+                        let Some(ear) = l.ears.get(*k) else { continue };
+                        after = self.steps(&ear.steps, addr, &format!("{idx}[{i}][{k}]"), after);
+                        left = self.left.take().filter(|l| *l != Left::Continue);
+                    }
+                    self.left = left.filter(|l| *l == Left::Return);
+                    if !self.over.contains(&key) && self.left.is_none() {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} {} (it goes on)", l.called()));
+                    }
                 }
                 Step::Branches(b) => after = self.branches(b, addr, idx, after),
                 Step::If(i) => {

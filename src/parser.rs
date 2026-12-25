@@ -14,6 +14,7 @@ pub use recover::parse_whole;
 /// What is said of an `await` and of `calls` when what they are of is not
 /// there.
 const AWAITS_NONE: &str = "`await` with nothing started";
+const LISTEN: &str = "listen timeout 7d { on order_placed -> o { ... }  until signal closed -> c }";
 const CALLS_NONE: &str = "`calls` is what every `call` of this workflow does, and it has none";
 
 pub type PResult<T> = Result<T, String>;
@@ -12495,6 +12496,8 @@ impl<'s> Parser<'s> {
             self.step_repeat(None, n)
         } else if self.races(self.pos) {
             self.race(None, n)
+        } else if self.listens(self.pos) {
+            self.listen(None, n)
         } else if self.tries(self.pos) {
             self.step_try(None, n)
         } else if self.is_kw("parallel") && self.a_branch_follows() {
@@ -12504,6 +12507,7 @@ impl<'s> Parser<'s> {
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
                 || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
                 || self.races(self.pos + 2)
+                || self.listens(self.pos + 2)
                 || self.tries(self.pos + 2))
         {
             self.step_bound(n, line)
@@ -12621,6 +12625,9 @@ impl<'s> Parser<'s> {
         self.bump();
         if self.is_kw("race") {
             return self.race(Some(bind), n);
+        }
+        if self.is_kw("listen") {
+            return self.listen(Some(bind), n);
         }
         if self.is_kw("try") {
             return self.step_try(Some(bind), n);
@@ -13184,6 +13191,7 @@ impl<'s> Parser<'s> {
                 || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
                     && self.holds_steps(self.pos + 2))
                 || self.holds_a_lock(self.pos + 2)
+                || self.listens(self.pos + 2)
                 || self.races(self.pos + 2))
         {
             return self.step(n);
@@ -14578,7 +14586,7 @@ impl<'s> Parser<'s> {
     /// `return race { ... }`: what a block of steps gives has a name first.
     fn a_name_first(&self) -> PResult<()> {
         match (self.peek(), self.peek_n(1)) {
-            (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat") => {
+            (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat" | "listen") => {
                 self.stop(&format!(
                     "what a `{w}` gives has a name first, and the name is returned: `done = {w} {{ ... }}`, then `return done`"
                 ))
@@ -15215,6 +15223,150 @@ impl<'s> Parser<'s> {
             // The whole of it: once a way has won, the race is history.
             def: self.fingerprint(start),
         }))
+    }
+
+    /// Whether a `listen` begins here, and not a value of that name.
+    fn listens(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(l), Some(next))
+            if matches!(&l.tok, Tok::Ident(k) if k == "listen")
+                && (matches!(next.tok, Tok::Sym("{"))
+                    || (matches!(&next.tok, Tok::Ident(k) if matches!(k.as_str(), "from" | "timeout" | "quiet")) && l.line == next.line)))
+    }
+
+    /// `listen timeout 7d quiet 1h { on order where ... -> o { ... }  until
+    /// signal closed -> c  until heard.len >= 3 }`.
+    #[inline(never)]
+    fn listen(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        let seq = self.next_block();
+        self.expect_kw("listen")?;
+        let (mut timeout, mut quiet) = (None, None);
+        let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
+        if fresh {
+            self.bump();
+            self.bump();
+        }
+        while self.is_kw("timeout") || self.is_kw("quiet") {
+            let word = self.ident()?;
+            let said = match word.as_str() {
+                "timeout" => &mut timeout,
+                _ => &mut quiet,
+            };
+            if said.is_some() {
+                return self.err(&format!("`listen`: `{word}` is said twice"));
+            }
+            let from = self.toks[self.pos].start;
+            let takes = "from 1s to 10 years (30s, 5m, 1h, 3d)";
+            let long = self.head(|p| p.lasts(&word, line, 1_000..=PARKED_MS, takes))?;
+            *said = Some((
+                long,
+                self.src[from..self.toks[self.pos - 1].end].to_string(),
+            ));
+        }
+        let def = self.fingerprint(start);
+        if !self.is_sym("{") {
+            return self.stop(&format!(
+                "what a `listen` hears stands between braces: `{LISTEN}`"
+            ));
+        }
+        self.bump();
+        let (mut ears, mut until) = (vec![], None);
+        while !self.eat_sym("}") {
+            let here = self.line();
+            if self.eat_kw("on") {
+                ears.push(self.ear(false, n)?);
+            } else if self.is_kw("until")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "signal")
+                && matches!(self.peek_n(2), Tok::Ident(_))
+            {
+                self.bump();
+                ears.push(self.ear(true, n)?);
+            } else if self.eat_kw("until") {
+                if until.is_some() {
+                    return Err(format!(
+                        "line {here}: a `listen` has one condition: join the two with `||`"
+                    ));
+                }
+                until = Some(self.head(Self::expr_src)?);
+            } else {
+                return self.stop(&format!(
+                    "between the braces of a `listen` stands what it hears, and what ends it: `{LISTEN}`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        if !ears.iter().any(|e: &Ear| !e.ends) {
+            return Err(format!(
+                "line {line}: a `listen` hears something: `{LISTEN}`; for one signal and no more, `wait for signal closed timeout 3d -> c`"
+            ));
+        }
+        if timeout.is_none() && quiet.is_none() && self.racing == 0 {
+            return Err(format!(
+                "line {line}: a `listen` has an end, so that the run is never left waiting for ever, whatever does not come: `listen timeout 7d {{ ... }}`, or `listen quiet 1h {{ ... }}`, over once nothing has come for so long"
+            ));
+        }
+        Ok(Step::Listen(Box::new(Hearing {
+            bind,
+            ears,
+            until,
+            timeout,
+            quiet,
+            fresh,
+            line,
+            seq,
+            def,
+        })))
+    }
+
+    /// `order where o.shop == shop -> o { ... }`: one kind of signal, and
+    /// what is done with each; or (`ends`) one that is the last.
+    fn ear(&mut self, ends: bool, n: &mut usize) -> PResult<Ear> {
+        let (line, start) = (self.line(), self.pos);
+        if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+        }
+        let signal = self.ident()?;
+        let (cond, cond_src) = match self.eat_kw("where") {
+            true => {
+                let (e, src) = self.head(Self::expr_src)?;
+                (Some(e), src)
+            }
+            false => (None, String::new()),
+        };
+        if self.is_kw("as") {
+            return self.stop(&format!(
+                "the name of what came stands after `->`, as in a wait: `{} {signal} -> it`",
+                if ends { "until signal" } else { "on" }
+            ));
+        }
+        let num = next_num(n);
+        let out_name = match self.eat_sym("->") {
+            true => self.binder("what came")?,
+            false => format!("\u{b7}came{num}"),
+        };
+        let def = self.fingerprint(start);
+        let mut steps = vec![Step::WaitSignal(WaitSignal {
+            signal: signal.clone(),
+            cond,
+            cond_src,
+            timeout: crate::inbox::NO_END.to_string(),
+            long: Lasts::Fixed,
+            open: true,
+            fresh: false,
+            out_name,
+            line,
+            num,
+            def,
+        })];
+        if self.is_sym("{") {
+            steps.extend(self.block(n)?);
+        } else if !ends {
+            return self.stop(&format!(
+                "what is done with each `{signal}` stands between braces: `on {signal} -> it {{ ... }}`"
+            ));
+        }
+        Ok(Ear { steps, ends })
     }
 
     /// `isolated as lost`, `isolated as lost with kind`: what fails is set

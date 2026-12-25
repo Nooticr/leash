@@ -2292,6 +2292,16 @@ impl<'f> Taint<'f> {
                         self.bind(name, acc);
                     }
                 }
+                Step::Listen(l) => {
+                    self.line = l.line;
+                    let mut acc = l.bind.as_ref().map(|_| V::default());
+                    for ear in &l.ears {
+                        self.steps(&ear.steps, ret, &mut acc);
+                    }
+                    if let (Some(name), Some(acc)) = (&l.bind, acc) {
+                        self.bind(name, acc);
+                    }
+                }
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
                 Step::Branches(b) => {
                     for one in &b.list {
