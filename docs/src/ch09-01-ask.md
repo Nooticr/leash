@@ -204,9 +204,12 @@ by itself once it is answered. In a terminal, `leash run` without `--view
 lines` draws the run as a tree and lets you answer its questions right
 there.
 
-A `reject` ends the step failed, and with it the run, unless an `on fail`
-says otherwise ([Failures](ch10-00-failures.md)): nothing after the
-question is played. `--reason "too early"` says why, and is in the journal and in the
+A `reject` ends the step failed, and with it the run: nothing after the
+question is played. An `on fail` is for the work of agents and does not take a
+person's no for a failure of theirs. Who is to hear of it is told by a hook,
+`on error { notify owner "{failure_reason}" }`
+([Hooks](ch10-01-on-fail.md#hooks)), and a run that goes on without the answer asks for one that may be missing, below, or
+asks in a workflow of its own: `run review(id) -> ok { on fail { skip } }`. `--reason "too early"` says why, and is in the journal and in the
 failure.
 
 ## Questions with other answers

@@ -103,14 +103,14 @@ pub(super) fn rule_may_queue(file: &File, full: &str, agent: Option<&str>) -> bo
 /// one, else the tool and its inputs.
 fn board_key(file: &File, full: &str, args: &Value) -> String {
     if let Some(by) = file.pending_of(full) {
-        if let Some(v) = crate::once::value_text(&args[by]) {
+        if let Some(v) = crate::once::value_by(args, by) {
             return format!("{full} {by}={v}");
         }
     }
     match file
         .once_of(full)
         .flatten()
-        .and_then(|by| crate::once::value_text(&args[by]).map(|v| (by, v)))
+        .and_then(|by| crate::once::value_by(args, by).map(|v| (by, v)))
     {
         Some((by, v)) => format!("{full} {by}={v}"),
         None => format!("{full} {}", canonical(args)),

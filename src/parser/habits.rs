@@ -21,10 +21,10 @@ pub(super) fn nobody_answered(word: &str, after: &str) -> String {
     let more = match word {
         "release" => format!(". Given back by whoever took it and let it lie: `release after {after}`, a line of its own"),
         "else" | "escalate" | "ask" | "pass" => format!(". Asked of others as well: `else manager after {after}`; of others instead: `pass to manager after {after}`"),
-        "skip" | "return" | "retry" | "wait" => ". To go on without an answer: `race { ask ... } or { wait 2h }`".to_string(),
+        "return" | "retry" | "wait" | "continue" => format!(". To go on without an answer, which is `none` then: `ask owner -> ok: Text? {{ timeout {after} then skip }}`"),
         _ => String::new(),
     };
-    format!("a question that nobody answers in time tells people, ends the run, or both: `timeout {after} then notify owner \"...\"`, `timeout {after} then abort`{more}")
+    format!("a question that nobody answers in time tells people, ends the run or goes on without: `timeout {after} then notify owner \"...\"`, `timeout {after} then abort`, `timeout {after} then skip`{more}")
 }
 
 /// The first words of the steps, for one that is a letter or two away.
@@ -487,6 +487,9 @@ impl Parser<'_> {
         if let Some(meant) = self.after_value() {
             return self.stop(meant);
         }
+        if let Some(meant) = self.a_step_as_a_value() {
+            return self.stop(&meant);
+        }
         let next = self.peek_n(1);
         let w = match self.peek() {
             Tok::Ident(_) => self.written(),
@@ -530,6 +533,10 @@ impl Parser<'_> {
             "while" | "until" | "loop" | "do" => format!(
                 "there is no `{w}`: `repeat until <condition> {{ ... }}` goes round until it holds, `for x in xs {{ ... }}` goes over a list"
             ),
+            "limit" | "allow" | "deny" | "gate" => format!(
+                "`{w}` is a line of a policy, which stands at the top of a file: `policy {{ limit turns 80 }}` for the whole program, `policy for writer {{ limit turns 80  deny tools mail.send }}` for one agent. A task has the tools it names in its `tools: [...]`, and no other"
+            ),
+            "schedule" => "a schedule says when with `cron`, `every` or `at`, among the first lines of its workflow: `schedule cron \"30 23 * * *\" zone \"Europe/Paris\" as owner`, `schedule every 6h as owner`, `schedule at \"2027-01-04T09:00\" as owner`".into(),
             "timeout" if self.a_wait_of_require() => "a workflow's `require` is about what it is given, and is looked at before it begins: a run waits with a step, `wait until <condition> timeout 3d` (`else wait timeout 3d` is of a task's `require`)".into(),
             "timeout" => "a workflow's time is its budget: `budget { time: 12h }`; `timeout:` is a setting of a task, a call or a wait".into(),
             "foreach" => "a list is gone over with `for x in xs { ... }`".into(),
@@ -552,6 +559,16 @@ impl Parser<'_> {
             "print" | "println" | "printf" | "puts" | "echo" | "log" => {
                 format!("`{w}` is no step: `say \"...\"` writes a line")
             }
+            "sleep" | "delay" => format!("there is no `{w}`: `wait 5s`, `wait 5m`, `wait 2h` or `wait 3d`"),
+            "approve" | "confirm" => format!(
+                "`{w}` is no step: a person is asked for a yes, `ask owner -> paid: Approval {{ label: \"Pay it?\" }}`, and the steps below it are played if they give it"
+            ),
+            "prompt" | "generate" | "llm" | "invoke" | "chat" => format!(
+                "there is no `{w}`: an agent works at a `task`, `task answer -> reply: Text {{ by: helper  goal: \"...\"  ensure reply.len > 0 else \"it says something\" }}`"
+            ),
+            "send" | "publish" | "broadcast" | "signal" => format!(
+                "there is no `{w}`: `emit order_paid(id)` says a signal, `notify owner \"...\"` tells a person, and `call send(...) -> sent: Text` uses a tool"
+            ),
             "say" if matches!(next, Tok::Sym("(")) => {
                 "`say` takes no brackets: `say \"...\"`".into()
             }
@@ -585,6 +602,20 @@ impl Parser<'_> {
             "unlock" | "release" => format!(
                 "there is no `{w}`: a lock is let go of where the block of its `hold` ends, whichever way it ends"
             ),
+            // `remember loans { who: who ... }`, as an item is added to a queue.
+            "remember" | "recall" | "forget"
+                if matches!(next, Tok::Ident(m) if self.is_memory(m)) =>
+            {
+                let Tok::Ident(m) = next else {
+                    unreachable!()
+                };
+                let whole = match w {
+                    "remember" => format!("remember {m}(id) {{ state: \"open\" }}"),
+                    "recall" => format!("recall {m}(id) -> known"),
+                    _ => format!("forget {m}(id)"),
+                };
+                format!("`{w}` says of whom, in brackets: `{whole}`, `id` being what `{m}` is kept by")
+            }
             // `take jobs limit 1 -> job`
             "take" | "pop" | "dequeue" | "pull" => {
                 let (q, item) = match next {
@@ -652,6 +683,58 @@ impl Parser<'_> {
             },
         };
         self.stop(&meant)
+    }
+
+    /// `let c = ask clerk "..."`, read just after the word: a step names what
+    /// it gives by itself.
+    pub(super) fn a_step_as_a_value(&self) -> Option<String> {
+        let before = |n: usize| self.pos.checked_sub(n).map(|i| &self.toks[i].tok);
+        let (Some(Tok::Ident(step)), Some(Tok::Sym("=")), Some(Tok::Ident(name))) =
+            (before(1), before(2), before(3))
+        else {
+            return None;
+        };
+        let Tok::Ident(of) = self.peek() else {
+            return None;
+        };
+        let whole = match step.as_str() {
+            "ask" => {
+                let label = match self.peek_n(1) {
+                    Tok::Str(_) => {
+                        let t = &self.toks[self.pos + 1];
+                        &self.src[t.start..t.end]
+                    }
+                    _ => "\"...\"",
+                };
+                format!("ask {of} -> {name}: Text {{ label: {label} }}")
+            }
+            "call" => format!("call {of}(...) -> {name}: Text"),
+            "wait" if of == "for" => match self.peek_n(2) {
+                Tok::Ident(signal) if signal != "in" => {
+                    format!("wait for signal {signal} timeout 2d -> {name}")
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(format!(
+            "a step names what it gives at its own end, with no `let`: `{whole}`"
+        ))
+    }
+
+    /// `ask clerk "Which colour?"`: what is asked is a setting of the question.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn a_question(&self, role: &str) -> String {
+        let label = match (self.peek(), self.peek_n(1)) {
+            (Tok::Str(_), _) => self.written(),
+            (_, Tok::Str(_)) => {
+                let t = &self.toks[self.pos + 1];
+                &self.src[t.start..t.end]
+            }
+            _ => "\"...\"",
+        };
+        format!("what is asked is the question's `label`, and the answer has a name and a type: `ask {role} -> answer: Text {{ label: {label} }}`")
     }
 
     /// `f"..."`: whether a name of one letter touches the text being read.
@@ -907,6 +990,7 @@ impl Parser<'_> {
             ),
             "pub" | "export" => format!("`{w}` is written `public`"),
             "signal" => "a signal is named by a word, and says what it carries: `signal message_received: Message`".into(),
+            "queue" => "a queue says what its items are and by which of their fields: `queue jobs: Job by id`, `Job` being a `type`".into(),
             "memory" => "a memory says what it holds and by which of its fields: `memory cases: Case by id`, `Case` being a `type`".into(),
             "expose" => "`expose` stands inside the workflow it opens: `workflow hello(name: Text) -> Text { expose \"/hello\" as owner { describe: \"...\" }  ... }`".into(),
             "route" => "`route` stands inside the workflow it opens: `workflow hello(name: Text) -> Text { route get \"/hello/{name}\" as owner { open: yes }  ... }`".into(),

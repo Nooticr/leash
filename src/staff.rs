@@ -127,6 +127,48 @@ pub fn no_ranks(file: &File, name: &str) -> Option<String> {
     })
 }
 
+/// What is wrong with the step a `worked` counts, where it is written out:
+/// nothing of the program is called so.
+pub fn no_step(file: &File, of: &Expr) -> Option<String> {
+    let [step] = spelled(of)[..] else {
+        return None;
+    };
+    let mut all: Vec<String> = file.queues.iter().map(|q| q.name.clone()).collect();
+    fn walk(steps: &[Step], of: &str, all: &mut Vec<String>) {
+        for s in steps {
+            match s {
+                Step::Ask(a) => all.push(format!("{of}.{}", a.out_name)),
+                Step::Workflow(w) => walk(&w.body.steps, &w.name, all),
+                _ => {}
+            }
+            for t in crate::work::tasks_of(s) {
+                all.push(format!("{of}.{}", t.name));
+            }
+            for b in s.blocks() {
+                walk(b, of, all);
+            }
+        }
+    }
+    for w in &file.workflows {
+        walk(&w.body.steps, &w.name, &mut all);
+    }
+    if all.iter().any(|a| a == step) {
+        return None;
+    }
+    all.sort();
+    all.dedup();
+    let last = |s: &str| s.rsplit('.').next().unwrap_or(s).to_string();
+    let near = all.iter().find(|a| last(a) == last(step));
+    let how = match (near, all.as_slice()) {
+        (Some(n), _) => format!(": did you mean \"{n}\"?"),
+        (None, []) => String::new(),
+        (None, all) => format!(" (there is {})", all[..all.len().min(6)].join(", ")),
+    };
+    Some(format!(
+        "`worked` counts a step by its name, a question or a task as \"workflow.name\" and the items of a queue as \"queue\", and no step is \"{step}\"{how}"
+    ))
+}
+
 /// `above(who)`, the chain over somebody, and `under(who)`, everybody below.
 pub fn answers_to(file: &File, name: &str, who: &str) -> Result<Value, String> {
     let known = known(file, "", who).map_err(|m| format!("`{name}`: {m}"))?;
@@ -432,8 +474,12 @@ pub fn of_the_case(file: &mut File) {
         for w in &file.workflows {
             let mut out = HashSet::new();
             look(&w.body.steps, &known, &mut out);
-            more |= known.get(&w.name).is_none_or(|k| k.len() < out.len());
-            known.insert(w.name.clone(), out);
+            // (Added to what it has: two of one name are refused later on,
+            // and would take turns here for ever.)
+            let its = known.entry(w.name.clone()).or_default();
+            let had = its.len();
+            its.extend(out);
+            more |= its.len() > had;
         }
         if !more {
             break;
@@ -538,6 +584,10 @@ fn of_test(file: &File, t: &TestDecl, errs: &mut Vec<String>) {
 /// The type of what `worked(team)` gives of each.
 pub const WORKED: &str = "PersonWork";
 
+/// Noted beside it where the program says `worked`: what its agents do is
+/// counted then too.
+pub const AGENTS_TOO: &str = "worked()";
+
 /// It, once the program is whole, where the program reads it.
 pub fn derive_types(file: &mut File) -> Vec<String> {
     if !file.asked.contains(WORKED) {
@@ -550,21 +600,27 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         field("who", Type::Text),
         field("open", Type::Int),
         field("done", Type::Int),
+        field("failed", Type::Int),
         field("minutes", Type::Int),
         field("last", Type::Optional(Box::new(Type::Text))),
         field("steps", steps),
     ];
     let docs = vec![
         doc("who", "their name"),
-        doc("open", "how many questions wait for them alone or are in their hands, with the items of queues they have taken"),
-        doc("done", "how many they answered or closed"),
-        doc("minutes", "how long one took them, in whole minutes, on average: from when it was theirs"),
+        doc("open", "how many questions wait for them alone or are in their hands, with the items of queues they have taken; of an agent, 0"),
+        doc("done", "how many they answered or closed as done; of an agent, the tasks it did"),
+        doc("failed", "how many they declined to answer, or closed as blocked; of an agent, the tasks it failed"),
+        doc("minutes", "how long one that is done took them, in whole minutes, on average: from when it was theirs"),
         doc("last", "when they last ended one, as a moment; none where they never did"),
-        doc("steps", "how many of each step: `claim.paid` for a question, `fixes` for the items of a queue"),
+        doc("steps", "how many were done of each step: `claim.paid` for a question or a task, `fixes` for the items of a queue"),
     ];
     let made = vec![(WORKED, fields, docs)];
     crate::work::declare(file, made, "worked(team)")
 }
+
+/// How far back `within:` goes: what each did is kept by the day that long.
+pub const WITHIN_DAYS: u64 = 366;
+const DAY_MS: u64 = 86_400_000;
 
 /// The name of one of a list, which is a text, or a record with a `name`.
 pub fn name_of(one: &Value) -> Option<&str> {
@@ -581,12 +637,28 @@ pub enum Sop {
     Asked { who: Option<String> },
     /// It is in somebody's hands now, or in nobody's.
     Hands { n: u64, who: Option<String> },
-    /// It was answered, by this one.
-    Ended { n: u64, who: String, step: String },
+    /// It was answered, by this one; `ok`: not declined.
+    Ended {
+        n: u64,
+        who: String,
+        step: String,
+        ok: bool,
+    },
+    /// An agent did a task, or failed it.
+    Did {
+        who: String,
+        step: String,
+        ms: u64,
+        ok: bool,
+    },
     /// They were withdrawn.
     Gone { all: Vec<u64> },
-    /// `worked(team)`.
-    Worked { among: Vec<String> },
+    /// `worked(team, of: "claim.paid", within: 90d)`.
+    Worked {
+        among: Vec<String>,
+        of: Option<String>,
+        days: Option<u64>,
+    },
     /// `least_busy(team)`: which of them has the least open now; of those
     /// that have as little, the one it gave longest ago.
     Least { among: Vec<String> },
@@ -611,58 +683,144 @@ const GIVEN_MS: u64 = 60_000;
 
 fn tallies(m: &mut Section) -> &mut Section {
     let all = m.entry("people").or_insert_with(|| json!({}));
-    let all = all.as_object_mut().expect("just made");
-    for k in ["asks", "by"] {
-        all.entry(k).or_insert_with(|| json!({}));
-    }
-    all
+    all.as_object_mut().expect("just made")
+}
+
+/// The questions that are open, by number.
+fn asks(m: &mut Section) -> &mut Section {
+    let all = tallies(m).entry("asks").or_insert_with(|| json!({}));
+    all.as_object_mut().expect("just made")
+}
+
+/// What is kept of one of them.
+fn of_one<'a>(m: &'a mut Section, who: &str) -> &'a mut Value {
+    let by = tallies(m).entry("by").or_insert_with(|| json!({}));
+    let by = by.as_object_mut().expect("just made");
+    by.entry(key(who)).or_insert_with(|| json!({}))
 }
 
 fn key(who: &str) -> String {
     who.trim().to_lowercase()
 }
 
-/// Somebody ended one that was theirs since then.
-pub fn ended(m: &mut Section, who: &str, step: &str, since: u64, now: u64) {
-    let by = &mut tallies(m)["by"][key(who)];
-    let more = |v: &Value, n: u64| json!(v.as_u64().unwrap_or(0) + n);
-    by["done"] = more(&by["done"], 1);
-    by["ms"] = more(&by["ms"], now.saturating_sub(since));
-    by["last"] = json!(now);
-    by["steps"][step] = more(&by["steps"][step], 1);
+/// An agent, among the people who are counted: no person is called so.
+pub fn as_agent(name: &str) -> String {
+    format!("agent\u{1f}{name}")
 }
 
-/// How much each has open, and what each has done.
-fn of_each(m: &mut Section, among: &[String], now: u64) -> Vec<Value> {
+/// One more of a step: how many were done, how many were not, how long those
+/// that were took, and when the latest ended.
+fn one_more(v: &mut Value, took: u64, now: u64, ok: bool) {
+    let n = |i: usize| v[i].as_u64().unwrap_or(0);
+    *v = match ok {
+        true => json!([n(0) + 1, n(1), n(2) + took, now]),
+        false => json!([n(0), n(1) + 1, n(2), now]),
+    };
+}
+
+/// Somebody ended one that was theirs since then; `ok`: it is done, and not
+/// declined.
+pub fn ended(m: &mut Section, who: &str, step: &str, (since, now): (u64, u64), ok: bool) {
+    let by = of_one(m, who);
+    let took = now.saturating_sub(since);
+    one_more(&mut by["all"][step], took, now, ok);
+    let today = now / DAY_MS;
+    one_more(&mut by["days"][today.to_string()][step], took, now, ok);
+    if let Some(days) = by["days"].as_object_mut() {
+        let kept = |d: &str| d.parse().is_ok_and(|d: u64| d + WITHIN_DAYS >= today);
+        days.retain(|d, _| kept(d));
+    }
+}
+
+/// What of the board an operation reads and changes, below `people`.
+pub fn parts(op: &Sop) -> Vec<Vec<String>> {
+    let asks = || vec!["people".to_string(), "asks".into()];
+    let one = |who: &str| vec!["people".to_string(), "by".into(), key(who)];
+    match op {
+        Sop::Asked { who } => {
+            let next = vec!["people".to_string(), "next".into()];
+            let mut all = vec![next, asks()];
+            all.extend(who.iter().map(|w| one(w)));
+            all
+        }
+        Sop::Hands { .. } | Sop::Gone { .. } => vec![asks()],
+        Sop::Ended { who, .. } if who.is_empty() => vec![asks()],
+        Sop::Ended { who, .. } => vec![asks(), one(who)],
+        Sop::Did { who, .. } => vec![one(who)],
+        Sop::Worked { among, .. } | Sop::Least { among } => {
+            let each = among.iter().map(|w| one(w));
+            std::iter::once(asks()).chain(each).collect()
+        }
+    }
+}
+
+/// How much each has open, and what each has done: of one step where it is
+/// said which, and since the day that is so many before today.
+fn of_each(
+    m: &mut Section,
+    among: &[String],
+    of: Option<&str>,
+    days: Option<u64>,
+    now: u64,
+) -> Vec<Value> {
     let mut items = vec![];
     for q in m["queues"].as_object().into_iter().flat_map(|q| q.values()) {
         let its = q["items"].as_object().into_iter().flat_map(|i| i.values());
         let taken = its.filter(|it| it["state"] == "taken");
         items.extend(taken.filter_map(|it| it["person"]["who"].as_str().map(key)));
     }
-    let all = tallies(m);
-    let asks = all["asks"].as_object().into_iter().flat_map(|a| a.values());
-    let asks: Vec<String> = asks.filter_map(|a| a["who"].as_str().map(key)).collect();
-    let one = |who: &String| {
+    let put: Vec<String> = asks(m)
+        .values()
+        .filter_map(|a| a["who"].as_str().map(key))
+        .collect();
+    let from = days.map(|d| (now / DAY_MS).saturating_sub(d));
+    let mut one = |who: &String| {
         let k = key(who);
-        let by = &all["by"][&k];
-        let n = |of: &str| by[of].as_u64().unwrap_or(0);
+        let by = &*of_one(m, who);
         let given = by["given"].as_array().into_iter().flatten();
         let soon = given
             .filter_map(Value::as_u64)
             .filter(|t| t + GIVEN_MS > now);
-        let open = asks.iter().chain(&items).filter(|w| **w == k).count();
+        let open = put.iter().chain(&items).filter(|w| **w == k).count();
+        let counted: Vec<&Value> = match from {
+            None => vec![&by["all"]],
+            Some(from) => {
+                let days = by["days"].as_object().into_iter().flatten();
+                let since = days.filter(|(d, _)| d.parse().is_ok_and(|d: u64| d >= from));
+                since.map(|(_, steps)| steps).collect()
+            }
+        };
+        let mut sum = [0u64; 3];
+        let mut last = 0;
+        let mut steps: std::collections::BTreeMap<&str, u64> = Default::default();
+        for (step, n) in counted
+            .iter()
+            .flat_map(|c| c.as_object().into_iter().flatten())
+        {
+            if of.is_some_and(|of| of != step) {
+                continue;
+            }
+            for (i, s) in sum.iter_mut().enumerate() {
+                *s += n[i].as_u64().unwrap_or(0);
+            }
+            last = last.max(n[3].as_u64().unwrap_or(0));
+            if let Some(n) = n[0].as_u64().filter(|n| *n > 0) {
+                *steps.entry(step).or_default() += n;
+            }
+        }
+        let [done, failed, ms] = sum;
         json!({
-            "who": who.trim(),
+            "who": who.trim().trim_start_matches(&as_agent("")),
             "open": open + soon.count(),
-            "done": n("done"),
-            "minutes": n("ms") / n("done").max(1) / 60_000,
-            "last": by["last"].as_u64().map(crate::keep::stamp),
-            "steps": by["steps"].as_object().cloned().unwrap_or_default(),
-            "turn": n("turn"),
+            "done": done,
+            "failed": failed,
+            "minutes": ms / done.max(1) / 60_000,
+            "last": (last > 0).then(|| crate::keep::stamp(last)),
+            "steps": steps,
+            "turn": by["turn"].as_u64().unwrap_or(0),
         })
     };
-    among.iter().map(one).collect()
+    among.iter().map(&mut one).collect()
 }
 
 /// `Op::Staff`, carried out on the board.
@@ -672,53 +830,54 @@ pub(crate) fn apply(m: &mut Section, op: &Sop, now: u64) -> Result<Value, String
             let all = tallies(m);
             let n = all.get("next").and_then(Value::as_u64).unwrap_or(1);
             all.insert("next".into(), json!(n + 1));
-            all["asks"][n.to_string()] = json!({"who": who, "at": now});
+            asks(m).insert(n.to_string(), json!({"who": who, "at": now}));
             // Whom `least_busy` had just given for it is counted once.
             if let Some(who) = who {
-                if let Some(given) = all["by"][key(who)]["given"].as_array_mut() {
+                if let Some(given) = of_one(m, who)["given"].as_array_mut() {
                     given.pop();
                 }
             }
             Ok(json!({"n": n}))
         }
         Sop::Hands { n, who } => {
-            let ask = &mut tallies(m)["asks"][n.to_string()];
-            if ask.is_object() {
+            if let Some(ask) = asks(m).get_mut(&n.to_string()) {
                 *ask = json!({"who": who, "at": now});
             }
             Ok(Value::Null)
         }
-        Sop::Ended { n, who, step } => {
-            let asks = tallies(m)["asks"].as_object_mut().expect("just made");
-            if let Some(ask) = asks.remove(&n.to_string()) {
+        Sop::Ended { n, who, step, ok } => {
+            if let Some(ask) = asks(m).remove(&n.to_string()) {
                 if !who.is_empty() {
                     let since = ask["at"].as_u64().unwrap_or(now);
-                    ended(m, who, step, since, now);
+                    ended(m, who, step, (since, now), *ok);
                 }
             }
             Ok(Value::Null)
         }
+        Sop::Did { who, step, ms, ok } => {
+            ended(m, who, step, (now.saturating_sub(*ms), now), *ok);
+            Ok(Value::Null)
+        }
         Sop::Gone { all } => {
-            let asks = tallies(m)["asks"].as_object_mut().expect("just made");
             for n in all {
-                asks.remove(&n.to_string());
+                asks(m).remove(&n.to_string());
             }
             Ok(Value::Null)
         }
-        Sop::Worked { among } => {
-            let mut each = of_each(m, among, now);
+        Sop::Worked { among, of, days } => {
+            let mut each = of_each(m, among, of.as_deref(), *days, now);
             for one in &mut each {
                 one.as_object_mut().expect("a record").remove("turn");
             }
             Ok(json!(each))
         }
         Sop::Least { among } => {
-            let each = of_each(m, among, now);
+            let each = of_each(m, among, None, None, now);
             let much = |i: &usize| (each[*i]["open"].as_u64(), each[*i]["turn"].as_u64());
             let nth = (0..each.len()).min_by_key(much);
             let nth = nth.ok_or("there is none to choose from: the list is empty")?;
             let last = each.iter().filter_map(|e| e["turn"].as_u64()).max();
-            let by = &mut tallies(m)["by"][key(&among[nth])];
+            let by = of_one(m, &among[nth]);
             by["turn"] = json!(last.unwrap_or(0) + 1);
             let given = by["given"].as_array().into_iter().flatten();
             let given = given.filter(|t| t.as_u64().is_some_and(|t| t + GIVEN_MS > now));

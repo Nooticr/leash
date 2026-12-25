@@ -135,7 +135,7 @@ noted on 1.1
 | `claim` | takes it in hand | anyone it is for, while nobody has it |
 | `begin` | says that they are at it now, and takes it in hand | anyone it is for, while nobody else has it |
 | `draft JSON` | keeps half an answer with it: whoever has it next finds it there | who has it, and who helps |
-| `share NAME` | somebody helps: they may note, draft and answer it too | who has it |
+| `share NAME` | somebody helps: they may note and draft it too, and answer it where it is asked of their role | who has it |
 | `pass NAME` | puts it in the hands of another of the role, named in the question or not: whoever is away hands on what was theirs. One whom a `not` leaves out is refused | who has it |
 | `release` | gives it back to all it is for. One that was put to a single person goes to anybody of their role, but whom a `not` leaves out | who has it, or another it is for: somebody falls ill |
 | `note "..."` | writes a line on it, for whoever comes next | anyone of the role it is asked of, named in it or not, but one whom a `not` leaves out; and who helps |
@@ -390,7 +390,7 @@ ask manager(above(starter).first ?? "mo") -> fine: Approval {
 
 A question that none of them can answer would be open for ever. It is not put. The compiler refuses `ask manager` where nobody on the list is a manager,
 and a run whose brackets leave nobody (`not starter`, begun by the only clerk there is) fails the step: *nobody can answer it: `ana` began this run, and this
-question is for somebody else*. `on fail` is told, as of any step. A question that goes on to another role in time (`else`, `pass to`) is put, and waits for that.
+question is for somebody else*. An `on error` hook is told, and a `run ... { on fail { skip } }` around it goes on without. A question that goes on to another role in time (`else`, `pass to`) is put, and waits for that.
 Where the staff changes by the hour, leave `people:` out and read the list with a `call`.
 
 One case, one person, is a line too: `person: clerk(handler)`, in a workflow, makes every question it puts to a clerk the

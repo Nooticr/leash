@@ -420,7 +420,7 @@ test "items count" {
   expect result == "ana 0 1 0, bo 0 1 0, cy 0 0 0 bo"
 }
 test "told" {
-  given all = [PersonWork { who: "ana", open: 3, done: 4, minutes: 5, steps: Map { "claim.paid": 4 } }]
+  given all = [PersonWork { who: "ana", open: 3, done: 4, failed: 0, minutes: 5, steps: Map { "claim.paid": 4 } }]
   run figures() as owner
   expect result == "ana 3 4 5 ana"
 }

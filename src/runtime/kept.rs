@@ -55,6 +55,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
+    /// The passages a task was given of the knowledge that is named, each as
+    /// its goal shows it: none where `x` is no such name.
+    pub(super) fn passages_of(&self, x: &Expr) -> Option<Vec<Value>> {
+        let Expr::Var(name) = x else { return None };
+        let (_, hits, _) = self.know.iter().find(|(source, ..)| source == name)?;
+        let said = hits
+            .iter()
+            .map(|h| json!({"passage": h["id"], "text": h["text"]}));
+        Some(said.collect())
+    }
+
     pub(super) fn kept_end(&mut self, saved: Saved) {
         self.know.clear();
         for (name, old) in saved.into_iter().rev() {

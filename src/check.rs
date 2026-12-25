@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 162] = [
+pub const EVENT_KINDS: [&str; 174] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -204,6 +204,7 @@ pub const EVENT_KINDS: [&str; 162] = [
     "watch.looked",
     "watch.done",
     "metric.posted",
+    "figures.read",
     "note.written",
     "uuid.made",
     "now.read",
@@ -240,6 +241,16 @@ pub const EVENT_KINDS: [&str; 162] = [
     "ask.timeout",
     "ask.escalated",
     "ask.moved",
+    "ask.reached",
+    "ask.claimed",
+    "ask.begun",
+    "ask.passed",
+    "ask.released",
+    "ask.noted",
+    "ask.drafted",
+    "ask.shared",
+    "ask.suspended",
+    "ask.resumed",
     "approval.skipped",
     "approval.queued",
     "approval.edited",
@@ -268,6 +279,7 @@ pub const EVENT_KINDS: [&str; 162] = [
     "task.paused",
     "task.told",
     "task.escalated",
+    "agent.rests",
     "task.done",
     "task.failed",
     "agent.turn",
@@ -1258,15 +1270,40 @@ impl<'a> Checker<'a> {
             }
             for t in e.apis.iter().chain(&e.contracts) {
                 if let Some(by) = &t.once_by {
-                    if !t.inputs.iter().any(|(n, _)| n == by) {
+                    let mut path = by.split('.');
+                    let first = path.next().unwrap_or(by);
+                    let mut of = t.inputs.iter().find(|(n, _)| n == first).map(|(_, ty)| ty);
+                    if of.is_none() {
                         self.err(
                             t.line,
                             format!(
-                                "tool `{}` is done `once by {by}`, and takes no `{by}`{}",
+                                "tool `{}` is done `once by {by}`, and takes no `{first}`{}",
                                 t.name,
-                                near(by, t.inputs.iter().map(|(n, _)| n.as_str()))
+                                near(first, t.inputs.iter().map(|(n, _)| n.as_str()))
                             ),
                         );
+                    }
+                    // `once by bill.number`: a field of what it is given,
+                    // which is there in every call.
+                    for name in path {
+                        let Some(ty) = of else { break };
+                        let d = match ty {
+                            Type::Named(n) => self.f.type_decl(n),
+                            _ => None,
+                        };
+                        let fields = d.map_or(&[][..], |d| &d.fields[..]);
+                        of = fields.iter().find(|(f, _)| f == name).map(|(_, ty)| ty);
+                        if of.is_none() {
+                            let has = near(name, fields.iter().map(|(f, _)| f.as_str()));
+                            self.err(
+                                t.line,
+                                format!(
+                                    "tool `{}` is done `once by {by}`: `{}` has no field `{name}`{has}",
+                                    t.name,
+                                    crate::expr::type_name(ty)
+                                ),
+                            );
+                        }
                     }
                 }
                 let mut given = HashSet::new();
@@ -3230,6 +3267,11 @@ impl<'a> Checker<'a> {
             ["result", "today", "started"].map(String::from),
         )];
         for (n, x) in &c.args {
+            // `emitted incident("till")`: the whole of what it carries.
+            if n.is_empty() {
+                self.names(x, &known, &mut vec![], line);
+                continue;
+            }
             let fields: Vec<&str> = match &ty {
                 Type::Named(t) => self.f.type_decl(t).map_or(vec![], |t| {
                     t.fields.iter().map(|(f, _)| f.as_str()).collect()
@@ -3538,6 +3580,9 @@ impl<'a> Checker<'a> {
         if args.is_empty() {
             self.agent_alone(name, line);
             return;
+        }
+        if a.params.is_empty() {
+            return self.err(line, crate::expr::an_agent_works(name));
         }
         match crate::link::in_order(&format!("agent `{name}`"), args, given, &a.params) {
             Err(errs) => errs.into_iter().for_each(|e| self.err(line, e)),
@@ -5396,7 +5441,7 @@ impl<'a> Checker<'a> {
             };
             if all.iter().any(|p| p.name == name) {
                 *e = format!(
-                    "{at}`{input}` has a default that reads `{name}`, another input: a default is worked out before any is given. Write `{input}: Text?`, and in the first step `let said = {input} ?? ...`"
+                    "{at}`{input}` has a default that reads `{name}`, another input: a default is worked out before any is given. What reads it is worked out where it is used (`{{{name} / 2}}` in a text), or in a first step (`let {input} = ...`)"
                 );
             }
         }
@@ -5983,7 +6028,8 @@ impl<'a> Checker<'a> {
         if let Some(acc) = &b.access {
             // `pass: [holder]`: whoever has the question in hand, no role.
             let own = acc.own.iter().flat_map(|(k, roles)| {
-                let holder = move |r: &&String| k == "pass" && *r == crate::people::HOLDER;
+                let passes = k.split(' ').next() == Some("pass");
+                let holder = move |r: &&String| passes && *r == crate::people::HOLDER;
                 roles.iter().filter(move |r| !holder(r))
             });
             for r in (acc.run.iter().chain(&acc.watch))
@@ -5991,6 +6037,16 @@ impl<'a> Checker<'a> {
                 .chain(own)
             {
                 self.role(r, acc.line);
+            }
+            // `answer finalise: [director]`: of a question it asks itself.
+            let asks = asks_in(&b.steps);
+            let here = |q: &str| asks.iter().any(|a| a == q);
+            for (what, q) in acc.questions().filter(|(_, q)| !here(q)) {
+                let hint = near(q, asks.iter().map(String::as_str));
+                self.err(
+                    acc.line,
+                    format!("`{what} {q}` in the `access` of `{}`: it asks nothing under the name `{q}`{hint}", w.name),
+                );
             }
             // A nested workflow can narrow who may act, never widen it.
             if let Some(parent) = inh.access {
@@ -6717,12 +6773,23 @@ impl<'a> Checker<'a> {
                         // Time running out may tell people, or end the run.
                         let told: Vec<Action> = acts
                             .iter()
-                            .filter(|x| !matches!(x, Action::Abort))
+                            .filter(|x| !matches!(x, Action::Abort | Action::Skip))
                             .cloned()
                             .collect();
+                        if let Some(at) = acts.iter().position(|x| matches!(x, Action::Skip)) {
+                            let ty = crate::expr::type_name(&a.out_type);
+                            if a.out_type == Type::Approval {
+                                self.err(a.line, format!("`{}` is an approval, and a run does not go on as if it were given: `timeout {after} then abort`, or ask for `Bool?`, where no answer is `none`", a.out_name));
+                            } else if !matches!(a.out_type, Type::Optional(_)) {
+                                self.err(a.line, format!("`timeout {after} then skip` goes on without an answer, and `{}` is `none` then: make its type `{ty}?`", a.out_name));
+                            }
+                            if at + 1 < acts.len() {
+                                self.err(a.line, "`skip` stands last: whom to tell is said before it, `timeout 2d then notify owner \"...\" skip`".into());
+                            }
+                        }
                         for x in &told {
                             if !matches!(x, Action::Log(_) | Action::Notify(..) | Action::Call(_)) {
-                                self.err(a.line, "when nobody answers in time a question tells people or ends the run: `timeout 2h then notify owner \"...\"`, `then abort`, or both. To go on without an answer, `race { ask ... } or { wait 2h }`".into());
+                                self.err(a.line, "when nobody answers in time a question tells people, ends the run or goes on without: `timeout 2h then notify owner \"...\"`, `then abort`, `then skip`".into());
                             }
                         }
                         let says = |x: &&Action| {
@@ -6738,7 +6805,7 @@ impl<'a> Checker<'a> {
                             &[],
                         );
                         if acts.is_empty() {
-                            self.err(a.line, "`timeout` needs what to do then: `then notify ...` or `then abort`".into());
+                            self.err(a.line, "`timeout` needs what to do then: `then notify ...`, `then abort` or `then skip`".into());
                         }
                     }
                     if !self.f.tests.is_empty() {
@@ -8845,7 +8912,11 @@ impl<'a> Checker<'a> {
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
                     }
-                    if self.f.texts.iter().any(|t| t.name == *n) {
+                    let read_in = self.f.texts.iter().find(|t| t.name == *n);
+                    if let Some(ty) = read_in.and_then(|t| t.ty.as_ref()) {
+                        let ty = crate::expr::type_name(ty);
+                        hint = format!(": the steps of a workflow read what was imported, and an `fn` or a test is given it: `fn rate({n}: {ty}, ...)`, called with `rate({n}, ...)`");
+                    } else if read_in.is_some() {
                         hint = format!(": the steps of a workflow read an imported text by its name; an `fn` and a test read one that is imported as a function, `import \"...\" as {n}()`, written `{n}()`");
                     }
                     // Work of a queue, kept over the runs, is no value.
@@ -9032,6 +9103,14 @@ impl<'a> Checker<'a> {
             Expr::Call(o, method, args) => {
                 let lambda = matches!(args.as_slice(), [Arg::Lambda(..)]);
                 let value = matches!(args.as_slice(), [Arg::Expr(_)]);
+                if let ("slice", Some(Arg::Expr(Expr::Lit(n)))) = (method.as_str(), args.first()) {
+                    if n.as_i64().is_some_and(|n| n < 1) {
+                        self.err(
+                            line,
+                            format!("`.slice` counts from 1, not {n}: `.slice(1, 7)` is the first seven"),
+                        );
+                    }
+                }
                 match method.as_str() {
                     "all" | "any" | "filter" | "map" if lambda => {}
                     "all" | "any" | "filter" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),

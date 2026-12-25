@@ -1,5 +1,6 @@
 //! What is left behind when a `race` has been won, when a loop has the `first
-//! N` it was asked for, or when a branch or an item has left the workflow: the places of those that lost. A question put
+//! N` it was asked for, or when a branch or an item has left the workflow: the places of those that lost; and what an item
+//! or a workflow inside the run had begun when it failed, and the run went on without it. A question put
 //! there is withdrawn, a wait begun there wakes nobody, a step not played
 //! there is not owed. Whoever reads a journal (`status`, the audit, the
 //! server that wakes a run) asks here, so that all of them read it alike.
@@ -80,15 +81,37 @@ fn lane_after(place: &str, addr: &str) -> Option<usize> {
 /// Every place of a run that was left behind: by what the addresses of its
 /// steps begin with, and for each time, the lanes that were kept.
 #[derive(Debug, Default, Clone)]
-pub struct Behind(HashMap<String, Vec<HashSet<usize>>>);
+pub struct Behind {
+    lanes: HashMap<String, Vec<Lanes>>,
+    /// The workflows inside the run that failed, where it went on.
+    over: HashSet<String>,
+}
+
+/// Which lanes of a place were left.
+#[derive(Debug, Clone)]
+enum Lanes {
+    But(HashSet<usize>),
+    Only(HashSet<usize>),
+}
+
+impl Lanes {
+    fn left(&self, lane: usize) -> bool {
+        match self {
+            Lanes::But(kept) => !kept.contains(&lane),
+            Lanes::Only(left) => left.contains(&lane),
+        }
+    }
+}
 
 /// The lines that leave places behind.
-const LEAVE: [&str; 5] = [
+const LEAVE: [&str; 7] = [
     "race.won",
     "race.failed",
     "loop.enough",
     "block.left",
     "branch.stopped",
+    "item.failed",
+    "way.failed",
 ];
 
 impl Behind {
@@ -100,36 +123,52 @@ impl Behind {
 
     /// One more line of the run.
     pub fn add(&mut self, e: &Value) {
-        if !e["kind"].as_str().is_some_and(|k| LEAVE.contains(&k)) {
+        let kind = e["kind"].as_str().unwrap_or("");
+        let addr = e["addr"].as_str().unwrap_or("");
+        // One inside the run: what it was in the middle of is over with it.
+        // (With the whole run, everything is.)
+        if kind == "workflow.failed" && addr.contains('.') {
+            self.over.insert(addr.to_string());
+        }
+        if !LEAVE.contains(&kind) {
             return;
         }
         let left = &e["data"]["left"];
-        let kept = left["but"].as_array().into_iter().flatten();
-        let kept: HashSet<usize> = kept
-            .filter_map(|n| n.as_u64().map(|n| n as usize))
-            .collect();
+        let lanes = |k: &str| -> HashSet<usize> {
+            let all = left[k].as_array().into_iter().flatten();
+            all.filter_map(|n| n.as_u64().map(|n| n as usize)).collect()
+        };
+        let these = match left["only"].is_array() {
+            true => Lanes::Only(lanes("only")),
+            false => Lanes::But(lanes("but")),
+        };
         let at = left["at"].as_array().into_iter().flatten();
         for p in at.filter_map(Value::as_str) {
-            let all = self.0.entry(p.to_string()).or_default();
-            all.push(kept.clone());
+            let all = self.lanes.entry(p.to_string()).or_default();
+            all.push(these.clone());
         }
     }
 
     pub fn has(&self, addr: &str) -> bool {
-        if self.0.is_empty() {
-            return false;
-        }
-        addr.match_indices('[').any(|(i, _)| {
-            let place = &addr[..=i];
-            let all = self.0.get(place).into_iter().flatten();
-            let lane = lane_after(place, addr);
-            lane.is_some_and(|l| all.into_iter().any(|kept| !kept.contains(&l)))
-        })
+        let in_a_lane = || {
+            addr.match_indices('[').any(|(i, _)| {
+                let place = &addr[..=i];
+                let all = self.lanes.get(place).into_iter().flatten();
+                let lane = lane_after(place, addr);
+                lane.is_some_and(|l| all.into_iter().any(|these| these.left(l)))
+            })
+        };
+        let within = || {
+            let ends = addr.match_indices(['.', '[', '#']);
+            ends.into_iter()
+                .any(|(i, _)| self.over.contains(&addr[..i]))
+        };
+        !self.lanes.is_empty() && in_a_lane() || !self.over.is_empty() && within()
     }
 
     /// The same, of the address an event was written at.
     pub fn holds(&self, event: &Value) -> bool {
-        !self.0.is_empty() && self.has(event["addr"].as_str().unwrap_or(""))
+        self.has(event["addr"].as_str().unwrap_or(""))
     }
 }
 

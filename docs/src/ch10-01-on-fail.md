@@ -480,6 +480,7 @@ the workflow around it, then the workflow around that one.
 
 These three are for tasks. A `call` step, where the program calls a tool with
 no agent, does not play them: it has a policy of its own, or none ([below](#a-call-that-fails)).
+Nor does an `ask` that is rejected, or that nobody can answer: [`on error`](#hooks) hears of it.
 
 *Listing 10-10: an agent's policy and a task's own (main.leash)*
 

@@ -523,6 +523,57 @@ pub fn next_change(ask: &Value, ended: bool) -> Option<u64> {
         .min()
 }
 
+/// Who alone may answer it, whoever it is asked of: `access { answer:
+/// [director] }`.
+pub fn entitled(ask: &Value) -> Option<Vec<&str>> {
+    let of = ask["context"]["rights"]["answer"].as_array()?;
+    Some(of.iter().filter_map(Value::as_str).collect())
+}
+
+/// Whether somebody of this role may answer that open question, or begin
+/// it: it is asked of the role, or it is of those that are entitled to, and
+/// was handed on to this person.
+pub fn may_decide(ask: &Value, me: &Person) -> Result<(), String> {
+    let asked = ask["roles"].as_array().into_iter().flatten();
+    let asked: Vec<&str> = asked.filter_map(Value::as_str).collect();
+    let is_asked = asked.contains(&me.role);
+    let Some(may) = entitled(ask) else {
+        return match is_asked {
+            true => Ok(()),
+            false => Err(format!(
+                "role `{}` may not decide this: it is for {}",
+                me.role,
+                asked.join(", ")
+            )),
+        };
+    };
+    if !may.contains(&me.role) {
+        let more = match is_asked {
+            true => " (one it is asked of may hand it on to them: `pass`)",
+            false => "",
+        };
+        return Err(format!(
+            "role `{}` may not answer this question: that is for {}{more}",
+            me.role,
+            rights_said(&may)
+        ));
+    }
+    match is_asked || has_it(ask, me) {
+        true => Ok(()),
+        false => Err(format!(
+            "this question is asked of {}: a {} answers it once it is handed on to them (`pass`)",
+            asked.join(", "),
+            me.role
+        )),
+    }
+}
+
+/// Whether this person has the question in hand.
+fn has_it(ask: &Value, me: &Person) -> bool {
+    let held = ask["claimed"]["who"].as_str().unwrap_or("");
+    !held.is_empty() && one_name(held, me.who)
+}
+
 /// Whether this person may answer that open question, as far as people go:
 /// it is for them, and nobody else has it in hand.
 pub fn may_answer(ask: &Value, me: &Person) -> Result<(), String> {
@@ -598,7 +649,13 @@ impl Journal {
         let roles = d["roles"].as_array().into_iter().flatten();
         let roles: Vec<&str> = roles.filter_map(Value::as_str).collect();
         let writes = ["note", "draft"].contains(&what) && is_helper(&d["claimed"], me);
-        if !moves && !writes && !roles.contains(&me.role) {
+        // Handed on to them, who are asked nothing and may answer it.
+        let entitled = entitled(d);
+        let theirs = entitled.as_ref().is_some_and(|e| e.contains(&me.role)) && holds;
+        if what == "begin" && entitled.is_some() {
+            may_decide(d, me)?;
+        }
+        if !moves && !writes && !theirs && !roles.contains(&me.role) {
             return Err(format!(
                 "role `{}` may not {what} this question: it is for {}",
                 me.role,
@@ -639,7 +696,9 @@ impl Journal {
                             .into(),
                     );
                 }
-                let to = handed_to(with.file, &roles, what, to)?;
+                let mut able = roles.clone();
+                able.extend(entitled.iter().flatten().filter(|r| !roles.contains(r)));
+                let to = handed_to(with.file, &able, what, to)?;
                 let not = json!({"not": d["context"]["people"]["not"]});
                 is_for(&not, &Person::new(me.role, Some(&to)), None)?;
                 data["to"] = json!(to);
@@ -777,9 +836,11 @@ pub fn asked(
         let taken = d["claimed"].is_object();
         let rights = &d["context"]["rights"];
         let seen = seen(j.workflow_name().unwrap_or(""), rights, taken);
-        let other_role = whose.role.is_some_and(|r| !roles.contains(&r));
         // Asked for help, whatever their role.
         let me = Person::new(whose.role.unwrap_or(""), whose.who);
+        let able = entitled(d);
+        let given = able.as_ref().is_some_and(|e| e.contains(&me.role)) && has_it(d, &me);
+        let other_role = whose.role.is_some_and(|r| !roles.contains(&r)) && !given;
         let helps = is_helper(&d["claimed"], &me);
         if other_role && !helps && seen != Some(true) {
             continue;
@@ -817,7 +878,7 @@ pub fn asked(
         out.push(json!({
             "ask": d["id"], "n": d["n"], "yours": mine, "helps": helps,
             "early": context["early"] == true, "step": q["path"], "message": d["message"],
-            "roles": roles, "choices": d["choices"], "show": context["show"],
+            "roles": roles, "answered_by": able, "choices": d["choices"], "show": context["show"],
             "wants": context["wants"], "declines": context["declines"], "optional": context["optional"],
             "must": context["must"], "for": people["only"], "not": not,
             "claimed": d["claimed"], "notes": d["notes"], "draft": d["draft"],
@@ -1128,7 +1189,7 @@ pub(crate) fn on_item(
             let since = it["person"]["at"].as_u64().unwrap_or(now) + still;
             now_closed(it, queue, now);
             if p.counted {
-                crate::staff::ended(m, who, queue, since, now);
+                crate::staff::ended(m, who, queue, (since, now), p.done);
             }
             Ok(json!({"id": id, "state": to, "by": who}))
         }

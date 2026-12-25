@@ -818,6 +818,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for set in &f.shared_notes {
             left.insert(set.name.clone(), Some(Type::Named(set.type_name())));
         }
+        // Each memory, as the list of what it holds.
+        for m in &f.memories {
+            left.insert(m.name.clone(), Some(Type::List(Box::new(m.ty.clone()))));
+        }
         left.insert("result".to_string(), out);
         let scopes: Scopes = vec![left];
         let read = |e: &Expr, line: usize, t: &mut Typer| {
@@ -2042,6 +2046,7 @@ impl<'a> Typer<'a> {
         let fits = match t {
             Type::List(of) => match &**of {
                 Type::Text => true,
+                Type::Agent => word == Making::Worked.word(),
                 Type::Named(n) => named(n),
                 other => other.is_hole(),
             },
@@ -5777,23 +5782,37 @@ impl<'a> Typer<'a> {
                 // What a judge is shown: pictures, and texts that stand for
                 // what is not one (a transcript).
                 if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
-                    let Some(t) = self.expr(e, scopes, &mut vec![], line) else {
-                        return;
+                    let named = match e {
+                        Expr::List(items) => items.iter().collect(),
+                        one => vec![one],
                     };
-                    let fits = |t: &Type| matches!(plain(t), Type::Image | Type::Url | Type::Text);
-                    let ok = match plain(&t) {
-                        Type::List(i) => fits(i),
-                        other => fits(other),
-                    };
-                    if !ok && !t.is_hole() {
-                        self.err(
-                            line,
-                            format!(
-                                "`with {src}` is {}: a judge is shown pictures (`Image`, `Url`) and texts, one or a list of them",
-                                article(&t)
-                            ),
-                        );
-                    } else if self.may_be_a_picture(e, &t, scopes, line) {
+                    let mut pictures = false;
+                    for x in named {
+                        let t = self.expr(x, scopes, &mut vec![], line);
+                        let of = match t.as_ref().map(plain) {
+                            Some(Type::List(i)) => Some(plain(i).clone()),
+                            other => other.cloned(),
+                        };
+                        // A picture is looked at; one inside a record would
+                        // be the path of a file, and a recording is not
+                        // heard. All else is read as words.
+                        let hidden = |t: &Type| {
+                            !matches!(t, Type::Image)
+                                && crate::reuse::holds_file(self.f, t, &mut vec![])
+                        };
+                        if let Some(t) = t.as_ref().filter(|_| of.as_ref().is_some_and(hidden)) {
+                            self.err(
+                                line,
+                                format!(
+                                    "`with {src}` holds {}: a judge is shown pictures (`Image`, `Url`) one by one or as a list of them, and what can be read as words. Name the picture itself, or say in a text what the file holds",
+                                    article(t)
+                                ),
+                            );
+                            return;
+                        }
+                        pictures |= t.is_none_or(|t| self.may_be_a_picture(x, &t, scopes, line));
+                    }
+                    if pictures {
                         // One that is shown words alone need not see.
                         for r in by.iter().flat_map(|b| &b.agents).filter(|r| !r.handed) {
                             let Some(a) = self.f.agent(&r.name) else {
@@ -5829,11 +5848,11 @@ impl<'a> Typer<'a> {
             let said = |p: &Part| matches!(p, Part::Lit(t) if crate::media::named_as(t, &crate::media::IMAGE));
             return parts.last().is_some_and(said);
         }
-        match plain(t) {
-            Type::List(i) => !matches!(plain(i), Type::Text),
-            Type::Text => false,
-            _ => true,
-        }
+        let of = match plain(t) {
+            Type::List(i) => plain(i),
+            other => other,
+        };
+        matches!(of, Type::Image | Type::Url) || of.is_hole()
     }
 
     /// `senior(company, effort: "high")` as a value: what it is given is of
@@ -7060,6 +7079,17 @@ impl<'a> Typer<'a> {
                 if let (Making::Worked, Some(e)) = (u.what, u.args.first()) {
                     let got = self.expr(e, scopes, &mut vec![], u.line);
                     self.people_listed(&got, u.what.word(), u.line);
+                    if let Some(e) = u
+                        .args
+                        .get(1)
+                        .filter(|e| !matches!(e, Expr::Lit(serde_json::Value::Null)))
+                    {
+                        let got = self.expr(e, scopes, &mut vec![], u.line);
+                        self.fits(&got, &Type::Text, u.line, "the step `worked` counts (`of`)");
+                        if let Some(m) = crate::staff::no_step(self.f, e) {
+                            self.err(u.line, m);
+                        }
+                    }
                 }
                 let ends = match u.what {
                     Making::Chance => &u.args[..],

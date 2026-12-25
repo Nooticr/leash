@@ -86,6 +86,11 @@ pub fn text(v: &Value) -> String {
     }
 }
 
+/// `writer("a note")`, where the agent `writer` takes nothing.
+pub(crate) fn an_agent_works(name: &str) -> String {
+    format!("agent `{name}` takes no inputs, and is not called as a function is: it works at a task, `task answer -> reply: Text {{ by: {name}  goal: \"...\"  ensure reply.len > 0 else \"it says something\" }}`")
+}
+
 /// The value an agent named in an expression makes: named alone, the agent
 /// as a workflow around gave it its inputs; else the agent with what it is
 /// given here, and its defaults for the rest.
@@ -107,6 +112,9 @@ fn agent_made(
         {
             return Ok(Val::from(v));
         }
+    }
+    if decl.params.is_empty() && !args.is_empty() {
+        return Err(an_agent_works(&decl.name));
     }
     let what = format!("agent `{}`", decl.name);
     let ordered =
@@ -803,7 +811,8 @@ pub(crate) fn binary(
         // field on both sides must not make a check pass.
         "==" | "!=" if a.is_null() || b.is_null() => {
             return Err(
-                "one side of the comparison has no value (a field that does not exist?)".into(),
+                "one side of the comparison has no value (a field that does not exist? one that is none? `x.f == none` asks for that, and `(x.f ?? \"\")` says what stands for it)"
+                    .into(),
             )
         }
         "==" => Val::Bool(crate::shared::same(&a, &b, around.env.file)),

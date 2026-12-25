@@ -59,7 +59,10 @@ test "a no counts as one done, like a yes" {
   expect result == "sue: 1 done, 0 open, sign 1; tom: 1 done, 0 open, sign 1"
 }
 
-test "limit: she who declined twice has `done` more than he who did one, and is chosen" {
+// The reader found a limit here: she who declined twice had `done` more than
+// he who did one, and was chosen. Since the sixteenth round what was declined
+// is counted by itself (`failed`), and he is.
+test "she who declined twice has done less than he who did one" {
   run bypass(patient: "p1", team: ["sue"]) as ward
   answer done with reject "not me" as surgeon who sue
   expect failed
@@ -69,6 +72,6 @@ test "limit: she who declined twice has `done` more than he who did one, and is 
   run bypass(patient: "p3", team: ["tom"]) as ward
   answer done with provide "x" as surgeon who tom
   run bypass(patient: "p4", team: ["tom", "sue"]) as ward
-  answer done with provide "x" as surgeon who sue
-  expect result == "sue"
+  answer done with provide "x" as surgeon who tom
+  expect result == "tom"
 }

@@ -218,7 +218,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let due = crate::quiet::Due::of(limit);
         let once = self.file.once_of(&full).flatten();
         let once = once.and_then(|by| {
-            let value = crate::once::value_text(&args[by])?;
+            let value = crate::once::value_by(&args, by)?;
             Some(json!({ by: value }))
         });
         let its = match once {

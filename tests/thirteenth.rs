@@ -988,7 +988,7 @@ fn a_mistake_is_told_the_form_that_was_meant() {
     );
     of(
         "ask clerk -> x: Approval { label: \"a\"  timeout 2h then skip }",
-        "To go on without an answer: `race { ask ... } or { wait 2h }`",
+        "or ask for `Bool?`, where no answer is `none`",
     );
     of(
         "ask clerk -> x: Approval { label: \"a\"  else manager after 6s timeout 1d then abort }",

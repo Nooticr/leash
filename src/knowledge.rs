@@ -127,6 +127,11 @@ pub fn load(
     root: &Path,
     at: &str,
 ) -> Result<Vec<KnowFile>, String> {
+    // `leash check main.leash`: beside a file named alone.
+    let base = match base.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => base,
+    };
     let canon_root = root.canonicalize().unwrap_or(root.to_path_buf());
     let mut found: Vec<PathBuf> = vec![];
     for pattern in &k.from {

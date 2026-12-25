@@ -565,7 +565,8 @@ pub struct Access {
     pub run: Vec<String>,
     pub watch: Vec<String>,
     pub decide: Vec<String>,
-    /// One of `Access::OWN`, where it is said by itself: `cancel: [manager]`.
+    /// One of `Access::OWN`, where it is said by itself: `cancel: [manager]`;
+    /// with the question it is said of, `answer finalise`.
     pub own: Vec<(String, Vec<String>)>,
     pub line: usize,
 }
@@ -574,13 +575,30 @@ impl Access {
     /// What a workflow may leave to some roles by itself. Unsaid, stopping a
     /// run, holding it, going back in it and speaking to its agents are for
     /// those who run it or decide in it.
-    pub const OWN: [&'static str; 9] = [
-        "cancel", "pause", "tell", "fork", "pass", "release", "suspend", "offered", "taken",
+    pub const OWN: [&'static str; 10] = [
+        "cancel", "pause", "tell", "fork", "answer", "pass", "release", "suspend", "offered",
+        "taken",
     ];
+
+    /// Those that are of a question, and may be said of one alone:
+    /// `answer finalise: [director]`.
+    pub const OF_A_QUESTION: [&'static str; 6] =
+        ["answer", "pass", "release", "suspend", "offered", "taken"];
 
     pub fn own(&self, what: &str) -> Option<&[String]> {
         let said = self.own.iter().find(|(w, _)| w == what);
         said.map(|(_, roles)| roles.as_slice())
+    }
+
+    /// Who may do so with this question: as said of it, or of all.
+    pub fn of_question(&self, what: &str, question: &str) -> Option<&[String]> {
+        self.own(&format!("{what} {question}"))
+            .or_else(|| self.own(what))
+    }
+
+    /// The questions a line of it is said of, each with what is said.
+    pub fn questions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.own.iter().filter_map(|(k, _)| k.split_once(' '))
     }
 
     /// The roles that may `cancel`, `pause`, `tell` or `fork`, each once:
@@ -5043,6 +5061,9 @@ pub struct AgentDecl {
     /// `quiet: 30s`: a turn of its model from which nothing comes for that
     /// long is given up.
     pub quiet: Option<String>,
+    /// `rest: 10m after 5 failures`: left alone for a while when its service
+    /// does not work, whichever run finds out.
+    pub rest: Option<crate::rest::Rest>,
     /// `agent qwen35 from small { ... }`: the agent whose settings this one
     /// starts from, and the line it is named on. Settled when the files of
     /// a program are put together: afterwards every setting is the agent's own.
@@ -6559,6 +6580,13 @@ impl AgentDecl {
         a
     }
 
+    /// Whether it is still as it is written: one asked by something that is
+    /// no run (a score, `--holes ask`), whose variables nobody has read.
+    pub fn as_written(&self) -> bool {
+        let model = self.model_var.as_deref();
+        (self.url_var.is_some() && self.url.is_none()) || model == Some(self.model.as_str())
+    }
+
     /// The variable that holds its key: the one it names, or else its
     /// maker's (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), which is for the
     /// maker's own address. One that is asked anywhere else (`url:`) names
@@ -6655,6 +6683,9 @@ impl AgentDecl {
         }
         if !writes(self, "quiet") {
             self.quiet = base.quiet.clone();
+        }
+        if !writes(self, "rest") {
+            self.rest = base.rest.clone();
         }
         if !writes(self, "voice") {
             self.voice = base.voice.clone();

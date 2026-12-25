@@ -1642,6 +1642,15 @@ impl<'f> Taint<'f> {
                     ty: Some(ty),
                 }
             }
+            // How many of them, or which place: as much as `len` says.
+            "count" | "position"
+                if matches!(recv.ty.as_ref().map(Type::solid), Some(Type::List(_))) =>
+            {
+                V {
+                    t: names_of(&recv.t),
+                    ty: Some(Type::Int),
+                }
+            }
             // Items of the list, or values of the map, as they are.
             "values" | "get" | "at" | "flatten" | "enumerate" | "chunks" | "windows" | "slice"
             | "take_last" | "minus" | "intersect" | "union"
@@ -1757,10 +1766,9 @@ impl<'f> Taint<'f> {
             // condition: nothing of what the condition reads is in them.
             "filter" | "find" | "first" | "last" | "take" | "skip" | "reverse" | "unique"
             | "unique_by" | "take_while" | "skip_while" | "sort" | "sort_by" | "max_by"
-            | "min_by" | "position" | "count" => {
+            | "min_by" => {
                 let ty = match method {
                     "find" | "first" | "last" => item.map(|i| Type::Optional(Box::new(i))),
-                    "position" | "count" => Some(Type::Int),
                     _ => recv.ty.clone(),
                 };
                 match ty {

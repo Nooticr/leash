@@ -409,19 +409,19 @@ fn append_make_move_and_delete() {
         "move_file",
         json!({"from": "project/main.leash", "to": "m.txt"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(
         root,
         "move_file",
         json!({"from": "taken.md", "to": "x.leash"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(
         root,
         "move_file",
         json!({"from": "taken.md", "to": ".git/hooks/pre-commit"})
     )
-    .contains("not written by an agent"));
+    .contains("is written by no tool"));
     assert!(err(root, "move_file", json!({"from": ".", "to": "x"})).contains("not moved"));
     // A delete takes a file, or an empty folder; never a kept file.
     assert!(err(root, "delete_file", json!({"path": "papers"})).contains("holds 1 entries"));
@@ -435,7 +435,7 @@ fn append_make_move_and_delete() {
     );
     assert!(
         err(root, "delete_file", json!({"path": "project/main.leash"}))
-            .contains("not written by an agent")
+            .contains("is written by no tool")
     );
     assert!(err(root, "delete_file", json!({"path": "."})).contains("not deleted"));
     assert!(err(root, "delete_file", json!({"path": "gone.md"})).contains("gone.md"));
@@ -531,7 +531,7 @@ fn nothing_outside_the_directory_nothing_kept_and_nothing_in_a_test() {
             ("move_file", json!({"from": p, "to": "moved"})),
         ] {
             let e = tool(root, name, args.clone(), true).unwrap_err();
-            assert!(e.contains("not written by an agent"), "{name} {args}: {e}");
+            assert!(e.contains("is written by no tool"), "{name} {args}: {e}");
         }
     }
     assert_eq!(

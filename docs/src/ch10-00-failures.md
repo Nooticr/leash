@@ -11,8 +11,10 @@ In many agent frameworks the answer is an exception that someone forgot to
 catch, a log line nobody reads, or a loop that keeps calling the model until
 the bill is noticed. Leash takes the opposite view: **a failure must always
 reach someone**. Every task has a failure policy, written or not, and every
-policy ends by telling a person or asking one. A program whose failure policy
-tells nobody does not compile. When you write no policy at all, the engine's
+policy that ends the run tells a person or asks one. A program where a run
+could fail so and nobody be told does not compile; only `skip`, which goes on
+without the result, may be silent, and the result is `none` then for all to
+see. When you write no policy at all, the engine's
 own applies: two more attempts, then the run fails and whoever started it is
 told why.
 

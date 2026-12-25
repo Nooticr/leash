@@ -4559,11 +4559,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         (_, ["notes", ..] | ["carried", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-            // `/notes/account("ana")`, as a URL writes it.
-            let whole: Vec<String> = segments
-                .iter()
-                .map(|s| decoded(&s.replace('+', "%2B")))
-                .collect();
+            let whole = as_named(&segments);
             let segments: Vec<&str> = whole.iter().map(String::as_str).collect();
             // An item closed, and what they go on with.
             let of = |k: &str| req.body[k].as_str().unwrap_or("");
@@ -4594,6 +4590,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         (_, ["once", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let whole = as_named(&segments);
+            let segments: Vec<&str> = whole.iter().map(String::as_str).collect();
             let (status, body) =
                 crate::once::route(&server.program.file, &board, &req.method, &segments);
             respond(&stream, status, &body)
@@ -4601,6 +4599,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         (_, ["memory", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            // Somebody is asked for, and forgotten, by the name they have: `ana%40shop.com`.
+            let whole = as_named(&segments);
+            let segments: Vec<&str> = whole.iter().map(String::as_str).collect();
             let (status, body) = crate::memory::route(
                 &server.program.file,
                 &board,
@@ -5677,6 +5678,15 @@ fn refusal_code(why: &str) -> u16 {
     } else {
         400
     }
+}
+
+/// The names in a path, as they are: `/notes/account(%22ana%22)`, `/memory/customer/ana%40shop.com`.
+/// A `+` in a path is a `+`.
+fn as_named(segments: &[&str]) -> Vec<String> {
+    segments
+        .iter()
+        .map(|s| decoded(&s.replace('+', "%2B")))
+        .collect()
 }
 
 /// `no%20longer+needed` as it was written.

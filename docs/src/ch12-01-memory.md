@@ -268,7 +268,8 @@ $ leash memory . erase customer c-42 --runs runs
 
 The program says what may be forgotten, so that the plan the people read is
 what the engine does. On a server, the same commands are `GET /memory`,
-`GET /memory/customer/c-42` and `DELETE /memory/customer/c-42`.
+`GET /memory/customer/c-42` and `DELETE /memory/customer/c-42`, a name written as addresses write
+it (`ana%40shop.com`). The answer says whether there was anything: `"existed": true`.
 
 ## What the compiler refuses
 

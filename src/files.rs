@@ -345,11 +345,22 @@ pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> 
     })
 }
 
+/// Which of what is kept it is, and why no tool that writes files writes it.
+fn kept_said(given: &str) -> String {
+    let name = given.trim_end_matches(['.', ' ']).to_lowercase();
+    let what = if name.ends_with(".jsonl") {
+        "a file whose name ends in `.jsonl` may be the journal of a run: name it otherwise (`.json`, `.txt`)"
+    } else if name.ends_with(".leash") {
+        "it is a program"
+    } else {
+        "the program, its lock, its keys, its journals and `.git` are kept"
+    };
+    format!("`{given}` is written by no tool, for an agent or for a step: {what}")
+}
+
 /// Why a path is not written by an agent, if it is one it never writes.
 pub(crate) fn refused_write(given: &str) -> Option<String> {
-    kept(Path::new(given)).then(|| format!(
-        "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
-    ))
+    kept(Path::new(given)).then(|| kept_said(given))
 }
 
 /// What a test says when a tool that writes was not scripted.
@@ -638,9 +649,7 @@ pub fn call(
 /// `write_file` (`download_file`).
 pub fn writable(root: &Path, given: &str) -> Result<PathBuf, String> {
     if kept(Path::new(given)) {
-        return Err(format!(
-            "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
-        ));
+        return Err(kept_said(given));
     }
     let p = inside(root, given)?;
     if p.is_dir() || p == root.canonicalize().unwrap_or_default() {

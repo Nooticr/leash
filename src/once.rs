@@ -44,6 +44,13 @@ pub fn value_text(v: &Value) -> Option<String> {
     }
 }
 
+/// That of a call's inputs, by the name of the one it is done once by:
+/// `order`, or a field of it (`bill.number`).
+pub fn value_by(args: &Value, by: &str) -> Option<String> {
+    let at = by.split('.').fold(args, |v, name| &v[name]);
+    value_text(at)
+}
+
 /// What a run finds when it asks to do a thing once.
 #[derive(Debug, Clone)]
 pub enum Taken {

@@ -352,15 +352,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         self.apart = around;
         let came = came?;
-        for (k, why, kind) in &came.aside {
-            self.emit(
-                &format!("{addr}{idx}"),
-                path,
-                "way.failed",
-                key_of(&[&r.seq.to_string(), &k.to_string()]),
-                json!({"seq": r.seq, "way": k, "reason": why, "of": of, "kind": kind}),
-            );
-        }
         if came.short {
             let each: Vec<String> = came
                 .aside
@@ -510,7 +501,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if let Some(name) = &f.isolated {
             came.aside.sort_by_key(|(i, ..)| *i);
-            self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &came.aside);
+            let at = format!("{addr}{idx}");
+            self.set_aside(f, name, (&at, path), count, &came.aside);
         }
         if let Some(b) = &f.bind {
             self.bind(b, Value::Array(came.yields.into_iter().flatten().collect()));
@@ -1377,6 +1369,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Err(Stop::Failed(why)) if c.isolated && !spent => {
                     let kind = w.kind_of_failure(&why);
+                    // What it had asked a person is asked no more.
+                    let mut d = json!({"seq": c.seq, "reason": why, "of": c.count(), "kind": kind,
+                        "left": {"at": at.steps.shown(), "only": [lane]}});
+                    let said = if c.items() { "item" } else { "way" };
+                    d[said] = json!(lane);
+                    let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
+                    w.emit(&at.own(), at.path, &format!("{said}.failed"), key, d);
                     b.aside.push((lane, why, kind));
                 }
                 Err(Stop::Failed(why)) => {

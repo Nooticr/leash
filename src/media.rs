@@ -410,22 +410,21 @@ pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<Str
 /// What `with [...]` shows a judge, from the values it names: a picture (a
 /// `Image` is the path of its file; a text that names a picture file; a `Url`
 /// of one) is shown as it is; a text is not a picture and is said in words
-/// (a transcript): handed back in `words`. A file that is not there, or not
+/// (a transcript), and so is a record, a list or a number: handed back in
+/// `words`. A file that is not there, or not
 /// a picture, is an error. `check_files` is false where nothing is sent (a
 /// test), so that a test need not have the files.
 pub fn shown(
     values: &[Value],
     root: Option<&Path>,
     check_files: bool,
-) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
+) -> Result<(Vec<crate::host::Attachment>, Vec<Value>), String> {
     let mut media = vec![];
     let mut words = vec![];
     for v in values {
         let Some(text) = v.as_str() else {
-            return Err(format!(
-                "`with` shows pictures and texts, and {} is neither",
-                crate::expr::short(v, 60)
-            ));
+            words.push(v.clone());
+            continue;
         };
         let is_url = text.starts_with("http://") || text.starts_with("https://");
         if is_url && named_as(text.split(['?', '#']).next().unwrap_or(text), &IMAGE) {
@@ -474,7 +473,7 @@ pub fn shown(
                 "`with` names {text}, a recording: a judge is shown pictures and words, not sound. Show what it says as a text"
             ));
         } else {
-            words.push(text.to_string());
+            words.push(v.clone());
         }
     }
     Ok((media, words))

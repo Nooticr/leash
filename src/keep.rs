@@ -533,6 +533,8 @@ pub enum Op {
     Lock(crate::lock::Lop),
     /// How much each person has open, and has done (`staff.rs`).
     Staff(crate::staff::Sop),
+    /// The agents that are left alone for a while (`rest.rs`).
+    Rest(crate::rest::Rop),
 }
 
 /// How many of those a step gave in turn are remembered, at least.
@@ -544,6 +546,7 @@ impl Op {
             Op::Memory(m) => m.changes(),
             Op::Lock(l) => l.changes(),
             Op::Staff(s) => s.changes(),
+            Op::Rest(r) => r.changes(),
             Op::Notes { .. }
             | Op::Holders { .. }
             | Op::Items { .. }
@@ -562,7 +565,12 @@ impl Op {
     /// own accord at each sweep, it looks at then.
     pub fn is_news(&self) -> bool {
         let swept = matches!(self, Op::Sweep { .. } | Op::Escalate | Op::Said { .. });
-        self.changes() && !swept && !matches!(self, Op::Memory(_) | Op::Lock(_) | Op::Staff(_))
+        self.changes()
+            && !swept
+            && !matches!(
+                self,
+                Op::Memory(_) | Op::Lock(_) | Op::Staff(_) | Op::Rest(_)
+            )
     }
 
     /// What it answers and changes, where a look tells (`Board::keep_by`).
@@ -654,7 +662,8 @@ impl Op {
                     all.extend(such(&|q, it| *q == p.queue && it["state"] == "taken"));
                 }
                 if p.counted {
-                    all.push(part(&["people"]));
+                    let who = p.who.trim().to_lowercase();
+                    all.push(part(&["people", "by", &who]));
                 }
                 all
             }
@@ -672,12 +681,17 @@ impl Op {
             Op::Memory(m) => m.parts(),
             Op::Turn { of, .. } => vec![part(&["turns", of])],
             Op::Lock(_) => vec![part(&["locks"])],
+            Op::Rest(r) => vec![part(&["rests", r.agent()])],
             Op::Staff(s) => {
+                let below = |p: &Vec<String>| {
+                    let p: Vec<&str> = p.iter().map(String::as_str).collect();
+                    part(&p)
+                };
                 let mut all = match s.counts_items() {
                     true => such(&|_, it| it["state"] == "taken"),
                     false => vec![],
                 };
-                all.push(part(&["people"]));
+                all.extend(crate::staff::parts(s).iter().map(below));
                 all
             }
             Op::Sweep { .. } => return None,
@@ -1623,6 +1637,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
         }
         Op::Person(p) => crate::people::on_item(m, p, now),
         Op::Staff(s) => crate::staff::apply(m, s, now),
+        Op::Rest(r) => crate::rest::apply(m, r, now),
         Op::ItemRelease { queue, id, who } | Op::ItemReady { queue, id, who } => {
             let ready = matches!(op, Op::ItemReady { .. });
             let Some(it) = items(m, queue).get_mut(id) else {

@@ -538,7 +538,7 @@ test "one of them fails" {{
     for (then, why) in [
         (
             "{ on fail { retry 2 skip } }",
-            "what it tries again and whom it tells is said in `review` itself",
+            "what an agent in it tries again and whom it tells is said in `review` itself",
         ),
         (
             "{ on fail transient { skip } }",

@@ -266,6 +266,11 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             if self.is_sym("(") {
                 self.bump();
+                if self.is_sym(")") {
+                    return self.stop(&format!(
+                        "`reads: [{name}()]`: `reads` names what the task is shown whole. What a function gives is said in the goal, `{{{name}()}}`, or named above the task, `let {name}_said = {name}()`, and read by that name"
+                    ));
+                }
                 let (key, src) = self.expr_src()?;
                 self.expect_sym(")")?;
                 let vouched = self.reads_vouched()?;
@@ -300,6 +305,16 @@ impl<'s> Parser<'s> {
             } else if matches!(self.peek(), Tok::Ident(w) if w == "when") {
                 return Err(format!(
                     "line {line}: `reads: [{name} when ...]`: `when` is for what the program keeps (`chat(thread) when forked`); a value of the run is read or not by the task you write: put it in an `if`, or read `let shown = if ... {{ {name} }} else {{ ... }}`"
+                ));
+            } else if let (".", Tok::Ident(field)) = (
+                match self.peek() {
+                    Tok::Sym(s) => *s,
+                    _ => "",
+                },
+                self.peek_n(1),
+            ) {
+                return self.stop(&format!(
+                    "`reads: [{name}.{field}]`: `reads` names what the task is shown whole. A part of it is said in the goal, `{{{name}.{field}}}`, or named above the task, `let {field} = {name}.{field}`, and read by that name"
                 ));
             } else {
                 names.push(name);

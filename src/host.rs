@@ -540,6 +540,9 @@ pub trait Host: Send {
     /// `answer ... when` lines are for this question is read now.
     fn asks(&mut self, _name: &str, _id: &str, _scope: &Value) {}
 
+    /// This attempt of a task ended before its agent was asked: in a test, the
+    /// answer that is up is still up.
+    fn not_asked(&mut self, _path: &str, _attempt: u32) {}
     /// In a test: how long this attempt of a task takes to be answered, in
     /// milliseconds (`task draft takes 20m returns ...`). `at` is the place in
     /// the run, and the task's name.
@@ -666,6 +669,10 @@ pub trait Host: Send {
         _prompt: &str,
         _candidates: &[Value],
     ) -> Option<(usize, String)> {
+        None
+    }
+    /// Why the judge just called did not answer at all, when it did not.
+    fn judge_silent(&mut self) -> Option<String> {
         None
     }
     /// The tokens the judge just called took, as (input, output), when the

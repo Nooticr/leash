@@ -266,7 +266,7 @@ again. In a list with `role` and `text`, it stands in the records of the assista
 type Side = "user" | "assistant"
 type Said { role: Side, text: Text, calls: List<TaskCall> }
 
-let so_far = turns.add(Said { role: "assistant", text: answer, calls: work(reply).calls })
+let so_far = turns + [Said { role: "assistant", text: answer, calls: work(reply).calls }]
 ```
 
 Say in the goal only what is new. What stands in `history` is sent once, and on a Claude

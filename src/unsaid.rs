@@ -456,7 +456,7 @@ pub fn told_unsaid<'r>(file: &File, r: &'r crate::ast::Repeat) -> Vec<&'r Task> 
 
 /// The workflows whose `on fail` no failure can reach: it speaks for tasks,
 /// and none stands in the workflow nor in those it runs. What fails there is
-/// a call, and nobody named would be told.
+/// a call or a question, and nobody named would be told.
 pub fn deaf(file: &File) -> Vec<(usize, String)> {
     fn has(file: &File, w: &Workflow, met: &mut Vec<String>) -> bool {
         if met.contains(&w.name) {
@@ -479,21 +479,30 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
             other => other.blocks().iter().find_map(|b| call(b)),
         })
     }
+    fn asks(list: &[Step]) -> bool {
+        list.iter()
+            .any(|s| matches!(s, Step::Ask(_)) || s.blocks().iter().any(|b| asks(b)))
+    }
     file.workflows
         .iter()
         .filter(|w| {
             let speaks = |h: &Hook| matches!(h, Hook::OnFail(..));
             w.body.hooks.iter().any(speaks) && !has(file, w, &mut vec![])
         })
-        .filter_map(|w| {
-            let tool = call(&w.body.steps)?;
-            Some((
+        .map(|w| {
+            let mut why = String::new();
+            if let Some(tool) = call(&w.body.steps) {
+                why = format!("a `call` that fails has its own, `call {tool}(...) -> x: Text {{ on fail {{ retry 2 }} }}` (or every call of the workflow, `calls {{ on fail {{ retry 2 }} }}`), and ");
+            } else if asks(&w.body.steps) {
+                why = "a question that is rejected, or that nobody can answer, is no failure of an agent, and ".into();
+            }
+            (
                 w.line,
                 format!(
-                    "the `on fail` of `{}` speaks for its tasks, and it has none: a `call` that fails has its own, `call {tool}(...) -> x: Text {{ on fail {{ retry 2 }} }}` (or every call of the workflow, `calls {{ on fail {{ retry 2 }} }}`), and `on error {{ notify owner \"...\" }}` tells somebody that the workflow failed",
+                    "the `on fail` of `{}` speaks for its tasks, and it has none: {why}`on error {{ notify owner \"...\" }}` tells somebody that the workflow failed",
                     w.name
                 ),
-            ))
+            )
         })
         .collect()
 }

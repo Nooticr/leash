@@ -122,6 +122,7 @@ pub mod redact;
 pub mod repl;
 mod repl_line;
 mod required;
+pub mod rest;
 pub mod retention;
 pub mod reuse;
 pub mod room;

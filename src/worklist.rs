@@ -385,6 +385,22 @@ pub fn as_lists(all: Vec<Value>) -> Value {
     json!({"questions": questions, "items": items})
 }
 
+/// One at a time, of those who ask for the next piece of work under one name.
+fn turn_of(who: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    type Turns = std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<()>>>;
+    static TURNS: std::sync::OnceLock<std::sync::Mutex<Turns>> = std::sync::OnceLock::new();
+    let turns = TURNS.get_or_init(Default::default);
+    let mut turns = turns.lock().unwrap_or_else(|e| e.into_inner());
+    turns.retain(|_, t| t.strong_count() > 0);
+    let name = who.trim().to_lowercase();
+    if let Some(t) = turns.get(&name).and_then(std::sync::Weak::upgrade) {
+        return t;
+    }
+    let t = std::sync::Arc::new(std::sync::Mutex::new(()));
+    turns.insert(name, std::sync::Arc::downgrade(&t));
+    t
+}
+
 /// The first thing that is offered to this person, and is theirs from now
 /// on. None where nothing is.
 pub fn next(
@@ -400,6 +416,10 @@ pub fn next(
         );
     };
     crate::staff::says(file, role, who)?;
+    // Asked several times at once by one person, each gets another piece:
+    // what the first is given is in their hands before the second looks.
+    let turn = turn_of(who);
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
     let hand = if look.begin { "begin" } else { "claim" };
     if look.state.is_some() || look.limit.is_some() {
         return Err("the next piece of work is the first that is offered: `state` and `limit` are for the worklist".into());
@@ -604,6 +624,8 @@ pub fn shown(v: &Value) -> String {
     };
     let still = if v["suspended"].is_string() {
         ", its time stands still"
+    } else if v["early"] == true {
+        ", before its turn"
     } else {
         ""
     };

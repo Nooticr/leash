@@ -748,9 +748,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(e) => self.eval(e).map_err(Stop::Failed)?,
             None => Value::Null,
         };
-        let among = Self::names_of(all.as_array().map_or(&[][..], Vec::as_slice)).map_err(fail)?;
+        let each = all.as_array().map_or(&[][..], Vec::as_slice);
+        let agent = |v: &Value| v["agent"].as_str().map(crate::staff::as_agent);
+        let among = each.iter().map(|v| match agent(v) {
+            Some(a) => Ok(a),
+            None => Ok(Self::names_of(std::slice::from_ref(v))?.remove(0)),
+        });
+        let among = among
+            .collect::<Result<Vec<String>, String>>()
+            .map_err(fail)?;
+        let of = match u.args.get(1) {
+            Some(e) => match self.eval(e).map_err(Stop::Failed)? {
+                Value::Null => None,
+                v => Some(expr::text(&v)),
+            },
+            None => None,
+        };
+        let days = match u.args.get(2) {
+            Some(Expr::Lit(v)) => v.as_u64(),
+            _ => None,
+        };
         self.uncount_withdrawn(false);
-        self.count_people("", crate::staff::Sop::Worked { among })
+        self.count_people("", crate::staff::Sop::Worked { among, of, days })
             .map_err(fail)
     }
 

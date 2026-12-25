@@ -1566,6 +1566,23 @@ impl Journal {
             .retain(|k, _| !at(k.split_once('|').map_or(k.as_str(), |(a, _)| a)));
     }
 
+    /// The data of this line, if it was written when the run was played
+    /// before; as `emit` counts them, so that of two alike each has its own.
+    /// It counts as said.
+    pub fn said_then(&mut self, addr: &str, kind: &str, n: u32) -> Option<Value> {
+        let base = format!("{addr}|{kind}|{n}");
+        let ord = self.ord.get(&base).copied().unwrap_or(0);
+        let key = format!("{base}|{ord}");
+        if !self.seen.contains(&key) {
+            return None;
+        }
+        let its = self.by_addr.get(addr).into_iter().flatten();
+        let ev = its.map(|i| &self.events[*i]).find(|e| e["k"] == key)?;
+        let data = as_it_was(ev)["data"].clone();
+        self.ord.insert(base, ord + 1);
+        Some(data)
+    }
+
     /// The number of the last event.
     pub fn seq(&self) -> u64 {
         self.seq
@@ -1734,16 +1751,14 @@ impl Journal {
             ));
         };
         let d = &ask["data"];
-        if !d["roles"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|x| x == role))
-        {
+        crate::people::may_decide(d, &me)?;
+        crate::people::may_answer(d, &me)?;
+        if d["suspended"].is_u64() && d["at_will"] == true {
             return Err(format!(
-                "role `{role}` may not decide this: it is for {}",
-                list(&d["roles"])
+                "this question was laid aside by {}, and waits: it is answered once they, or another who may, let it go on (`resume`)",
+                d["stopped_by"].as_str().unwrap_or("another")
             ));
         }
-        crate::people::may_answer(d, &me)?;
         // A question answered in words (`provide`) also takes a person's `reject`: they
         // decline to answer it, and the step ends as a refused approval does. Not offered in
         // its `choices`, so a host that reads them as the words to pick is unchanged; the
@@ -1857,6 +1872,19 @@ impl Journal {
         ask["data"]["context"]["early"] == true && of.is_some_and(|(at, _)| over(at))
     }
 
+    /// Whether the run came to a question that was put before its turn.
+    fn reached(&self, addr: &str) -> bool {
+        self.recorded(addr, "ask.reached", 0).is_some()
+    }
+
+    /// Whose time ran out, `timeout 1m then abort`: the run may go on past
+    /// the workflow, or the item, that failed of it.
+    fn ran_out(&self, ask: &Value) -> bool {
+        let at = ask["addr"].as_str().unwrap_or("");
+        let out = self.recorded(at, "ask.timeout", key_of(&[at]));
+        out.is_some_and(|e| e["data"]["over"] == true)
+    }
+
     /// Those of them that were put at one of these places.
     pub fn pending_of(&self, of: impl Fn(&str) -> bool) -> Vec<Value> {
         self.open_among(self.of_kind("ask.waiting").collect(), of)
@@ -1894,7 +1922,7 @@ impl Journal {
         asked
             .into_iter()
             .filter(open)
-            .filter(|e| !behind.holds(e) && !self.never_came_to(e))
+            .filter(|e| !behind.holds(e) && !self.never_came_to(e) && !self.ran_out(e))
             .cloned()
             .map(|mut e| {
                 // Asked again, because what was answered was not a value of
@@ -1909,6 +1937,10 @@ impl Journal {
                     .map(|r| r["data"]["reason"].clone());
                 if let Some(why) = why {
                     e["data"]["not_taken"] = why;
+                }
+                // The run has come to it since: it is its turn.
+                if self.reached(e["addr"].as_str().unwrap_or("")) {
+                    e["data"]["context"]["early"] = json!(false);
                 }
                 crate::people::in_hand(&hands, &mut e);
                 e
@@ -2361,6 +2393,11 @@ pub fn fmt_event(ev: &Value) -> String {
         }
         "lock.released" if d["around"] == true => format!("{}: held on, around it", locks(d)),
         "lock.released" => locks(d),
+        "figures.read" => {
+            let all = d["figures"].as_object().into_iter().flatten();
+            let all: Vec<String> = all.map(|(k, v)| format!("{k} = {v}")).collect();
+            all.join(", ")
+        }
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "version.read" => s(&d["value"]).chars().take(12).collect(),
         "events.counted" | "random.drawn" | "turn.given" | "least.given" | "worked.counted" => {
@@ -2584,6 +2621,12 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.attempt_resumed" => {
             format!("attempt {} goes on after a person's answer", d["attempt"])
         }
+        "agent.rests" => format!(
+            "{} is left alone for a while, after {} failures in a row: {}",
+            s(&d["agent"]),
+            d["failures"],
+            s(&d["reason"])
+        ),
         "task.escalated" => format!(
             "handed up from {} to {} after {} refused attempt(s)",
             s(&d["from"]),

@@ -10,9 +10,11 @@
 |---|---|
 | A caller of an `expose`d workflow that takes a file, or whose agents see a caller's text and can see pictures, can have any file of the server read, `.env` included | do not expose such a workflow |
 | An agent with a `url:` of another company and no `key:` is asked with your `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`; one that `does: embedding` at a `url:` held in a variable sends its texts and key to `api.openai.com` | name its `key:`, write the address between quotes, and change the key that was sent |
+| The judge of an `eval live`, with a `url:` held in a variable, sends what your runs read and gave, with its key, to `api.openai.com` or `api.anthropic.com` (`leash score`, and `leash serve` by itself) | write that address between quotes, and change the key that was sent |
 | `limit turns` and `limit money` over a window (`per day`, `per 1m`) let far more through than they say | set a `limit` or a `budget` per run too, and a cap at the provider |
 | At a door open to anyone, a stranger makes tenants, each with a fresh `limit` | do not open one in a program with tenants |
 | `not starter` and `quorum` are passed by giving no name (very likely) | give each person's name (`who`) |
+| `DELETE /memory/<name>/<subject>` answers 200 and erases nothing where the subject is written as an address writes it (`ana%40shop.com`, `Jos%C3%A9`) | see that the answer says `"existed": true`; erase with `leash memory . erase <name> <subject> --runs runs`, and again what was asked to be erased this way |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
@@ -57,6 +59,10 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
   have an agent whose `url:` is another company's and that names no key, change the key it was sent.
 - An agent that `does: embedding` and whose `url:` is a variable (`url: EMBED_URL`) sent its texts and its key to `api.openai.com`, and not to the server
   the variable names. If you have one, change its key. Agents that write, and an address between quotes, were not concerned.
+- The judge of an `eval live` whose `url:` is a variable was asked at its maker's address, not at the one the variable holds: what finished runs had read and given went to
+  `api.openai.com` or `api.anthropic.com`, with the key the program names for the other address. `leash score` does it, and `leash serve` for every run that ends; so did `leash test --holes ask`
+  and `leash learn --judge`. No verdict came back, and the run counted as scored. Every request of an agent goes where its program says now, or nowhere where the variable is not set. A judge that does not answer is said, with
+  the reason, and `leash score` ends with 1; the run is scored the next time. `leash scores` holds a criterion of which no judge said anything as not held.
 - A key that is part of an address held in a variable (a Telegram bot's, a chat's webhook) was written in the journal and in
   what people are told when a call to it was refused. It is written nowhere now.
 
@@ -243,6 +249,9 @@ run it came from, which went on: an order had two. The new run takes the old one
 - `leash status RUN --format json --values yes`, and `GET /runs/{id}?values=yes`: what the run was given, and what each step gave, whole.
 - `use context { quota: Int, note: Text? }`: what the application gives a run is held to its type before the run begins, and the compiler knows it.
 - `signal pallet: Pallet kept 30d`: how long a signal waits for a run that has not come to its wait yet. It was seven days for all, and is where nothing is said.
+
+**Forgetting somebody over HTTP forgets them.** `GET` and `DELETE /memory/customer/ana%40shop.com` looked for a subject called `ana%40shop.com`, found none and answered 200: what was remembered of `ana@shop.com`
+stayed. A name in such an address is read as it is meant, in `/once/…` too.
 
 **What the fifteenth readers met.** Five more rated the same 152 patterns, from the book and the compiler alone. Mended since:
 - **Two branches of one run that write the same note no longer lose what one of them wrote.** `note desk.free = desk.free - 1` in both kept the second only. The second is refused, as when another

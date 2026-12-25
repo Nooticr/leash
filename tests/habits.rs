@@ -1277,6 +1277,22 @@ fn a_line_in_the_wrong_place_is_answered_with_its_own() {
         "§recall§ cases all -> old",
         "`recall cases top 100 -> last`",
     );
+    for (step, why) in [
+        (
+            "§remember§ loans { who: \"a\"  state: \"open\" }",
+            "`remember loans(id) { state: \"open\" }`",
+        ),
+        ("§forget§ loans", "`forget loans(id)`"),
+        ("§recall§ loans", "`recall loans(id) -> known`"),
+    ] {
+        let src = format!("use roles {{ owner }}\ntype Loan {{ who: Text  state: Text }}\nmemory loans: Loan by who {{ erase on request }}\nmain {{\n  {step}\n  say \"a\"\n}}\n");
+        points("memory-of-whom", &src, why);
+    }
+    points(
+        "queue-with-braces",
+        "§queue§ jobs(id) { id: Text  what: Text }\n",
+        "`queue jobs: Job by id`",
+    );
 }
 
 /// What did not happen, in a test.
@@ -1288,5 +1304,56 @@ fn what_did_not_happen_is_said_with_a_mark() {
             &format!("main {{ say \"a\" }}\ntest \"t\" {{\n  run main()\n  expect §{no}§ said \"b\"\n}}\n"),
             "`expect !said ...`",
         );
+    }
+}
+
+/// Steps under the words other tools have for them, and a step taken for a value.
+#[test]
+fn a_step_by_another_name_is_told_its_own() {
+    for (name, step, why) in [
+        (
+            "ask-a-text",
+            "ask owner §\"Go?\"§",
+            "`ask owner -> answer: Text { label: \"Go?\" }`",
+        ),
+        (
+            "ask-nobody",
+            "ask §\"Go?\"§ -> ok: Text",
+            "`ask owner -> answer: Text { label: \"Go?\" }`",
+        ),
+        (
+            "ask-with-no-type",
+            "ask owner -> ok §{§ label: \"Go?\" }",
+            "`ask owner -> ok: Text { ... }`",
+        ),
+        (
+            "let-ask",
+            "let ok = ask §owner§ \"Go?\"",
+            "with no `let`: `ask owner -> ok: Text { label: \"Go?\" }`",
+        ),
+        (
+            "let-call",
+            "let ok = call §find§(q: \"a\")",
+            "with no `let`: `call find(...) -> ok: Text`",
+        ),
+        (
+            "let-wait",
+            "let ok = wait §for§ signal told timeout 2d",
+            "`wait for signal told timeout 2d -> ok`",
+        ),
+        ("sleep", "§sleep§ 5s", "`wait 5s`"),
+        (
+            "approve",
+            "§approve§ owner \"Pay?\"",
+            "`ask owner -> paid: Approval",
+        ),
+        (
+            "prompt",
+            "§prompt§ helper \"Hello\"",
+            "an agent works at a `task`",
+        ),
+        ("send", "§send§ told(\"a\")", "`emit order_paid(id)`"),
+    ] {
+        in_main(name, step, why);
     }
 }

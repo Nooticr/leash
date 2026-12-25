@@ -1538,6 +1538,60 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The figures a step reads into a value the program goes on with
+    /// (`let before = rate`, a `yield`, a `return`, what a `run` or a `call` is given): as they stood
+    /// when it was first played. A run that waited is played again from its
+    /// beginning, and has the value it had.
+    fn figures_read(&mut self, s: &Step, addr: &str, path: &str, idx: &str) {
+        let Some(team) = self.file.team.as_ref().filter(|t| !t.metrics.is_empty()) else {
+            return;
+        };
+        let mut read = vec![];
+        let mut look = |e: &Expr| expr::reads(e, &mut vec![], &mut read);
+        let what = match s {
+            Step::Let(name, e, ..) => {
+                look(e);
+                format!("let {name}")
+            }
+            Step::Yield(e, _) => {
+                look(e);
+                format!("yield {e:?}")
+            }
+            Step::Return(e, _) => {
+                look(e);
+                format!("return {e:?}")
+            }
+            Step::Run(r) => {
+                r.args.iter().for_each(&mut look);
+                format!("run {} {}", r.target, r.out_name)
+            }
+            Step::Call(c) => {
+                c.args.iter().for_each(|(_, e)| look(e));
+                format!("call {} {}", c.tool, c.out_name)
+            }
+            _ => return,
+        };
+        let its = team.metrics.iter().filter(|m| read.contains(&m.name));
+        let its: Vec<&str> = its.map(|m| m.name.as_str()).collect();
+        if its.is_empty() {
+            return;
+        }
+        let (a, n) = (format!("{addr}{idx}"), key_of(&[&what]));
+        let then = self.journal.with(|j| j.said_then(&a, "figures.read", n));
+        if let Some(d) = then {
+            for name in its {
+                if let Some(v) = d["figures"].get(name) {
+                    self.globals.insert(name.to_string(), v.clone());
+                }
+            }
+            return;
+        }
+        let now: serde_json::Map<String, Value> = (its.iter())
+            .filter_map(|m| Some((m.to_string(), self.globals.get(*m)?.clone())))
+            .collect();
+        self.emit(&a, path, "figures.read", n, json!({ "figures": now }));
+    }
+
     /// What every agent of the team is told: the goal, when it is met, and
     /// where the figures stand.
     fn team_note(&self) -> Option<String> {
@@ -2725,7 +2779,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some(_pin) => {
                     let said = self.tool_from(a, agent, full, args, key);
                     if let Some(Some(by)) = self.file.once_of(full) {
-                        if let Some(value) = crate::once::value_text(&args[by]) {
+                        if let Some(value) = crate::once::value_by(args, by) {
                             let text = said.as_ref().map(expr::text);
                             let of = match &text {
                                 Ok(t) => Ok((t.as_str(), true)),
@@ -4929,6 +4983,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for s in steps {
             // What ran beside this branch may have posted since.
             self.refresh_figures();
+            self.figures_read(s, addr, path, idx);
             match s {
                 Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
                 Step::Made(u) => self.made_step(u, addr, path, idx)?,
@@ -6003,9 +6058,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         // Not so for an isolated loop, unless what failed
                                         // is the run's own limit: every item after it
                                         // would meet the same.
-                                        if let Err(Stop::Failed(_)) = &r {
+                                        if let Err(Stop::Failed(why)) = &r {
                                             if isolated && w.spent_out() {
                                                 run_wide.store(true, Ordering::SeqCst);
+                                            }
+                                            if isolated && !run_wide.load(Ordering::SeqCst) {
+                                                w.item_failed(f, i, count, why, (addr, path, idx));
                                             }
                                             if !isolated || run_wide.load(Ordering::SeqCst) {
                                                 stop.store(true, Ordering::SeqCst);
@@ -6195,6 +6253,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // and the item after it reads nothing of it.
                                 Err(Stop::Failed(why)) if isolated && !self.spent_out() => {
                                     let kind = self.kind_of_failure(&why);
+                                    self.item_failed(f, i, count, &why, (addr, path, idx));
                                     let tripped = breaker.lock().unwrap().failed(&why);
                                     aside.push((i, why, kind));
                                     self.yields.last_mut().unwrap().truncate(had);
@@ -6237,7 +6296,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .extend(aside.iter().filter_map(|(i, ..)| held.get(*i).cloned()));
                     }
                     if let Some(name) = &f.isolated {
-                        self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &aside);
+                        self.set_aside(f, name, (&format!("{addr}{idx}"), path), count, &aside);
                     }
                     // Tripped: what was set aside is on record and told, and
                     // the loop fails as a loop that is not isolated does.
@@ -6368,8 +6427,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
     }
 
-    /// An `isolated` loop's end: what failed is put on record (once, by the
-    /// item) and given to the program by the name the loop was written with,
+    /// An item of an `isolated` loop failed, and the loop goes on without it:
+    /// on record as it fails, since what the item had asked a person, beside
+    /// what failed, is asked no more.
+    fn item_failed(
+        &mut self,
+        f: &For,
+        i: usize,
+        count: usize,
+        why: &str,
+        (addr, path, idx): (&str, &str, &str),
+    ) {
+        let places = crate::race::Places::of([f.steps.as_slice()], addr, idx);
+        self.emit(
+            &format!("{addr}{idx}"),
+            path,
+            "item.failed",
+            key_of(&[&f.seq.to_string(), &i.to_string()]),
+            json!({"seq": f.seq, "item": i, "reason": why, "of": count,
+                "kind": self.kind_of_failure(why), "left": {"at": places.shown(), "only": [i]}}),
+        );
+    }
+
+    /// An `isolated` loop's end: what failed is given to the program by the name the loop was written with,
     /// as (position, reason) in the list's order. A program that names them
     /// has the failures in hand, and one that begins with `_` says that they
     /// do not matter. Named and read by nothing (`leash check` warns of it),
@@ -6379,20 +6459,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         &mut self,
         f: &For,
         name: &str,
-        loop_addr: &str,
-        path: &str,
+        (loop_addr, path): (&str, &str),
         count: usize,
         aside: &[(usize, String, &'static str)],
     ) {
-        for (i, why, kind) in aside {
-            self.emit(
-                loop_addr,
-                path,
-                "item.failed",
-                key_of(&[&f.seq.to_string(), &i.to_string()]),
-                json!({"seq": f.seq, "item": i, "reason": why, "of": count, "kind": kind}),
-            );
-        }
         let silent = || {
             let unread = self.file.worked.unread.get_or_init(|| {
                 let all = crate::losses::unread(self.file);
@@ -7096,15 +7166,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
         &mut self,
         e: &Expr,
         src: &str,
-    ) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
-        let v = self
-            .eval(e)
-            .map_err(|m| format!("judge: `with {src}`: {m}"))?;
-        let items: Vec<Value> = match v {
-            Value::Array(items) => items,
-            Value::Null => vec![],
+    ) -> Result<(Vec<crate::host::Attachment>, Vec<Value>), String> {
+        let named = match e {
+            Expr::List(items) => items.iter().collect(),
             one => vec![one],
         };
+        let mut items: Vec<Value> = vec![];
+        for x in named {
+            // `with [handbook]`, of a task that says `knows: [handbook top
+            // 2]`: the passages it was given, and not their names alone.
+            if let Some(found) = self.passages_of(x) {
+                items.extend(found);
+                continue;
+            }
+            let v = self
+                .eval(x)
+                .map_err(|m| format!("judge: `with {src}`: {m}"))?;
+            // Several pictures, or several texts, are each shown; a list of
+            // anything else is one thing to read.
+            match v {
+                Value::Null => {}
+                Value::Array(of) if of.iter().all(Value::is_string) => items.extend(of),
+                one => items.push(one),
+            }
+        }
         for path in items.iter().filter_map(|v| v.as_str()) {
             if crate::media::named_as(path, &crate::media::IMAGE) {
                 self.readable(path).map_err(|m| format!("judge: {m}"))?;
@@ -7131,7 +7216,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kit.media = media;
             for w in words {
                 said.push_str("\n\nShown with the result:\n");
-                said.push_str(&expr::one_line(&Value::String(w).to_string()));
+                said.push_str(&expr::one_line(&w.to_string()));
             }
         }
         Ok((kit, said))
@@ -7750,9 +7835,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut failed_plain = used;
             let mut counts: HashMap<String, u32> = HashMap::new();
             let mut handed = false;
-            for c in &taken {
+            for (c, f) in taken.iter().zip(&fell) {
                 handed = false;
                 match c {
+                    // Not asked at all: nor would it be on a retry.
+                    None if f["resting"] == true => {
+                        used = (used + 1).max(rungs[at].attempts + granted);
+                        failed_plain += 1;
+                    }
                     None => {
                         used += 1;
                         failed_plain += 1;
@@ -7993,11 +8083,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // The time this attempt has, from here: what a person takes to
             // answer is not of it.
             let _due = crate::quiet::Due::of(self.limits_of(t.within.as_ref(), t.quiet.as_ref())?);
-            let done = if t.best.is_some() {
+            let left_alone = self.left_alone(agent, &a)?;
+            let mut resting = left_alone.is_some();
+            let mut done = if let Some(why) = left_alone {
+                let said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "provider": agent.provider, "resting": true});
+                self.emit(&a, &p, "task.started", attempt, said);
+                self.host.not_asked(&p, attempt);
+                Err(Fault::Kinded(why, 0))
+            } else if t.best.is_some() {
                 self.attempt_best(t, agent, &given, &a, &p, attempt)
             } else {
                 self.attempt(t, agent, &given, &a, &p, attempt)
             };
+            // In a run played again from its record, it is as it was there.
+            if let (true, Err(Fault::Kinded(f, _))) = (self.no_sleep, &mut done) {
+                if crate::rest::said(&f.reason) {
+                    f.kind = FailKind::Unavailable;
+                    resting = true;
+                }
+            }
+            if !resting {
+                self.it_answered(agent, &a, &p, attempt, &done)?;
+            }
             // What was asked for this attempt is its own: a later check
             // (the workflow's, a person's answer) asks again.
             self.early.clear();
@@ -8063,6 +8170,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     data["attempt"] = attempt.into();
                     data["reason"] = m.into();
                     data["cost"] = turns.into();
+                    if resting {
+                        data["resting"] = json!(true);
+                    }
                     // `retry 2 in place`: the next attempt of this agent goes
                     // on from the turn that handed the refused result in.
                     if let Some(GoesOn::Refused(turn)) = f.goes_on.as_deref() {
@@ -8079,6 +8189,106 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+    }
+
+    fn keeps_rest(&self, step: &str, op: crate::rest::Rop) -> R<Value> {
+        let Some(board) = &self.board else {
+            return Ok(Value::Null);
+        };
+        let key = match (self.run_id.as_str(), step) {
+            ("", _) | (_, "") => String::new(),
+            (run, step) => format!("{run}:{step}"),
+        };
+        let op = crate::keep::Op::Rest(op);
+        crate::board::kept(&**board, &key, &op, self.clock()).map_err(Stop::Failed)
+    }
+
+    /// `rest: 10m after 5 failures`: whether this agent is left alone now, and
+    /// the failure it is for the task.
+    fn left_alone(&mut self, agent: &AgentDecl, a: &str) -> R<Option<Failure>> {
+        use crate::rest::Rop;
+        let Some(rest) = &agent.rest else {
+            return Ok(None);
+        };
+        let name = &agent.name;
+        let kept = self.keeps_rest(
+            "",
+            Rop::Look {
+                agent: name.clone(),
+            },
+        )?;
+        if kept["until"].as_u64().is_none() {
+            return Ok(None);
+        }
+        let op = Rop::Try {
+            agent: name.clone(),
+            who: format!("{}:{a}", self.run_id),
+            rest: rest.ms(),
+        };
+        let said = self.keeps_rest("", op)?;
+        if said["mine"] == true {
+            return Ok(None);
+        }
+        let until = said["until"].as_u64().unwrap_or(0) as i64;
+        let until = chrono::DateTime::from_timestamp_millis(until)
+            .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_default();
+        let mut f = Failure::of_model(name, "");
+        f.kind = FailKind::Unavailable;
+        let why = kept["why"].as_str().unwrap_or("its service does not work");
+        f.reason = format!(
+            "`{name}` {}{until}, and was not asked: {why}",
+            crate::rest::UNTIL
+        );
+        Ok(Some(f))
+    }
+
+    /// What came of asking it, for the agents that are left alone when their
+    /// service does not work.
+    fn it_answered(
+        &mut self,
+        agent: &AgentDecl,
+        a: &str,
+        p: &str,
+        attempt: u32,
+        done: &Result<(Value, i64), Fault>,
+    ) -> R<()> {
+        use crate::rest::Rop;
+        let Some(rest) = &agent.rest else {
+            return Ok(());
+        };
+        let name = agent.name.clone();
+        let step = format!("{a}:{attempt}:rest");
+        match done {
+            Err(Fault::Kinded(f, _)) if crate::rest::counts(f) => {
+                let op = Rop::Fell {
+                    agent: name.clone(),
+                    who: format!("{}:{a}", self.run_id),
+                    after: rest.after,
+                    rest: rest.ms(),
+                    why: f.reason.clone(),
+                };
+                let said = self.keeps_rest(&step, op)?;
+                if said["began"] == true {
+                    let data = json!({"agent": name, "failures": said["n"], "until": said["until"], "reason": f.reason});
+                    self.emit(a, p, "agent.rests", attempt, data);
+                }
+            }
+            // Refused, for what it wrote: it wrote something.
+            Ok(_) | Err(Fault::Kinded(..)) => {
+                let kept = self.keeps_rest(
+                    "",
+                    Rop::Look {
+                        agent: name.clone(),
+                    },
+                )?;
+                if !kept.is_null() {
+                    self.keeps_rest(&step, Rop::Well { agent: name })?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Whether a run that waits so long gives its place up, and is played
@@ -8162,11 +8372,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
         scope: &Value,
     ) -> Result<(), Fault> {
-        let ms = self.host.takes((a, &t.name), attempt, scope);
+        let ms = self.host.takes((p, &t.name), attempt, scope);
         let at = format!("{a}#answer{attempt}");
         // What it has written by then, for a program that reads it.
         let so_far = match ms > 0 && self.file.asked.contains(&t.name) {
-            true => self.host.so_far((a, &t.name), attempt, scope),
+            true => self.host.so_far((p, &t.name), attempt, scope),
             false => None,
         };
         let there = self.answer_after(&at, p, ms, so_far.as_deref(), None);
@@ -14325,7 +14535,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     )));
                 }
             }
-            if said == expr::bare(&name) && !said.is_empty() {
+            // One word may be the answer (`approved`, answered "Approved."):
+            // the name is said where it stands as the program writes it.
+            let its = said.contains(' ') || text.trim().trim_matches(['"', '`']) == name;
+            if said == expr::bare(&name) && !said.is_empty() && its {
                 whole_said.get_or_insert(format!(
                     "`{shown}` is its own name (\"{}\"), not a result: write the result itself",
                     text.trim()
@@ -14808,7 +15021,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !remembers.is_empty() {
             done["remembers"] = Value::Array(remembers.clone());
         }
-        self.emit(a, p, "task.done", attempt, done);
+        if self.emit_new(a, p, "task.done", attempt, done) {
+            self.count_task(a, p, true);
+        }
         self.bind(&t.out_name, v);
         self.kept_apply(a, p, &remembers)?;
         self.around(false, Target::Task, a, p);
@@ -14840,7 +15055,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let kind = kind.unwrap_or(FailKind::Other);
         for (nth, l) in levels.iter().enumerate() {
             let reason = f["reason"].as_str().unwrap_or("");
-            let kind = failure::read_as(l.acts, kind, reason);
+            let kind = match f["resting"] == true {
+                true => kind,
+                false => failure::read_as(l.acts, kind, reason),
+            };
             for (i, sect) in failure::candidates(l.acts, kind) {
                 if let Some(w) = sect.when {
                     if !self.applies(w, f)? {
@@ -14880,25 +15098,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn task_skipped(&mut self, t: &'a Task, a: &str, p: &str, tries: u32, why: &str) -> R<()> {
         let done = json!({"output": Value::Null, "attempt": tries, "by": "nobody", "cost": 0,
             "def": t.def, "skipped": why});
-        self.emit(a, p, "task.done", tries, done);
+        if self.emit_new(a, p, "task.done", tries, done) {
+            self.count_task(a, p, false);
+        }
         self.bind(&t.out_name, Value::Null);
         self.around(false, Target::Task, a, p);
         Ok(())
     }
 
     fn task_failed_as(&mut self, a: &str, p: &str, reason: &str, kind: FailKind) -> R<()> {
-        self.emit(
-            a,
-            p,
-            "task.failed",
-            0,
-            json!({"reason": reason, "kind": kind.name()}),
-        );
+        let d = json!({"reason": reason, "kind": kind.name()});
+        if self.emit_new(a, p, "task.failed", 0, d) {
+            self.count_task(a, p, false);
+        }
         Err(Stop::Failed(format!("{p}: {reason}")))
     }
 
     fn task_failed(&mut self, a: &str, p: &str, reason: &str) -> R<()> {
-        self.emit(a, p, "task.failed", 0, json!({"reason": reason}));
+        if self.emit_new(a, p, "task.failed", 0, json!({"reason": reason})) {
+            self.count_task(a, p, false);
+        }
         Err(Stop::Failed(format!("{p}: {reason}")))
     }
 
@@ -15447,11 +15666,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Its own workflow says who may do what with it, or the one that
         // plays that one.
-        let who = |right: &str| self.accesses.iter().rev().find_map(|a| a.own(right));
+        let all = self.accesses.iter().rev();
+        let who = |right: &str| all.clone().find_map(|a| a.of_question(right, &s.out_name));
         if let Some(who) = who("pass") {
             context["pass"] = json!(who);
         }
-        for right in ["release", "suspend", "offered", "taken"] {
+        for right in ["answer", "release", "suspend", "offered", "taken"] {
             if let Some(who) = who(right) {
                 context["rights"][right] = json!(who);
             }
@@ -15553,6 +15773,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Put as the workflow began, and nobody has answered it yet.
         if s.early && self.journal.answer(&a, 0).is_none() {
             self.stop_here()?;
+            // From here on the run waits for it.
+            self.emit(&a, &p, "ask.reached", 0, json!({}));
             return Err(Stop::Waiting);
         }
         let approval = s.out_type == Type::Approval;
@@ -15567,17 +15789,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // then happens once, whenever the run is next looked at.
             if let (Err(Stop::Waiting), Some((after, acts))) = (&ans, &s.timeout) {
                 let limit = expr::duration_ms(after).unwrap_or(i64::MAX) as u64;
-                if self.open_so_long(&a, limit) {
+                let ends = |x: &Action| matches!(x, Action::Abort | Action::Skip);
+                // On record as over, and this process died before it went on.
+                let said = self.journal.recorded(&a, "ask.timeout", key_of(&[&a]));
+                let over = said.is_some_and(|e| e["data"]["over"] == true);
+                if over || self.open_so_long(&a, limit) {
                     self.emit(
                         &a,
                         &p,
                         "ask.timeout",
                         key_of(&[&a]),
-                        json!({"after": after}),
+                        match acts.iter().any(ends) {
+                            // Nobody answers it any more, wherever the run goes on.
+                            true => json!({"after": after, "over": true}),
+                            false => json!({"after": after}),
+                        },
                     );
                     self.actions(acts, &a, &p, "timeout", &Value::Null);
                     if acts.iter().any(|x| matches!(x, Action::Abort)) {
                         return Err(Stop::Failed(format!("{p}: no answer after {after}")));
+                    }
+                    // `timeout 2d then skip`: there is no answer, and the run
+                    // goes on.
+                    if acts.iter().any(|x| matches!(x, Action::Skip)) {
+                        let done = json!({"def": s.def, "unanswered": after});
+                        self.emit(&a, &p, "ask.done", 0, done);
+                        self.bind(&s.out_name, Value::Null);
+                        return Ok(());
                     }
                 }
             }
@@ -15590,7 +15828,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let of = path.rsplit('/').next().unwrap_or(path);
                 let of = of.split('[').next().unwrap_or(of);
                 let step = format!("{of}.{}", s.out_name);
-                let op = crate::staff::Sop::Ended { n, who, step };
+                let ok = approval || ans["answer"] != "reject";
+                let op = crate::staff::Sop::Ended { n, who, step, ok };
                 self.count_people(&format!("{a}:ended"), op)
                     .map_err(|m| Stop::Failed(format!("{p}: {m}")))?;
             }
@@ -15703,6 +15942,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
         crate::board::kept(&**board, &key, &op, self.clock())
     }
 
+    /// A task is over: one more its agent did, or failed, for a program that
+    /// asks `worked` what its agents did.
+    fn count_task(&self, a: &str, p: &str, ok: bool) {
+        if !self.file.asked.contains(crate::staff::AGENTS_TOO) || self.board.is_none() {
+            return;
+        }
+        let begun = self.journal.with(|j| {
+            let mut all = j.at(a).filter(|e| e["kind"] == "task.started");
+            let first = all.next()?;
+            let from = first["ts"].as_u64()?;
+            let last = all.next_back().unwrap_or(first);
+            Some((last["data"]["agent"].as_str()?.to_string(), from))
+        });
+        let Some((agent, from)) = begun else { return };
+        let mut names = p.rsplit('/').map(|n| n.split('[').next().unwrap_or(n));
+        let (task, of) = (names.next().unwrap_or(p), names.next().unwrap_or(""));
+        let op = crate::staff::Sop::Did {
+            who: crate::staff::as_agent(&agent),
+            step: format!("{of}.{task}"),
+            ms: self.clock().saturating_sub(from),
+            ok,
+        };
+        let _ = self.count_people(&format!("{a}:did"), op);
+    }
+
     /// The questions of this run that nobody is to answer any more, though
     /// nobody did: they are off the hands of those they were asked of.
     pub(super) fn uncount_withdrawn(&self, over: bool) {
@@ -15713,7 +15977,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let asked = j.of_kind("ask.waiting");
             let n = |e: &Value| e["data"]["context"]["counted"].as_u64();
             let mut all: Vec<u64> = asked.filter_map(n).collect();
-            let left = ["race.won", "block.left", "branch.stopped", "loop.enough"];
+            let left = [
+                "race.won",
+                "block.left",
+                "branch.stopped",
+                "loop.enough",
+                "ask.timeout",
+            ];
             if !over && left.iter().all(|k| j.of_kind(k).next().is_none()) {
                 return vec![];
             }

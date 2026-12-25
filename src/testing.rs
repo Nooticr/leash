@@ -1059,6 +1059,18 @@ impl Host for TestHost<'_> {
         self.open.lock().unwrap().insert(id.to_string(), holds);
     }
 
+    fn not_asked(&mut self, path: &str, attempt: u32) {
+        let part = self.begins(path, attempt);
+        let still = Stand {
+            attempt,
+            first: part,
+            part,
+            called: false,
+            before: true,
+        };
+        self.stands.lock().unwrap().insert(path.to_string(), still);
+    }
+
     fn takes(&mut self, at: (&str, &str), attempt: u32, scope: &Value) -> u64 {
         if let Some(tape) = &self.tape {
             return tape.lock().unwrap().takes(at.1);
@@ -1873,6 +1885,20 @@ fn reads_result(e: &Expr) -> bool {
     let mut read = vec![];
     crate::expr::reads(e, &mut vec![], &mut read);
     read.iter().any(|n| n == "result")
+}
+
+/// What is said to one who answers a question of this name that the run
+/// asked, and asks no more: none where it never asked it, or still does.
+fn asked_no_more(journal: &Journal, name: &str, choice: &str) -> Option<String> {
+    let named = |e: &Value| step_name(e["path"].as_str().unwrap_or("")) == name;
+    if journal.pending().iter().any(named) {
+        return None;
+    }
+    let ask = journal.of_kind("ask.waiting").filter(|e| named(e)).last()?;
+    let id = ask["data"]["id"].as_str()?;
+    let role = ask["data"]["roles"][0].as_str().unwrap_or("");
+    let mut j = Journal::of_a_test(&journal.plan, journal.events.clone());
+    j.record_answer_as(id, choice, None, role, None).err()
 }
 
 /// What is said of an `answer` no question took.
@@ -3161,6 +3187,7 @@ fn play_run<'f>(
         let was = used.clone();
         // The lines with a `when` that hold for none of those left.
         let mut dry: HashSet<usize> = HashSet::new();
+        let mut answered = false;
         for (i, step) in script {
             if used[i] && !picks(step) || dry.contains(&i) {
                 continue;
@@ -3376,6 +3403,11 @@ fn play_run<'f>(
                 // With no name, the first role that may answer does; `as finance
                 // who dana`: that person, and no other.
                 TestStep::Answer(name, choice, value, _, by) => {
+                    // What the answer above brings comes first: the run may go
+                    // on without the question this one is refused for.
+                    if answered && by.as_ref().is_some_and(|b| b.refused.is_some()) {
+                        break;
+                    }
                     let Some(ask) = next(name, &given, &gave) else {
                         // It is for a question to come: what the lines above
                         // it gave may bring that, and goes first.
@@ -3453,6 +3485,7 @@ fn play_run<'f>(
                         }
                     };
                     let took = done.is_ok();
+                    answered |= took && !crate::people::HANDS.contains(&choice.as_str());
                     if let Err(m) = as_expected(by.as_ref(), done) {
                         // Whoever they are was let: what they said may not do.
                         let again = match took && held {
@@ -3858,8 +3891,19 @@ fn play_run<'f>(
                 "`rule {rule} ...` was never reached: a test changes a rule before the run, or while it waits, and this one was {state} first"
             ));
         }
-        if let (TestStep::Answer(name, choice, ..), false) = (s, used[i]) {
-            report.failures.push(never(name, choice, s));
+        if let (TestStep::Answer(name, choice, _, _, by), false) = (s, used[i]) {
+            // Refused, as it says: it was asked, and is asked no more.
+            match by.as_ref().filter(|b| b.refused.is_some()) {
+                Some(by) => match asked_no_more(&journal, name, choice) {
+                    Some(why) => {
+                        if let Err(m) = as_expected(Some(by), Err::<(), _>(why)) {
+                            report.failures.push(format!("answer `{name}`: {m}"));
+                        }
+                    }
+                    None => report.failures.push(never(name, choice, s)),
+                },
+                None => report.failures.push(never(name, choice, s)),
+            }
         }
         if let (TestStep::AnswerQueued(tool, choice, ..), false) = (s, used[i]) {
             report.failures.push(format!(
@@ -3992,7 +4036,20 @@ fn play_run<'f>(
                             (w.to_string(), ev["data"]["args"].clone())
                         }),
                 );
-                runs_begun(file, c, &all, &scope_now(), many)
+                let part = journal.events.iter().find(|ev| {
+                    let path = ev["path"].as_str().unwrap_or("");
+                    let its = path.rsplit('/').next().unwrap_or("");
+                    let inside = path.contains('/');
+                    ev["kind"] == "workflow.started" && inside && its == c.tool
+                });
+                match part.filter(|_| many == Some(0) && all.iter().all(|(w, _)| *w != c.tool)) {
+                    // Played all the same, by a step of the run.
+                    Some(_) => Some(format!(
+                        "`{0}` was played, by the step `run {0}(...)`, as a part of this run: `begun` counts the runs begun on their own, by a `spawn`, a signal or a door. `expect !event workflow.started in {0}` says that it was not played either",
+                        c.tool
+                    )),
+                    None => runs_begun(file, c, &all, &scope_now(), many),
+                }
             }
             Expectation::Reached {
                 workflow,
@@ -4053,10 +4110,14 @@ fn play_run<'f>(
                     Ok(args) => {
                         let holds = |ev: &Value| {
                             let v = &ev["data"]["value"];
-                            args.iter().all(|(n, want)| v[*n] == *want)
+                            let part = |n: &str| if n.is_empty() { v } else { &v[n] };
+                            args.iter().all(|(n, want)| *part(n) == *want)
                         };
-                        let given: Vec<String> =
-                            args.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+                        let given = args.iter().map(|(n, v)| match n.is_empty() {
+                            true => v.to_string(),
+                            false => format!("{n}: {v}"),
+                        });
+                        let given: Vec<String> = given.collect();
                         let who = match given.is_empty() {
                             true => format!("`{}` was", c.tool),
                             false => format!("`{}({})` was", c.tool, given.join(", ")),

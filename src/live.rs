@@ -52,6 +52,8 @@ pub struct LiveHost {
     next_id: u64,
     /// What the last judge's turn took.
     judged: (u64, u64),
+    /// Why the last judge did not answer.
+    unanswered: Option<String>,
     /// The program: shared with every fork, never copied.
     file: std::sync::Arc<File>,
     /// The servers of the agents whose model runs on this machine.
@@ -493,6 +495,7 @@ impl LiveHost {
                 .build(),
             next_id: 0,
             judged: (0, 0),
+            unanswered: None,
             file: file.clone(),
             servers: Default::default(),
             shapes: Default::default(),
@@ -3962,6 +3965,73 @@ fn not_the_shops(why: String) -> String {
     format!("the checkout is not taken for the shop's: {why}")
 }
 
+impl LiveHost {
+    /// One turn of an agent whose address and model are known.
+    fn turn_at(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(kind) = req.agent.does {
+            return self.media(req, kind);
+        }
+        // A model that answers another way's question when a race is won is
+        // not waited for, nor one whose run was told to stop. (A run begun on
+        // another server is: it is told.)
+        let _race = match req.agent.provider == "remote" {
+            true => Racing::with(req.halt),
+            false => Racing::words(req.halt),
+        };
+        let _quiet = Quiet::of(req.agent.quiet.as_deref());
+        let _tries = crate::quiet::Tries::of(req.agent.tries);
+        // (Of a remote agent it is how long its run is waited for.)
+        let whole = req.agent.timeout.as_deref();
+        let _whole = crate::quiet::Answer::of(whole.filter(|_| req.agent.provider != "remote"));
+        let keyless = |m: String| {
+            match m.contains("HTTP 401 ") && req.agent.key_var().is_none() {
+            true => format!("{m}. No key was sent: this agent has a `url:` of its own, and `key: NAME` names the variable that holds the key for it"),
+            false => m,
+        }
+        };
+        match req.agent.provider.as_str() {
+            "anthropic" => self.anthropic(req).map_err(keyless),
+            "openai" => self.openai(req).map_err(keyless),
+            "http" => self.custom(req),
+            "remote" => self.remote(req),
+            // A model on this machine: its server started by the engine, then
+            // spoken to as any server of that kind, one JSON object a turn.
+            "local" => {
+                let url = self.servers.start(req.agent, self.file.pin_root())?;
+                let mut agent = req.agent.clone();
+                agent.provider = "openai".into();
+                agent.url = Some(url);
+                agent.tool_calls = Some("json".into());
+                agent.key = None;
+                let asked = TurnRequest {
+                    agent: &agent,
+                    path: req.path,
+                    task: req.task,
+                    attempt: req.attempt,
+                    turn: req.turn,
+                    system: req.system,
+                    goal: req.goal,
+                    reads: req.reads,
+                    wants: req.wants,
+                    messages: req.messages,
+                    tools: req.tools,
+                    inputs: req.inputs,
+                    scope: req.scope,
+                    stuck: req.stuck,
+                    given: req.given,
+                    key: req.key,
+                    halt: req.halt,
+                    begun: req.begun,
+                    media: req.media,
+                    same: req.same,
+                };
+                self.openai_json(&asked)
+            }
+            other => Err(format!("unknown provider `{other}`")),
+        }
+    }
+}
+
 impl Host for LiveHost {
     fn live(&self) -> bool {
         true
@@ -4160,67 +4230,19 @@ impl Host for LiveHost {
         {
             return Err(why);
         }
-        if let Some(kind) = req.agent.does {
-            return self.media(req, kind);
-        }
-        // A model that answers another way's question when a race is won is
-        // not waited for, nor one whose run was told to stop. (A run begun on
-        // another server is: it is told.)
-        let _race = match req.agent.provider == "remote" {
-            true => Racing::with(req.halt),
-            false => Racing::words(req.halt),
-        };
-        let _quiet = Quiet::of(req.agent.quiet.as_deref());
-        let _tries = crate::quiet::Tries::of(req.agent.tries);
-        // (Of a remote agent it is how long its run is waited for.)
-        let whole = req.agent.timeout.as_deref();
-        let _whole = crate::quiet::Answer::of(whole.filter(|_| req.agent.provider != "remote"));
-        let keyless = |m: String| {
-            match m.contains("HTTP 401 ") && req.agent.key_var().is_none() {
-            true => format!("{m}. No key was sent: this agent has a `url:` of its own, and `key: NAME` names the variable that holds the key for it"),
-            false => m,
-        }
-        };
-        match req.agent.provider.as_str() {
-            "anthropic" => self.anthropic(req).map_err(keyless),
-            "openai" => self.openai(req).map_err(keyless),
-            "http" => self.custom(req),
-            "remote" => self.remote(req),
-            // A model on this machine: its server started by the engine, then
-            // spoken to as any server of that kind, one JSON object a turn.
-            "local" => {
-                let url = self.servers.start(req.agent, self.file.pin_root())?;
-                let mut agent = req.agent.clone();
-                agent.provider = "openai".into();
-                agent.url = Some(url);
-                agent.tool_calls = Some("json".into());
-                agent.key = None;
-                let asked = TurnRequest {
-                    agent: &agent,
-                    path: req.path,
-                    task: req.task,
-                    attempt: req.attempt,
-                    turn: req.turn,
-                    system: req.system,
-                    goal: req.goal,
-                    reads: req.reads,
-                    wants: req.wants,
-                    messages: req.messages,
-                    tools: req.tools,
-                    inputs: req.inputs,
-                    scope: req.scope,
-                    stuck: req.stuck,
-                    given: req.given,
-                    key: req.key,
-                    halt: req.halt,
-                    begun: req.begun,
-                    media: req.media,
-                    same: req.same,
-                };
-                self.openai_json(&asked)
+        if req.agent.as_written() {
+            let agent = req.agent.here();
+            if let (Some(var), None) = (&agent.url_var, &agent.url) {
+                return Err(format!(
+                    "its `url` is what `{var}` holds, and `{var}` is not set: nothing was sent"
+                ));
             }
-            other => Err(format!("unknown provider `{other}`")),
+            return self.turn_at(&TurnRequest {
+                agent: &agent,
+                ..*req
+            });
         }
+        self.turn_at(req)
     }
 
     fn every_tool(&mut self, set: &str) -> Result<Vec<crate::whole::Named>, String> {
@@ -4450,6 +4472,7 @@ impl Host for LiveHost {
                 media: &[],
                 same: Default::default(),
             })
+            .map_err(|why| self.unanswered = Some(why))
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls
@@ -4522,6 +4545,7 @@ impl Host for LiveHost {
                 media: &kit.media,
                 same: Default::default(),
             })
+            .map_err(|why| self.unanswered = Some(why))
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls
@@ -4587,6 +4611,7 @@ impl Host for LiveHost {
                 media: &[],
                 same: Default::default(),
             })
+            .map_err(|why| self.unanswered = Some(why))
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls.iter().find(|c| c.name == "pick").and_then(|c| {
@@ -4598,6 +4623,10 @@ impl Host for LiveHost {
             })?;
             Some((n as usize, why))
         })
+    }
+
+    fn judge_silent(&mut self) -> Option<String> {
+        self.unanswered.take()
     }
 
     fn judge_tokens(&mut self) -> (u64, u64) {
