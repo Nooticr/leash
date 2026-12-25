@@ -2416,13 +2416,12 @@ pub fn fmt_event(ev: &Value) -> String {
         }
         "uuid.made" | "now.read" | "run.named" | "env.read" => s(&d["value"]),
         "version.read" => s(&d["value"]).chars().take(12).collect(),
-        "events.counted" | "random.drawn" | "turn.given" | "least.given" | "worked.counted" => {
-            match &d["value"] {
-                Value::String(s) => s.clone(),
-                Value::Array(all) => format!("of {}", all.len()),
-                v => v.to_string(),
-            }
-        }
+        "events.counted" | "random.drawn" | "turn.given" | "least.given" | "worked.counted"
+        | "present.read" => match &d["value"] {
+            Value::String(s) => s.clone(),
+            Value::Array(all) => format!("of {}", all.len()),
+            v => v.to_string(),
+        },
         "mandate.signed" => format!(
             "{} for checkout {}: {}",
             s(&d["total"]),

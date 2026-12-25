@@ -863,6 +863,48 @@ fn by_hand(
     crate::keep_admin::act_at(file, board, &h.queue, &text(&h.id)?, &h.what, &hand, now)
 }
 
+/// The runs before this one that still wait, each with its own time: counted
+/// from when it began. `now`: this one's, and when this one began.
+fn asleep(all: &mut [Asleep], now: u64) -> impl Iterator<Item = (&mut Journal, u64)> {
+    all.iter_mut().map(move |a| {
+        let at = now.saturating_sub(a.began);
+        (&mut a.journal, at)
+    })
+}
+
+/// Somebody is away, or back, as the test says it: what they have in hand in
+/// these runs, and on the queues, is handed on.
+fn away(
+    file: &File,
+    board: &dyn crate::board::Board,
+    a: &crate::ast::AwayLine,
+    journals: &mut [(&mut Journal, u64)],
+    now: u64,
+) -> Result<(), String> {
+    let me = a.by.as_ref().map(|b| {
+        let role = b.role.as_deref().unwrap_or("");
+        crate::people::Person::new(role, Some(&b.who))
+    });
+    if a.back {
+        return crate::away::returns(file, board, &a.who, &me, now).map(|_| ());
+    }
+    let leave = crate::away::Leave {
+        who: &a.who,
+        until: crate::away::back_at(file, a.until.as_deref(), a.long.as_deref(), now)?,
+        cover: a.cover.as_deref(),
+        fresh: a.fresh,
+        me,
+    };
+    let mark = crate::away::leaves(file, board, &leave, now)?;
+    let marks = crate::away::all(board, now);
+    for (j, its) in journals.iter_mut() {
+        let done = crate::away::hand_on(j, file, &marks, None, a.fresh, *its);
+        crate::away::counted(j, board, &done, now);
+    }
+    crate::away::items(file, board, &mark, a.fresh, now);
+    Ok(())
+}
+
 /// What a person did, held to what the line says of it: that it is taken, or
 /// `refused "for these words"`.
 fn as_expected<T>(by: Option<&crate::ast::By>, done: Result<T, String>) -> Result<(), String> {
@@ -2257,7 +2299,7 @@ fn is_for_these(lines: &[TestStep], journal: &Journal, before: &[Value]) -> bool
             TestStep::Answer(name, ..) | TestStep::Always(name, ..) => asks(name),
             TestStep::Signal(name, ..) => hears(name),
             TestStep::Webhook(_) => !waits.is_empty(),
-            TestStep::ItemHand(_) => !waits.is_empty() || !asked.is_empty(),
+            TestStep::ItemHand(_) | TestStep::Away(_) => !waits.is_empty() || !asked.is_empty(),
             TestStep::Cancel(..) => !asked.is_empty(),
             _ => false,
         })
@@ -2566,7 +2608,8 @@ fn play_run<'f>(
                         // them is looked at when the step is reached.
                         let any = match made {
                             Some(u) => {
-                                u.of_list().is_some() || u.what == crate::ast::Making::Worked
+                                use crate::ast::Making::{Present, Worked};
+                                u.of_list().is_some() || matches!(u.what, Present | Worked)
                             }
                             None => crate::memory::given_by(file, name).is_some(),
                         };
@@ -2627,6 +2670,7 @@ fn play_run<'f>(
             | TestStep::Later(_)
             | TestStep::Signal(..)
             | TestStep::ItemHand(..)
+            | TestStep::Away(..)
             | TestStep::Webhook(..)
             | TestStep::Cancel(..) => break,
             _ => {}
@@ -2711,6 +2755,13 @@ fn play_run<'f>(
                 used[i] = true;
                 if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, start)) {
                     fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
+                }
+            }
+            TestStep::Away(a) if a.early => {
+                used[i] = true;
+                let done = away(file, &*board, a, &mut [], start);
+                if let Err(m) = as_expected(a.by.as_ref(), done) {
+                    fail(&mut report, format!("away {}: {m}", a.who));
                 }
             }
             _ => {}
@@ -3259,6 +3310,23 @@ fn play_run<'f>(
                     }
                     break;
                 }
+                // Somebody is away from now on, or there again.
+                TestStep::Away(a) => {
+                    if moved {
+                        break;
+                    }
+                    used[i] = true;
+                    moved = true;
+                    let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+                    let others = children.iter_mut().map(|c| (&mut c.1, now));
+                    let mut all = vec![(&mut journal, now)];
+                    all.extend(others.chain(asleep(&mut world.asleep, now + start)));
+                    let done = as_expected(a.by.as_ref(), away(file, &*board, a, &mut all, now));
+                    if let Err(m) = done {
+                        fail(&mut report, format!("away {}: {m}", a.who));
+                    }
+                    break;
+                }
                 // A person works an item while the run waits.
                 TestStep::ItemHand(h) => {
                     if moved {
@@ -3489,7 +3557,13 @@ fn play_run<'f>(
                                 _ => with.note = words,
                             }
                             let me = crate::people::Person::new(role, who);
-                            let done = journal.record_hand(&id, choice, &me, &with);
+                            let away = || crate::away::all(&*board, with.at.unwrap_or(0));
+                            let there = match (choice.as_str(), with.to) {
+                                ("pass", Some(to)) => crate::away::not_there(&away(), to),
+                                _ => Ok(()),
+                            };
+                            let done =
+                                there.and_then(|_| journal.record_hand(&id, choice, &me, &with));
                             let open = journal.pending();
                             let its = open.iter().find(|q| q["data"]["id"] == *id);
                             crate::staff::moved(&*board, its, with.at.unwrap_or(0));
@@ -3537,6 +3611,15 @@ fn play_run<'f>(
     // never waited for): a handoff whose time passes escalates, and the runs
     // before this one that still wait go on when their time has come.
     for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Away(a), false, false) = (s, used[i], matches!(outcome, Outcome::Waiting))
+        {
+            used[i] = true;
+            let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+            let mut all: Vec<_> = asleep(&mut world.asleep, now + start).collect();
+            if let Err(m) = as_expected(a.by.as_ref(), away(file, &*board, a, &mut all, now)) {
+                fail(&mut report, format!("away {}: {m}", a.who));
+            }
+        }
         // A person works what the run left them.
         if let (TestStep::ItemHand(h), false, false) =
             (s, used[i], matches!(outcome, Outcome::Waiting))
@@ -3973,6 +4056,7 @@ fn play_run<'f>(
                     | TestStep::AnswerQueued(..)
                     | TestStep::Signal(..)
                     | TestStep::ItemHand(..)
+                    | TestStep::Away(..)
                     | TestStep::Webhook(..)
                     | TestStep::Cancel(..)
             );

@@ -17,6 +17,7 @@ pub mod ap2;
 pub mod ast;
 pub mod audit;
 pub mod autonomy;
+pub mod away;
 mod bell;
 mod beside;
 pub mod board;
@@ -3022,6 +3023,10 @@ pub fn hand(
     let mut j = Journal::existing_for_writing(journal)?;
     if j.events.is_empty() {
         return Err(format!("{journal}: no run in this journal"));
+    }
+    if let ("pass", Some(to)) = (what, with.to) {
+        let board = board::FileBoard(beside_run(journal).join("board.json"));
+        away::not_there(&away::all(&board, crate::inbox::now_ms()), to)?;
     }
     j.record_hand(id, what, me, with)?;
     let open = j.pending();

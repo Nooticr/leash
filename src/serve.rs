@@ -4543,6 +4543,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
         ("GET", ["worklist"]) => worklist(server, &stream, &req, false),
         // The first of it, and theirs from now on.
         ("POST", ["worklist", "next"]) => worklist(server, &stream, &req, true),
+        ("GET" | "POST", ["worklist", "away"]) | ("POST", ["worklist", "back"]) => {
+            let (status, body) = away(server, &req, segments[1] == "back");
+            respond(&stream, status, &body)
+        }
         (_, ["locks", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
@@ -6054,29 +6058,87 @@ fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> s
     }
 }
 
-/// The runs a worklist goes through: the id and the journal of each.
-fn runs_looked_at(
-    server: &Arc<Server>,
-    req: &Request,
-    look: &crate::worklist::Look,
-) -> Vec<(String, String)> {
+/// `GET /worklist/away`: who is away. `POST /worklist/away` `{name, until,
+/// for, cover, fresh, as, who}`, `POST /worklist/back` `{name, as, who}`.
+fn away(server: &Arc<Server>, req: &Request, back: bool) -> (u16, Value) {
+    let file = &server.program.file;
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let now = crate::inbox::now_ms();
+    if req.method == "GET" {
+        let all = crate::away::all(&board, now);
+        let all: Vec<Value> = all.iter().map(crate::away::Mark::shown).collect();
+        return (200, json!({ "away": all }));
+    }
+    let b = &req.body;
+    let of = |k: &str| b[k].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let Some(who) = of("name") else {
+        return (400, json!({"error": "say who is meant: `name`"}));
+    };
+    let me = of("as").map(|role| crate::people::Person::new(role, of("who")));
+    if me.is_none() {
+        let why = "say who says so: `as`, their role, and `who`, their name";
+        return (400, json!({ "error": why }));
+    }
+    if back {
+        return match crate::away::returns(file, &board, who, &me, now) {
+            Ok(was) => (200, json!({"who": who, "was_away": was})),
+            Err(m) => (400, json!({ "error": m })),
+        };
+    }
+    let done = crate::away::back_at(file, of("until"), of("for"), now).and_then(|until| {
+        let leave = crate::away::Leave {
+            who,
+            until,
+            cover: of("cover"),
+            fresh: b["fresh"] == true,
+            me,
+        };
+        // In every run, whoever says so: the questions of one they may not
+        // watch are handed on, and not told of.
+        let runs: Vec<(String, String)> = journals(server);
+        let mut done = crate::away::goes(file, &board, &runs, &leave, now)?;
+        for k in ["moved", "left"] {
+            if let Some(all) = done[k].as_array_mut() {
+                all.retain(|one| match one["run"].as_str() {
+                    Some(run) => readable(server, run, req).is_ok(),
+                    None => true,
+                });
+            }
+        }
+        Ok(done)
+    });
+    match done {
+        Ok(done) => (200, done),
+        Err(m) => (400, json!({ "error": m })),
+    }
+}
+
+/// The id and the journal of every run.
+fn journals(server: &Arc<Server>) -> Vec<(String, String)> {
     let all = std::fs::read_dir(&server.runs).into_iter().flatten();
     let mut ids: Vec<String> = all
         .flatten()
         .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".jsonl")?.to_string()))
         .collect();
     ids.sort();
+    let of = |id: String| journal_path(server, &id).map(|p| (id, p));
+    ids.into_iter().filter_map(of).collect()
+}
+
+/// The runs a worklist goes through: the id and the journal of each.
+fn runs_looked_at(
+    server: &Arc<Server>,
+    req: &Request,
+    look: &crate::worklist::Look,
+) -> Vec<(String, String)> {
     // Whoever is asked sees the question, whether they may watch the rest of
     // the run or not.
-    let may = |id: String| {
-        let path = match readable(server, &id, req) {
-            Ok(path) => Some(path),
-            Err((403, _)) if look.role.is_some() => journal_path(server, &id),
-            Err(_) => None,
-        };
-        path.map(|p| (id, p))
+    let may = |(id, path): (String, String)| match readable(server, &id, req) {
+        Ok(path) => Some((id, path)),
+        Err((403, _)) if look.role.is_some() => Some((id, path)),
+        Err(_) => None,
     };
-    ids.into_iter().filter_map(may).collect()
+    journals(server).into_iter().filter_map(may).collect()
 }
 
 /// How long whoever has answered waits for the next question of their case:

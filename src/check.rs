@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 175] = [
+pub const EVENT_KINDS: [&str; 176] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -213,6 +213,7 @@ pub const EVENT_KINDS: [&str; 175] = [
     "turn.given",
     "least.given",
     "worked.counted",
+    "present.read",
     "run.named",
     "version.read",
     "env.read",
@@ -4723,6 +4724,7 @@ impl<'a> Checker<'a> {
                 // That somebody is not let is something expected.
                 TestStep::Answer(.., Some(by)) => by.refused.is_some(),
                 TestStep::ItemHand(h) => h.by.refused.is_some(),
+                TestStep::Away(a) => a.by.as_ref().is_some_and(|b| b.refused.is_some()),
                 _ => false,
             }) {
                 self.err(t.line, format!("test \"{}\" expects nothing", t.name));
@@ -8555,6 +8557,7 @@ impl<'a> Checker<'a> {
             ("in_turn", "let who = in_turn(team)"),
             ("least_busy", "let who = least_busy(team)"),
             ("worked", "let all = worked(team)"),
+            ("present", "let here = present(team)"),
             ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),

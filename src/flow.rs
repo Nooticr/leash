@@ -531,7 +531,7 @@ impl<'f> Walk<'f> {
                 | Step::Post(_)
                 | Step::Stop(_) => {}
                 Step::Made(u) => {
-                    if let Some(list) = u.of_list() {
+                    if let Some(list) = u.of_list().or(u.some_of()) {
                         let from = self.from(list, top, u.line);
                         self.give(node(&u.name), from);
                     }

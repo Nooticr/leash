@@ -5541,8 +5541,10 @@ impl<'s> Parser<'s> {
                 }
                 if before.is_empty() {
                     for s in &mut t.steps {
-                        if let TestStep::ItemHand(h) = s {
-                            h.early = true;
+                        match s {
+                            TestStep::ItemHand(h) => h.early = true,
+                            TestStep::Away(a) => a.early = true,
+                            _ => {}
                         }
                     }
                 }
@@ -5970,6 +5972,10 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(1), Tok::Ident(w) if w != "as")
             {
                 t.steps.push(self.item_hand(l)?);
+            } else if (self.is_kw("away") || self.is_kw("back"))
+                && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_))
+            {
+                t.steps.push(self.away_line(l)?);
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
                 self.bump();
                 self.bump();
@@ -6095,7 +6101,7 @@ impl<'s> Parser<'s> {
                 );
             } else {
                 return self.err(
-                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
+                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `away`, `back`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
                 );
             }
         }
@@ -11459,7 +11465,13 @@ impl<'s> Parser<'s> {
         }
         // `let id = uuid()`, `let at = now()`: made once, and read back like
         // any other step; unless the program has a function of that name.
-        let drawn = [Making::Chance, Making::Turn, Making::Least, Making::Worked];
+        let drawn = [
+            Making::Chance,
+            Making::Turn,
+            Making::Least,
+            Making::Worked,
+            Making::Present,
+        ];
         let drawn = drawn.into_iter().find(|w| {
             self.is_kw(w.word())
                 && matches!(self.peek_n(1), Tok::Sym("("))
@@ -11492,6 +11504,9 @@ impl<'s> Parser<'s> {
                     ),
                     Making::Worked => format!(
                         "line {line}: `worked` gives how much each of a list of people has open and has done, and is a step of its own: `let {name} = worked(team)`; what is made of it is on the next line, `{name}.sort_by(p => p.open)`"
+                    ),
+                    Making::Present => format!(
+                        "line {line}: `present` gives those of a list of people who are not away, and is a step of its own: `let {name} = present(team)`; what is made of it is on the next line, `if {name}.len == 0 {{ ... }}`"
                     ),
                     Making::Turn => format!(
                         "line {line}: `in_turn` gives one of a list, the one it gave longest ago, and is a step of its own: `let {name} = in_turn(team)`; what is made of it is on the next line"
@@ -14438,6 +14453,46 @@ impl<'s> Parser<'s> {
             early: false,
             line,
         })))
+    }
+
+    /// `away "ana" until "2027-01-05" cover "ben" as manager who max`, in a
+    /// test, or `back "ana"`.
+    fn away_line(&mut self, line: usize) -> PResult<TestStep> {
+        let back = self.ident()? == "back";
+        let mut a = AwayLine {
+            who: self.person()?,
+            until: None,
+            long: None,
+            cover: None,
+            fresh: false,
+            back,
+            by: None,
+            early: false,
+            line,
+        };
+        while !back {
+            if a.until.is_none() && self.eat_kw("until") {
+                a.until = Some(self.string()?);
+            } else if a.long.is_none() && self.eat_kw("for") {
+                match self.bump() {
+                    Tok::Dur(d) => a.long = Some(d),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `for` says how long they are away: `away \"{}\" for 3d`",
+                            a.who
+                        ))
+                    }
+                }
+            } else if a.cover.is_none() && self.eat_kw("cover") {
+                a.cover = Some(self.person()?);
+            } else if !a.fresh && self.eat_kw("fresh") {
+                a.fresh = true;
+            } else {
+                break;
+            }
+        }
+        a.by = self.by_whom("away")?;
+        Ok(TestStep::Away(Box::new(a)))
     }
 
     /// `(case.handler, not starter)`, after the role that is asked: which of

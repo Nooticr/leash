@@ -3715,6 +3715,23 @@ impl ItemHand {
     }
 }
 
+/// `away "ana" until "2027-01-05" cover "ben"`, `away "ana" for 3d`, `back
+/// "ana"`, in a test.
+#[derive(Debug, Clone)]
+pub struct AwayLine {
+    pub who: String,
+    pub until: Option<String>,
+    pub long: Option<String>,
+    pub cover: Option<String>,
+    pub fresh: bool,
+    pub back: bool,
+    /// Who says so.
+    pub by: Option<By>,
+    /// Written above the first `run` of its test: so before it begins.
+    pub early: bool,
+    pub line: usize,
+}
+
 /// One of the people a question names: `case.handler`, `starter`, `not
 /// work(first).who`.
 #[derive(Debug, Clone)]
@@ -4195,6 +4212,8 @@ pub enum Making {
     Least,
     /// `worked(team)`: how much each of a list has open, and has done.
     Worked,
+    /// `present(team)`: those of a list who are not away.
+    Present,
     /// `run_id()`: the name the run goes by, as in `/runs/ID`.
     Run,
     /// `run_version()`: the plan of the program the run is of.
@@ -4213,6 +4232,7 @@ impl Making {
             Making::Turn => "in_turn",
             Making::Least => "least_busy",
             Making::Worked => "worked",
+            Making::Present => "present",
             Making::Run => "run_id",
             Making::Version => "run_version",
             Making::Setting => "env",
@@ -4228,6 +4248,7 @@ impl Making {
             Making::Turn => "turn.given",
             Making::Least => "least.given",
             Making::Worked => "worked.counted",
+            Making::Present => "present.read",
             Making::Run => "run.named",
             Making::Version => "version.read",
             Making::Setting => "env.read",
@@ -4260,6 +4281,11 @@ pub struct Made {
 }
 
 impl Made {
+    /// The list it gives some of (`present`).
+    pub fn some_of(&self) -> Option<&Expr> {
+        self.args.first().filter(|_| self.what == Making::Present)
+    }
+
     /// The list it gives one of.
     pub fn of_list(&self) -> Option<&Expr> {
         match self.what {
@@ -4270,10 +4296,10 @@ impl Made {
         }
     }
 
-    /// The type of what is made; None: that of the items of its list.
+    /// The type of what is made; None: that of its list, or of the items of it.
     pub fn ty(&self) -> Option<Type> {
         match self.what {
-            _ if self.of_list().is_some() => None,
+            _ if self.of_list().is_some() || self.some_of().is_some() => None,
             what => Some(what.ty()),
         }
     }
@@ -5850,6 +5876,9 @@ pub enum TestStep {
     /// `close fixes "A-17" done "mended" as clerk who ana`: while the run
     /// waits, or once it has ended, a person works an item of a queue.
     ItemHand(Box<ItemHand>),
+    /// `away "ana" cover "ben"`: while the run waits, or before it, somebody
+    /// is away from now on.
+    Away(Box<AwayLine>),
     /// `webhook "/stripe" "invoice.paid" { ... }`: while the run waits, this
     /// call of another service arrives.
     Webhook(HookCall),
@@ -5993,6 +6022,7 @@ impl TestStep {
                 | TestStep::Later(..)
                 | TestStep::Signal(..)
                 | TestStep::ItemHand(..)
+                | TestStep::Away(..)
                 | TestStep::Webhook(..)
                 | TestStep::Cancel(..)
         )

@@ -2031,7 +2031,7 @@ impl<'a> Typer<'a> {
         );
     }
 
-    /// What `worked` and `least_busy` are given: the names of people, or
+    /// What `worked`, `least_busy` and `present` are given: the names of people, or
     /// records that have one.
     fn people_listed(&mut self, got: &Ty, word: &str, line: usize) {
         let Some(t) = got else { return };
@@ -7075,6 +7075,12 @@ impl<'a> Typer<'a> {
                         _ => None,
                     };
                     bind(scopes, &u.name, ty, None);
+                    return;
+                }
+                if let Some(list) = u.some_of() {
+                    let got = self.expr(list, scopes, &mut vec![], u.line);
+                    self.people_listed(&got, u.what.word(), u.line);
+                    bind(scopes, &u.name, got, None);
                     return;
                 }
                 if let (Making::Worked, Some(e)) = (u.what, u.args.first()) {

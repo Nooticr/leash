@@ -531,7 +531,10 @@ pub fn act_at(
         }
         crate::staff::says(file, hand.role, who)?;
         if ["pass", "share"].contains(&what) {
-            crate::people::handed_to(Some(file), &of_these, what, hand.to)?;
+            let to = crate::people::handed_to(Some(file), &of_these, what, hand.to)?;
+            if what == "pass" {
+                crate::away::not_there(&crate::away::all(board, now), &to)?;
+            }
         }
     } else if theirs && !["release", "close"].contains(&what) {
         return Err(format!(

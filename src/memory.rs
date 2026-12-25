@@ -552,14 +552,14 @@ pub fn one_of(f: &File, wanted: impl Fn(&crate::ast::Hold) -> bool) -> Option<&c
 /// What the program makes of that name that a test may say: `let id =
 /// uuid()`, `let n = random(1, 6)`, `let me = run_id()`.
 pub fn made<'a>(f: &'a File, name: &str) -> Option<&'a crate::ast::Made> {
-    use crate::ast::Making::{Chance, Id, Least, Run, Setting, Turn, Version, Worked};
+    use crate::ast::Making::{Chance, Id, Least, Present, Run, Setting, Turn, Version, Worked};
     fn walk<'a>(steps: &'a [Step], name: &str) -> Option<&'a crate::ast::Made> {
         steps.iter().find_map(|s| {
             match s {
                 Step::Made(u)
                     if matches!(
                         u.what,
-                        Id | Chance | Turn | Least | Worked | Run | Version | Setting
+                        Id | Chance | Turn | Least | Worked | Present | Run | Version | Setting
                     ) && u.name == name =>
                 {
                     return Some(u)

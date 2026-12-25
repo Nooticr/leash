@@ -566,6 +566,17 @@ fn of_test(file: &File, t: &TestDecl, errs: &mut Vec<String>) {
         let (by, line) = match s {
             TestStep::Answer(.., Some(by)) => (by, t.line),
             TestStep::ItemHand(h) => (&h.by, h.line),
+            TestStep::Away(a) => {
+                if a.by.as_ref().is_none_or(|b| b.refused.is_none()) {
+                    for who in std::iter::once(&a.who).chain(&a.cover) {
+                        say(a.line, known(file, "", who));
+                    }
+                }
+                match &a.by {
+                    Some(by) => (by, a.line),
+                    None => continue,
+                }
+            }
             _ => continue,
         };
         // What is written to be refused may be a stranger's.
@@ -699,7 +710,7 @@ fn of_one<'a>(m: &'a mut Section, who: &str) -> &'a mut Value {
     by.entry(key(who)).or_insert_with(|| json!({}))
 }
 
-fn key(who: &str) -> String {
+pub(crate) fn key(who: &str) -> String {
     who.trim().to_lowercase()
 }
 

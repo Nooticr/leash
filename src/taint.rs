@@ -2135,6 +2135,7 @@ impl<'f> Taint<'f> {
                     // One of a list comes from where the list does.
                     let v = match u.of_list() {
                         Some(_) => self.item(&of),
+                        None if u.some_of().is_some() => of,
                         None => V {
                             t: T::default(),
                             ty: u.ty(),

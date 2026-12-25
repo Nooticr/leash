@@ -903,6 +903,7 @@ pub fn to_work(
     whose: &Whose,
 ) -> Result<Vec<Value>, String> {
     let mut out = vec![];
+    let away = crate::away::all(board, crate::inbox::now_ms());
     for q in file.queues.iter().filter(|q| !q.people.is_empty()) {
         let looks = whose.role.is_some_and(|r| q.seen.iter().any(|p| p == r));
         let works = whose.role.is_none_or(|r| q.people.iter().any(|p| p == r));
@@ -912,7 +913,8 @@ pub fn to_work(
         let items = crate::keep_admin::items(file, board, &q.name, None)?;
         for mut i in items.as_array().cloned().unwrap_or_default() {
             let holder = i["in_hand"]["who"].as_str().unwrap_or("");
-            let assigned = i["assignee"].as_str().unwrap_or("");
+            let assigned = whose_now(&away, i["assignee"].as_str().unwrap_or(""));
+            let assigned = assigned.as_str();
             let theirs = match (i["state"].as_str().unwrap_or(""), whose.who) {
                 ("done" | "blocked", _) => false,
                 ("taken", None) => true,
@@ -934,6 +936,15 @@ pub fn to_work(
         }
     }
     Ok(out)
+}
+
+/// Whom an item is for that is assigned to this one: to whoever stands in
+/// for them while they are away, and to anyone where nobody does.
+fn whose_now(away: &[crate::away::Mark], assigned: &str) -> String {
+    match crate::away::mark_of(away, assigned) {
+        None => assigned.to_string(),
+        Some(_) => crate::away::cover_of(away, assigned).unwrap_or_default(),
+    }
 }
 
 /// What a person does with an item of a queue that is `for` their role.
@@ -981,6 +992,7 @@ pub(crate) fn on_item(
         taken_early,
     };
     let (queue, id, who) = (p.queue.as_str(), p.id.as_str(), p.who.as_str());
+    let away = crate::away::on_board(m, now);
     let all = items(m, queue);
     let held = all.values().filter(|i| crate::keep::at_work(i)).count();
     let full = p.wip.filter(|w| held >= *w).map(|_| {
@@ -1103,6 +1115,8 @@ pub(crate) fn on_item(
                 if mine {
                     return Ok(json!({"id": id, "state": "taken", "by": who}));
                 }
+                // Whoever stands in for one who is away does it, or anyone.
+                let assigned = whose_now(&away, &assigned);
                 let theirs = [p.role.as_str(), who]
                     .iter()
                     .any(|n| one_name(n, &assigned));

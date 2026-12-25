@@ -533,6 +533,8 @@ pub enum Op {
     Lock(crate::lock::Lop),
     /// How much each person has open, and has done (`staff.rs`).
     Staff(crate::staff::Sop),
+    /// Who is away, and who stands in for them (`away.rs`).
+    Away(crate::away::Aop),
     /// The agents that are left alone for a while (`rest.rs`).
     Rest(crate::rest::Rop),
 }
@@ -546,6 +548,7 @@ impl Op {
             Op::Memory(m) => m.changes(),
             Op::Lock(l) => l.changes(),
             Op::Staff(s) => s.changes(),
+            Op::Away(a) => !matches!(a, crate::away::Aop::All),
             Op::Rest(r) => r.changes(),
             Op::Notes { .. }
             | Op::Holders { .. }
@@ -658,6 +661,7 @@ impl Op {
             }
             Op::Person(p) => {
                 let mut all = item(&p.queue, &p.id);
+                all.push(part(&["people", "away"]));
                 if p.wip.is_some() {
                     all.extend(such(&|q, it| *q == p.queue && it["state"] == "taken"));
                 }
@@ -681,6 +685,7 @@ impl Op {
             Op::Memory(m) => m.parts(),
             Op::Turn { of, .. } => vec![part(&["turns", of])],
             Op::Lock(_) => vec![part(&["locks"])],
+            Op::Away(_) => vec![part(&["people", "away"])],
             Op::Rest(r) => vec![part(&["rests", r.agent()])],
             Op::Staff(s) => {
                 let below = |p: &Vec<String>| {
@@ -1637,6 +1642,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
         }
         Op::Person(p) => crate::people::on_item(m, p, now),
         Op::Staff(s) => crate::staff::apply(m, s, now),
+        Op::Away(a) => crate::away::apply(m, a, now),
         Op::Rest(r) => crate::rest::apply(m, r, now),
         Op::ItemRelease { queue, id, who } | Op::ItemReady { queue, id, who } => {
             let ready = matches!(op, Op::ItemReady { .. });

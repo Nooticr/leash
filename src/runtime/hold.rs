@@ -694,6 +694,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(said) => said,
                         None => self.worked(u)?,
                     },
+                    Making::Present => match self.host.given_whole(&u.name) {
+                        Some(said) => said,
+                        None => {
+                            let all = self.eval(&u.args[0]).map_err(Stop::Failed)?;
+                            let all = all.as_array().cloned().unwrap_or_default();
+                            json!(self
+                                .there(&all)
+                                .into_iter()
+                                .map(|i| &all[i])
+                                .collect::<Vec<_>>())
+                        }
+                    },
                     Making::Chance => {
                         let mut ends = [0i64; 2];
                         for (end, e) in ends.iter_mut().zip(&u.args) {
@@ -773,6 +785,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .map_err(fail)
     }
 
+    /// Which of a list are there: those whose name is nobody's who is away.
+    fn there(&self, all: &[Value]) -> Vec<usize> {
+        let away = match &self.board {
+            Some(board) => crate::away::all(&**board, self.clock()),
+            None => vec![],
+        };
+        let name = |v: &Value| crate::staff::name_of(v).map(String::from);
+        let gone = |v: &Value| name(v).is_some_and(|n| crate::away::mark_of(&away, &n).is_some());
+        (0..all.len()).filter(|i| !gone(&all[*i])).collect()
+    }
+
     fn names_of(all: &[Value]) -> Result<Vec<String>, String> {
         let one = |v: &Value| {
             crate::staff::name_of(v)
@@ -807,11 +830,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ))
             });
         }
+        // Of those who are there; of all, where nobody is.
+        let there = match self.there(&all) {
+            none if none.is_empty() => (0..all.len()).collect(),
+            there => there,
+        };
+        let keys: Vec<&Value> = there.iter().map(|i| &keys[*i]).collect();
         let nth = match (u.what, self.board.clone()) {
             (Making::Turn, Some(board)) => {
                 let op = crate::keep::Op::Turn {
                     of: crate::memory::place_of(file, u),
-                    among: keys.iter().map(Value::to_string).collect(),
+                    among: keys.iter().map(|k| k.to_string()).collect(),
                 };
                 // Asked again by a run that died before it wrote it down, it
                 // is told what it was told then.
@@ -821,6 +850,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             (Making::Least, _) => {
                 let among = Self::names_of(&all).map_err(fail)?;
+                let among = there.iter().map(|i| among[*i].clone()).collect();
                 self.uncount_withdrawn(false);
                 let op = crate::staff::Sop::Least { among };
                 let out = self.count_people(&format!("{a}:given"), op).map_err(fail)?;
@@ -834,10 +864,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             _ => {
                 let seed = self.no_sleep.then(|| self.seed(a));
-                let last = all.len() as i64 - 1;
+                let last = there.len() as i64 - 1;
                 crate::uuid::between(0, last, seed.as_deref()).map_err(fail)? as usize
             }
         };
+        let nth = there.get(nth).copied().unwrap_or(0);
         Ok(all.into_iter().nth(nth).unwrap_or(Value::Null))
     }
 

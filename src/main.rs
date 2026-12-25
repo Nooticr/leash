@@ -374,6 +374,13 @@ const USAGE: &str = "leash: a workflow language for agents
   leash next   <program> --as ROLE --who NAME [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
                 [--step NAME] [--where COND] [--sort ...] [--begin yes] [--runs DIR] [--json yes]
                                          the first of them that nobody has, theirs from now on
+  leash away   <program> [NAME [--until DATE | --for 3d] [--cover NAME] [--fresh yes]] [--as ROLE --who NAME]
+                [--runs DIR] [--json yes]
+                                         somebody is away: what they have in hand goes to who stands in for
+                                         them (`--cover`) or back to all it is for, and so does what is put
+                                         to them; with no NAME, who is away now
+  leash back   <program> NAME [--as ROLE --who NAME] [--runs DIR]
+                                         they are there again
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
                                          lets go of one whose run died and will not be played again
@@ -814,6 +821,10 @@ fn real_main() -> i32 {
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("worklist") if pos.len() == 2 => cmd_worklist(&pos[1], &flags, false),
         Some("next") if pos.len() == 2 => cmd_worklist(&pos[1], &flags, true),
+        Some("away") if matches!(pos.len(), 2 | 3) => {
+            cmd_away(&pos[1], pos.get(2).map(String::as_str), &flags)
+        }
+        Some("back") if pos.len() == 3 => cmd_back(&pos[1], &pos[2], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], Some(&pos[2]), &flags),
         Some("cancel") if pos.len() == 2 => cmd_cancel(&pos[1], None, &flags),
         Some(word @ ("pause" | "resume")) if pos.len() == 2 || pos.len() == 3 => {
@@ -6207,6 +6218,84 @@ fn cmd_worklist(program: &str, flags: &HashMap<String, String>, next: bool) -> R
     }
     for v in &all {
         println!("{}", worklist::shown(v));
+    }
+    Ok(0)
+}
+
+/// Who says it, where somebody does: a role and a name.
+fn said_by(flags: &HashMap<String, String>) -> Result<Option<leash::people::Person<'_>>, String> {
+    let (role, who) = (flags.get("as"), flags.get("who").map(String::as_str));
+    match (role, who) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err("`--who` goes with `--as ROLE`: as what they say it".into()),
+        (Some(role), who) => Ok(Some(leash::people::Person::new(role, who))),
+    }
+}
+
+/// `leash away . ana --until 2027-01-05 --cover ben`; with no name, who is
+/// away now.
+fn cmd_away(
+    program: &str,
+    who: Option<&str>,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    let program = load(program)?;
+    let dir = flags.get("runs").map_or("runs", String::as_str);
+    let dir = std::path::Path::new(dir);
+    let board = leash::board::FileBoard(dir.join("board.json"));
+    let now = leash::inbox::now_ms();
+    let json = flag_on(flags, "json");
+    let text = |k: &str| flags.get(k).map(String::as_str);
+    let Some(who) = who else {
+        let all = leash::away::all(&board, now);
+        if json {
+            let all: Vec<_> = all.iter().map(leash::away::Mark::shown).collect();
+            println!("{}", serde_json::json!({ "away": all }));
+            return Ok(0);
+        }
+        if all.is_empty() {
+            println!("nobody is away");
+        }
+        for m in &all {
+            let cover = m.cover.as_ref().map(|c| format!(", {c} stands in"));
+            println!("{}{}", m.said(), cover.unwrap_or_default());
+        }
+        return Ok(0);
+    };
+    let leave = leash::away::Leave {
+        who,
+        until: leash::away::back_at(&program.file, text("until"), text("for"), now)?,
+        cover: text("cover"),
+        fresh: flag_on(flags, "fresh"),
+        me: said_by(flags)?,
+    };
+    let runs = journals_of(dir);
+    let done = leash::away::goes(&program.file, &board, &runs, &leave, now)?;
+    if json {
+        println!("{done}");
+        return Ok(0);
+    }
+    let until = done["until"].as_str().map(|t| format!(" until {t}"));
+    println!(
+        "{} is away{}",
+        done["who"].as_str().unwrap_or(who),
+        until.unwrap_or_default()
+    );
+    for line in leash::away::told(&done) {
+        println!("{line}");
+    }
+    Ok(0)
+}
+
+/// `leash back . ana`.
+fn cmd_back(program: &str, who: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(program)?;
+    let dir = flags.get("runs").map_or("runs", String::as_str);
+    let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+    let now = leash::inbox::now_ms();
+    match leash::away::returns(&program.file, &board, who, &said_by(flags)?, now)? {
+        true => println!("{who} is back"),
+        false => println!("{who} was not away"),
     }
     Ok(0)
 }

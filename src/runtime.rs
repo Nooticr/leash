@@ -1685,6 +1685,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 crate::staff::moved(&**board, now_its, now);
             }
         }
+        self.stands_in(a);
+    }
+
+    /// A question that is in the hands of somebody away goes to whoever
+    /// stands in for them, or back to all it is for.
+    fn stands_in(&mut self, a: &str) {
+        let Some(board) = self.board.clone().filter(|_| self.halted().is_none()) else {
+            return;
+        };
+        let its = |j: &mut Journal| j.pending_at(std::iter::once(a), |_| true);
+        let open = self.journal.with(its);
+        if !open.iter().any(|q| crate::staff::whose(q).is_some()) {
+            return;
+        }
+        let now = self.clock();
+        let marks = crate::away::all(&*board, now);
+        if marks.is_empty() {
+            return;
+        }
+        let (file, frozen) = (self.file, self.frozen.is_some());
+        self.journal.with(|j| {
+            j.moment = frozen.then_some(now);
+            let done = crate::away::hand_on(j, file, &marks, Some(a), false, now);
+            crate::away::counted(j, &*board, &done, now);
+        });
     }
 
     /// Whether an open question has been open for so long, by the run's
@@ -15795,6 +15820,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ok(_) | Err(Stop::Waiting) => {}
                 Err(stop) => return Err(stop),
             }
+            self.stands_in(&a);
         }
         Ok(())
     }
