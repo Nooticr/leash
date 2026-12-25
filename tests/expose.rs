@@ -795,7 +795,8 @@ fn a_task_is_handed_to_a_remote_agent() {
         "{}",
         reasons(&journal)
     );
-    // One that asks its caller is asking a task, which cannot answer.
+    // One that asks its caller is asking a task that says nobody who
+    // answers.
     let (out, journal) = play(
         &caller(&base, "", "desk(\"Sud\", \"asking\")", "heard.exists"),
         "remote-asking.jsonl",
@@ -841,6 +842,73 @@ fn a_task_is_handed_to_a_remote_agent() {
     );
 }
 
+/// What the run on the other side asks is put to a workflow of this program:
+/// here to a person, while nothing of this program runs. The answer goes to
+/// the run that asked.
+#[test]
+fn what_a_remote_run_asks_is_answered() {
+    let base = server();
+    let asked = |reply: &str| {
+        caller(&base, "", "desk(\"Sud\", \"asking\")", "heard.exists").replace(
+            "    ensure heard.exists\n",
+            "    questions: reply(about: topic)\n    ensure heard.exists\n",
+        ) + reply
+    };
+    let play = |p: &Program, journal: &str| {
+        Engine::live(p)
+            .journal(journal)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    let p = accepted(&asked(
+        r#"
+type Sure = "approve" | "reject"
+workflow reply(question: Text, choices: List<Text>, about: Text) -> Text {
+  ensure choices == ["approve", "reject"]
+  ask owner -> said: Sure { label: "They ask" show: [question, about] }
+  return "{said}"
+}"#,
+    ));
+    let journal = scratch("remote-answered.jsonl");
+    let out = play(&p, &journal);
+    assert!(matches!(&out, Outcome::Waiting), "{out:?}");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let ask = (text.lines())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|e| e["kind"] == "ask.waiting")
+        .unwrap();
+    let ask = ask["data"]["id"].as_str().unwrap_or("").to_string();
+    assert!(text.contains("Are you sure?"), "{text}");
+    leash::answer(&journal, &ask, "provide", Some(json!("approve")), "owner").unwrap();
+    let out = play(&p, &journal);
+    assert!(
+        matches!(&out, Outcome::Done(v) if v.as_str().is_some_and(|s| s.starts_with("Sud (asking) heard: "))),
+        "{out:?}\n{}",
+        reasons(&journal)
+    );
+    // One run there for the task, however often this side looked.
+    let turns = |j: &str| {
+        let text = std::fs::read_to_string(j).unwrap();
+        let of = |l: &&str| l.contains("\"kind\":\"agent.turn\"") && !l.contains("\"replayed\"");
+        text.lines().filter(of).count()
+    };
+    assert_eq!(turns(&journal), 2);
+    // An answer that is none it takes: said, and the run there is stopped.
+    let p = accepted(&asked(
+        r#"
+workflow reply(question: Text, about: Text) -> Text { return "perhaps" }"#,
+    ));
+    let journal = scratch("remote-perhaps.jsonl");
+    let out = play(&p, &journal);
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    let why = reasons(&journal);
+    assert!(
+        why.contains("Are you sure?") && why.contains("was answered \\\"perhaps\\\""),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_turn_asked_twice_begins_one_run() {
     let base = server();
@@ -867,6 +935,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 goal: "What do you know?",
                 reads: &[],
                 wants: &leash::ast::Type::Text,
+                asked: None,
                 messages: &messages,
                 tools: &tools,
                 inputs: &Value::Null,

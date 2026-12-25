@@ -429,6 +429,14 @@ you had by other means.
 - `given calendar for "u-7" not connected` and `connect calendar for "u-7"` play it in a test.
 - Tried with a stand-in for the service and a real browser; not with a real service.
 
+**What an agent of another program asks is answered.** ([When the other agent asks back](docs/src/ch05-02-providers.md#when-the-other-agent-asks-back)) `questions: reply(order: o)` in a task given to a
+`remote` agent names a workflow of the program: it is given the question, may look it up or `ask` a person, and what it returns goes to the same task over there. A question failed the attempt before,
+and still does where the task names nobody.
+- Over a Leash endpoint and over Agent2Agent, 1.0 and 0.3. A person may take a day, with nothing of the program running meanwhile; the agent's `timeout` does not count it.
+- The question is text from outside: `leash check` refuses to let it choose what a tool that acts is given. An attempt answers 12 at most.
+- In a test: `task price calls reply(question: "Which size?") then returns 25`.
+- Tried against two Leash servers and against the protocol's own Python library in both versions; against no agent in service.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.

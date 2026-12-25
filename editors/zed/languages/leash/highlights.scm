@@ -225,7 +225,7 @@
     "total" "trial" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch" "webhook"
     "where" "with" "within" "without" "workflow" "workspace" "zone"
     "mark" "hand" "refuse" "helped" "seen" "suspend" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "attempts" "received"
-    "web_search" "sandbox" "delegates" "makes" "package" "handoffs" "speakers" "hands" "over" "says"))
+    "web_search" "sandbox" "delegates" "makes" "package" "handoffs" "speakers" "questions" "hands" "over" "says"))
 (clause
   (identifier) @constant
   (#any-of? @constant

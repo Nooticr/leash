@@ -281,6 +281,8 @@ pub fn used(f: &File) -> bool {
         || f.agents.iter().any(|a| a.quarantined)
         // What another service passes on, strangers wrote.
         || !f.webhooks.is_empty()
+        // What an agent of another program asks.
+        || crate::memory::tasks(f).iter().any(|t| t.questions.is_some())
 }
 
 /// Whether the program labels anything as personal data or a secret.
@@ -2980,6 +2982,20 @@ impl<'f> Taint<'f> {
                 continue;
             }
             self.given_args(&said, &info, false, &x.args, x.line);
+        }
+        // What an agent of another program asks is that program's text,
+        // whatever the task gave it to read.
+        if let Some(Ok(q)) = crate::questions::asked(self.f, t) {
+            if let Some(child) = self.f.offered_workflow(&q.tool) {
+                let given = T::of(format!("what the agent of task `{}` asks", t.name))
+                    .with(if self.private { kinds } else { 0 }, None);
+                for name in [Some(&q.question), q.choices.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.give(&child.name, name, &given);
+                }
+            }
         }
         // What the agent writes as the arguments of a workflow it is offered
         // as a tool is what it wrote having read all this: the inputs of

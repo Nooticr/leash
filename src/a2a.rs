@@ -813,8 +813,16 @@ fn spoken(run: &str, n: &str, context: &str, parts: Value) -> Value {
         "role": "ROLE_AGENT", "parts": parts})
 }
 
+/// The words a question is answered with, where only some will do.
+pub(crate) fn words(ask: &Value) -> &Value {
+    match ask["choices"] == json!(["provide"]) {
+        true => &ask["context"]["options"],
+        false => &ask["choices"],
+    }
+}
+
 /// A question to the caller, in words and as data.
-fn question(ask: &Value) -> Value {
+pub(crate) fn question(ask: &Value) -> Value {
     let label = crate::expr::text(&ask["message"]);
     let how = if ask["choices"] == json!(["provide"]) {
         match (&ask["context"]["options"], &ask["context"]["wants"]) {

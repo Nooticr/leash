@@ -275,6 +275,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
 | `handoffs` | in a task: the agents it may be given to while it is worked on | [Agents that work together](ch08-05-together.md#handing-a-task-over-handoffs) |
+| `questions` | in a task given to a `remote` agent: the workflow that answers what it asks | [When the other agent asks back](ch05-02-providers.md#when-the-other-agent-asks-back) |
 | `speakers` | in a task: the agents that talk, led by the task's own | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |
 | `rest` | in an agent: how long it is left alone once its service has failed so often | [A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |

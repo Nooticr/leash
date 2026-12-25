@@ -7300,6 +7300,29 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `questions: reply`, `questions: reply(order: o)`: who answers what a
+    /// `remote` agent asks while it is at the task.
+    fn questions(&mut self, t: &mut Task) -> PResult<()> {
+        let line = self.line();
+        if t.questions.is_some() {
+            return self.err("a task says `questions:` once");
+        }
+        if !matches!(self.peek(), Tok::Ident(_)) {
+            return self.stop("`questions: reply` names the workflow of the program that is given what the agent asks, a `Text`, and returns the answer: `workflow reply(question: Text) -> Text { ... }`");
+        }
+        let name = self.tool_alone()?;
+        if self.is_sym("(") {
+            t.fixed.push(Fixed {
+                tool: name.clone(),
+                args: self.named_args()?,
+                line,
+            });
+        }
+        t.tools.push(name.clone());
+        t.questions = Some(name);
+        Ok(())
+    }
+
     /// `[search, refund(customer: order.customer)]`: the tools of a task,
     /// some with inputs the program gives them itself.
     #[allow(clippy::type_complexity)]
@@ -15655,6 +15678,7 @@ impl<'s> Parser<'s> {
             needs: vec![],
             unless: vec![],
             answer_from: vec![],
+            questions: None,
             delegates: vec![],
             makes: None,
             autonomy: t.autonomy,
@@ -15784,6 +15808,7 @@ impl<'s> Parser<'s> {
             needs: vec![],
             unless: vec![],
             answer_from: vec![],
+            questions: None,
             delegates: vec![],
             makes: None,
             autonomy: None,
@@ -15902,7 +15927,12 @@ impl<'s> Parser<'s> {
                 }
                 t.history = Some(self.expr_src()?);
             } else if self.setting("tools")? {
-                (t.tools, t.fixed, t.tools_when) = self.offered_list()?;
+                let (tools, fixed, sometimes) = self.offered_list()?;
+                t.tools.splice(0..0, tools);
+                t.fixed.extend(fixed);
+                t.tools_when = sometimes;
+            } else if self.setting("questions")? {
+                self.questions(&mut t)?;
             } else if self.is_kw("handoffs") || self.is_kw("speakers") {
                 if t.hands.is_some() {
                     return self.err("a task says whom it may go to once: `handoffs: [billing, tech] up to 4`, or `speakers: [critic, writer] up to 10`");
@@ -16018,6 +16048,7 @@ impl<'s> Parser<'s> {
                             "tools",
                             "without",
                             "requires",
+                            "questions",
                             "handoffs",
                             "speakers",
                             "delegates",
@@ -16077,7 +16108,7 @@ impl<'s> Parser<'s> {
                     return self.stop(&why);
                 }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `questions`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

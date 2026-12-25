@@ -614,10 +614,76 @@ main(item: Text = "Oak table") {
   as JSON, and its inputs by name. What it hands over is read as a `Price` and
   held to the `ensure`, like any other result. When it is refused, the next
   attempt says why.
-- An agent that asks a question back fails the attempt, with its question in
-  the reason: say what it needs in the `goal`.
+- An agent that asks a question back has it answered by a workflow of yours,
+  if the task names one ([below](#when-the-other-agent-asks-back)). If not, the attempt fails with its question in
+  the reason.
 - A card cannot send your task, or your key, to another host: the program says
   which host it speaks to.
+
+#### When the other agent asks back
+
+A good agent asks when it does not know: which size, which address, whose
+signature. `questions:` in the task names the workflow that answers. It is
+given what the agent asks and returns the answer, which goes to the same
+task over there:
+
+*Listing 5-22b: a question from the other side, answered from the order or by a person (desk/main.leash)*
+
+```leash
+use roles { buyer }
+
+type Order { item: Text, size: Text? }
+type Price { item: Text, amount: Money }
+
+agent pricing(item: Text) {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  on fail { notify buyer "No price for {item}"  abort }
+}
+
+workflow reply(question: Text, choices: List<Text>, order: Order) -> Text {
+  if question.contains("size") {
+    if order.size.exists { return order.size }
+  }
+  ask buyer -> said: Text { label: "The pricing agent asks" show: [question, choices.join(", ")] }
+  return said
+}
+
+main(order: Order) {
+  price: Price = task quote {
+    by:        pricing(order.item)
+    goal:      "Give the price of {order.item}, delivered."
+    questions: reply(order: order)
+    ensure price.amount > 0 EUR
+  }
+  return "{price.item}: {price.amount}"
+}
+
+test "the size is in the order" {
+  task quote calls reply(question: "Which size?") then returns Price { item: "Coat", amount: 90 EUR }
+  run main(order: Order { item: "Coat", size: "M" }) as buyer
+  expect result == "Coat: 90.00 EUR"
+}
+
+test "the address is asked of a person" {
+  task quote calls reply(question: "Where to?") then returns Price { item: "Coat", amount: 95 EUR }
+  answer said with provide "12 Quay Street"
+  run main(order: Order { item: "Coat" }) as buyer
+  expect result == "Coat: 95.00 EUR"
+}
+```
+
+- The question goes in the first `Text` the task does not give; `choices` holds the
+  words it may be answered with, where the other side is a Leash program that asks
+  for one of a few.
+- The person may take a day. Nothing of your program needs to run meanwhile,
+  and the agent's `timeout` does not count that time.
+- The question is a stranger's text: the workflow may show it, compare it, and hand
+  it to an agent that has no tool that acts. The compiler refuses to let it choose
+  what such a tool is given.
+- One attempt answers 12 questions at most. If there is no answer, the task over
+  there is told to stop, and the attempt fails with the reason.
 
 The other way round, `a2a: yes` in an `expose` makes a workflow an agent that
 others can call: see [Serving](ch15-02-serving.md#an-agent-to-others-a2a).

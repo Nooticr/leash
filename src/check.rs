@@ -8932,8 +8932,10 @@ impl<'a> Checker<'a> {
             .and_then(|n| self.f.agent(n))
             .filter(|a| a.provider == "remote")
         {
+            let mut offered = t.tools_of(&remote.name);
+            offered.retain(|n| Some(n) != t.questions.as_ref());
             for (what, names) in [
-                ("tools", &t.tools_of(&remote.name)),
+                ("tools", &offered),
                 ("requires", &t.requires),
                 ("answer", &t.answer_from),
             ] {
@@ -8949,6 +8951,23 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+        }
+        if let Some(Err(m)) = crate::questions::asked(self.f, t) {
+            self.err(t.line, format!("task `{}`: {m}", t.name));
+        }
+        if let (Some(q), Some(here)) = (
+            &t.questions,
+            performer
+                .and_then(|n| self.f.agent(n))
+                .filter(|a| a.provider != "remote"),
+        ) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}`: `questions: {q}` answers what a `remote` agent asks, and `{}` is an agent of this program, which asks by calling a tool: `tools: [{q}]`",
+                    t.name, here.name
+                ),
+            );
         }
         // A model that cannot call tools is given none: the task is refused
         // here, and not found out on the first turn of a run.

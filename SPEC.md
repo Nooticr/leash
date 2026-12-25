@@ -1091,9 +1091,9 @@ out: Outreach = task reach {
   played. `escalate to` goes from a remote agent to a local one and back.
 - **When it stops waiting.** The run it began is not left to go on unheard.
   If the task's `timeout` passes, if this run is told to stop (§11) while
-  the task waits, or if the run there asks its caller a question (a task
-  cannot answer), the other side is told to stop that run, with the reason,
-  where its card says it can be (`calls.cancel`). A time-out is a failed
+  the task waits, or if the run there asks its caller a question that nobody
+  here answers (`questions:`, below), the other side is told to stop that run,
+  with the reason, where its card says it can be (`calls.cancel`). A time-out is a failed
   attempt; a stop of this run is not: nothing is tried again. A run stopped
   on the other side by its own people fails the attempt and says by whom.
 - **Once, however often it is asked.** Each attempt carries a name worked
@@ -1106,6 +1106,52 @@ out: Outreach = task reach {
   a task done by an agent known to be remote: it works with its own tools.
 
 Its `headers` are said in every request to it, as those of an `api` are (§3).
+
+**What it asks is answered by a workflow.** A run on the other side may ask its
+caller something before it goes on (`ask client -> …` in a Leash program, a
+task that comes to `input-required` in Agent2Agent). `questions:` in the task
+names a workflow of this program that answers:
+
+```
+workflow reply(question: Text, choices: List<Text>, order: Order) -> Text {
+  if question.contains("size") { return order.size }
+  ask buyer -> said: Text { label: "The desk asks", show: [question, choices.join(", ")] }
+  return said
+}
+
+price: Price = task quote {
+  by:        pricing(order.item)
+  goal:      "Give the price of {order.item}."
+  questions: reply(order: order)
+  ensure price.amount > 0 EUR
+}
+```
+
+- **The question goes in its first `Text`** that the task does not give, whatever
+  its name. An input `choices: List<Text>`, where there is one, holds the words
+  the question may be answered with when the other side is a Leash program that
+  asks for one of a few, and is empty otherwise. Every other input is given in the
+  brackets or has a default. The workflow returns a `Text`: what is sent
+  back. A question for more than words is answered with the JSON of the value.
+- **The answer goes to the same task**, which goes on from where it asked. It may
+  ask again, up to 12 times in an attempt; the thirteenth question fails the
+  attempt. The `timeout` of the agent counts from the last answer: the time a
+  person takes here is not held against it. How long the other side waits for its
+  caller is its own to say.
+- **It is a call like that of a tool** (§4): journaled, once for each question,
+  held to `max_tool_calls` and to the rules of a workflow offered as a tool; it
+  may wait for a person, with nothing of this program running meanwhile, and a
+  process that died finds the question, and the task there, where they were.
+- **What it asks is text from outside.** The question and its choices are
+  `untrusted` in the workflow (§3), whatever the task gave the agent to read: they
+  do not choose what a tool that acts is given.
+- **When there is no answer** (the workflow fails, a person's `reject`, a word
+  the question does not take), the task there is told to stop and the attempt fails
+  with the reason. A request to sign in is no question: it fails the attempt.
+- **In a test**, the agent's turn says what it asks: `task quote calls
+  reply(question: "Which size?", choices: ["S", "M"]) then returns Price { … }`.
+- An agent of this program asks by calling a tool: `questions:` in a task it does is
+  refused, with `tools: [reply]` as the form.
 
 In every other way it is an agent: named in `agents:`, given to `by:`,
 handed to a workflow, kept in a list, escalated to, priced (`price:`).
@@ -1140,9 +1186,11 @@ agent pricing(item: Text) {
 - **Files** among the inputs go as parts of the message, beside the data that names
   them. Those it hands over are kept under `out/files/`, and are the result
   where the task's type is a file, or where its data names them.
-- **When it asks** its caller something, or to sign in, the attempt fails
-  with its question, and the task there is told to stop; so it is when the
-  `timeout` passes or this run is stopped.
+- **When it asks** its caller something, `questions:` in the task says who
+  answers (above): the answer goes as a message to the same task. Without
+  `questions:`, or when it asks to sign in, the attempt fails with its question,
+  and the task there is told to stop; so it is when the `timeout` passes or this
+  run is stopped.
 - **Where it goes.** A card names the address its agent is called at. It is
   followed on the host the program names, or on one under it, and nowhere
   else: a card does not send a task, or a key, to a stranger. The key goes as
@@ -15499,8 +15547,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   limit) before the run stops. The runs it began are stopped only when
   asked for, and not from an endpoint. A stopped run is not begun again.
 - **A remote agent** does one turn: the whole task goes over, and nothing
-  of this program's tools. A run on the other side that asks its caller
-  something fails the attempt, for a task cannot answer. The run on the
+  of this program's tools. What it asks is answered by a workflow
+  (`questions:`), which is not told what the attempt before had answered. A
+  run that is stopped while a question of the other side is open here tells
+  the other side nothing: it waits as long as it does for any caller. The run on the
   other side is told to stop when the task stops waiting; if that word does
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and

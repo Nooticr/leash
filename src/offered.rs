@@ -135,6 +135,8 @@ pub fn link(file: &mut File) -> Vec<String> {
     let workflows: HashSet<String> = file.workflows.iter().map(|w| w.name.clone()).collect();
     let mut map: Vec<(String, String)> = offered(file);
     let mut found: Vec<(String, usize)> = vec![];
+    // Those a model reads of: not one that only answers a `remote` agent.
+    let mut told: HashSet<String> = HashSet::new();
     {
         let file_workflow = |name: &str| -> Option<String> {
             if workflows.contains(name) {
@@ -145,6 +147,7 @@ pub fn link(file: &mut File) -> Vec<String> {
             workflows.contains(&longer).then_some(longer)
         };
         let mut settle = |t: &mut Task| {
+            let answers = t.questions.clone();
             for list in [&mut t.tools, &mut t.requires, &mut t.answer_from] {
                 for name in list.iter_mut() {
                     if tools.contains(name.as_str()) {
@@ -153,7 +156,16 @@ pub fn link(file: &mut File) -> Vec<String> {
                     let Some(full) = file_workflow(name) else {
                         continue;
                     };
+                    if answers.as_ref() != Some(&*name) {
+                        told.insert(full.clone());
+                    }
                     found.push((full.clone(), t.line));
+                    *name = short(&full).to_string();
+                }
+            }
+            // It is one of its `tools`, and has the name it has there.
+            if let Some(name) = &mut t.questions {
+                if let Some(full) = file_workflow(name) {
                     *name = short(&full).to_string();
                 }
             }
@@ -168,6 +180,7 @@ pub fn link(file: &mut File) -> Vec<String> {
                     continue;
                 }
                 if let Some(full) = file_workflow(name) {
+                    told.insert(full.clone());
                     found.push((full.clone(), a.line));
                     *name = short(&full).to_string();
                 }
@@ -272,6 +285,7 @@ pub fn link(file: &mut File) -> Vec<String> {
         }
         let describe = match wf.doc.clone().or_else(|| wf.body.label.clone()) {
             Some(d) => d,
+            None if !told.contains(full) => "Answers what a remote agent asks.".into(),
             None => {
                 errs.push(format!(
                     "line {}: workflow `{full}` is offered as a tool, and says nothing of what it does: write what it is for in `///` lines just above it (or a `label:`), which is what the agent is told",

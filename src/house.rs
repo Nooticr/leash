@@ -442,6 +442,7 @@ fn probe(file: &File) -> Vec<String> {
         fixed: vec![],
         requires: vec![],
         answer_from: vec![],
+        questions: None,
         delegates: vec![],
         makes: None,
         autonomy: None,

@@ -2089,6 +2089,11 @@ the inputs as data. What comes back is held to the task's type and `ensure`s her
 address that does not answer, or a result refused here is a failed attempt.
 `model`, `system`, `thinking`, `max_tokens`, `tool_calls`, and a task's
 `tools:`, `requires:` and `answer:` are refused for a remote agent.
+`questions: <workflow>[(<input>: <value>, …)]` in the task names the workflow
+that answers what the agent asks: the question goes in its first `Text` that is
+not given, the words it may be answered with in `choices: List<Text>` if it has
+one, and the `Text` it returns is sent back to the same task. At most 12
+questions an attempt. Without it, a question fails the attempt.
 
 **Example.**
 
@@ -3690,6 +3695,7 @@ test "no wish, no model" {
 | `require <condition> else …` | what must hold before the task begins: see [require (of a task)](#require-of-a-task) |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
+| `questions: reply(order: o)` | the workflow that answers what a `remote` agent asks while it is at the task ([When the other agent asks back](ch05-02-providers.md#when-the-other-agent-asks-back)) |
 | `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
 | `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
 | `handoffs: [billing, tech] up to 4` | whoever has the task may give it to one of these, who goes on in the same conversation; 8 times at most when it is not said ([Handing a task over](ch08-05-together.md#handing-a-task-over-handoffs)) |

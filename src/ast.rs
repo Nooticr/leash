@@ -3645,6 +3645,9 @@ pub struct Task {
     /// `tools: [refund when verified]`: the tools of the task that are
     /// offered under a condition.
     pub tools_when: Vec<Sometimes>,
+    /// `questions: reply`: the workflow of the program that answers what a
+    /// `remote` agent asks while it is at the task. It is one of `tools`.
+    pub questions: Option<String>,
     /// `without: [Handoff when last]`: the shapes, or the choices, of its
     /// result that the agent may not hand in (`crate::narrow`).
     pub without: Vec<Sometimes>,

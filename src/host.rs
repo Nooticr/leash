@@ -384,6 +384,8 @@ pub struct TurnRequest<'c> {
     pub reads: &'c [String],
     /// The type of what the task hands in.
     pub wants: &'c crate::ast::Type,
+    /// Who answers what a `remote` agent asks (`questions:`).
+    pub asked: Option<&'c crate::questions::Asked>,
     pub messages: &'c [Msg],
     pub tools: &'c [ToolSpec],
     /// What the agent is given to read: the values its task mentions.

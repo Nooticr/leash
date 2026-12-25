@@ -2847,7 +2847,8 @@ impl LiveHost {
                 None => format!("its `url` is an http(s) address, and \"{url}\" is not one"),
             });
         }
-        if let Some(extra) = req.tools.iter().find(|t| t.name != "submit") {
+        let its_own = |n: &str| n == "submit" || req.asked.is_some_and(|q| q.tool == n);
+        if let Some(extra) = req.tools.iter().find(|t| !its_own(&t.name)) {
             return Err(format!(
                 "it is a remote agent and works with its own tools: `{}` cannot be handed over",
                 extra.name
@@ -2954,8 +2955,15 @@ impl LiveHost {
             .as_object()
             .map(|m| m.keys().collect())
             .unwrap_or_default();
+        // Between two answers: never held longer than a few seconds, for it
+        // looks whether its own run was told to stop.
+        let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 5);
+        let went_on = crate::questions::answer(req.messages, req.asked);
         let mut inputs = serde_json::Map::new();
         for (name, value) in req.given.as_object().into_iter().flatten() {
+            if went_on.is_some() {
+                break;
+            }
             if !takes.contains(&name) {
                 let known: Vec<&str> = takes.iter().map(|s| s.as_str()).collect();
                 return Err(format!(
@@ -2978,9 +2986,6 @@ impl LiveHost {
         if takes.iter().any(|t| *t == "goal") && !inputs.contains_key("goal") {
             inputs.insert("goal".into(), Value::String(the_task()));
         }
-        // Never held longer than a few seconds at a time: between two
-        // answers it looks whether its own run was told to stop.
-        let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 5);
         let limit = Duration::from_millis(
             a.timeout
                 .as_deref()
@@ -2988,22 +2993,38 @@ impl LiveHost {
                 .unwrap_or(600_000) as u64,
         );
         let began = std::time::Instant::now();
-        let mut sent = headers.clone();
-        sent.push(("idempotency-key", key));
-        let reply = self.post_within(
-            &format!("{url}?wait={hold}"),
-            &sent,
-            &json!({"inputs": inputs}),
-            Some(Duration::from_secs(hold + 30)),
-        )?;
-        let mut view: Value = serde_json::from_str(&reply.body)
-            .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)))?;
+        let post = |at: &str, headers: &[(&str, String)], body: &Value| {
+            let reply =
+                self.post_within(at, headers, body, Some(Duration::from_secs(hold + 30)))?;
+            let v: Value = serde_json::from_str(&reply.body)
+                .map_err(|e| format!("{}: not JSON ({e})", crate::net::hide(url)))?;
+            Ok::<_, String>((v, reply.body))
+        };
+        let (mut view, body) = match &went_on {
+            // The run that asked: looked at first, for whoever died after it
+            // had answered would answer again.
+            Some((raw, _)) => {
+                let at = format!("{url}/runs/{}", crate::expr::text(&raw["run"]));
+                let (_, v) = self.get_json(&at, &headers, Duration::from_secs(30))?;
+                let said = v.to_string();
+                (v, said)
+            }
+            None => {
+                let mut sent = headers.clone();
+                sent.push(("idempotency-key", key));
+                post(
+                    &format!("{url}?wait={hold}"),
+                    &sent,
+                    &json!({"inputs": inputs}),
+                )?
+            }
+        };
         let id = view["id"]
             .as_str()
             .ok_or_else(|| {
                 format!(
                     "{url} began no run: {}",
-                    reply.body.chars().take(200).collect::<String>()
+                    body.chars().take(200).collect::<String>()
                 )
             })?
             .to_string();
@@ -3021,6 +3042,40 @@ impl LiveHost {
                 &json!({"reason": why}),
                 Some(Duration::from_secs(10)),
             );
+        };
+        let mut answered = None;
+        if let Some((raw, answer)) = went_on {
+            let same = |a: &&Value| a["ask"] == raw["ask"] && a["n"] == raw["n"];
+            let open = view["asks"].as_array().cloned().unwrap_or_default();
+            if let Some(ask) = open.iter().find(same) {
+                let answer = answer.map_err(|why| {
+                    let_go("its caller could not answer what it asks");
+                    format!(
+                        "what the run it began at {url} ({id}) asks could not be answered: {why}"
+                    )
+                })?;
+                let said = crate::a2a::answered(
+                    std::slice::from_ref(ask),
+                    &json!({"parts": [{"text": answer}]}),
+                )
+                .map_err(|f| {
+                    let_go("its caller's answer is none it takes");
+                    format!(
+                        "the run it began at {url} ({id}) asks its caller \"{}\", and was answered \"{}\": {}",
+                        crate::expr::text(&ask["message"]),
+                        crate::expr::short(&json!(answer), 200),
+                        f.why
+                    )
+                })?;
+                post(&format!("{url}/runs/{id}/answers"), &headers, &said)?;
+                answered = Some((ask["ask"].clone(), ask["n"].clone()));
+                let at = format!("{url}/runs/{id}?wait={hold}");
+                view = (self.get_json(&at, &headers, Duration::from_secs(hold + 30))?).1;
+            }
+        }
+        let heard = |ask: &Value| {
+            let its = Some((ask["ask"].clone(), ask["n"].clone()));
+            answered.is_some() && its == answered
         };
         loop {
             match view["state"].as_str().unwrap_or("") {
@@ -3050,13 +3105,33 @@ impl LiveHost {
                 }
                 // It asks whoever called it, and a task has nobody to
                 // answer: waiting would only be waiting for the end.
+                // Answered a moment ago, and not read there yet.
+                "waiting" if heard(&view["asks"][0]) => {}
                 "waiting" if view["asks"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    if let Some(by) = req.asked {
+                        if let Some(why) = crate::questions::too_many(req.messages, by) {
+                            let_go("it asks its caller too much");
+                            return Err(format!("the run it began at {url} ({id}) {why}"));
+                        }
+                        let ask = &view["asks"][0];
+                        let said = crate::a2a::question(ask);
+                        let named = crate::expr::text(&ask["ask"]);
+                        let raw =
+                            json!({"endpoint": url, "run": id, "ask": ask["ask"], "n": ask["n"]});
+                        return Ok(crate::questions::turn(
+                            by,
+                            said[0]["text"].as_str().unwrap_or(""),
+                            crate::a2a::words(ask),
+                            &format!("{id}-{named}-{}", ask["n"]),
+                            raw,
+                        ));
+                    }
                     let asked = crate::expr::text(&view["asks"][0]["message"]);
                     let_go(
                         "its caller is a task of another program, which cannot answer what it asks",
                     );
                     return Err(format!(
-                        "the run it began at {url} ({id}) asks its caller \"{asked}\": a task cannot answer, so the workflow there asks its own people or none (the run was told to stop)"
+                        "the run it began at {url} ({id}) asks its caller \"{asked}\", and this task says nobody who answers: `questions: reply`, a workflow of the program (the run was told to stop)"
                     ));
                 }
                 _ => {}
@@ -4421,6 +4496,7 @@ impl LiveHost {
                     goal: req.goal,
                     reads: req.reads,
                     wants: req.wants,
+                    asked: None,
                     messages: req.messages,
                     tools: req.tools,
                     inputs: req.inputs,
@@ -4884,6 +4960,7 @@ impl Host for LiveHost {
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
+                asked: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,
@@ -4957,6 +5034,7 @@ impl Host for LiveHost {
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
+                asked: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &kit.inputs,
@@ -5023,6 +5101,7 @@ impl Host for LiveHost {
                 goal: prompt,
                 reads: &[],
                 wants: &crate::ast::Type::Int,
+                asked: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,
@@ -5683,6 +5762,7 @@ main() {{ return "x" }}"#
                             goal: "",
                             reads: &[],
                             wants: &crate::ast::Type::Text,
+                            asked: None,
                             messages: &[Msg::User(format!("{opening}Letter {i}"))],
                             tools,
                             inputs: &Value::Null,

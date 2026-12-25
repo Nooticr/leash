@@ -289,8 +289,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   limit) before the run stops. The runs it began are stopped only when
   asked for, and not from an endpoint. A stopped run is not begun again.
 - **A remote agent** does one turn: the whole task goes over, and nothing
-  of this program's tools. A run on the other side that asks its caller
-  something fails the attempt, for a task cannot answer. The run on the
+  of this program's tools. What it asks is answered by a workflow
+  (`questions:`), which is not told what the attempt before had answered. A
+  run that is stopped while a question of the other side is open here tells
+  the other side nothing: it waits as long as it does for any caller. The run on the
   other side is told to stop when the task stops waiting; if that word does
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and

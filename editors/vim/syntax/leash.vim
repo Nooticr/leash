@@ -88,7 +88,7 @@ syn match   leashKeyword     "^\s*\zssend\>\ze\s\+\w"
 " `hear "parcels/#" as carrier { ... }` in it, at a message broker.
 syn match   leashKeyword     "^\s*\zshear\>\ze\s\+\""
 " `handoffs: [billing] up to 4`, `task t hands over to billing then says "..."`.
-syn match   leashKeyword     "\<\%(handoffs\|speakers\)\>\ze\s*:"
+syn match   leashKeyword     "\<\%(handoffs\|speakers\|questions\)\>\ze\s*:"
 syn match   leashKeyword     "\<hands\s\+over\s\+to\>"
 syn match   leashKeyword     "\<says\>\ze\s*\""
 syn match   leashKeyword     "\<fresh\>\ze\s\+as\>"

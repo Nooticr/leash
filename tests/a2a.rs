@@ -1051,6 +1051,259 @@ fn a_card_sends_no_task_elsewhere() {
     assert!(why.contains("over GRPC 1.0"), "{why}");
 }
 
+/// A run that hands one task to the agent at `base`, and answers what it
+/// asks by a workflow of its own.
+fn answering(base: &str, answers: &str, name: &str) -> (Outcome, String) {
+    std::env::set_var("A2A_TEST_KEY", "s3cret");
+    let src = format!(
+        r#"
+use roles {{ owner }}
+agent desk(item: Text) {{
+  provider: remote
+  url: "{base}"
+  key: A2A_TEST_KEY
+  timeout: 20s
+  on fail {{ notify owner "nothing came"  abort }}
+}}
+workflow reply(question: Text, choices: List<Text>, order: Text) -> Text {{
+  {answers}
+}}
+main(item: Text = "cup") {{
+  access {{ decide: [owner] }}
+  task quote -> q: Text {{ by: desk(item)  goal: "Price it"  questions: reply(order: "o7")  ensure q.exists }}
+  return "{{q}}"
+}}"#
+    );
+    let journal = scratch(name);
+    let out = Engine::live(&accepted(&src))
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    (out, std::fs::read_to_string(&journal).unwrap())
+}
+
+fn asking(which: &str, say: &str) -> Value {
+    json!({"status": {"state": "TASK_STATE_INPUT_REQUIRED", "message":
+        {"messageId": which, "role": "ROLE_AGENT", "parts": [{"text": say}]}}})
+}
+
+/// What it asks is answered by the program, in the same task: once, although
+/// it is still seen to ask for a moment after.
+#[test]
+fn what_it_asks_is_answered_in_the_same_task() {
+    let seen = std::cell::Cell::new(0);
+    let (base, sent) = other(card("1.0"), move |method, params, _| {
+        let said = params["message"]["parts"][0]["text"].as_str().unwrap_or("");
+        let colour = || task("TASK_STATE_INPUT_REQUIRED", asking("m1", "Which colour?"));
+        let size = || task("TASK_STATE_INPUT_REQUIRED", asking("m2", "Which size?"));
+        let now = seen.get();
+        match method {
+            "SendMessage" => {
+                seen.set(match said {
+                    "blue for o7" => 1,
+                    "big" => 3,
+                    _ => 0,
+                });
+                Some(json!({"task": if seen.get() == 3 { size() } else { colour() }}))
+            }
+            "GetTask" => {
+                seen.set(if now == 1 || now == 3 { now + 1 } else { now });
+                Some(match now {
+                    0 | 1 => colour(),
+                    2 | 3 => size(),
+                    _ => task(
+                        "TASK_STATE_COMPLETED",
+                        json!({"artifacts": [{"artifactId": "a", "parts": [{"text": "21, blue and big"}]}]}),
+                    ),
+                })
+            }
+            _ => None,
+        }
+    });
+    let (out, journal) = answering(
+        &base,
+        r#"if question == "Which colour?" { return "blue for {order}" }
+  ensure question == "Which size?"
+  ensure choices.is_empty
+  return "big""#,
+        "answers.jsonl",
+    );
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "21, blue and big"),
+        "{out:?}\n{journal}"
+    );
+    let sent = sent.lock().unwrap();
+    let told: Vec<&Value> = (sent.iter().filter(|(m, ..)| m == "SendMessage"))
+        .map(|(_, _, p)| &p["message"])
+        .collect();
+    assert_eq!(told.len(), 3, "{told:#?}");
+    assert!(told[0]["taskId"].is_null());
+    for m in &told[1..] {
+        assert_eq!(
+            (&m["taskId"], &m["contextId"]),
+            (&json!("T1"), &json!("C1"))
+        );
+        assert_eq!(m["parts"].as_array().unwrap().len(), 1, "{m}");
+    }
+    assert_ne!(told[1]["messageId"], told[2]["messageId"]);
+    assert!(!sent.iter().any(|(m, ..)| m == "CancelTask"));
+}
+
+#[test]
+fn and_in_the_version_before() {
+    let old = json!({"name": "Desk", "description": "d", "version": "1", "protocolVersion": "0.3.0",
+        "url": "BASE/rpc", "skills": [], "capabilities": {}, "defaultInputModes": ["text/plain"]});
+    let (base, sent) = other(old, |method, params, _| {
+        let at = |s: Value| json!({"kind": "task", "id": "T1", "contextId": "C1", "status": s});
+        match method {
+            "message/send" if params["message"]["taskId"] == "T1" => {
+                let mut done = at(json!({"state": "completed"}));
+                done["artifacts"] =
+                    json!([{"artifactId": "a", "parts": [{"kind": "text", "text": "21"}]}]);
+                Some(done)
+            }
+            "message/send" | "tasks/get" => Some(at(
+                json!({"state": "input-required", "message": {"kind": "message",
+                "messageId": "m1", "role": "agent", "parts": [{"kind": "text", "text": "Which colour?"}]}}),
+            )),
+            _ => None,
+        }
+    });
+    let (out, journal) = answering(&base, r#"return "blue""#, "answers-older.jsonl");
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "21"),
+        "{out:?}\n{journal}"
+    );
+    let sent = sent.lock().unwrap();
+    let (.., p) = (sent.iter().rfind(|(m, ..)| m == "message/send")).unwrap();
+    let m = &p["message"];
+    assert_eq!(
+        (&m["kind"], &m["role"]),
+        (&json!("message"), &json!("user"))
+    );
+    assert_eq!(m["contextId"], "C1");
+    assert_eq!(m["parts"], json!([{"kind": "text", "text": "blue"}]));
+}
+
+/// No answer, or no end of questions: the task there is told to stop, and
+/// the attempt says why.
+#[test]
+fn a_question_that_cannot_be_answered_ends_the_task_there() {
+    let asks = |n: usize| {
+        let which = format!("m{n}");
+        json!({"task": task("TASK_STATE_INPUT_REQUIRED", asking(&which, "Which colour?"))})
+    };
+    let (base, sent) = other(card("1.0"), move |method, _, _| match method {
+        "SendMessage" | "CancelTask" => Some(asks(1)),
+        "GetTask" => Some(asks(1)["task"].clone()),
+        _ => None,
+    });
+    let (out, journal) = answering(&base, r#"fail "nobody knows""#, "no-answer.jsonl");
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert!(
+        journal.contains("asks could not be answered") && journal.contains("nobody knows"),
+        "{journal}"
+    );
+    let count = |sent: &Sent, method: &str| {
+        let sent = sent.lock().unwrap();
+        sent.iter().filter(|(m, ..)| m == method).count()
+    };
+    assert_eq!(
+        (count(&sent, "SendMessage"), count(&sent, "CancelTask")),
+        (1, 1)
+    );
+
+    let n = std::cell::Cell::new(0);
+    let (base, sent) = other(card("1.0"), move |method, _, _| match method {
+        "SendMessage" => {
+            n.set(n.get() + 1);
+            Some(asks(n.get()))
+        }
+        "GetTask" | "CancelTask" => Some(asks(n.get())["task"].clone()),
+        _ => None,
+    });
+    let (out, journal) = answering(&base, r#"return "blue""#, "no-end.jsonl");
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert!(
+        journal.contains("asked more than 12 questions"),
+        "{journal}"
+    );
+    assert_eq!(
+        (count(&sent, "SendMessage"), count(&sent, "CancelTask")),
+        (13, 1)
+    );
+}
+
+/// Who answers is a workflow that is given the question and returns a text,
+/// and what is asked is a text from outside.
+#[test]
+fn who_answers_is_held_to_the_question() {
+    let refused = |by: &str, questions: &str, more: &str| {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+agent desk {{ provider: remote  url: "http://desk.example"  on fail {{ notify owner "x"  abort }} }}
+agent clerk {{ provider: anthropic  model: "claude-haiku-5-5"  on fail {{ notify owner "x"  abort }} }}
+tools mail {{ command: "mailer"  tool send(to: Text) -> Text acts "Sends a mail." }}
+{more}
+main() {{
+  access {{ decide: [owner] }}
+  task quote -> q: Text {{ by: {by}  goal: "Price it"  questions: {questions}  ensure q.exists }}
+  return "{{q}}"
+}}"#
+        );
+        match Program::parse(&src) {
+            Ok(_) => String::new(),
+            Err(e) => e.join("\n"),
+        }
+    };
+    let good = "workflow reply(question: Text) -> Text { return \"blue\" }";
+    assert_eq!(refused("desk", "reply", good), "");
+    for (by, questions, more, why) in [
+        (
+            "clerk",
+            "reply",
+            good,
+            "asks by calling a tool: `tools: [reply]`",
+        ),
+        ("desk", "nobody", good, "names a workflow of the program"),
+        (
+            "desk",
+            "\"blue\"",
+            good,
+            "names the workflow of the program",
+        ),
+        (
+            "desk",
+            "reply",
+            "workflow reply(n: Int) -> Text { return \"blue\" }",
+            "no input that is a `Text`",
+        ),
+        (
+            "desk",
+            "reply",
+            "workflow reply(question: Text) -> Int { return 1 }",
+            "it returns the answer, a `Text`",
+        ),
+        (
+            "desk",
+            "reply",
+            "workflow reply(question: Text, order: Int) -> Text { return \"{order}\" }",
+            "nothing gives it its `order`",
+        ),
+        (
+            "desk",
+            "reply",
+            "workflow reply(question: Text) -> Text { call send(to: question)  return \"sent\" }",
+            "what the agent of task `quote` asks",
+        ),
+    ] {
+        let said = refused(by, questions, more);
+        assert!(said.contains(why), "{why}:\n{said}");
+    }
+}
+
 /// Leash on both sides, as two strangers: the root of a server is no
 /// endpoint of Leash's own contract, so only the card says what it is.
 #[test]

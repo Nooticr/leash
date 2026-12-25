@@ -7825,6 +7825,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 goal: "",
                 reads: &reads,
                 wants: &Type::Text,
+                asked: None,
                 messages: &[Msg::User("Write down what the recording says.".into())],
                 tools: &tools,
                 inputs: &inputs,
@@ -10665,6 +10666,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             12
         };
         let its_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        // What a remote agent asks is a turn too, and the next goes on with
+        // the task that asked.
+        let asks_us = (crate::questions::asked(self.file, t))
+            .and_then(Result::ok)
+            .filter(|_| agent.provider == "remote");
         // Counted anew from each result refused in place.
         let mut max_turns = its_turns;
         // The same when a dead process plays the attempt again, another
@@ -11061,6 +11067,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         goal: goal_s,
                         reads: &t.reads,
                         wants: &t.out_type,
+                        asked: asks_us.as_ref(),
                         messages: messages_s,
                         tools: &offered,
                         stuck,
@@ -11265,6 +11272,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 text: reply.text.clone(),
                 calls: reply.calls.clone(),
             });
+            // A question of a `remote` agent and its answer cost it none of
+            // its turns: how many are answered is the host's to hold.
+            if (asks_us.as_ref()).is_some_and(|q| reply.calls.iter().any(|c| c.name == q.tool)) {
+                max_turns = turn + 1 + its_turns;
+            }
             // Asked once more, it said something and handed in nothing: what
             // it had handed in stands.
             if self.picking.kept.is_some()

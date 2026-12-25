@@ -492,7 +492,8 @@ pub(crate) fn hand_over(
     } else {
         json!(["application/json", "text/plain"])
     };
-    let params = match version {
+    let mut answered: Option<Value> = None;
+    let mut params = match version {
         Version::V1 => {
             json!({"message": message, "configuration": {"acceptedOutputModes": modes, "returnImmediately": true}})
         }
@@ -517,9 +518,43 @@ pub(crate) fn hand_over(
         None => result_of(parts, &schema),
     };
     let began = Instant::now();
+    let look = |id: &str| {
+        let how = ("GetTask", "tasks/get");
+        line.ask(how, json!({"id": id}), Duration::from_secs(30), 4)
+            .map(|v| read(&v))
+    };
     // Sent once: whether an agent knows a message it was already sent is its
     // own to say, and most do not.
-    let mut at = read(&line.ask(("SendMessage", "message/send"), params, limit, 1)?);
+    let send = |p: Value| {
+        line.ask(("SendMessage", "message/send"), p, limit, 1)
+            .map(|v| read(&v))
+    };
+    let mut at = match crate::questions::answer(req.messages, req.asked) {
+        None => send(params)?,
+        // It asked: the answer goes to the same task, unless a process that
+        // died had sent it already.
+        Some((raw, answer)) => {
+            let id = crate::expr::text(&raw["task"]);
+            let now = look(&id)?;
+            match asks(&now["task"]).filter(|a| a["asks"] == raw["asks"]) {
+                None => now,
+                Some(_) => {
+                    let answer = answer.map_err(|why| {
+                        line.let_go(&id);
+                        format!("what the task it began at {url} ({id}) asks could not be answered: {why}")
+                    })?;
+                    let message = json!({"messageId": name, "taskId": id, "contextId": raw["context"],
+                        "role": "ROLE_USER", "parts": [{"text": answer}]});
+                    params["message"] = match version {
+                        Version::V1 => message,
+                        Version::V03 => message_down(&message),
+                    };
+                    answered = Some(raw["asks"].clone());
+                    send(params)?
+                }
+            }
+        }
+    };
     let mut pause = Duration::from_millis(250);
     loop {
         // An agent may answer at once, with no task to follow.
@@ -553,15 +588,38 @@ pub(crate) fn hand_over(
                 };
                 return Err(format!("the task it began at {url} ({id}) {how}{because}"));
             }
+            // Answered a moment ago, and not read there yet.
+            "TASK_STATE_INPUT_REQUIRED"
+                if answered.is_some() && asks(task).map(|a| a["asks"].clone()) == answered => {}
+            "TASK_STATE_INPUT_REQUIRED" if req.asked.is_some() => {
+                let (by, mut raw) = (
+                    req.asked.expect("just seen"),
+                    asks(task).unwrap_or_default(),
+                );
+                let (said, words) = (raw["said"].take(), raw["words"].take());
+                if let Some(why) = crate::questions::too_many(req.messages, by) {
+                    line.let_go(&id);
+                    return Err(format!("the task it began at {url} ({id}) {why}"));
+                }
+                raw["agent"] = json!(url);
+                raw["a2a"] = json!(version.name());
+                let n = crate::expr::text(&raw["asks"]);
+                return Ok(crate::questions::turn(
+                    by,
+                    said.as_str().unwrap_or(""),
+                    &words,
+                    &format!("{id}-{n}"),
+                    raw,
+                ));
+            }
             "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_AUTH_REQUIRED" => {
                 line.let_go(&id);
-                let what = if state.ends_with("AUTH_REQUIRED") {
-                    "asks its caller to sign in"
-                } else {
-                    "asks its caller something"
+                let (what, how) = match state.ends_with("AUTH_REQUIRED") {
+                    true => ("asks its caller to sign in", "A task cannot do that: its `key` or its `headers` say who asks"),
+                    false => ("asks its caller something", "This task says nobody who answers: say it in the `goal`, or name a workflow that does, `questions: reply`"),
                 };
                 return Err(format!(
-                    "the task it began at {url} ({id}) {what}{because}. A task cannot answer: say it in the `goal` (the task there was told to stop)"
+                    "the task it began at {url} ({id}) {what}{because}. {how} (the task there was told to stop)"
                 ));
             }
             _ => {}
@@ -589,13 +647,36 @@ pub(crate) fn hand_over(
             std::thread::sleep(left.min(Duration::from_millis(200)));
         }
         pause = (pause * 2).min(Duration::from_secs(5));
-        at = read(&line.ask(
-            ("GetTask", "tasks/get"),
-            json!({"id": id}),
-            Duration::from_secs(30),
-            4,
-        )?);
+        at = look(&id)?;
     }
+}
+
+/// What a task that waits for its caller asks: which question it is, so that
+/// it is answered once, what it says, and the words it may be answered with
+/// where it is another Leash program that asks.
+fn asks(task: &Value) -> Option<Value> {
+    if task["status"]["state"] != "TASK_STATE_INPUT_REQUIRED" {
+        return None;
+    }
+    let message = &task["status"]["message"];
+    let parts = &message["parts"];
+    let data = || {
+        let of = |p: &Value| (!p["data"].is_null()).then(|| p["data"].clone());
+        parts.as_array().into_iter().flatten().filter_map(of)
+    };
+    let mut said = text_of(parts).trim().to_string();
+    if said.is_empty() {
+        said = data().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
+    }
+    let which = match message["messageId"].as_str().filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => said.clone(),
+    };
+    let words = data().find(|d| d["ask"].is_string() && d["choices"].is_array());
+    let words = words.map_or(Value::Null, |d| super::words(&d).clone());
+    Some(
+        json!({"task": task["id"], "context": task["contextId"], "asks": which, "said": said, "words": words}),
+    )
 }
 
 fn done(value: Value, out: &str, url: &str, id: &str, version: Version) -> Result<Turn, String> {
