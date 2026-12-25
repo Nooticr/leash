@@ -193,7 +193,7 @@
 (clause
   .
   (identifier) @keyword
-  (#any-of? @keyword "show" "shows" "tell" "recall" "remember" "forget" "release" "pass" "restart" "away"))
+  (#any-of? @keyword "show" "shows" "tell" "recall" "remember" "forget" "release" "pass" "restart" "away" "events" "send"))
 (clause
   .
   (identifier) @keyword

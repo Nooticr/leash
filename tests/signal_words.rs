@@ -1,0 +1,707 @@
+//! What a signal says beside its value: its own id, what it is about, where
+//! it is from, when, until when, and whatever else. And the same between
+//! programs, as CloudEvents: heard at a `webhook ... from cloudevents`, and
+//! sent by an `events` block.
+
+mod support_port;
+
+use leash::Program;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_leash");
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "refused, but not for `{why}`:\n{}",
+            errs.join("\n")
+        ),
+    }
+}
+
+/// Each test of the program, by its name, with what fails in it.
+fn played(src: &str) -> Vec<(String, String)> {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+    assert!(!p.file.tests.is_empty());
+    let run = |t: &leash::ast::TestDecl| leash::testing::run_test(&p.file, &p.plan, t);
+    let of = |t: &leash::ast::TestDecl| (t.name.clone(), run(t).failures.join("\n"));
+    p.file.tests.iter().map(of).collect()
+}
+
+/// Every test of the program passes.
+fn passes(src: &str) {
+    for (name, why) in played(src) {
+        assert!(why.is_empty(), "{name}: {why}");
+    }
+}
+
+/// The failures of its first test.
+fn fails(src: &str) -> String {
+    played(src)[0].1.clone()
+}
+
+fn folder(name: &str, main: &str) -> PathBuf {
+    let d = std::env::temp_dir()
+        .join(format!("leash-signal-words-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("main.leash"), main).unwrap();
+    d
+}
+
+fn leash(dir: &Path, args: &[&str], vars: &[(&str, &str)]) -> (i32, String) {
+    let out = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .envs(vars.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let said = text(&out.stdout) + &text(&out.stderr);
+    (out.status.code().unwrap_or(-1), said)
+}
+
+struct Served {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn serve(dir: &Path, vars: &[(&str, &str)]) -> Served {
+    let port = support_port::free_port();
+    let child = Command::new(BIN)
+        .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
+        .current_dir(dir)
+        .envs(vars.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let served = Served { child, port };
+    for _ in 0..500 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    served
+}
+
+/// One request, and its answer: status, head and body.
+fn call(
+    port: u16,
+    method: &str,
+    at: &str,
+    heads: &[(&str, &str)],
+    body: &str,
+) -> (u16, String, Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut head = format!(
+        "{method} {at} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nconnection: close\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in heads {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    s.write_all(format!("{head}\r\n{body}").as_bytes()).unwrap();
+    let mut got = String::new();
+    s.read_to_string(&mut got).unwrap();
+    let (head, body) = got.split_once("\r\n\r\n").unwrap();
+    let code = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = serde_json::from_str(body).unwrap_or(Value::String(body.to_string()));
+    (code, head.to_ascii_lowercase(), body)
+}
+
+/// What each run of the folder that has ended gave, once there are `n`.
+fn results(dir: &Path, n: usize) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut out: Vec<String> = vec![];
+        for e in std::fs::read_dir(dir.join("runs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+            let done = text
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .find(|e| e["kind"] == "run.done");
+            out.extend(done.map(|e| e["data"]["output"].as_str().unwrap_or("").to_string()));
+        }
+        out.sort();
+        if out.len() >= n || Instant::now() > until {
+            return out;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+const SHOP: &str = r#"
+use roles { owner, robot }
+
+type Order { id: Text  total: Int }
+
+signal order_placed: Order kept 1h
+signal paid: Order
+"#;
+
+const SHIP: &str = r#"
+workflow ship(o: Order) -> Text {
+  on signal order_placed as robot
+  skip o when (received(o).source ?? "") == "https://test.example"
+  access { run: [owner, robot] }
+  let r = received(o)
+  if r == none { return "by hand" }
+  return "{o.id} is {r.id}, about {r.subject ?? "-"}, from {r.source ?? "-"}, of {r.attributes.get("region") ?? "-"}"
+}
+"#;
+
+#[test]
+fn a_run_reads_what_came_with_the_signal_that_began_it() {
+    passes(&format!(
+        r#"{SHOP}{SHIP}
+test "all that is said" {{
+  run ship from signal order_placed(Order {{ id: "A7", total: 5 }}) {{
+    id: "ev-1"
+    subject: "orders/A7"
+    source: "https://shop.example"
+    attributes: Map {{ "region": "eu" }}
+  }}
+  expect result == "A7 is ev-1, about orders/A7, from https://shop.example, of eu"
+}}
+
+test "nothing is said" {{
+  run ship from signal order_placed(Order {{ id: "A7", total: 5 }})
+  expect result == "A7 is order_placed-test-1, about -, from -, of -"
+}}
+"#
+    ));
+    let said = fails(&format!(
+        r#"{SHOP}{SHIP}
+test "skipped" {{
+  run ship from signal order_placed(Order {{ id: "A7", total: 5 }}) {{ source: "https://test.example" }}
+  expect done
+}}
+"#
+    ));
+    assert!(said.contains("`ship` skips it"), "{said}");
+    let said = fails(&format!(
+        r#"{SHOP}{SHIP}
+test "too late" {{
+  run ship from signal order_placed(Order {{ id: "A7", total: 5 }}) {{ expires: "2020-01-01T00:00:00Z" }}
+  expect done
+}}
+"#
+    ));
+    assert!(said.contains("past the moment it `expires`"), "{said}");
+}
+
+#[test]
+fn a_wait_chooses_by_who_said_it_and_never_hears_what_has_expired() {
+    passes(&format!(
+        r#"{SHOP}
+workflow follow(id: Text) -> Text {{
+  access {{ run: [owner] }}
+  wait for signal paid where p.id == id && (received(p).source ?? "") == "https://bank.example" timeout 2d -> p
+  if p == none {{ return "never paid" }}
+  let r = received(p)
+  return "{{p.total}} by {{r.id}} on {{r.time}}"
+}}
+
+test "the bank says so" {{
+  run follow(id: "A7") as owner
+  signal paid(Order {{ id: "A7", total: 1 }}) {{ source: "https://evil.example" }}
+  signal paid(Order {{ id: "A7", total: 5 }}) {{
+    id: "pay-1"  source: "https://bank.example"  time: "2027-01-04T09:00:00Z"
+  }}
+  expect result == "5 by pay-1 on 2027-01-04T09:00:00Z"
+}}
+
+test "too late" {{
+  run follow(id: "A7") as owner
+  signal paid(Order {{ id: "A7", total: 5 }}) {{ source: "https://bank.example"  expires: "2020-01-01T00:00:00Z" }}
+  later 3d
+  expect result == "never paid"
+}}
+"#
+    ));
+}
+
+/// The value may be none: what came with it is read once it is known to be
+/// there.
+#[test]
+fn what_cannot_be_read_or_said_is_refused_before_the_run() {
+    let wf = |body: &str| {
+        format!("{SHOP}\nworkflow w(id: Text) -> Text {{\n  access {{ run: [owner] }}\n{body}\n  return id\n}}\n")
+    };
+    refused(
+        &wf("  wait for signal paid timeout 1h -> p\n  say received(p).id"),
+        "may be none",
+    );
+    refused(&wf("  say received(id)?.id ?? \"\""), "received(id)");
+    refused(
+        &wf("  emit paid(Order { id: id, total: 1 }) { about: \"x\" }"),
+        "`about`",
+    );
+    refused(
+        &wf("  emit paid(Order { id: id, total: 1 }) { subject: [id] }"),
+        "`subject` of `emit paid`",
+    );
+    refused(
+        &wf("  emit paid(Order { id: id, total: 1 }) { attributes: Map { \"a\": 1 } }"),
+        "`attributes` of `emit paid`",
+    );
+    // An engine's own name for it is never shown.
+    let why = Program::parse(&wf(
+        "  wait for signal paid where received(p).source == \"x\" timeout 1h -> p",
+    ))
+    .err()
+    .unwrap()
+    .join("\n");
+    assert!(!why.contains("_received"), "{why}");
+}
+
+/// Two runs that say the same event say it once.
+#[test]
+fn an_id_of_ones_own_is_one_event_whoever_says_it() {
+    let dir = folder(
+        "once",
+        &format!(
+            r#"{SHOP}{SHIP}
+workflow sell(id: Text) -> Text {{
+  access {{ run: [owner] }}
+  emit order_placed(Order {{ id: id, total: 3 }}) {{ id: id }}
+  return "sold {{id}}"
+}}
+"#
+        ),
+    );
+    let sell = |n: &str, id: &str| {
+        let journal = format!("runs/{n}.jsonl");
+        let input = format!("{{\"id\": \"{id}\"}}");
+        let args = [
+            "run",
+            ".",
+            "--workflow",
+            "sell",
+            "--as",
+            "owner",
+            "--input",
+            &input,
+            "--journal",
+            &journal,
+        ];
+        let (code, said) = leash(&dir, &args, &[]);
+        assert_eq!(code, 0, "{said}");
+        std::fs::read_to_string(dir.join(journal)).unwrap()
+    };
+    let first = sell("one", "A7");
+    assert!(!first.contains("\"duplicate\""), "{first}");
+    let again = sell("two", "A7");
+    assert!(again.contains("\"duplicate\":true"), "{again}");
+    sell("three", "A8");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        results(&dir, 5),
+        [
+            "A7 is A7, about -, from -, of -",
+            "A8 is A8, about -, from -, of -",
+            "sold A7",
+            "sold A7",
+            "sold A8"
+        ]
+    );
+}
+
+const EVENTS: &str = r#"
+webhook "/events" from cloudevents key SW_KEY as robot {
+  on "com.shop.order" o: Order where (received(o).source ?? "") != "https://other.example" emit order_placed(o)
+  on "com.shop.renamed" o: Order emit order_placed(o) { subject: "renamed" }
+}
+"#;
+
+fn event(id: &str, more: Value) -> Value {
+    let mut e = json!({
+        "specversion": "1.0", "id": id, "source": "https://shop.example", "type": "com.shop.order",
+        "data": {"id": format!("O{id}"), "total": 3},
+    });
+    for (k, v) in more.as_object().into_iter().flatten() {
+        e[k] = v.clone();
+    }
+    e
+}
+
+#[test]
+fn cloudevents_are_heard_in_each_of_their_three_forms_once() {
+    let dir = folder("heard", &format!("{SHOP}{EVENTS}{SHIP}"));
+    let on = serve(&dir, &[("SW_KEY", "k1")]);
+    let whole = (
+        "content-type",
+        "application/cloudevents+json; charset=utf-8",
+    );
+    let key = ("authorization", "Bearer k1");
+    let post =
+        |at: &str, heads: &[(&str, &str)], body: &str| call(on.port, "POST", at, heads, body);
+
+    // Whoever does not show the key is told nothing and begins nothing.
+    let one = event("1", json!({"subject": "orders/1", "region": "eu"})).to_string();
+    for heads in [vec![whole], vec![whole, ("authorization", "Bearer k2")]] {
+        assert_eq!(post("/events", &heads, &one).0, 401);
+    }
+    assert_eq!(post("/events?access_token=k2", &[whole], &one).0, 401);
+
+    let (code, _, said) = post("/events", &[whole, key], &one);
+    assert_eq!((code, &said["duplicate"]), (200, &json!(false)), "{said}");
+    // The same by its headers, with the key in the address: it is known.
+    let heads = [
+        ("content-type", "application/json"),
+        ("ce-specversion", "1.0"),
+        ("ce-id", "1"),
+        ("ce-source", "https://shop.example"),
+        ("ce-type", "com.shop.order"),
+    ];
+    let (code, _, said) = post(
+        "/events?access_token=k1",
+        &heads,
+        r#"{"id": "O1", "total": 3}"#,
+    );
+    assert_eq!((code, &said["duplicate"]), (200, &json!(true)), "{said}");
+    // The same id from another source is another event.
+    let many = json!([
+        event("1", json!({"source": "https://second.example"})),
+        event("2", json!({"source": "https://other.example"})),
+        event("3", json!({"type": "com.shop.renamed", "subject": "old"})),
+        event("4", json!({"expirytime": "2020-01-01T00:00:00Z"})),
+    ]);
+    let several = ("content-type", "application/cloudevents-batch+json");
+    let (code, _, said) = post("/events", &[several, key], &many.to_string());
+    assert_eq!(code, 200, "{said}");
+    let all = said["events"].as_array().unwrap();
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[1]["heard"], false);
+    assert_eq!(all[3]["expired"], true);
+    // What is no event is the sender's to mend.
+    let (code, _, said) = post("/events", &[whole, key], r#"{"id": "1"}"#);
+    assert_eq!(code, 400);
+    assert!(
+        said["error"].as_str().unwrap().contains("specversion"),
+        "{said}"
+    );
+
+    assert_eq!(
+        results(&dir, 3),
+        [
+            "O1 is 1, about -, from https://second.example, of -",
+            "O1 is 1, about orders/1, from https://shop.example, of eu",
+            "O3 is 3, about renamed, from https://shop.example, of -",
+        ]
+    );
+
+    // Asked first whether it may be sent to at all.
+    let asks = [
+        ("webhook-request-origin", "events.example"),
+        ("webhook-request-rate", "120"),
+    ];
+    let (code, head, _) = call(on.port, "OPTIONS", "/events", &asks, "");
+    assert_eq!(code, 200);
+    assert!(
+        head.contains("webhook-allowed-origin: events.example"),
+        "{head}"
+    );
+    assert!(head.contains("webhook-allowed-rate: *"), "{head}");
+}
+
+#[test]
+fn an_event_is_played_in_a_test_by_its_type_or_whole() {
+    passes(&format!(
+        r#"{SHOP}{EVENTS}{SHIP}
+test "by its type" {{
+  run ship from webhook "/events" "com.shop.renamed" {{ id: "A1", total: 3 }}
+  expect result.contains("about renamed, from test")
+}}
+
+test "whole" {{
+  run ship from webhook "/events" {{
+    specversion: "1.0", id: "e-1", source: "https://shop.example", type: "com.shop.order",
+    subject: "orders/7", region: "eu", data: {{ id: "A1", total: 3 }}
+  }}
+  expect result == "A1 is e-1, about orders/7, from https://shop.example, of eu"
+}}
+"#
+    ));
+}
+
+/// What a stranger wrote in an event's subject is a stranger's text.
+#[test]
+fn what_comes_with_an_event_does_not_reach_what_acts() {
+    let with = |of: &str| {
+        format!(
+            r#"{SHOP}
+webhook "/events" from cloudevents key SW_KEY as robot {{
+  on "com.shop.order" o: Order emit order_placed(o)
+}}
+api shop {{
+  url: "https://shop.example"
+  tool refund(id: Text) acts post "/refunds" "Gives the money back."
+}}
+workflow w(o: Order) -> Text {{
+  on signal order_placed as robot
+  let r = received(o)
+  if r != none {{ call refund(id: {of}) }}
+  return "done"
+}}
+"#
+        )
+    };
+    refused(&with("r.subject ?? \"\""), "subject");
+    refused(&with("r.attributes.get(\"x\") ?? \"\""), "outside");
+    // The name of the signal is the program's own.
+    Program::parse(&with("r.signal")).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
+/// Somebody else's service: takes what it is sent, and answers with what it
+/// is told to.
+struct Taker {
+    port: u16,
+    got: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+fn taker(answers: &'static [u16]) -> Taker {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let got: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+    let keep = got.clone();
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().enumerate() {
+            let mut s = s.unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut bytes = vec![];
+            let mut buf = [0u8; 4096];
+            let (head, body) = loop {
+                let k = s.read(&mut buf).unwrap_or(0);
+                bytes.extend_from_slice(&buf[..k]);
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let whole = text.split_once("\r\n\r\n").and_then(|(h, b)| {
+                    let h = h.to_ascii_lowercase();
+                    let long = h
+                        .split("content-length: ")
+                        .nth(1)?
+                        .lines()
+                        .next()?
+                        .parse()
+                        .ok()?;
+                    (b.len() >= long).then(|| (h, b.to_string()))
+                });
+                if let Some(w) = whole {
+                    break w;
+                }
+                if k == 0 {
+                    break (String::new(), String::new());
+                }
+            };
+            let code = answers.get(n).or(answers.last()).copied().unwrap_or(204);
+            keep.lock().unwrap().push((head, body));
+            let _ = s.write_all(
+                format!("HTTP/1.1 {code} X\r\ncontent-length: 4\r\nconnection: close\r\n\r\nwhat")
+                    .as_bytes(),
+            );
+        }
+    });
+    Taker { port, got }
+}
+
+impl Taker {
+    fn got(&self, n: usize) -> Vec<(String, String)> {
+        let until = Instant::now() + Duration::from_secs(30);
+        while self.got.lock().unwrap().len() < n && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.got.lock().unwrap().clone()
+    }
+}
+
+fn seller(more: &str) -> String {
+    format!(
+        r#"{SHOP}
+events shop {{
+  url: SW_URL
+  key: SW_KEY
+  source: "https://shop.example"
+  send order_placed as "com.shop.order"
+  {more}
+}}
+workflow sell(id: Text) -> Text {{
+  access {{ run: [owner] }}
+  emit order_placed(Order {{ id: id, total: 3 }}) {{ id: id  subject: "orders/{{id}}" }}
+  emit paid(Order {{ id: id, total: 3 }})
+  return "sold"
+}}
+"#
+    )
+}
+
+fn sell(dir: &Path, id: &str, vars: &[(&str, &str)]) -> (i32, String) {
+    let journal = format!("runs/{id}.jsonl");
+    let input = format!("{{\"id\": \"{id}\"}}");
+    let args = [
+        "run",
+        ".",
+        "--as",
+        "owner",
+        "--input",
+        &input,
+        "--journal",
+        &journal,
+    ];
+    leash(dir, &args, vars)
+}
+
+#[test]
+fn what_a_run_says_is_sent_once_as_a_cloudevent() {
+    let there = taker(&[204]);
+    let url = format!("http://127.0.0.1:{}/in", there.port);
+    let vars = [
+        ("SW_URL", url.as_str()),
+        ("SW_KEY", "k1"),
+        ("NO_PROXY", "127.0.0.1"),
+    ];
+    let dir = folder("sent", &seller(""));
+    let (code, said) = sell(&dir, "A1", &vars);
+    assert_eq!(code, 0, "{said}");
+    // Played again from its journal, it says nothing again.
+    assert_eq!(sell(&dir, "A1", &vars).0, 0);
+    let got = there.got(1);
+    assert_eq!(got.len(), 1, "`paid` is not one it sends, and A1 goes once");
+    let (head, body) = &got[0];
+    assert!(head.starts_with("post /in "), "{head}");
+    assert!(head.contains("authorization: bearer k1"), "{head}");
+    assert!(
+        head.contains("content-type: application/cloudevents+json"),
+        "{head}"
+    );
+    let e: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(e["specversion"], "1.0");
+    assert_eq!(e["id"], "order_placed/A1");
+    assert_eq!(e["type"], "com.shop.order");
+    assert_eq!(e["source"], "https://shop.example");
+    assert_eq!(e["subject"], "orders/A1");
+    assert_eq!(e["data"], json!({"id": "A1", "total": 3}));
+
+    // By its headers, and the key under a name of the service's own.
+    let dir = folder(
+        "sent-heads",
+        &seller("form: headers\n  header: \"X-Bus-Key\""),
+    );
+    assert_eq!(sell(&dir, "A 2", &vars).0, 0);
+    let (head, body) = there.got(2)[1].clone();
+    assert!(head.contains("ce-id: order_placed/a%202"), "{head}");
+    assert!(head.contains("ce-type: com.shop.order"), "{head}");
+    assert!(head.contains("x-bus-key: k1"), "{head}");
+    assert!(!head.contains("authorization"), "{head}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"id": "A 2", "total": 3})
+    );
+}
+
+/// The other side is down, then says no to the key, then takes it: the event
+/// waits all that while. One it cannot read is left, and the next one goes.
+#[test]
+fn an_event_waits_until_it_is_taken_and_one_that_cannot_be_read_is_left() {
+    let dir = folder("waits", &seller(""));
+    let nobody = format!("http://127.0.0.1:{}/in", support_port::free_port());
+    let vars = [
+        ("SW_URL", nobody.as_str()),
+        ("SW_KEY", "k1"),
+        ("NO_PROXY", "127.0.0.1"),
+    ];
+    let (code, said) = sell(&dir, "B1", &vars);
+    assert_eq!(code, 0, "the run is done all the same: {said}");
+    assert!(said.contains("not sent"), "{said}");
+    assert_eq!(sell(&dir, "B2", &vars).0, 0);
+    assert_eq!(sell(&dir, "B3", &vars).0, 0);
+
+    let there = taker(&[401, 503, 204, 422, 204]);
+    let url = format!("http://127.0.0.1:{}/in", there.port);
+    let vars = [
+        ("SW_URL", url.as_str()),
+        ("SW_KEY", "k1"),
+        ("NO_PROXY", "127.0.0.1"),
+    ];
+    let _on = serve(&dir, &vars);
+    let ids: Vec<String> = there
+        .got(5)
+        .iter()
+        .map(|(_, b)| {
+            serde_json::from_str::<Value>(b).unwrap()["data"]["id"]
+                .as_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    assert_eq!(ids, ["B1", "B1", "B1", "B2", "B3"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let kept = std::fs::read_to_string(dir.join("runs/events/shop.jsonl")).unwrap();
+    assert!(
+        kept.contains("\"refused\":") && kept.contains("422"),
+        "{kept}"
+    );
+}
+
+#[test]
+fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
+    let with = |block: &str| format!("{SHOP}\n{block}\nmain() {{ say \"x\" }}\n");
+    refused(&with("events e { send paid }"), "says where they go");
+    refused(
+        &with("events e { url: E_URL  send paid }"),
+        "`source` says which program",
+    );
+    refused(
+        &with("events e { url: E_URL  source: \"a\" }"),
+        "it sends nothing",
+    );
+    refused(
+        &with("events e { url: E_URL  source: \"a\"  send payd }"),
+        "no signal `payd` (did you mean `paid`?)",
+    );
+    refused(
+        &with("events e { url: \"kafka://x\"  source: \"a\"  send paid }"),
+        "over https",
+    );
+    refused(
+        &with("events e { url: E_URL  source: \"a\"  send paid  form: both }"),
+        "`form` is `whole`",
+    );
+    refused(
+        &with("policy { egress allow [\"api.example\"] }\nevents e { url: \"https://bus.example\"  source: \"a\"  send paid }"),
+        "events e is at",
+    );
+    // A server that could not send says so as it begins.
+    let dir = folder("lacks", &seller(""));
+    let (code, said) = leash(
+        &dir,
+        &["serve", ".", "--runs", "runs", "--port", "0"],
+        &[("SW_KEY", "k")],
+    );
+    assert_ne!(code, 0);
+    assert!(said.contains("`SW_URL` is not set"), "{said}");
+}

@@ -775,7 +775,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if let Some(sig) = self.file.signal("approval_decided") {
             let v = decided_value(self.file, &sig.ty, &data, &self.run_id);
-            self.send_signal("1.q.s", p, "approval_decided", v, None)?;
+            self.send_signal(
+                "1.q.s",
+                p,
+                "approval_decided",
+                (v, None, Default::default()),
+                None,
+            )?;
         }
         self.decided_out(&data)
     }

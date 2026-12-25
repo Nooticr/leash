@@ -25,6 +25,7 @@
 //! the server keep it in a folder beside the journals (`signals/`); a test
 //! and an embedding application keep it in memory or give their own.
 
+pub use crate::attributes::About;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -33,6 +34,9 @@ use std::sync::{Arc, Mutex};
 
 /// How long a signal is kept for runs that have not taken it yet: seven days.
 pub const KEPT_MS: u64 = 7 * 86_400_000;
+/// How long one is known by its id at least, though it is for nobody any
+/// more: its sender may send it again.
+const KNOWN_MS: u64 = 3_600_000;
 /// How often those kept longer are looked for.
 const TIDY_MS: u64 = 600_000;
 
@@ -54,6 +58,16 @@ pub struct Signal {
     /// How long it is kept for a run that has not taken it, in ms, where its
     /// declaration says (`kept 30d`); else `KEPT_MS`.
     pub kept: Option<u64>,
+    /// What it says of itself, beside its value.
+    pub about: About,
+}
+
+/// Whether a signal may have this id.
+pub fn id_ok(id: &str) -> Result<(), String> {
+    match id.is_empty() || id.len() > 200 || id.chars().any(char::is_control) {
+        true => Err("the id of a signal is 1 to 200 characters, none of them a control".into()),
+        false => Ok(()),
+    }
 }
 
 /// When a signal came, as signals are put in order.
@@ -80,7 +94,37 @@ impl Signal {
         if let Some(ms) = self.kept {
             v["kept"] = json!(ms);
         }
+        self.about.write(&mut v);
         v
+    }
+
+    /// One that somebody else has said, as it came here.
+    pub fn told(name: &str, value: &Value, id: &str, at: u64, about: &About) -> Signal {
+        Signal {
+            id: id.to_string(),
+            name: name.to_string(),
+            value: value.clone(),
+            at,
+            nth: 0,
+            by: String::new(),
+            kept: None,
+            about: about.clone(),
+        }
+    }
+
+    /// All that is known of it but its name and its value: what a run that it
+    /// begins keeps on its first line.
+    pub fn brief(&self) -> Value {
+        let mut v = json!({"id": self.id, "at": self.at, "by": self.by});
+        self.about.write(&mut v);
+        v
+    }
+
+    /// Whether it is for nobody any more at this moment: it has been kept as
+    /// long as it is to be, or says itself that it ends.
+    pub fn gone(&self, now: u64) -> bool {
+        self.at.saturating_add(self.kept.unwrap_or(KEPT_MS)) < now
+            || self.about.until.is_some_and(|t| t <= now)
     }
 
     /// Whether it came after this moment (`moment_now`), if there is one.
@@ -104,6 +148,7 @@ impl Signal {
             nth: v["n"].as_u64().unwrap_or(0),
             by: v["by"].as_str().unwrap_or("").to_string(),
             kept: v["kept"].as_u64(),
+            about: About::read(v),
         })
     }
 
@@ -155,6 +200,7 @@ pub fn signal_for(
         nth: next(),
         by: by.to_string(),
         kept: decl.kept.as_ref().map(|_| decl.kept_ms()),
+        about: About::default(),
     })
 }
 
@@ -162,6 +208,9 @@ pub trait Inbox: Send + Sync {
     /// Keeps a signal. `false`: one with this id was kept already, and this
     /// one is the same delivery again (a webhook that retried).
     fn put(&self, s: &Signal) -> Result<bool, String>;
+
+    /// The signal kept under this id, if one is.
+    fn kept(&self, id: &str) -> Option<Signal>;
 
     /// The signals of this name that arrived from `since` to `until`
     /// (milliseconds) and whose id is not in `taken`, the earliest first.
@@ -177,6 +226,9 @@ pub trait Inbox: Send + Sync {
 impl<T: Inbox + ?Sized> Inbox for std::sync::Arc<T> {
     fn put(&self, s: &Signal) -> Result<bool, String> {
         (**self).put(s)
+    }
+    fn kept(&self, id: &str) -> Option<Signal> {
+        (**self).kept(id)
     }
     fn list(
         &self,
@@ -236,14 +288,16 @@ impl MemoryInbox {
     }
 
     /// Lets go, at the moment `now`, of what has been kept as long as it is
-    /// to be, and says its names.
-    pub fn let_go(&self, now: u64) -> Vec<String> {
+    /// to be, and says their names, each with whether it had said itself how
+    /// long it is for anybody.
+    pub fn let_go(&self, now: u64) -> Vec<(String, bool)> {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut gone = vec![];
         all.retain(|s| {
-            let old = s.at + s.kept.unwrap_or(KEPT_MS) < now;
+            let old = s.gone(now);
             if old {
-                gone.push(s.name.clone());
+                let own = s.about.until.is_some_and(|t| t <= now);
+                gone.push((s.name.clone(), own));
             }
             !old
         });
@@ -259,6 +313,11 @@ impl Inbox for MemoryInbox {
         }
         all.push(s.clone());
         Ok(true)
+    }
+
+    fn kept(&self, id: &str) -> Option<Signal> {
+        let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().find(|s| s.id == id).cloned()
     }
 
     fn list(
@@ -287,12 +346,6 @@ impl FileInbox {
             .map(|d| d.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
         FileInbox(dir.join("signals"))
-    }
-
-    /// The signal kept under this id, if one is.
-    pub fn kept(&self, id: &str) -> Option<Signal> {
-        let text = std::fs::read_to_string(self.file_of(id)).ok()?;
-        Signal::from_json(&serde_json::from_str(&text).ok()?)
     }
 
     fn file_of(&self, id: &str) -> PathBuf {
@@ -339,7 +392,7 @@ impl FileInbox {
                         name: s.name,
                         id: s.id,
                         at: s.at,
-                        until: s.at + s.kept.unwrap_or(KEPT_MS),
+                        until: s.at + s.kept.unwrap_or(KEPT_MS).max(KNOWN_MS),
                     });
                     here.insert(n, h.clone());
                     h
@@ -394,6 +447,10 @@ fn read(path: &std::path::Path) -> Option<Signal> {
 }
 
 impl Inbox for FileInbox {
+    fn kept(&self, id: &str) -> Option<Signal> {
+        read(&self.file_of(id))
+    }
+
     fn put(&self, s: &Signal) -> Result<bool, String> {
         crate::private::create_dir_all(&self.0)
             .map_err(|e| format!("{}: {e}", self.0.display()))?;
@@ -591,21 +648,26 @@ pub fn taken_at(events: &[Value]) -> Vec<(String, u64)> {
 
 /// Whether a run's journal has a wait that something in the inbox answers: it
 /// should be played now, not at its time.
-pub fn ready(events: &[Value], inbox: &dyn Inbox) -> bool {
-    !to_hear(events, inbox).is_empty()
+pub fn ready(events: &[Value], inbox: &dyn Inbox, now: u64) -> bool {
+    !to_hear(events, inbox, now).is_empty()
 }
 
 /// The signals in the inbox that a wait of the run may take. A `where` that
 /// is more than an equality is asked only when the run is played, and may
 /// refuse one: whoever plays the run for these does so once.
-pub fn to_hear(events: &[Value], inbox: &dyn Inbox) -> Vec<String> {
-    let all = heard_by(events, inbox, |_| true);
+pub fn to_hear(events: &[Value], inbox: &dyn Inbox, now: u64) -> Vec<String> {
+    let all = heard_by(events, inbox, now, |_| true);
     all.into_iter().map(|(_, _, id)| id).collect()
 }
 
 /// The same for the waits at some addresses, each with when it came.
-pub fn heard_by(events: &[Value], inbox: &dyn Inbox, of: impl Fn(&str) -> bool) -> Vec<Moment> {
-    let all = heard_at(events, inbox, of).into_iter();
+pub fn heard_by(
+    events: &[Value],
+    inbox: &dyn Inbox,
+    now: u64,
+    of: impl Fn(&str) -> bool,
+) -> Vec<Moment> {
+    let all = heard_at(events, inbox, now, of).into_iter();
     let mut ids: Vec<Moment> = all.map(|(_, m)| m).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -616,6 +678,7 @@ pub fn heard_by(events: &[Value], inbox: &dyn Inbox, of: impl Fn(&str) -> bool) 
 pub fn heard_at(
     events: &[Value],
     inbox: &dyn Inbox,
+    now: u64,
     of: impl Fn(&str) -> bool,
 ) -> Vec<(String, Moment)> {
     let since = began(events);
@@ -633,7 +696,7 @@ pub fn heard_at(
         let came = inbox.list(name, since, until, &taken).unwrap_or_default();
         ids.extend(
             came.into_iter()
-                .filter(|s| s.fits(&w["match"]) && s.since(&w["from"]))
+                .filter(|s| s.fits(&w["match"]) && s.since(&w["from"]) && !s.gone(now))
                 .map(|s| (addr.to_string(), s.moment())),
         );
     }
@@ -755,6 +818,7 @@ mod tests {
             nth: 0,
             by: "x".into(),
             kept: None,
+            about: About::default(),
         }
     }
 

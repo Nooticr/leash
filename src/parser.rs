@@ -63,6 +63,8 @@ pub struct Parser<'s> {
     /// Whether `work(...)` is a function, a rule or an agent of the program,
     /// and not what the agent of a task did.
     own_work: std::cell::OnceCell<bool>,
+    /// The same for `received`.
+    own_received: std::cell::OnceCell<bool>,
     /// The named policies used: `on fail as patient`.
     used_failures: std::collections::BTreeSet<String>,
     /// The tasks whose work is read: `work(triage)`.
@@ -1059,6 +1061,7 @@ impl<'s> Parser<'s> {
             own_json,
             own_number,
             own_work: Default::default(),
+            own_received: Default::default(),
             persons: vec![],
             asked: Default::default(),
             used_failures: Default::default(),
@@ -1927,6 +1930,13 @@ impl<'s> Parser<'s> {
             } else if self.at_sandbox() {
                 // `sandbox { root: "work"  timeout: 60s }`
                 self.sandbox_decl(&mut f)?;
+            } else if self.is_kw("events")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                // `events shop { url: EVENTS_URL  send order_placed }`
+                let d = self.events_out()?;
+                f.events.push(d);
             } else if self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `webhook "/github" from github key GITHUB_SECRET as robot`
                 let h = self.webhook()?;
@@ -2350,9 +2360,9 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let kept = self.duration("how long a signal is `kept`")?;
                 let ms = crate::expr::duration_ms(&kept).unwrap_or(0);
-                if !(3_600_000..=crate::ast::PARKED_MS).contains(&ms) {
+                if !(1_000..=crate::ast::PARKED_MS).contains(&ms) {
                     return Err(format!(
-                        "line {line}: `signal {name}` is `kept {kept}`: for an hour at least, and ten years (`3650d`) at most"
+                        "line {line}: `signal {name}` is `kept {kept}`: for a second at least, and ten years (`3650d`) at most"
                     ));
                 }
                 Some(kept)
@@ -5810,6 +5820,7 @@ impl<'s> Parser<'s> {
             role: String::new(),
             who: None,
             hook: None,
+            said: None,
             steps: vec![],
             own: 0..0,
             line,
@@ -5852,6 +5863,7 @@ impl<'s> Parser<'s> {
                         role: String::new(),
                         who: None,
                         hook: None,
+                        said: None,
                         steps: given,
                         own: 0..0,
                         line: l,
@@ -5878,6 +5890,19 @@ impl<'s> Parser<'s> {
                     continue;
                 }
                 t.workflow = self.workflow_name()?;
+                if self.is_kw("from")
+                    && self.is_kw_at(1, "signal")
+                    && matches!(self.peek_n(2), Tok::Ident(_))
+                {
+                    self.bump();
+                    t.said = Some(self.signal_said(l)?);
+                    if self.is_kw("as") {
+                        return self.stop(
+                            "a run that a signal begins has the role that listens for it: leave the `as` out",
+                        );
+                    }
+                    continue;
+                }
                 if self.is_kw("from") && self.is_kw_at(1, "webhook") {
                     self.bump();
                     t.hook = Some(self.hook_call(l)?);
@@ -6287,10 +6312,8 @@ impl<'s> Parser<'s> {
                 let call = self.hook_call(l)?;
                 t.steps.push(TestStep::Webhook(call));
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
-                self.bump();
-                let name = self.ident()?;
-                let value = self.one_value(&format!("signal {name}"))?;
-                t.steps.push(TestStep::Signal(name, value, l));
+                let said = self.signal_said(l)?;
+                t.steps.push(TestStep::Signal(said));
             } else if matches!(self.peek(), Tok::Ident(w) if crate::people::ON_ITEM.contains(&w.as_str()))
                 && matches!(self.peek_n(1), Tok::Ident(w) if w != "as")
             {
@@ -9443,6 +9466,90 @@ impl<'s> Parser<'s> {
         Ok(h)
     }
 
+    /// `signal order_placed(Order { ... }) { source: "..." }`, in a test.
+    fn signal_said(&mut self, line: usize) -> PResult<Emit> {
+        self.bump();
+        let signal = self.ident()?;
+        let value = self.one_value(&format!("signal {signal}"))?;
+        let said = self.said_of_it(&signal)?;
+        Ok(Emit {
+            signal,
+            value,
+            said,
+            line,
+            num: 0,
+            def: 0,
+        })
+    }
+
+    /// `events shop { url: EVENTS_URL  key: EVENTS_KEY  source: "https://..."
+    /// send order_placed as "com.example.order.placed" }`.
+    fn events_out(&mut self) -> PResult<EventsDecl> {
+        const FORM: &str = "`events shop { url: EVENTS_URL  key: EVENTS_KEY  source: \"https://shop.example\"  send order_placed }`";
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let what = format!("events {name}");
+        let mut d = EventsDecl {
+            name,
+            url: None,
+            url_var: None,
+            key: None,
+            header: None,
+            source: String::new(),
+            by_headers: false,
+            sends: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.setting("url")? {
+                (d.url, d.url_var) = self.address(&what)?;
+            } else if self.setting("key")? {
+                d.key = Some(self.key_name()?);
+            } else if self.setting("header")? {
+                d.header = Some(self.string()?);
+            } else if self.setting("source")? {
+                d.source = self.string()?;
+            } else if self.setting("form")? {
+                d.by_headers = match self.ident()?.as_str() {
+                    "headers" => true,
+                    "whole" => false,
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `form` is `whole` (all of the event in the body) or `headers` (its attributes as `ce-` headers, its value as the body), not `{other}`"
+                        ))
+                    }
+                };
+            } else if self.is_kw("send") {
+                self.bump();
+                loop {
+                    let l = self.line();
+                    let signal = self.ident()?;
+                    let kind = match self.eat_kw("as") {
+                        true => Some(self.string()?),
+                        false => None,
+                    };
+                    d.sends.push((signal, kind, l));
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+            } else {
+                return Err(format!(
+                    "line {l}: {what} says where the program's signals go besides, and which: {FORM}"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if d.url.is_none() && d.url_var.is_none() {
+            return Err(format!("line {line}: {what} says where they go: {FORM}"));
+        }
+        Ok(d)
+    }
+
     /// One line of a `webhook`, after its `on`.
     fn heard(&mut self, line: usize) -> PResult<Heard> {
         let mut events = vec![];
@@ -9476,6 +9583,7 @@ impl<'s> Parser<'s> {
         self.expect_sym("(")?;
         let value = self.expr()?;
         self.expect_sym(")")?;
+        let said = self.said_of_it(&signal)?;
         Ok(Heard {
             events,
             bind,
@@ -9483,6 +9591,7 @@ impl<'s> Parser<'s> {
             cond,
             signal,
             value,
+            said,
             line,
         })
     }
@@ -11745,13 +11854,75 @@ impl<'s> Parser<'s> {
         self.bump();
         let signal = self.ident()?;
         let value = self.one_value(&format!("emit {signal}"))?;
+        let said = self.said_of_it(&signal)?;
         Ok(Step::Emit(Emit {
             signal,
             value,
+            said,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
         }))
+    }
+
+    /// `{ id: order.id  subject: order.customer  expires: 30m }` after an
+    /// `emit`: what the signal says beside its value.
+    fn said_of_it(&mut self, signal: &str) -> PResult<Option<Box<crate::attributes::Said>>> {
+        use crate::attributes::{Said, NAMES};
+        if !self.is_sym("{") {
+            return Ok(None);
+        }
+        self.bump();
+        let mut said = Said::default();
+        while !self.eat_sym("}") {
+            let (line, name) = (self.line(), self.ident()?);
+            let known = format!("`{}`", NAMES.join("`, `"));
+            if !NAMES.contains(&name.as_str()) {
+                let hint = crate::check::near(&name, NAMES.into_iter());
+                return Err(format!(
+                    "line {line}: a signal says of itself {known}, and no `{name}`{hint}: what else is to be known of it is in its value, of the type `signal {signal}` is declared with"
+                ));
+            }
+            self.expect_sym(":")?;
+            let twice =
+                said.exprs().any(|(n, _)| n == name) || name == "expires" && said.expires.is_some();
+            if twice {
+                return Err(format!(
+                    "line {line}: `{name}` stands twice in `emit {signal}`"
+                ));
+            }
+            if name == "expires" {
+                said.expires = Some(match self.peek().clone() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms > 0) => {
+                        self.bump();
+                        Due::In(d)
+                    }
+                    _ => Due::At(self.moment_said()?),
+                });
+            } else {
+                let e = match name.as_str() {
+                    "time" => self.moment_said()?,
+                    _ => self.expr()?,
+                };
+                *match name.as_str() {
+                    "id" => &mut said.id,
+                    "subject" => &mut said.subject,
+                    "source" => &mut said.source,
+                    "attributes" => &mut said.attributes,
+                    _ => &mut said.time,
+                } = Some(e);
+            }
+            self.eat_sym(",");
+        }
+        Ok(Some(Box::new(said)))
+    }
+
+    /// A date as it is written, or a text that is one or a moment.
+    fn moment_said(&mut self) -> PResult<Expr> {
+        match self.date_lit() {
+            Some(d) => Ok(Expr::Lit(serde_json::json!(d))),
+            None => self.expr(),
+        }
     }
 
     /// Whether `+=` or `-=` stands at the token `n` from here, or `=`.
@@ -13964,15 +14135,23 @@ impl<'s> Parser<'s> {
 
     /// Whether the program has a `work(...)` of its own.
     fn has_own_work(&self) -> bool {
-        *self.own_work.get_or_init(|| {
-            let agent = |w: &[Token]| {
-                matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n)) if k == "agent" && n == "work")
-            };
-            self.has_fn("work")
-                || self.is_rule("work")
-                || self.resolve.is_some_and(|r| r("work", 0).is_some())
-                || self.all_tokens().windows(2).any(agent)
-        })
+        *self.own_work.get_or_init(|| self.has_own("work"))
+    }
+
+    /// Whether the program has a `received(...)` of its own.
+    fn has_own_received(&self) -> bool {
+        *self
+            .own_received
+            .get_or_init(|| self.has_own(crate::attributes::RECEIVED))
+    }
+
+    /// Whether something the program has is called as a function of this name.
+    fn has_own(&self, name: &str) -> bool {
+        let agent = |w: &[Token]| matches!((&w[0].tok, &w[1].tok), (Tok::Ident(k), Tok::Ident(n)) if k == "agent" && n == name);
+        self.has_fn(name)
+            || self.is_rule(name)
+            || self.resolve.is_some_and(|r| r(name, 0).is_some())
+            || self.all_tokens().windows(2).any(agent)
     }
 
     /// Whether `name` is declared a rule anywhere in the file being read.
@@ -16106,6 +16285,19 @@ impl<'s> Parser<'s> {
                     line,
                 }));
             }
+            // What came with a signal: `received(order).subject`.
+            if name == crate::attributes::RECEIVED && !self.has_own_received() {
+                let [Expr::Var(of)] = args.as_slice() else {
+                    return Err(format!(
+                        "line {line}: `received` takes the name a signal has here: `received(order).id`"
+                    ));
+                };
+                let key = crate::attributes::key(of);
+                let mut asked = self.asked.borrow_mut();
+                asked.insert(crate::attributes::READS.to_string());
+                asked.insert(key.clone());
+                return Ok(Expr::Var(key));
+            }
             // What the agent of a task did: `work(triage).calls`.
             if name == "work" && !self.has_own_work() {
                 if let [Expr::Var(task)] = args.as_slice() {
@@ -16275,6 +16467,7 @@ impl<'s> Parser<'s> {
             );
             p.in_text = true;
             p.own_work = self.has_own_work().into();
+            p.own_received = self.has_own_received().into();
             p.gone = self.gone.clone();
             p.deep.set(self.deep.get());
             p.in_blocks.set(self.in_blocks.get());

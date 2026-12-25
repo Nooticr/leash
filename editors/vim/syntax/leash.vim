@@ -76,6 +76,9 @@ syn match   leashKeyword     "\<one\>\ze\s\+per\>"
 syn match   leashKeyword     "\<guards\>\ze\s\+\w"
 syn match   leashKeyword     "^\s*\zsholds\>\ze\s\+\w"
 syn match   leashKeyword     "\<begin\s\+at\s\+once\>"
+" `events shop { url: BUS_URL  send order_placed as "..." }`.
+syn match   leashKeyword     "^\s*\zsevents\>\ze\s\+\w\+\s*{"
+syn match   leashKeyword     "^\s*\zssend\>\ze\s\+\w"
 " `handoffs: [billing] up to 4`, `task t hands over to billing then says "..."`.
 syn match   leashKeyword     "\<\%(handoffs\|speakers\)\>\ze\s*:"
 syn match   leashKeyword     "\<hands\s\+over\s\+to\>"

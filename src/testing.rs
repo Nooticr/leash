@@ -820,17 +820,23 @@ type Told<'t> = (&'t dyn crate::inbox::Inbox, &'t Mutex<Vec<(String, Value)>>);
 fn said_now(
     file: &File,
     to: &mut Told,
-    (name, value): (&str, &Value),
+    (name, value, about): (&str, &Value, crate::inbox::About),
     id: &str,
     role: &str,
     now: u64,
 ) -> Result<(), String> {
-    let s = crate::inbox::signal_for(file, name, value, id, role, now)?;
-    to.0.put(&s)?;
+    let mut s = crate::inbox::signal_for(file, name, value, id, role, now)?;
+    s.about = about;
+    // Sent again, by the id its sender gave it, it is the same one; and one
+    // that is past is for nobody.
+    if !to.0.put(&s)? || s.gone(now) {
+        return Ok(());
+    }
     for (w, l) in file.listeners(name) {
-        let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
-            crate::events::skips(file, b, c, src, &s.value).unwrap_or(false)
-        });
+        let skipped = l
+            .skip
+            .as_ref()
+            .is_some_and(|(b, c, src)| crate::events::skips(file, b, c, src, &s).unwrap_or(false));
         if !skipped && l.gather.is_none() {
             let with = json!({w.params[0].name.clone(): s.value.clone()});
             to.1.lock().unwrap().push((w.name.clone(), with));
@@ -941,7 +947,7 @@ fn lateness(
         let said = said_now(
             file,
             to,
-            (of("signal"), &s["value"]),
+            (of("signal"), &s["value"], Default::default()),
             of("id"),
             of("by"),
             now,
@@ -2119,7 +2125,10 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         if !matches!(one.outcome, Outcome::Waiting) {
             continue;
         }
-        let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox);
+        let hears = {
+            let here = (now + with.began).saturating_sub(one.began);
+            crate::inbox::to_hear(&one.journal.events, &*one.inbox, here)
+        };
         let stands = data_stands([&one.journal], &*with.board, now);
         let told = told_to_stop(&with.runs, &one.journal);
         let news =
@@ -2308,7 +2317,7 @@ fn is_for_these(lines: &[TestStep], journal: &Journal, before: &[Value]) -> bool
         .take_while(|s| !matches!(s, TestStep::Later(_)))
         .any(|s| match s {
             TestStep::Answer(name, ..) | TestStep::Always(name, ..) => asks(name),
-            TestStep::Signal(name, ..) => hears(name),
+            TestStep::Signal(s) => hears(&s.signal),
             TestStep::Webhook(_) => !waits.is_empty(),
             TestStep::ItemHand(_) | TestStep::Away(_) => !waits.is_empty() || !asked.is_empty(),
             TestStep::Cancel(..) => !asked.is_empty(),
@@ -2392,9 +2401,17 @@ impl crate::inbox::Inbox for Beside {
         for (inbox, began) in &self.others {
             let mut s = s.clone();
             s.at = (s.at + self.began).saturating_sub(*began);
+            let until = s.about.until.as_mut();
+            if let Some(t) = until {
+                *t = (*t + self.began).saturating_sub(*began);
+            }
             inbox.put(&s)?;
         }
         self.own.put(s)
+    }
+
+    fn kept(&self, id: &str) -> Option<crate::inbox::Signal> {
+        self.own.kept(id)
     }
 
     fn list(
@@ -2406,6 +2423,16 @@ impl crate::inbox::Inbox for Beside {
     ) -> Result<Vec<crate::inbox::Signal>, String> {
         self.own.list(name, since, until, taken)
     }
+}
+
+/// The moment a test says it is (`clock "2027-01-04T09:00:00Z"`), if it does.
+fn clock_of(test: &TestDecl) -> Option<u64> {
+    test.steps.iter().find_map(|s| match s {
+        TestStep::Clock(at, _) => chrono::DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|t| t.timestamp_millis() as u64),
+        _ => None,
+    })
 }
 
 /// What an attempt, or a candidate, took of the script is a run's own.
@@ -2532,15 +2559,28 @@ fn play_run<'f>(
     };
     // A call that begins nothing is a run refused, as a launch is.
     let mut unheard = None;
-    let given = match (&forked, &test.hook) {
+    // The signal that the call at a webhook says.
+    let mut by = None;
+    let now = clock_of(test)
+        .or(world.clock)
+        .unwrap_or_else(crate::inbox::now_ms);
+    let begun = match (&test.hook, &test.said) {
+        (Some(call), _) => Some(crate::webhook::begins(file, &wf.name, call, now)),
+        (None, Some(said)) => Some(crate::webhook::begun_by(file, &wf.name, said, now)),
+        (None, None) => None,
+    };
+    let given = match (&forked, begun) {
         (Some(events), _) => Ok(events[0]["data"]["inputs"].clone()),
-        (None, Some(call)) => {
-            let begun = crate::webhook::begins(file, &wf.name, call, crate::inbox::now_ms());
-            Ok(begun.unwrap_or_else(|m| {
+        (None, Some(begun)) => match begun {
+            Ok((inputs, signal)) => {
+                by = Some(signal);
+                Ok(inputs)
+            }
+            Err(m) => {
                 unheard = Some(m);
-                Value::Null
-            }))
-        }
+                Ok(Value::Null)
+            }
+        },
         (None, None) => crate::runtime::plain_inputs(file, wf, &test.args),
     };
     let inputs = match given {
@@ -2736,12 +2776,7 @@ fn play_run<'f>(
             })
             .collect(),
     );
-    let frozen: Option<u64> = test.steps.iter().find_map(|s| match s {
-        TestStep::Clock(at, _) => chrono::DateTime::parse_from_rfc3339(at)
-            .ok()
-            .map(|t| t.timestamp_millis() as u64),
-        _ => None,
-    });
+    let frozen = clock_of(test);
     if let (Some(at), Some(was), true) = (frozen, world.clock, world.nth > 0) {
         if at < was {
             fail(
@@ -2885,9 +2920,14 @@ fn play_run<'f>(
                         0 => i.to_string(),
                         nth => format!("{}-{i}", nth + 1),
                     };
-                    json!({"id": format!("{}-test-{i}", l.signal), "at": at, "by": test.role})
+                    json!({"signal": l.signal, "id": format!("{}-test-{i}", l.signal),
+                           "at": at, "by": test.role})
                 })
                 .collect();
+            let signals = match by {
+                Some(s) => vec![s.brief()],
+                None => signals,
+            };
             json!({"signal": l.signal, "from": "test", "signals": signals})
         }
         None => Value::Null,
@@ -2984,7 +3024,7 @@ fn play_run<'f>(
     // What was on record when a moment was last looked for.
     let mut due_at: Option<usize> = None;
     // The signals that nobody took in the days they are kept.
-    let mut let_go: Vec<String> = vec![];
+    let mut let_go: Vec<(String, bool)> = vec![];
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let here = start + skew;
@@ -3123,9 +3163,10 @@ fn play_run<'f>(
             j.events.iter().filter(look).count()
         };
         let on_record = news(&journal) + children.iter().map(|c| news(&c.1)).sum::<usize>();
-        let mut to_hear = crate::inbox::to_hear(&journal.events, &*inbox);
+        let here = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
+        let mut to_hear = crate::inbox::to_hear(&journal.events, &*inbox, here);
         for c in &children {
-            to_hear.extend(crate::inbox::to_hear(&c.1.events, &*inbox));
+            to_hear.extend(crate::inbox::to_hear(&c.1.events, &*inbox, here));
         }
         let now_at = Some((on_record, to_hear));
         if now_at.as_ref().is_some_and(|(_, ids)| !ids.is_empty()) && looked_at != now_at {
@@ -3366,27 +3407,35 @@ fn play_run<'f>(
                     let now = frozen.unwrap_or_else(crate::inbox::now_ms) + skew;
                     let says = match step {
                         TestStep::Webhook(call) => crate::webhook::played(file, call, now),
-                        TestStep::Signal(name, e, _) => eval_in(file, e, &Value::Null)
-                            .map(|v| Some((name.clone(), v, test.role.clone()))),
-                        _ => Ok(None),
+                        TestStep::Signal(s) => {
+                            let of = |e: &Expr| eval_in(file, e, &Value::Null);
+                            of(&s.value).and_then(|value| {
+                                let (id, about) = s.about(now, None, &mut { of })?;
+                                let told = crate::webhook::Told { value, id, about };
+                                Ok(vec![(s.signal.clone(), test.role.clone(), told)])
+                            })
+                        }
+                        _ => Ok(vec![]),
                     };
-                    let (name, v, role) = match says {
-                        Ok(Some(said)) => said,
-                        // A call that no line's `where` lets in says nothing.
-                        Ok(None) => break,
+                    // (A call that no line's `where` lets in says nothing.)
+                    let says = match says {
+                        Ok(all) => all,
                         Err(m) => {
                             let what = match step {
-                                TestStep::Signal(name, ..) => format!("signal `{name}`"),
+                                TestStep::Signal(s) => format!("signal `{}`", s.signal),
                                 _ => "webhook".to_string(),
                             };
                             fail(&mut report, format!("{what}: {m}"));
                             break;
                         }
                     };
-                    let id = crate::inbox::fresh_id(&name);
-                    let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
-                    if let Err(m) = said_now(file, &mut to, (&name, &v), &id, &role, now) {
-                        fail(&mut report, format!("signal `{name}`: {m}"));
+                    for (name, role, told) in says {
+                        let id = told.id.unwrap_or_else(|| crate::inbox::fresh_id(&name));
+                        let mut to = (&*inbox as &dyn crate::inbox::Inbox, &*begun);
+                        let it = (name.as_str(), &told.value, told.about);
+                        if let Err(m) = said_now(file, &mut to, it, &id, &role, now) {
+                            fail(&mut report, format!("signal `{name}`: {m}"));
+                        }
                     }
                     break;
                 }
@@ -3777,7 +3826,8 @@ fn play_run<'f>(
         })
     };
     for (i, s) in test.steps.iter().enumerate() {
-        if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
+        if let (TestStep::Signal(s), false) = (s, used[i]) {
+            let name = &s.signal;
             report.failures.push(format!(
                 "`signal {name}` was never sent: a test sends it while the run waits, and this one was {state} first"
             ));
@@ -4509,7 +4559,13 @@ fn play_run<'f>(
     if !report.failures.is_empty() {
         let_go.sort();
         let_go.dedup();
-        for name in &let_go {
+        for (name, expired) in &let_go {
+            if *expired {
+                report.failures.push(format!(
+                    "a signal `{name}` was past the moment it `expires` before a run took it: nobody hears it"
+                ));
+                continue;
+            }
             let kept = file.signal(name).and_then(|s| s.kept.clone());
             let kept = kept.map_or("for 7 days".to_string(), |k| format!("`{k}`"));
             report.failures.push(format!("a signal `{name}` was let go of before a run asked for it: one that nobody takes is kept {kept} (`signal {name}: … kept 30d` says how long)"));

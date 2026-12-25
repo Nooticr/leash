@@ -325,6 +325,7 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             }
             Step::WaitSignal(w) => {
                 out.insert(w.out_name.clone());
+                out.insert(crate::attributes::key(&w.out_name));
             }
             Step::WaitHeld(w) => out.extend(w.out_name.clone()),
             Step::Watch(w) => {
@@ -479,6 +480,9 @@ pub fn link(file: &mut File) -> Vec<String> {
             for (_, value) in &mut t.args {
                 bare(value, &agents, &nothing, &mut vec![]);
             }
+            for e in t.said.iter_mut().flat_map(|s| s.exprs_mut()) {
+                bare(e, &agents, &nothing, &mut vec![]);
+            }
             if let Some(body) = t.hook.as_mut().and_then(|h| h.said_mut()) {
                 bare(body, &agents, &nothing, &mut vec![]);
             }
@@ -488,8 +492,8 @@ pub fn link(file: &mut File) -> Vec<String> {
                     TestStep::Expect(Expectation::Expr(e, _), _)
                     | TestStep::Expect(Expectation::Snapshot { of: e, .. }, _)
                     | TestStep::Given(_, e)
-                    | TestStep::Signal(_, e, _)
                     | TestStep::Answer(_, _, Some(e), ..) => each(e),
+                    TestStep::Signal(s) => s.exprs_mut().for_each(each),
                     TestStep::Webhook(call) => call.said_mut().into_iter().for_each(each),
                     TestStep::ItemHand(h) => h.exprs_mut().for_each(each),
                     TestStep::Fork(fork) => fork.set.iter_mut().for_each(|(_, e)| each(e)),

@@ -15,6 +15,7 @@ mod amount;
 pub mod analyze;
 pub mod ap2;
 pub mod ast;
+mod attributes;
 pub mod audit;
 pub mod autonomy;
 pub mod away;
@@ -22,11 +23,13 @@ mod bell;
 mod beside;
 pub mod board;
 pub mod builtin;
+pub mod bus;
 mod by_provider;
 pub mod catalogue;
 pub mod chain;
 pub mod check;
 pub mod choice;
+mod cloudevents;
 pub mod code;
 pub mod container;
 pub mod costs;
@@ -1448,6 +1451,7 @@ fn merge_read(
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
         merged.webhooks.extend(f.webhooks);
+        merged.events.extend(f.events);
         merged.queues.extend(f.queues);
         merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
@@ -1707,6 +1711,7 @@ fn package_file(
     f.people = None;
     f.shifts.clear();
     f.webhooks.clear();
+    f.events.clear();
     f.sandbox = None;
     f.team = None;
     f.tenant = None;
@@ -4518,6 +4523,18 @@ impl Program {
                 required: true,
             });
         }
+        // Where the program's signals go, and the key they go with.
+        for d in &self.file.events {
+            for var in [&d.url_var, &d.key].into_iter().flatten() {
+                out.push(Need {
+                    what: format!("events {}", d.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
+            }
+        }
         // What the calls of another service are signed with, the same way.
         for h in &self.file.webhooks {
             out.push(Need {
@@ -4917,6 +4934,9 @@ pub fn signal_from_outside(
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect()
     };
+    let id = format!("{}-{stamp:x}{unique}", plain(signal));
+    let mut said = inbox::Signal::told(signal, value, &id, stamp as u64, &Default::default());
+    said.by = by.to_string();
     Ok(program
         .file
         .listeners(signal)
@@ -4925,7 +4945,7 @@ pub fn signal_from_outside(
         .filter(|(_, l)| l.gather.is_none())
         .filter(|(_, l)| {
             !l.skip.as_ref().is_some_and(|(bound, cond, src)| {
-                events::skips(&program.file, bound, cond, src, value).unwrap_or(false)
+                events::skips(&program.file, bound, cond, src, &said).unwrap_or(false)
             })
         })
         .map(|(w, listen)| runtime::Spawn {
@@ -4935,7 +4955,7 @@ pub fn signal_from_outside(
             context: serde_json::json!({}),
             role: listen.role.clone(),
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
-                "signals": [{"id": format!("{}-{stamp:x}{unique}", plain(signal)), "at": stamp as u64, "by": by}]}),
+                "signals": [said.brief()]}),
         })
         .collect())
 }
@@ -4973,7 +4993,8 @@ pub fn signals_to_hear(journal: &str) -> Vec<String> {
     let Ok(j) = Journal::existing(journal) else {
         return vec![];
     };
-    inbox::to_hear(&j.events, &inbox::FileInbox::beside(journal))
+    let beside = inbox::FileInbox::beside(journal);
+    inbox::to_hear(&j.events, &beside, inbox::now_ms())
 }
 
 /// How the notes and figures that a run waits to see change stand, where that
@@ -4991,6 +5012,8 @@ pub struct Received {
     /// A signal with this id had already arrived: this is a retry. Nothing
     /// new was kept, and what it began or woke is as it was.
     pub duplicate: bool,
+    /// It came after the moment it says it ends: nobody hears it.
+    pub expired: bool,
     /// The runs of the workflows that listen, to begin. Their ids come from
     /// the signal's id, so a retry names the same runs.
     pub begun: Vec<runtime::Spawn>,
@@ -5053,6 +5076,20 @@ pub fn receive_signal(
     receive_signal_at(program, runs, signal, value, by, id, inbox::now_ms())
 }
 
+/// The same, for a signal that says something of itself beside its value
+/// (what it is about, until when it is for anybody).
+pub fn receive_signal_with(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+    about: inbox::About,
+) -> Result<Received, String> {
+    received(program, runs, signal, value, by, id, inbox::now_ms(), about)
+}
+
 /// The same, for a signal that happened at a moment given: what another
 /// member of a workspace hands over keeps the moment its sender said.
 pub fn receive_signal_at(
@@ -5064,14 +5101,27 @@ pub fn receive_signal_at(
     id: Option<&str>,
     at: u64,
 ) -> Result<Received, String> {
+    received(program, runs, signal, value, by, id, at, Default::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn received(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+    at: u64,
+    about: inbox::About,
+) -> Result<Received, String> {
+    about.check()?;
     let id = match id {
-        Some(i) if i.is_empty() || i.len() > 200 || i.chars().any(char::is_control) => {
-            return Err("the id of a signal is 1 to 200 characters, none of them a control".into())
-        }
-        Some(i) => i.to_string(),
+        Some(i) => inbox::id_ok(i).map(|()| i.to_string())?,
         None => inbox::fresh_id(signal),
     };
     let mut sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
+    sig.about = about;
     let turns = others::turns_of(&program.file, signal, value, runs)?;
     if !turns.is_empty() {
         // Those that are of one thing are in the order in which they came here.
@@ -5081,10 +5131,27 @@ pub fn receive_signal_at(
     let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
     // The same delivery again is the same event: its moment is the first's.
     if !kept {
-        if let Some(first) = inbox::FileInbox(runs.join("signals")).kept(&id) {
+        if let Some(first) = inbox::FileInbox(runs.join("signals")).kept(&sig.id) {
             sig.at = first.at;
             sig.by = first.by;
+            sig.about = first.about;
         }
+    }
+    // One that came too late is kept, so that it is known when it is sent
+    // again, and is for nobody.
+    if sig.gone(inbox::now_ms()) {
+        return Ok(Received {
+            signal: sig,
+            duplicate: !kept,
+            expired: true,
+            begun: vec![],
+            skipped: vec![],
+            gathered: vec![],
+            urgent: vec![],
+            lives: vec![],
+            refused: vec![],
+            waiting: vec![],
+        });
     }
     let (mut begun, mut skipped, mut gathered, mut urgent) = (vec![], vec![], vec![], vec![]);
     let (mut lives, mut refused) = (vec![], vec![]);
@@ -5097,7 +5164,7 @@ pub fn receive_signal_at(
     };
     for (w, listen) in program.file.listeners(signal) {
         if let Some((bound, cond, src)) = &listen.skip {
-            match events::skips(&program.file, bound, cond, src, value) {
+            match events::skips(&program.file, bound, cond, src, &sig) {
                 Ok(false) => {}
                 Ok(true) => {
                     skipped.push(w.name.clone());
@@ -5111,7 +5178,7 @@ pub fn receive_signal_at(
         }
         if listen.gather.is_some() {
             if let Some((bound, cond, src)) = &listen.urgent {
-                match events::urgent(&program.file, bound, cond, src, value) {
+                match events::urgent(&program.file, bound, cond, src, &sig) {
                     Ok(true) => urgent.push(w.name.clone()),
                     Ok(false) => {}
                     // It waits with the others of its window.
@@ -5147,7 +5214,7 @@ pub fn receive_signal_at(
             context: serde_json::json!({}),
             role: listen.role.clone(),
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by,
-                "signals": [{"id": sig.id, "at": sig.at, "by": by}]}),
+                "signals": [sig.brief()]}),
         });
     }
     drop(turns);
@@ -5157,6 +5224,7 @@ pub fn receive_signal_at(
         refused,
         signal: sig,
         duplicate: !kept,
+        expired: false,
         begun,
         skipped,
         gathered,

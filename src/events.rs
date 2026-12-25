@@ -55,9 +55,9 @@ pub fn urgent(
     bound: &str,
     cond: &Expr,
     src: &str,
-    value: &Value,
+    s: &Signal,
 ) -> Result<bool, String> {
-    match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
+    match crate::testing::eval_in(file, cond, &bound_to(file, bound, s, false)) {
         Ok(Value::Bool(b)) => Ok(b),
         Ok(v) => Err(format!(
             "`urgent {bound} when {src}` is {v}, not true or false"
@@ -76,17 +76,18 @@ fn counted(runs: &Path, workflow: &str, now: u64) -> usize {
         .count()
 }
 
+/// What a condition on a signal reads: the signal under the name it is given
+/// there, and what came with it.
+pub(crate) fn bound_to(file: &File, bound: &str, s: &Signal, urgent: bool) -> Value {
+    let with = crate::attributes::record(file, &s.name, &s.brief(), urgent);
+    json!({ bound: s.value, crate::attributes::key(bound): with })
+}
+
 /// Whether a listener's `skip` condition holds for this signal. Read with
 /// the signal and the program's own values only: nothing is asked of a model,
 /// a tool or a person.
-pub fn skips(
-    file: &File,
-    bound: &str,
-    cond: &Expr,
-    src: &str,
-    value: &Value,
-) -> Result<bool, String> {
-    match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
+pub fn skips(file: &File, bound: &str, cond: &Expr, src: &str, s: &Signal) -> Result<bool, String> {
+    match crate::testing::eval_in(file, cond, &bound_to(file, bound, s, false)) {
         Ok(Value::Bool(b)) => Ok(b),
         Ok(v) => Err(format!(
             "`skip {bound} when {src}` is {v}, not true or false"
@@ -255,7 +256,7 @@ fn waiting(
         .flat_map(|(_, b)| b["ids"].as_array().cloned().unwrap_or_default())
         .filter_map(|i| i.as_str().map(String::from))
         .collect();
-    all.retain(|s| !batched.contains(&s.id));
+    all.retain(|s| !batched.contains(&s.id) && !s.gone(now));
     let mut keep = vec![];
     for s in all {
         let mark = skipped_dir(runs).join(format!("{}.{}", plain(&w.name), hash_of(&json!(s.id))));
@@ -263,7 +264,7 @@ fn waiting(
             continue;
         }
         if let Some((bound, cond, src)) = &l.skip {
-            if skips(&program.file, bound, cond, src, &s.value)? {
+            if skips(&program.file, bound, cond, src, &s)? {
                 create_once(&mark, &s.id)?;
                 continue;
             }
@@ -295,7 +296,7 @@ pub fn tick(
         if let Some((bound, cond, src)) = &l.urgent {
             let mut rest = vec![];
             for s in pending {
-                if !urgent(&program.file, bound, cond, src, &s.value)? {
+                if !urgent(&program.file, bound, cond, src, &s)? {
                     rest.push(s);
                     continue;
                 }
@@ -306,7 +307,7 @@ pub fn tick(
                     "inputs": {w.params[0].name.clone(): [s.value]},
                     "origin": {"signal": l.signal, "from": "urgent", "gathered": 1,
                                "first": s.at, "last": s.at, "urgent": src,
-                               "signals": [{"id": s.id, "at": s.at, "by": s.by}]},
+                               "signals": [s.brief()]},
                 });
                 create_once(
                     &batches_dir(runs).join(format!("{id}.json")),
@@ -329,7 +330,7 @@ pub fn tick(
                     "inputs": {w.params[0].name.clone(): values},
                     "origin": {"signal": l.signal, "from": "gather", "gathered": pending.len(),
                                "first": first.at, "last": pending.last().map(|s| s.at),
-                               "signals": pending.iter().map(|s| json!({"id": s.id, "at": s.at, "by": s.by})).collect::<Vec<_>>()},
+                               "signals": pending.iter().map(Signal::brief).collect::<Vec<_>>()},
                 });
                 create_once(
                     &batches_dir(runs).join(format!("{id}.json")),

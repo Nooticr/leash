@@ -293,7 +293,9 @@ impl<'a> Runtime<'a, '_> {
                 }
             }
             if let Some(inbox) = &self.inbox {
-                for (a, m) in crate::inbox::heard_at(&j.events, &**inbox, |a| lane(a).is_some()) {
+                for (a, m) in
+                    crate::inbox::heard_at(&j.events, &**inbox, now, |a| lane(a).is_some())
+                {
                     if let Some(l) = lane(&a) {
                         all.entry(l).or_default().heard.push(m);
                     }

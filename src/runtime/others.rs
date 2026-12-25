@@ -566,20 +566,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut left = vec![];
         for l in wf.body.listens.iter().filter(|l| l.gather.is_none()) {
             for s in inbox.list(&l.signal, began, now, &had)? {
+                if s.gone(now) {
+                    continue;
+                }
                 let with = json!({wf.params[0].name.clone(): s.value});
                 if others::subject(self.file, wf, &with).ok().flatten() != Some(of.clone()) {
                     continue;
                 }
                 if let Some((bound, cond, src)) = &l.skip {
-                    if crate::events::skips(self.file, bound, cond, src, &s.value)? {
+                    if crate::events::skips(self.file, bound, cond, src, &s)? {
                         continue;
                     }
                 }
-                left.push((s.moment(), s.by.clone(), with, l));
+                left.push((s.moment(), s.brief(), with, l));
             }
         }
         left.sort_by(|a, b| a.0.cmp(&b.0));
-        let Some(((since, _, id), by, with, l)) = left.into_iter().next() else {
+        let Some(((since, _, id), brief, with, l)) = left.into_iter().next() else {
             return Ok(());
         };
         let taken: serde_json::Map<String, Value> = at
@@ -593,9 +596,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             inputs: with,
             context: json!({}),
             role: l.role.clone(),
-            origin: json!({"signal": l.signal, "from": "outside", "by": by, "after": self.own_id(),
+            origin: json!({"signal": l.signal, "from": "outside", "by": brief["by"], "after": self.own_id(),
                 "since": since, "taken": taken,
-                "signals": [{"id": id, "at": since, "by": by}]}),
+                "signals": [brief]}),
         };
         place.hand_over(&self.own_id(), &next.id, now)?;
         match (&self.spawner, self.folder()) {

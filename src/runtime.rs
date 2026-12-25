@@ -385,23 +385,19 @@ enum Held {
     Stop(Stop),
 }
 
+/// What an `emit` says: the value, the id that the program gives the signal,
+/// if it does, and what else it says of it.
+type Spoken = (Value, Option<String>, crate::inbox::About);
+
 /// `received`: what a run's first line says of the signals that began it.
 fn received_of(file: &File, origin: &Value) -> Value {
     let name = origin["signal"].as_str().unwrap_or("");
-    let priority = file
-        .signal(name)
-        .and_then(|s| s.priority.clone())
-        .unwrap_or_else(|| "normal".into());
     let urgent = origin["from"] == "urgent";
     let list: Vec<Value> = origin["signals"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| {
-            json!({"id": s["id"].as_str().unwrap_or(""), "signal": name,
-                "at": s["at"].as_u64().map(crate::keep::stamp).unwrap_or_default(),
-                "by": s["by"].as_str().unwrap_or(""), "priority": priority, "urgent": urgent})
-        })
+        .map(|s| crate::attributes::record(file, name, s, urgent))
         .collect();
     Value::Array(list)
 }
@@ -2420,8 +2416,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .journal
                 .with(|j| j.events.first().map(|e| e["data"]["origin"].clone()))
                 .unwrap_or(Value::Null);
-            self.globals
-                .insert("received".into(), received_of(self.file, &origin));
+            let came = received_of(self.file, &origin);
+            // With the input that is the signal, `received(order)`. A run
+            // that nobody's signal began has none.
+            if let Some(p) = crate::attributes::given(wf) {
+                let with = came.get(0).cloned().unwrap_or(Value::Null);
+                self.globals.insert(crate::attributes::key(p), with);
+            }
+            self.globals.insert("received".into(), came);
         }
         // Each shared set reads as a record of its notes (`care.last_run`);
         // its versions are kept by the note's full name.
@@ -4451,11 +4453,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Action::Emit(e) => {
                     let ended = self.what_ended_it(end);
                     self.scopes.insert(0, ended);
-                    let v = self.ev(&e.value);
+                    let said = self.spoken(e);
                     self.scopes.remove(0);
                     let n = self.trigger ^ key_of(&[origin, &e.signal]);
                     let (a, p) = (format!("{addr}@{n:08x}"), format!("{path}/{}", e.signal));
-                    let sent = v.and_then(|v| self.send_signal(&a, &p, &e.signal, v, None));
+                    let sent = said.and_then(|s| self.send_signal(&a, &p, &e.signal, s, None));
                     // The workflow ends as it did: a hook changes nothing of it.
                     if let Err(Stop::Failed(m)) = sent {
                         let of = format!("emit {}", e.signal);
@@ -5245,8 +5247,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         continue;
                     }
                     self.stop_here()?;
-                    let v = self.ev(&em.value)?;
-                    self.send_signal(&a, &p, &em.signal, v, Some(em.def))?;
+                    let said = self.spoken(em)?;
+                    self.send_signal(&a, &p, &em.signal, said, Some(em.def))?;
                 }
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
@@ -5271,7 +5273,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let why = format!("no signal `{}` came in {}", w.signal, w.timeout);
                         return Err(Stop::Failed(why));
                     }
-                    self.bind(&w.out_name, got.unwrap_or(Value::Null));
+                    let (v, with) = got.unwrap_or_default();
+                    self.bind(&w.out_name, v);
+                    self.bind(&crate::attributes::key(&w.out_name), with);
                 }
                 Step::WaitHeld(w) => self.wait_held(w, addr, path, idx)?,
                 Step::Follow(f) => self.follow(f, addr, path, idx)?,
@@ -15488,7 +15492,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// it once); each workflow that listens begins a run of its own, as the
     /// role it listens as, unless its `skip` says this signal is not worth
     /// one, or it gathers signals (its runs are begun later, from the inbox).
-    fn send_signal(&mut self, a: &str, p: &str, name: &str, v: Value, def: Option<u32>) -> R<()> {
+    fn send_signal(
+        &mut self,
+        a: &str,
+        p: &str,
+        name: &str,
+        (v, given, about): Spoken,
+        def: Option<u32>,
+    ) -> R<()> {
         if self.journal.recorded(a, "signal.emitted", 0).is_some() {
             return Ok(());
         }
@@ -15505,18 +15516,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?,
             None => vec![],
         };
+        let own = format!("{}-{place}", self.run_id);
+        let id = given.clone().unwrap_or(own);
+        let mut sig =
+            crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
+                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        sig.about = about;
+        let mut data = json!({"signal": name, "value": v, "def": def});
+        sig.about.write(&mut data);
+        if let Some(id) = &given {
+            data["id"] = json!(id);
+        }
         if let Some(inbox) = self.inbox.clone() {
-            let id = format!("{}-{place}", self.run_id);
-            let sig =
-                crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
-                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
             let fresh = inbox
                 .put(&sig)
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            // Another run said it already, by the id it has here: it is one
+            // event, and what it began or woke is as it was.
+            let said = |s: crate::inbox::Signal| s.by != self.run_id;
+            if !fresh && given.is_some() && inbox.kept(&id).is_some_and(said) {
+                data["duplicate"] = json!(true);
+                for k in ["begun", "skipped", "gathered"] {
+                    data[k] = json!([]);
+                }
+                self.emit(a, p, "signal.emitted", 0, data);
+                return Ok(());
+            }
             if let (true, Some(told)) = (fresh, &self.on_signal) {
                 told(&sig);
             }
         }
+        // One that is past already is for nobody.
+        let late = sig.gone(self.clock());
         let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
         let (mut lives, mut ready, mut refused) = (vec![], vec![], vec![]);
         // A workflow that cannot take this signal keeps no other from it.
@@ -15525,8 +15556,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             refused.push(json!({"workflow": w.name, "why": why}));
         };
         for (w, listen) in self.file.listeners(name) {
+            if late {
+                break;
+            }
             if let Some((bound, cond, src)) = &listen.skip {
-                match crate::events::skips(self.file, bound, cond, src, &v) {
+                match crate::events::skips(self.file, bound, cond, src, &sig) {
                     Ok(false) => {}
                     Ok(true) => {
                         skipped.push(w.name.clone());
@@ -15554,12 +15588,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
             let mut origin = json!({"run": self.run_id, "step": a, "signal": name,
-                "signals": [{"id": format!("{}-{place}", self.run_id), "at": self.clock(), "by": self.run_id}]});
+                "signals": [sig.brief()]});
             if let Some(line) = crate::deep::line(self.file, stands, &line) {
                 origin["line"] = line;
             }
+            // One event begins one run of each, whichever run says it.
+            let run = match &given {
+                Some(id) => crate::run_of_signal(name, id, &w.name),
+                None => format!("{}-{place}-{wname}", self.run_id),
+            };
             let req = Spawn {
-                id: format!("{}-{place}-{wname}", self.run_id),
+                id: run,
                 workflow: w.name.clone(),
                 inputs: json!({w.params[0].name.clone(): v}),
                 context: self.context_given(),
@@ -15590,15 +15629,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The other members of the workspace: the same signal, under an id
         // made from this step, so that a step played again begins nobody twice.
         let mut elsewhere = vec![];
-        if let Some(out) = self.beyond.clone() {
-            let id = format!("{}-{place}", self.run_id);
-            let sig =
-                crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
-                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        if let Some(out) = self.beyond.clone().filter(|_| !late) {
             elsewhere = out(&sig).map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
         }
-        let mut data = json!({"signal": name, "value": v, "begun": begun, "skipped": skipped,
-                   "gathered": gathered, "def": def});
+        data["begun"] = Value::Array(begun);
+        data["skipped"] = json!(skipped);
+        data["gathered"] = json!(gathered);
         if !elsewhere.is_empty() {
             data["to"] = Value::Array(elsewhere);
         }
@@ -15610,6 +15646,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.emit(a, p, "signal.emitted", 0, data);
         Ok(())
+    }
+
+    /// What an `emit` says, worked out where it stands.
+    fn spoken(&mut self, em: &Emit) -> R<Spoken> {
+        let v = self.ev(&em.value)?;
+        let (now, zone) = (self.clock(), self.zone_of_day());
+        let (id, about) = em
+            .about(now, zone.as_deref(), &mut |e| self.eval(e))
+            .map_err(|m| Stop::Failed(format!("`emit {}`: {m}", em.signal)))?;
+        Ok((v, id, about))
     }
 
     /// What a wait for a signal may be told about the signals that are its
@@ -15665,13 +15711,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Waits for a signal of the run's own, or for a time. The wait is on the
     /// journal as it begins (`signal.waiting`: what for, what the engine may
     /// match without playing the run, until when) and as it ends
-    /// (`signal.received`, with the signal whole, or `signal.timeout`). A run
+    /// (`signal.received`, with the signal whole, or `signal.timeout`). It
+    /// answers the value, and what came with it (`received(reply)`). A run
     /// that is played again reads the end back from its journal, whatever the
     /// inbox holds now. Parked, no process holds it: whoever plays it next
     /// looks in the inbox again.
-    fn await_signal(&mut self, a: &str, p: &str, round: u32, w: &SigWait) -> R<Option<Value>> {
+    fn await_signal(
+        &mut self,
+        a: &str,
+        p: &str,
+        round: u32,
+        w: &SigWait,
+    ) -> R<Option<(Value, Value)>> {
         if let Some(got) = self.journal.recorded(a, "signal.received", round) {
-            return Ok(Some(got["data"]["value"].clone()));
+            let d = &got["data"];
+            let name = d["signal"].as_str().unwrap_or("");
+            let with = crate::attributes::record(self.file, name, d, false);
+            return Ok(Some((d["value"].clone(), with)));
         }
         if self.journal.recorded(a, "signal.timeout", round).is_some() {
             return Ok(None);
@@ -15702,12 +15758,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .list(name, since, until, &taken)
                 .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
             for s in list {
-                if !s.fits(&waiting["match"]) || !s.since(&waiting["from"]) {
+                let fits = s.fits(&waiting["match"]) && s.since(&waiting["from"]);
+                if !fits || s.gone(self.clock()) {
                     continue;
                 }
+                let with = crate::attributes::record(self.file, name, &s.brief(), false);
                 if let Some(cond) = w.cond {
-                    self.scopes
-                        .push(HashMap::from([(w.bind.to_string(), s.value.clone())]));
+                    self.scopes.push(HashMap::from([
+                        (w.bind.to_string(), s.value.clone()),
+                        (crate::attributes::key(w.bind), with.clone()),
+                    ]));
                     let r = self.eval(cond);
                     self.scopes.pop();
                     match r {
@@ -15727,15 +15787,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // This line is what makes the signal this run's: from here the
                 // journal answers, not the inbox.
-                self.emit(
-                    a,
-                    p,
-                    "signal.received",
-                    round,
-                    json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at, "n": s.nth,
-                           "by": s.by, "round": round, "def": w.def}),
-                );
-                return Ok(Some(s.value));
+                let mut d = json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
+                                   "n": s.nth, "by": s.by, "round": round, "def": w.def});
+                s.about.write(&mut d);
+                self.emit(a, p, "signal.received", round, d);
+                return Ok(Some((s.value, with)));
             }
         }
         if self.clock() >= until {
@@ -15963,7 +16019,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .push(HashMap::from([(w.item.clone(), t["item"].clone())]));
             let v = self.ev(&w.value);
             self.scopes.pop();
-            self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, v?, Some(w.def))?;
+            let said = (v?, None, Default::default());
+            self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, said, Some(w.def))?;
         }
         self.emit(
             &a,

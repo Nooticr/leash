@@ -21,6 +21,7 @@
 use crate::a2a;
 use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
+use crate::inbox::{About, Signal};
 use crate::mcp;
 use crate::mcp_sse;
 use crate::page_sign_in;
@@ -130,6 +131,9 @@ struct Server {
     /// from durable consumers. None: members of one process hand signals over
     /// by a call.
     remote: Option<RemoteState>,
+    /// What sends its signals to other programs (`events`), to be told that
+    /// there is one.
+    events_now: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
 }
 
 /// What a tenant set of its shifts, as this process knows it.
@@ -167,6 +171,34 @@ struct RemoteState {
     publish_now: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// How many signals each consumer has taken, for the member's account.
     taken: AtomicU64,
+}
+
+impl Server {
+    /// A run has said a signal: what sends it on looks at once.
+    fn said_one(&self) {
+        let remote = self.remote.iter().map(|r| &r.publish_now);
+        for tx in remote.flat_map(|p| lock(p).clone()) {
+            let _ = tx.send(());
+        }
+        for tx in lock(&self.events_now).iter() {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Sends the signals its `events` blocks name, from now on.
+    fn send_events(&self) -> Result<(), String> {
+        let runs = std::path::Path::new(&self.runs);
+        for bus in crate::bus::all(&self.program.file, Some(runs), &self.me, &self.tenant)? {
+            let (tx, rx) = std::sync::mpsc::channel();
+            lock(&self.events_now).push(tx);
+            let who = match self.me.is_empty() {
+                true => String::new(),
+                false => format!("[{}] ", self.me),
+            };
+            std::thread::spawn(move || crate::bus::keep_sending(bus, rx, &who));
+        }
+        Ok(())
+    }
 }
 
 /// The tenants of a served program: one server of its own for each, over its
@@ -1081,6 +1113,10 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                 .or_else(|| req.headers.get("idempotency-key").map(String::as_str))
                 .map(String::from)
                 .unwrap_or_else(|| crate::inbox::fresh_id(signal));
+            let about = match About::said(b, crate::inbox::now_ms()) {
+                Ok(about) => about,
+                Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            };
             let mut told = serde_json::Map::new();
             let mut code = 200;
             for (n, s) in hearers {
@@ -1092,7 +1128,15 @@ fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io:
                         continue;
                     }
                 };
-                let (c, body) = post_signal(s, signal, &b["value"], by, Some(&id), &Value::Null);
+                let (c, body) = post_signal(
+                    s,
+                    signal,
+                    &b["value"],
+                    by,
+                    Some(&id),
+                    about.clone(),
+                    &Value::Null,
+                );
                 code = code.max(c);
                 told.insert(n.clone(), body);
             }
@@ -1345,7 +1389,7 @@ fn build_for(
         let its = hook_keys(h, None, tenant).map_err(|m| format!("webhook \"{}\": {m}", h.path))?;
         if its.is_empty() {
             return Err(format!(
-                "webhook \"{}\": {} signs its calls with the key `{}` holds, and `{}` is not set",
+                "webhook \"{}\": the calls of {} are held to the key that `{}` holds, and `{}` is not set",
                 h.path,
                 if matches!(h.from.as_str(), "header" | "token") {
                     "the service"
@@ -1357,6 +1401,10 @@ fn build_for(
             ));
         }
         hooks.insert(h.path.clone(), its);
+    }
+    // Where its signals go: a server that could not send them says so now.
+    if let Some(why) = program.file.events.iter().find_map(crate::bus::lacks) {
+        return Err(why);
     }
     let meet = meeting(
         &program,
@@ -1371,7 +1419,7 @@ fn build_for(
         .into_iter()
         .map(|h| h.signal)
         .collect();
-    Ok(Arc::new(Server {
+    let server = Arc::new(Server {
         program,
         runs: runs.to_string(),
         tenant: tenant.to_string(),
@@ -1408,7 +1456,10 @@ fn build_for(
             publish_now: Mutex::new(None),
             taken: AtomicU64::new(0),
         }),
-    }))
+        events_now: Mutex::new(vec![]),
+    });
+    server.send_events()?;
+    Ok(server)
 }
 
 /// Starts what a served program does by itself: says what it exposes, picks
@@ -1434,7 +1485,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     for h in server.program.file.webhooks.iter().filter(|_| heard) {
         let scheme = crate::serve_tls::scheme();
         println!(
-            "leash: {tag}webhook at {scheme}://{addr}{}{} for {}, whose calls `{}` signs",
+            "leash: {tag}webhook at {scheme}://{addr}{}{} for {}, whose calls {} `{}`",
             if server.me.is_empty() || server.peers.get().is_none() {
                 String::new()
             } else {
@@ -1445,6 +1496,10 @@ fn start_member(server: &Arc<Server>, addr: &str) {
                 "a service"
             } else {
                 &h.from
+            },
+            match h.from == webhook::EVENTS {
+                true => "show the key in",
+                false => "are signed with the key in",
             },
             h.key,
         );
@@ -3490,11 +3545,20 @@ fn begin_ready(
             let of = |k: &str| s[k].as_str().unwrap_or("");
             let (signal, id, by) = (of("signal"), of("id"), of("by"));
             let through = json!({"queue": s["queue"], "item": s["item"], "late": s["late"], "closed": s["closed"]});
-            if let Err(m) = say_to_others(server, signal, &s["value"], id, &through) {
+            let told = Signal::told(signal, &s["value"], id, now, &Default::default());
+            if let Err(m) = say_to_others(server, &told, &through) {
                 eprintln!("leash: signal `{signal}` of `{}`: {m}", of("queue"));
                 return false;
             }
-            let (code, said) = post_signal(server, signal, &s["value"], by, Some(id), &through);
+            let (code, said) = post_signal(
+                server,
+                signal,
+                &s["value"],
+                by,
+                Some(id),
+                Default::default(),
+                &through,
+            );
             if code >= 400 {
                 let why = said["error"].as_str().unwrap_or("");
                 eprintln!("leash: signal `{signal}` of `{}`: {why}", of("queue"));
@@ -4888,7 +4952,12 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             let id = b["id"]
                 .as_str()
                 .or_else(|| req.headers.get("idempotency-key").map(String::as_str));
-            let (code, body) = post_signal(server, signal, &b["value"], by, id, &Value::Null);
+            let about = match About::said(b, crate::inbox::now_ms()) {
+                Ok(about) => about,
+                Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            };
+            let (code, body) =
+                post_signal(server, signal, &b["value"], by, id, about, &Value::Null);
             respond(&stream, code, &body)
         }
         // What the runs are following, and what the gathering listeners hold.
@@ -5314,23 +5383,26 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
 /// played yet takes it when it is (the sweep looks too); each workflow that
 /// listens begins a run.
 ///
-/// `through` is what brought it, kept with what began the run: the webhook
-/// and the event, when it was another service.
+/// `about` is what it says beside its value. `through` is what brought it,
+/// kept with what began the run: the webhook and the event, when it was
+/// another service.
 fn post_signal(
     server: &Arc<Server>,
     signal: &str,
     value: &Value,
     by: &str,
     id: Option<&str>,
+    about: crate::inbox::About,
     through: &Value,
 ) -> (u16, Value) {
-    match crate::receive_signal(
+    match crate::receive_signal_with(
         &server.program,
         std::path::Path::new(&server.runs),
         signal,
         value,
         by,
         id,
+        about,
     ) {
         Err(m) => (asked_code(&m), json!({"error": m})),
         // The one workflow it was for cannot take it.
@@ -5371,6 +5443,9 @@ fn post_signal(
             let mut said = json!({"signal": signal, "id": received.signal.id, "at": crate::keep::stamp(received.signal.at),
                         "duplicate": received.duplicate, "begun": begun, "woke": woke,
                         "skipped": received.skipped, "gathered": received.gathered, "urgent": received.urgent});
+            if received.expired {
+                said["expired"] = json!(true);
+            }
             if !received.lives.is_empty() {
                 let of = |(w, run): &(String, String)| json!({"workflow": w, "id": run});
                 said["lives"] = received.lives.iter().map(of).collect();
@@ -5412,6 +5487,8 @@ fn hook_keys(
 /// said as a signal to this program and to the members of its workspace that
 /// hear it. It is answered at once, before any run it begins has done
 /// anything: a service waits a few seconds, then sends the call again.
+/// Whoever sends CloudEvents may ask first whether it may (`OPTIONS`), and
+/// may send several in one call.
 fn called(
     server: &Arc<Server>,
     stream: &Conn,
@@ -5453,6 +5530,20 @@ fn called(
             ),
         };
     }
+    let of_events = hook.from == webhook::EVENTS;
+    if let (true, "OPTIONS", Some(who)) = (
+        of_events,
+        req.method.as_str(),
+        req.headers.get("webhook-request-origin"),
+    ) {
+        // Yes to whoever asks: what is sent then is held to the key.
+        let mut more = vec![("webhook-allowed-origin", who.trim().to_string())];
+        if req.headers.contains_key("webhook-request-rate") {
+            more.push(("webhook-allowed-rate", "*".into()));
+        }
+        more.push(("allow", "POST".into()));
+        return respond_with(stream, 200, &json!({"webhook": hook.path}), &more);
+    }
     if req.method != "POST" {
         return respond_with(
             stream,
@@ -5462,41 +5553,72 @@ fn called(
         );
     }
     let now = (crate::inbox::now_ms() / 1000) as i64;
-    if let Err(m) = webhook::verify(hook, &keys, &req.headers, &req.raw, now) {
+    let mut headers = std::borrow::Cow::Borrowed(&req.headers);
+    if of_events && !req.headers.contains_key("authorization") {
+        let all = endpoint::fields(&req.query);
+        let token = all.into_iter().find(|(k, _)| k == "access_token");
+        if let Some((_, t)) = token {
+            let its = headers.to_mut();
+            its.insert("authorization".into(), format!("Bearer {t}"));
+        }
+    }
+    if let Err(m) = webhook::verify(hook, &keys, &headers, &req.raw, now) {
         return respond(stream, 401, &json!({"error": m}));
     }
-    let event = match webhook::read(hook, &req.headers, &req.raw) {
-        Ok(e) => e,
+    let events = match webhook::events(hook, &headers, &req.raw) {
+        Ok(all) => all,
         Err(m) => return respond(stream, 400, &json!({"error": m})),
     };
-    if let Some(text) = webhook::challenge(hook, &event) {
-        return respond_text(stream, 200, "text/plain; charset=utf-8", text, &[]);
+    if let [one] = events.as_slice() {
+        if let Some(text) = webhook::challenge(hook, one) {
+            return respond_text(stream, 200, "text/plain; charset=utf-8", text, &[]);
+        }
+        let (code, body) = hears(server, hook, one);
+        // What a command answers in Slack is shown to whoever typed it.
+        if hook.from == "slack" && code == 200 && body["heard"] != false {
+            return respond_text(stream, 200, "text/plain; charset=utf-8", "", &[]);
+        }
+        return respond(stream, code, &body);
     }
+    // Several at once: each is taken, and where one is not, the call is to be
+    // sent again. Those that were taken are known by their ids then.
+    let all: Vec<(u16, Value)> = events.iter().map(|e| hears(server, hook, e)).collect();
+    let code = all.iter().map(|(c, _)| *c).max().unwrap_or(200);
+    let said: Vec<Value> = all.into_iter().map(|(_, b)| b).collect();
+    respond(stream, code, &json!({ "events": said }))
+}
+
+/// One event of a call at a webhook, said as the signal its line says.
+fn hears(server: &Arc<Server>, hook: &crate::ast::Webhook, event: &webhook::Event) -> (u16, Value) {
     let file = &server.program.file;
-    let (line, value) = match webhook::outcome(file, hook, &event) {
-        Ok(webhook::Outcome::Says(line, value)) => (line, value),
+    let now = crate::inbox::now_ms();
+    let (line, told) = match webhook::outcome(file, hook, event, now) {
+        Ok(webhook::Outcome::Says(line, told)) => (line, told),
         Ok(webhook::Outcome::Unheard) => {
-            return respond(stream, 200, &json!({"event": event.name, "heard": false}))
+            return (200, json!({"event": event.name, "heard": false}))
         }
         Err(m) => {
             // The program's to mend, so it is said here too and not only to
             // the service.
             eprintln!("leash: webhook \"{}\": {m}", hook.path);
-            return respond(stream, 422, &json!({"error": m}));
+            return (422, json!({"error": m}));
         }
     };
-    let id =
-        webhook::delivery(hook, &event).unwrap_or_else(|| crate::inbox::fresh_id(&line.signal));
+    let id = told
+        .id
+        .unwrap_or_else(|| crate::inbox::fresh_id(&line.signal));
     let through = json!({"webhook": hook.path, "event": event.name});
-    if let Err(m) = say_to_others(server, &line.signal, &value, &id, &through) {
-        return respond(stream, 503, &json!({"error": m}));
+    let sig = Signal::told(&line.signal, &told.value, &id, now, &told.about);
+    if let Err(m) = say_to_others(server, &sig, &through) {
+        return (503, json!({"error": m}));
     }
     let (code, body) = post_signal(
         server,
         &line.signal,
-        &value,
+        &sig.value,
         &hook.role,
         Some(&id),
+        sig.about,
         &through,
     );
     if code >= 400 {
@@ -5505,27 +5627,17 @@ fn called(
             hook.path,
             body["error"].as_str().unwrap_or("")
         );
-        return respond(stream, code, &body);
+        return (code, body);
     }
-    // What a command answers in Slack is shown to whoever typed it.
-    if hook.from == "slack" {
-        return respond_text(stream, 200, "text/plain; charset=utf-8", "", &[]);
-    }
-    respond(stream, 200, &body)
+    (200, body)
 }
 
 /// A signal another service said to this member, passed on to the others of
 /// its workspace that hear it, under the same id.
-fn say_to_others(
-    server: &Arc<Server>,
-    signal: &str,
-    value: &Value,
-    id: &str,
-    through: &Value,
-) -> Result<(), String> {
+fn say_to_others(server: &Arc<Server>, sig: &Signal, through: &Value) -> Result<(), String> {
     let from = through["webhook"].as_str().unwrap_or("");
     let step = through["event"].as_str().unwrap_or("");
-    let at = crate::inbox::now_ms();
+    let (signal, id) = (sig.name.as_str(), sig.id.as_str());
     if let Some(r) = &server.remote {
         if !for_others(&server.program, signal) {
             return Ok(());
@@ -5533,11 +5645,12 @@ fn say_to_others(
         let env = transport::Envelope {
             id: id.to_string(),
             signal: signal.to_string(),
-            value: value.clone(),
-            at,
+            value: sig.value.clone(),
+            at: sig.at,
             member: server.me.clone(),
             run: format!("webhook {from}"),
             step: step.to_string(),
+            about: sig.about.clone(),
         };
         // Two tenants may be sent the same delivery: the log's own dedup is
         // not to take one for the other.
@@ -5557,16 +5670,7 @@ fn say_to_others(
         }
         let other = &tenant_server(other, &server.tenant, true)
             .map_err(|(_, m)| format!("member `{name}`: {m}"))?;
-        deliver(
-            other,
-            &server.me,
-            signal,
-            value,
-            id,
-            &format!("webhook {from}"),
-            step,
-            at,
-        )?;
+        deliver(other, &server.me, sig, &format!("webhook {from}"), step)?;
     }
     Ok(())
 }
@@ -7206,11 +7310,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     .on_stopped(move |run| spawn_run(&stopped, run.to_string(), None))
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
-                        if let Some(r) = &told.remote {
-                            if let Some(tx) = lock(&r.publish_now).as_ref() {
-                                let _ = tx.send(());
-                            }
-                        }
+                        told.said_one();
                         for p in crate::inbox::waiting_for(std::path::Path::new(&told.runs), sig) {
                             if let Some(run) = p.file_stem().and_then(|s| s.to_str()) {
                                 spawn_run(&told, run.to_string(), None);
@@ -7367,16 +7467,9 @@ fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Val
         // is never handed to another's.
         let other = &tenant_server(other, &server.tenant, true)
             .map_err(|(_, m)| format!("member `{name}`: {m}"))?;
-        out.extend(deliver(
-            other,
-            &server.me,
-            &sig.name,
-            &sig.value,
-            &format!("{}:{}", server.me, sig.id),
-            &sig.by,
-            &step,
-            sig.at,
-        )?);
+        let id = format!("{}:{}", server.me, sig.id);
+        let told = Signal::told(&sig.name, &sig.value, &id, sig.at, &sig.about);
+        out.extend(deliver(other, &server.me, &told, &sig.by, &step)?);
     }
     Ok(out)
 }
@@ -7386,27 +7479,24 @@ fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Val
 /// and the runs that wait for it are played. Done twice for one id, it does
 /// nothing the second time that the first did not already do. Answers what it
 /// began or woke.
-#[allow(clippy::too_many_arguments)]
 fn deliver(
     to: &Arc<Server>,
     from: &str,
-    signal: &str,
-    value: &Value,
-    id: &str,
+    sig: &Signal,
     run: &str,
     step: &str,
-    at: u64,
 ) -> Result<Vec<Value>, String> {
     let mut out = vec![];
     let name = &to.me;
-    let got = crate::receive_signal_at(
+    let got = crate::received(
         &to.program,
         std::path::Path::new(&to.runs),
-        signal,
-        value,
+        &sig.name,
+        &sig.value,
         &format!("{from}:{run}"),
-        Some(id),
-        at,
+        Some(&sig.id),
+        sig.at,
+        sig.about.clone(),
     )
     .map_err(|m| format!("member `{name}`: {m}"))?;
     for path in &got.waiting {
@@ -7416,7 +7506,8 @@ fn deliver(
         }
     }
     for r in &got.begun {
-        let origin = json!({"signal": signal, "member": from, "run": run, "step": step});
+        let origin = json!({"signal": sig.name, "member": from, "run": run, "step": step,
+                            "signals": [got.signal.brief()]});
         begin(
             to,
             &r.id,
@@ -7495,10 +7586,9 @@ fn announce(server: &Arc<Server>, a: crate::deploy::Announce) {
 fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(), String> {
     let member = a.value["member"].as_str().unwrap_or("server").to_string();
     let signal = crate::deploy::SIGNAL;
+    let told = Signal::told(signal, &a.value, &a.id, a.at, &Default::default());
     if server.program.file.signal(signal).is_some() {
-        deliver(
-            server, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at,
-        )?;
+        deliver(server, &member, &told, "deploy", "deploy")?;
     }
     if let Some(r) = &server.remote {
         let env = transport::Envelope {
@@ -7509,6 +7599,7 @@ fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(),
             member,
             run: "deploy".into(),
             step: "deploy".into(),
+            about: Default::default(),
         };
         r.transport.publish(
             &transport::subject_of(&r.workspace, signal),
@@ -7520,9 +7611,7 @@ fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(),
             if *name == server.me || !other.hears.contains(signal) {
                 continue;
             }
-            deliver(
-                other, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at,
-            )?;
+            deliver(other, &member, &told, "deploy", "deploy")?;
         }
     }
     Ok(())
@@ -7688,17 +7777,8 @@ fn take_remote(server: &Arc<Server>, env: &transport::Envelope) -> transport::Ta
         env.at,
     )
     .map_err(Refusal::Dead)?;
-    deliver(
-        server,
-        &env.member,
-        &env.signal,
-        &env.value,
-        &env.id,
-        &env.run,
-        &env.step,
-        env.at,
-    )
-    .map_err(Refusal::Retry)
+    let told = Signal::told(&env.signal, &env.value, &env.id, env.at, &env.about);
+    deliver(server, &env.member, &told, &env.run, &env.step).map_err(Refusal::Retry)
 }
 
 fn beats(server: &Arc<Server>) {

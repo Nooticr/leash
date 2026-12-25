@@ -100,6 +100,7 @@ enum Outside {
     Signal {
         name: String,
         value: Value,
+        about: crate::inbox::About,
     },
     /// A wait or a question came to the end of its time.
     Time {
@@ -514,6 +515,7 @@ impl Tape {
                     tape.outside.push(Outside::Signal {
                         name: text(&d["signal"]).to_string(),
                         value: d["value"].clone(),
+                        about: crate::inbox::About::read(d),
                     });
                 }
                 "wait.started" if d["parked"] == true => {
@@ -864,14 +866,23 @@ impl Tape {
                     }
                     return steps;
                 }
-                Outside::Signal { name, value } => {
+                Outside::Signal { name, value, about } => {
                     self.at += 1;
                     let ty = file.signal(&name).map(|s| s.ty.clone());
                     match lit(&value, ty.as_ref(), file, 2) {
-                        Ok(v) => self.lines.push(format!("signal {name}({v})")),
+                        Ok(v) => self
+                            .lines
+                            .push(format!("signal {name}({v}){}", about.shown())),
                         Err(m) => self.problem(format!("signal `{name}`: {m}")),
                     }
-                    return vec![TestStep::Signal(name, crate::ast::Expr::Lit(value), 0)];
+                    return vec![TestStep::Signal(crate::ast::Emit {
+                        signal: name,
+                        value: crate::ast::Expr::Lit(value),
+                        said: about.again(),
+                        line: 0,
+                        num: 0,
+                        def: 0,
+                    })];
                 }
                 Outside::Time {
                     key,
@@ -1797,7 +1808,26 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
         true => flat,
         false => format!("run {}(\n    {}\n  )", wf.name, args.join(",\n    ")),
     };
-    if let Some(role) = d["by"].as_str().filter(|r| !r.is_empty()) {
+    // One that a signal began, which said more than its value.
+    let begun = match d["origin"]["signals"].as_array().map(Vec::as_slice) {
+        Some([one]) if d["fork"].is_null() => Some(crate::inbox::About::read(one)),
+        _ => None,
+    };
+    let said = begun.filter(|a| !a.none()).zip(wf.body.listens.first());
+    let by_signal = match (said, wf.params.first()) {
+        (Some((about, l)), Some(p)) if l.gather.is_none() => {
+            let v = lit(&d["inputs"][&p.name], Some(&p.ty), file, 4)?;
+            run = format!(
+                "run {} from signal {}({v}){}",
+                wf.name,
+                l.signal,
+                about.shown()
+            );
+            true
+        }
+        _ => false,
+    };
+    if let Some(role) = d["by"].as_str().filter(|r| !r.is_empty() && !by_signal) {
         run.push_str(&format!(" as {role}"));
     }
     if let Some(who) = d["who"].as_str().filter(|w| !w.is_empty()) {

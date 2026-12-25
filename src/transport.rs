@@ -216,16 +216,18 @@ pub struct Envelope {
     /// The emitting run, and the step (its address) that said it.
     pub run: String,
     pub step: String,
+    /// What the signal says beside its value.
+    pub about: crate::inbox::About,
 }
 
 impl Envelope {
     pub fn to_bytes(&self) -> Vec<u8> {
-        json!({
+        let mut v = json!({
             "v": 1, "id": self.id, "signal": self.signal, "value": self.value,
             "at": self.at, "member": self.member, "run": self.run, "step": self.step,
-        })
-        .to_string()
-        .into_bytes()
+        });
+        self.about.write(&mut v);
+        v.to_string().into_bytes()
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Envelope, String> {
@@ -249,6 +251,7 @@ impl Envelope {
             member: text("member")?,
             run: text("run")?,
             step: text("step")?,
+            about: crate::inbox::About::read(&v),
         })
     }
 }
@@ -287,13 +290,15 @@ pub fn emitted(member: &str, text: &str) -> Vec<Envelope> {
             continue;
         };
         let run = run.get_or_insert_with(|| run_id_of(&e)).clone();
-        if e["kind"] != "signal.emitted" {
+        // (One that another run had said already is said once.)
+        if e["kind"] != "signal.emitted" || e["data"]["duplicate"] == true {
             continue;
         }
         let (Some(signal), Some(addr)) = (e["data"]["signal"].as_str(), e["addr"].as_str()) else {
             continue;
         };
-        let id = signal_id(&run, addr);
+        let given = e["data"]["id"].as_str().map(String::from);
+        let id = given.unwrap_or_else(|| signal_id(&run, addr));
         out.push(Envelope {
             id: format!("{member}:{id}"),
             signal: signal.to_string(),
@@ -302,6 +307,7 @@ pub fn emitted(member: &str, text: &str) -> Vec<Envelope> {
             member: member.to_string(),
             run,
             step: addr.to_string(),
+            about: crate::inbox::About::read(&e["data"]),
         });
     }
     out

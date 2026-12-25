@@ -616,6 +616,18 @@ impl<'f> Taint<'f> {
                         ty: Some(l.ty.clone()),
                     },
                 );
+                // Whoever makes an event of this kind chooses its id too.
+                let mut with = V::clean(Some(crate::attributes::ty(true)));
+                if h.from == crate::webhook::EVENTS && !self.private {
+                    let from = format!("the id of what the webhook \"{}\" hears", h.path);
+                    with.t = T::of(from).under("id".to_string());
+                }
+                let key = crate::attributes::key(&l.signal);
+                self.give_signal(&key, &with.t.clone());
+                self.bind(&crate::attributes::key(&l.bind), with);
+                if let Some(said) = &l.said {
+                    self.said_with(&l.signal, said);
+                }
                 let v = self.ev(&l.value, &mut vec![]);
                 self.give_signal(&l.signal, &v.t);
                 for (w, _) in self.f.listeners(&l.signal) {
@@ -653,6 +665,23 @@ impl<'f> Taint<'f> {
                         ty: Some(p.ty.clone()),
                     },
                 );
+            }
+            // What came with the signals that begin it.
+            if !w.body.listens.is_empty() {
+                let one = self.comes_with(&mut w.body.listens.iter().map(|l| &l.signal), true);
+                if let Some(p) = crate::attributes::given(w) {
+                    let ty = Some(crate::attributes::ty(false));
+                    let with = V {
+                        t: one.t.clone(),
+                        ty,
+                    };
+                    self.vars.insert(crate::attributes::key(p), with);
+                }
+                let all = V {
+                    t: one.t,
+                    ty: one.ty.map(|t| Type::List(Box::new(t))),
+                };
+                self.vars.insert("received".to_string(), all);
             }
             // What a run kept for the next one: untrusted when it says so,
             // since a value that was written by someone outside does not
@@ -724,6 +753,7 @@ impl<'f> Taint<'f> {
 
     fn err(&mut self, line: usize, msg: String) {
         if self.report {
+            let msg = crate::attributes::in_words(msg);
             self.errs.push(format!("line {line}: {msg}"));
         }
     }
@@ -2052,6 +2082,8 @@ impl<'f> Taint<'f> {
                         false => Type::Optional(Box::new(s.ty.clone())),
                     });
                     self.bind(&w.out_name, V { t, ty });
+                    let with = self.comes_with(&mut [&w.signal].into_iter(), w.open);
+                    self.bind(&crate::attributes::key(&w.out_name), with);
                 }
                 Step::Follow(f) => {
                     self.line = f.line;
@@ -2077,6 +2109,9 @@ impl<'f> Taint<'f> {
                     self.line = em.line;
                     let v = self.ev(&em.value, &mut vec![]);
                     self.emitted(&em.signal, &v);
+                    if let Some(said) = &em.said {
+                        self.said_with(&em.signal, said);
+                    }
                 }
                 Step::Run(r) => self.run(r),
                 Step::Ask(a) => {
@@ -2300,6 +2335,31 @@ impl<'f> Taint<'f> {
         slot.join(t);
         if *slot != before {
             self.changed = true;
+        }
+    }
+
+    /// What an `emit` says of the signal beside its value, by the name it is
+    /// read under: `received(order).id` is the id that was given there.
+    fn said_with(&mut self, signal: &str, said: &crate::attributes::Said) {
+        let mut t = T::default();
+        for (name, e) in said.exprs() {
+            let v = self.ev(e, &mut vec![]);
+            t.join(&self.whole(&v).under(name.to_string()));
+        }
+        self.give_signal(&crate::attributes::key(signal), &t);
+    }
+
+    /// What comes with a signal of one of these names.
+    fn comes_with(&self, signals: &mut dyn Iterator<Item = &String>, sure: bool) -> V {
+        let mut t = T::default();
+        for s in signals {
+            if let Some(its) = self.signals.get(&crate::attributes::key(s)) {
+                t.join(its);
+            }
+        }
+        V {
+            t,
+            ty: Some(crate::attributes::ty(sure)),
         }
     }
 

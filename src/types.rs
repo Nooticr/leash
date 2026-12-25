@@ -661,8 +661,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 .iter()
                 .map(|x| (x.name.clone(), Some(x.ty())))
                 .collect();
-            scope.insert(l.bind.clone(), Some(l.ty.clone()));
+            scope.extend(came(&l.bind, Some(l.ty.clone())));
             let scopes: Scopes = vec![scope];
+            if let Some(said) = &l.said {
+                t.said_with(&l.signal, said, &scopes, l.line);
+            }
             if let Some((cond, src)) = &l.cond {
                 let got = t.expr(cond, &scopes, &mut vec![], l.line);
                 t.boolean(&got, l.line, &format!("`where {src}`"));
@@ -801,6 +804,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         for l in &w.body.when_listens {
             t.when_listen(w, l, &scopes);
         }
+        for l in &w.body.listens {
+            t.on_signal(l, &scopes);
+        }
         for p in &w.params {
             if let Some(d) = &p.default {
                 t.member(d, &Some(p.ty.clone()), w.line);
@@ -808,6 +814,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 t.fits(&got, &p.ty, w.line, &format!("the default of `{}`", p.name));
             }
             bind(&mut scopes, &p.name, Some(p.ty.clone()), None);
+        }
+        // Begun by a person, or by another workflow, nothing came with it.
+        if let Some(p) = crate::attributes::given(w) {
+            let ty = Some(crate::attributes::ty(false));
+            bind(&mut scopes, &crate::attributes::key(p), ty, None);
         }
         t.workflow(w, &mut scopes);
     }
@@ -856,6 +867,14 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
         if let Some(e) = test.hook.as_ref().and_then(HookCall::said) {
             read(e, test.line, &mut t);
+        }
+        if let Some(s) = &test.said {
+            if let Some(sig) = f.signal(&s.signal) {
+                t.mix_for(&s.value, &sig.ty);
+            }
+            for e in s.exprs() {
+                read(e, test.line, &mut t);
+            }
         }
         for s in &test.steps {
             // What tells one call, task or question from the others reads
@@ -906,11 +925,13 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         read(e, h.line, &mut t);
                     }
                 }
-                TestStep::Signal(n, e, _) => {
-                    if let Some(sig) = f.signal(n) {
-                        t.mix_for(e, &sig.ty);
+                TestStep::Signal(s) => {
+                    if let Some(sig) = f.signal(&s.signal) {
+                        t.mix_for(&s.value, &sig.ty);
                     }
-                    read(e, test.line, &mut t)
+                    for e in s.exprs() {
+                        read(e, test.line, &mut t);
+                    }
                 }
                 TestStep::Answer(n, _, Some(e), ..) => {
                     if let Some(a) = crate::memory::asks(f).iter().find(|a| a.out_name == *n) {
@@ -1905,6 +1926,7 @@ impl<'a> Typer<'a> {
     }
 
     fn err(&mut self, line: usize, msg: String) {
+        let msg = crate::attributes::in_words(msg);
         let e = format!("line {line}: {msg}");
         if !self.errs.contains(&e) {
             self.errs.push(e);
@@ -2574,7 +2596,12 @@ impl<'a> Typer<'a> {
                     return vec![];
                 };
                 let mut all = vec![(key.clone(), Some(*inner))];
-                if matches!(asked.as_ref(), Expr::Var(_)) {
+                if let Expr::Var(n) = asked.as_ref() {
+                    // Where the signal came, so did what came with it.
+                    let with = crate::attributes::key(n);
+                    if scopes.iter().any(|s| s.contains_key(&with)) {
+                        all.push((with, Some(crate::attributes::ty(true))));
+                    }
                     // The name is the same one, now known to be there:
                     // what was learnt of the values that read it comes
                     // along, and is not hidden behind it.
@@ -5769,6 +5796,46 @@ impl<'a> Typer<'a> {
             let what = format!("what `emit {}` sends", e.signal);
             self.fits(&got, &sig.ty, e.line, &what);
         }
+        if let Some(said) = &e.said {
+            self.said_with(&e.signal, said, scopes, e.line);
+        }
+    }
+
+    /// What is said of a signal beside its value.
+    fn said_with(
+        &mut self,
+        signal: &str,
+        said: &crate::attributes::Said,
+        scopes: &Scopes,
+        line: usize,
+    ) {
+        for (name, x) in said.exprs() {
+            let got = self.expr(x, scopes, &mut vec![], line);
+            let what = format!("`{name}` of `emit {signal}`");
+            let want = Type::Optional(Box::new(Type::Text));
+            if name == "attributes" {
+                self.fits(&got, &Type::Map(Box::new(Type::Text)), line, &what);
+                continue;
+            }
+            // An id, or what it is about, may be a number: it is written out.
+            if !matches!(&got, Some(Type::Int)) || ["time", "expires"].contains(&name) {
+                self.fits(&got, &want, line, &what);
+            }
+        }
+    }
+
+    /// A condition on a signal, by the name it has there: `skip r when ...`.
+    fn on_signal(&mut self, l: &crate::ast::Listen, scopes: &Scopes) {
+        let sig = self.f.signal(&l.signal).map(|s| s.ty.clone());
+        for (word, on) in [("skip", &l.skip), ("urgent", &l.urgent)] {
+            let Some((bound, cond, src)) = on else {
+                continue;
+            };
+            let mut inner = scopes.clone();
+            inner.push(came(bound, sig.clone()));
+            let got = self.expr(cond, &inner, &mut vec![], l.line);
+            self.boolean(&got, l.line, &format!("`{word} {bound} when {src}`"));
+        }
     }
 
     fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
@@ -7116,7 +7183,7 @@ impl<'a> Typer<'a> {
                 let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
                 if let Some(c) = &w.cond {
                     let mut inner = scopes.clone();
-                    inner.push(HashMap::from([(w.out_name.clone(), sig.clone())]));
+                    inner.push(came(&w.out_name, sig.clone()));
                     let cond = self.expr(c, &inner, &mut vec![], w.line);
                     self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
                 }
@@ -7129,6 +7196,8 @@ impl<'a> Typer<'a> {
                     },
                     None,
                 );
+                let ty = Some(crate::attributes::ty(w.open));
+                bind(scopes, &crate::attributes::key(&w.out_name), ty, None);
             }
             Step::Follow(f) => {
                 self.steps(&f.look, scopes, out, wf);
@@ -7138,7 +7207,7 @@ impl<'a> Typer<'a> {
                     if let Some(c) = &w.cond {
                         let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
                         let mut inner = scopes.clone();
-                        inner.push(HashMap::from([(w.bind.clone(), sig)]));
+                        inner.push(came(&w.bind, sig));
                         let cond = self.expr(c, &inner, &mut vec![], f.line);
                         self.boolean(&cond, f.line, &format!("`where {}`", w.cond_src));
                     }
@@ -7958,6 +8027,12 @@ fn forget(told: usize) {
             kept.truncate(told);
         }
     });
+}
+
+/// A signal by the name it has in a condition on it, and what came with it.
+fn came(name: &str, ty: Ty) -> HashMap<String, Ty> {
+    let with = Some(crate::attributes::ty(true));
+    HashMap::from([(name.to_string(), ty), (crate::attributes::key(name), with)])
 }
 
 fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {

@@ -2745,26 +2745,43 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         println!("{url} answered {code} {said}");
         return Ok(if code < 300 { 0 } else { 1 });
     }
-    let e = webhook::tried(hook, event, &id, &body, now)?;
+    let events = webhook::tried(hook, event, &id, &body, now)?;
+    let mut code = 0;
+    for e in &events {
+        code = code.max(tell_of(file, &program, hook, e, &id)?);
+    }
+    Ok(code)
+}
+
+/// What a call at a webhook would do with an event it holds.
+fn tell_of(
+    file: &leash::ast::File,
+    program: &Program,
+    hook: &leash::ast::Webhook,
+    e: &leash::webhook::Event,
+    id: &str,
+) -> Result<i32, String> {
+    use leash::webhook;
     let what = if e.name.is_empty() {
         "a call that names no event".to_string()
     } else {
         format!("`{}`", e.name)
     };
-    if let Some(word) = webhook::challenge(hook, &e) {
+    if let Some(word) = webhook::challenge(hook, e) {
         println!("{what}: what Slack asks once of a new address. `leash serve` answers it with `{word}` by itself; no line is needed for it");
         return Ok(0);
     }
-    match webhook::outcome(file, hook, &e)? {
+    match webhook::outcome(file, hook, e, leash::inbox::now_ms())? {
         webhook::Outcome::Unheard => {
             println!("{what}: no line of webhook \"{}\" hears it", hook.path);
             Ok(2)
         }
-        webhook::Outcome::Says(line, value) => {
-            leash::inbox::signal_for(file, &line.signal, &value, &id, &hook.role, 0)?;
+        webhook::Outcome::Says(line, told) => {
+            let value = &told.value;
+            leash::inbox::signal_for(file, &line.signal, value, id, &hook.role, 0)?;
             println!(
                 "{what}: heard at {}, as {}\n  signal {} {value}",
-                leash::workspace::place(&program, line.line),
+                leash::workspace::place(program, line.line),
                 hook.role,
                 line.signal
             );
@@ -2791,6 +2808,12 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     let env_file = flags.get("env-file");
+    let said: Value = ["subject", "source", "time", "expires"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), serde_json::json!(flags.get(k)?))))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let about = leash::inbox::About::said(&said, leash::inbox::now_ms())?;
     if leash::workspace::is_workspace(path) {
         // Every member that hears it, under one id: a retry is one signal in
         // each, and each keeps its own inbox and journals.
@@ -2832,6 +2855,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
                 member: "outside".into(),
                 run: by.clone(),
                 step: "emit".into(),
+                about,
             };
             let tenant = flags.get("tenant").map(String::as_str).unwrap_or("default");
             let id = if tenant == "default" {
@@ -2868,6 +2892,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
                 &value,
                 &dir,
                 Some(&id),
+                about.clone(),
                 env_file,
             )?;
         }
@@ -2885,6 +2910,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         &value,
         runs,
         flags.get("id").map(String::as_str),
+        about,
         env_file,
     )?;
     Ok(0)
@@ -2899,6 +2925,7 @@ fn emit_into(
     value: &Value,
     runs: &str,
     id: Option<&str>,
+    about: leash::inbox::About,
     env_file: Option<&String>,
 ) -> Result<(), String> {
     leash::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
@@ -2913,7 +2940,11 @@ fn emit_into(
             "signal {signal} begins `{w}`, and {m}\nNothing was received: say it again once they are set."
         ));
     }
-    let got = leash::receive_signal(program, dir, signal, value, by, id)?;
+    let got = leash::receive_signal_with(program, dir, signal, value, by, id, about)?;
+    if got.expired {
+        println!("signal {signal}: it is past the moment it `expires`: nobody hears it");
+        return Ok(());
+    }
     if got.duplicate {
         println!(
             "signal {signal} ({}): already received at {}: the same event, nothing is begun twice",
@@ -3010,7 +3041,8 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             let of = |k: &str| s[k].as_str().unwrap_or("");
             let (signal, by, id) = (of("signal"), of("by"), Some(of("id")));
             let env = flags.get("env-file");
-            let said = emit_into(&program, path, signal, by, &s["value"], runs, id, env);
+            let no = Default::default();
+            let said = emit_into(&program, path, signal, by, &s["value"], runs, id, no, env);
             let done = said.is_ok();
             failed = failed.take().or(said.err());
             done
@@ -5175,6 +5207,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         let seen = view.clone();
         let traced = trace_to(flags);
         let went_by = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let mut buses = leash::bus::all(
+            &program.file,
+            journal.is_some().then_some(beside.as_path()),
+            "",
+            tenant.as_deref().unwrap_or(leash::tenant::DEFAULT),
+        )?;
         let mut engine = Engine::live(&program)
             .print_events(!quiet && !tree)
             .on_event(move |ev| {
@@ -5213,7 +5251,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         if let Some(j) = &journal {
             engine = engine.journal(j);
-        } else if traced.is_some() {
+        } else if traced.is_some() || !buses.is_empty() {
             // Kept nowhere: what is traced is what went by.
             let went_by = went_by.clone();
             engine = engine.on_event(move |ev| went_by.lock().unwrap().push(ev.clone()));
@@ -5322,6 +5360,21 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             if changed.is_some() {
                 stood = changed;
                 continue;
+            }
+        }
+        // What it said goes to those who are told. What does not go now is in
+        // its journal, and a server over the same folder sends it.
+        for bus in &mut buses {
+            let sent = match journal.as_deref() {
+                Some(j) => bus
+                    .send(Some(std::path::Path::new(j)))
+                    .map_err(|(_, m, _)| {
+                        format!("{m}; `leash serve` over the same folder sends it")
+                    }),
+                None => bus.send_said(&went_by.lock().unwrap()),
+            };
+            if let Err(m) = sent {
+                eprintln!("events {}: not sent: {m}", bus.name());
             }
         }
         // A run that has ended is sent to the collector named: a trace of a

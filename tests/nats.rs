@@ -140,6 +140,7 @@ fn two_members_exchange_a_signal_over_the_server_and_refuse_what_is_not_its_type
 
     // A message that is not a `Note` is dead-lettered by the receiver.
     let bad = transport::Envelope {
+        about: Default::default(),
         id: "x:r1-1".into(),
         signal: "said".into(),
         value: json!({"text": 5}),

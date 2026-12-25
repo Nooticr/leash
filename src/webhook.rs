@@ -10,15 +10,20 @@
 //! the same as for any other.
 
 use crate::ast::{File, Heard, Webhook};
+use crate::attributes::About;
+use crate::inbox::Signal;
 use base64::Engine as _;
 use ring::hmac;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// The services whose way of signing is known by name.
-pub const SENDERS: [&str; 8] = [
-    "github", "stripe", "slack", "shopify", "linear", "gitlab", "telegram", "standard",
+pub const SENDERS: [&str; 9] = [
+    "github", "stripe", "slack", "shopify", "linear", "gitlab", "telegram", "standard", EVENTS,
 ];
+
+/// Whoever sends CloudEvents, and shows the key as a token.
+pub const EVENTS: &str = "cloudevents";
 
 /// The header that holds the key itself, for a service that sends it so and
 /// signs nothing.
@@ -52,13 +57,24 @@ pub struct Event {
     /// The delivery, the same when the service sends it again.
     pub id: Option<String>,
     pub body: Value,
+    /// What it says of itself beside: what it is about, where it is from.
+    pub about: About,
+}
+
+/// The signal a call says: its value, and what it says of itself.
+#[derive(Debug)]
+pub struct Told {
+    pub value: Value,
+    /// The id it is kept under: the same for the same event.
+    pub id: Option<String>,
+    pub about: About,
 }
 
 /// What a call comes to.
 #[derive(Debug)]
 pub enum Outcome<'f> {
     /// It says a signal, with this value.
-    Says(&'f Heard, Value),
+    Says(&'f Heard, Box<Told>),
     /// No line of the webhook hears this event.
     Unheard,
 }
@@ -234,6 +250,19 @@ pub fn verify(
     body: &[u8],
     now: i64,
 ) -> Result<(), String> {
+    if hook.from == EVENTS {
+        let said = header(headers, "authorization");
+        let token = said.and_then(|s| {
+            let (word, token) = s.split_once(' ')?;
+            word.eq_ignore_ascii_case("bearer").then(|| token.trim())
+        });
+        let mut keys = keys.iter().map(|k| k.trim()).filter(|k| !k.is_empty());
+        return match token {
+            Some(t) if keys.any(|k| crate::access::same(t, k)) => Ok(()),
+            Some(_) => Err("`Authorization` does not hold the key".into()),
+            None => Err("the call does not say the key: it has no `Authorization: Bearer ...`, and its address no `access_token`".into()),
+        };
+    }
     if let Some(name) = plain(hook) {
         let said = header(headers, name);
         let whole = || keys.iter().filter(|k| !k.trim().is_empty());
@@ -317,6 +346,21 @@ pub fn sign(
             h("Linear-Signature", as_hex(over(String::new()))),
         ],
         "telegram" => vec![h("X-Telegram-Bot-Api-Secret-Token", key.trim().into())],
+        EVENTS => {
+            let mut out = vec![h("Authorization", format!("Bearer {}", key.trim()))];
+            // One that is written whole says these itself.
+            let whole = serde_json::from_slice::<Value>(body)
+                .is_ok_and(|v| v.is_array() || v["specversion"].is_string());
+            if !whole {
+                out.extend([
+                    h("ce-specversion", "1.0".into()),
+                    h("ce-id", id.to_string()),
+                    h("ce-source", "test".into()),
+                    h("ce-type", event.to_string()),
+                ]);
+            }
+            out
+        }
         "gitlab" if !signs(hook, key) => vec![
             h("X-Gitlab-Event", event.to_string()),
             h("Idempotency-Key", id.to_string()),
@@ -371,9 +415,26 @@ fn form(body: &[u8]) -> Map<String, Value> {
         .collect()
 }
 
+/// The events of a call whose signature holds: one, but of a service that may
+/// send several together.
+pub fn events(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Vec<Event>, String> {
+    if hook.from != EVENTS {
+        return Ok(vec![read(hook, headers, body)?]);
+    }
+    let all = crate::cloudevents::read(headers, body)?.into_iter();
+    Ok(all
+        .map(|e| Event {
+            id: Some(e.whole_id()),
+            name: e.kind,
+            body: e.data,
+            about: e.about,
+        })
+        .collect())
+}
+
 /// Reads a call whose signature holds: which event it is, which delivery, and
 /// what it says.
-pub fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, String> {
+fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, String> {
     let is_form = header(headers, "content-type").is_some_and(|t| {
         t.to_ascii_lowercase()
             .starts_with("application/x-www-form-urlencoded")
@@ -439,6 +500,7 @@ pub fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, Str
         name: name.unwrap_or_default(),
         id,
         body,
+        about: About::default(),
     })
 }
 
@@ -500,7 +562,12 @@ fn wrapped(file: &File, t: &crate::ast::Type, body: &Value) -> String {
 /// whose `where` holds. The body is read as the line's type: a field the type
 /// has and the body has not is an error, and what the type does not name is
 /// left out.
-pub fn outcome<'f>(file: &'f File, hook: &'f Webhook, e: &Event) -> Result<Outcome<'f>, String> {
+pub fn outcome<'f>(
+    file: &'f File,
+    hook: &'f Webhook,
+    e: &Event,
+    now: u64,
+) -> Result<Outcome<'f>, String> {
     for l in &hook.lines {
         if !l.names(&e.name) {
             continue;
@@ -524,7 +591,10 @@ pub fn outcome<'f>(file: &'f File, hook: &'f Webhook, e: &Event) -> Result<Outco
             _ => Err("a file is given by its http(s) address".into()),
         });
         own.map_err(at)?;
-        let vars = json!({ l.bind.as_str(): got });
+        let mut brief = json!({"id": e.id, "at": now, "by": hook.role});
+        e.about.write(&mut brief);
+        let with = crate::attributes::record(file, &l.signal, &brief, false);
+        let vars = json!({ l.bind.as_str(): got, crate::attributes::key(&l.bind): with });
         if let Some((cond, src)) = &l.cond {
             match crate::testing::eval_in(file, cond, &vars) {
                 Ok(Value::Bool(true)) => {}
@@ -535,7 +605,17 @@ pub fn outcome<'f>(file: &'f File, hook: &'f Webhook, e: &Event) -> Result<Outco
         }
         let value = crate::testing::eval_in(file, &l.value, &vars)
             .map_err(|m| format!("`emit {}(...)`: {m}", l.signal))?;
-        return Ok(Outcome::Says(l, value));
+        // What the line says of it stands before what the call does.
+        let (mut id, mut about) = (delivery(hook, e), e.about.clone());
+        if let Some(said) = &l.said {
+            let ev = &mut |x: &crate::ast::Expr| crate::testing::eval_in(file, x, &vars);
+            let (own, its) = said
+                .about(&l.signal, now, None, ev)
+                .map_err(|m| format!("`emit {}(...)`: {m}", l.signal))?;
+            id = own.or(id);
+            about = its.over(about);
+        }
+        return Ok(Outcome::Says(l, Box::new(Told { value, id, about })));
     }
     Ok(Outcome::Unheard)
 }
@@ -548,7 +628,7 @@ pub fn tried(
     id: &str,
     body: &[u8],
     now: i64,
-) -> Result<Event, String> {
+) -> Result<Vec<Event>, String> {
     let key = match hook.from.as_str() {
         "standard" => "whsec_bGVhc2g=",
         _ => "leash",
@@ -558,24 +638,25 @@ pub fn tried(
         .map(|(k, v)| (k.to_ascii_lowercase(), v))
         .collect();
     headers.insert("content-type".into(), kind_of(body).into());
-    read(hook, &headers, body)
+    events(hook, &headers, body)
 }
 
 /// How a body is written: as JSON, or as a form.
 pub fn kind_of(body: &[u8]) -> &'static str {
-    match body.trim_ascii_start().starts_with(b"{") {
+    match matches!(body.trim_ascii_start().first(), Some(b'{' | b'[')) {
         true => "application/json",
         false => "application/x-www-form-urlencoded",
     }
 }
 
 /// What a call written in a test says: the signal, its value and the role it is
-/// said as; nothing, when no line's `where` holds for it.
+/// said as; nothing, when no line's `where` holds for it. (Of several events
+/// in one call, each of those that say one.)
 pub(crate) fn played(
     file: &File,
     call: &crate::ast::HookCall,
     now: u64,
-) -> Result<Option<(String, Value, String)>, String> {
+) -> Result<Vec<(String, String, Told)>, String> {
     use crate::ast::HookBody;
     let path = &call.path;
     let hook = find(file, path).ok_or_else(|| format!("no webhook at \"{path}\""))?;
@@ -588,20 +669,22 @@ pub(crate) fn played(
         }
     };
     let id = crate::inbox::fresh_id("call");
-    let e = tried(hook, &call.event, &id, &body, (now / 1000) as i64)?;
-    if !hook.lines.iter().any(|l| l.names(&e.name)) {
-        return Err(format!(
-            "no line of webhook \"{path}\" hears {}",
-            match e.name.is_empty() {
-                true => "a call that names no event".to_string(),
-                false => format!("`{}`", e.name),
-            }
-        ));
+    let mut out = vec![];
+    for e in tried(hook, &call.event, &id, &body, (now / 1000) as i64)? {
+        if !hook.lines.iter().any(|l| l.names(&e.name)) {
+            return Err(format!(
+                "no line of webhook \"{path}\" hears {}",
+                match e.name.is_empty() {
+                    true => "a call that names no event".to_string(),
+                    false => format!("`{}`", e.name),
+                }
+            ));
+        }
+        if let Outcome::Says(line, told) = outcome(file, hook, &e, now)? {
+            out.push((line.signal.clone(), hook.role.clone(), *told));
+        }
     }
-    Ok(match outcome(file, hook, &e)? {
-        Outcome::Says(line, value) => Some((line.signal.clone(), value, hook.role.clone())),
-        Outcome::Unheard => None,
-    })
+    Ok(out)
 }
 
 /// The file a test names: one of the program's own folder.
@@ -624,28 +707,69 @@ pub(crate) fn begins(
     workflow: &str,
     call: &crate::ast::HookCall,
     now: u64,
-) -> Result<Value, String> {
+) -> Result<(Value, Signal), String> {
     let path = &call.path;
-    let (signal, value, _) = played(file, call, now)?.ok_or_else(|| {
+    let mut all = played(file, call, now)?;
+    if all.len() > 1 {
+        return Err(format!(
+            "webhook \"{path}\" is told of {} events at once here, and each begins a run: a test plays one",
+            all.len()
+        ));
+    }
+    let (signal, by, told) = all.pop().ok_or_else(|| {
         format!("webhook \"{path}\" says nothing of this call: no line's `where` holds for it")
     })?;
+    let id = told.id.unwrap_or_default();
+    let mut s = Signal::told(&signal, &told.value, &id, now, &told.about);
+    s.by = by;
+    let given = given_by(file, workflow, &s)
+        .map_err(|m| format!("webhook \"{path}\" says `{signal}`, and {m}"))?;
+    Ok((given, s))
+}
+
+/// The inputs of the run that a signal said in a test begins.
+pub(crate) fn begun_by(
+    file: &File,
+    workflow: &str,
+    said: &crate::ast::Emit,
+    now: u64,
+) -> Result<(Value, Signal), String> {
+    let of = &mut |e: &crate::ast::Expr| crate::testing::eval_in(file, e, &Value::Null);
+    let name = &said.signal;
+    let at = |m: String| format!("signal `{name}`: {m}");
+    let value = of(&said.value).map_err(at)?;
+    if let Some(d) = file.signal(name) {
+        crate::expr::conform(&value, &d.ty, file).map_err(at)?;
+    }
+    let (id, about) = said.about(now, None, of).map_err(at)?;
+    let id = id.unwrap_or_else(|| format!("{name}-test-1"));
+    let mut s = Signal::told(name, &value, &id, now, &about);
+    s.by = "test".into();
+    let given = given_by(file, workflow, &s).map_err(at)?;
+    Ok((given, s))
+}
+
+/// The inputs of the run of a workflow that a signal begins; or why it begins
+/// none.
+fn given_by(file: &File, workflow: &str, s: &Signal) -> Result<Value, String> {
     let (w, l) = file
-        .listeners(&signal)
+        .listeners(&s.name)
         .into_iter()
         .find(|(w, _)| w.name == workflow)
-        .ok_or_else(|| {
-            format!("webhook \"{path}\" says `{signal}`, and `{workflow}` does not listen for it")
-        })?;
+        .ok_or_else(|| format!("`{workflow}` does not listen for it"))?;
+    if s.gone(s.at) {
+        return Err(format!(
+            "it is past the moment it `expires`: `{workflow}` does not begin"
+        ));
+    }
     if let Some((bound, cond, src)) = &l.skip {
-        if crate::events::skips(file, bound, cond, src, &value)? {
-            return Err(format!(
-                "webhook \"{path}\" says `{signal}`, and `{workflow}` skips it: `{src}`"
-            ));
+        if crate::events::skips(file, bound, cond, src, s)? {
+            return Err(format!("`{workflow}` skips it: `{src}`"));
         }
     }
     let given = match l.gather.is_some() {
-        true => json!([value]),
-        false => value,
+        true => json!([s.value]),
+        false => s.value.clone(),
     };
     Ok(json!({ w.params[0].name.as_str(): given }))
 }
@@ -656,11 +780,13 @@ pub(crate) fn give_roles(file: &mut File) {
     let mut tests = std::mem::take(&mut file.tests);
     for t in &mut tests {
         t.plays_mut(&mut |t| {
-            let Some(call) = &t.hook else { return };
-            let says = find(file, &call.path).map_or(&[][..], |h| &h.lines[..]);
+            let mut says: Vec<&str> = t.said.iter().map(|s| s.signal.as_str()).collect();
+            if let Some(h) = t.hook.as_ref().and_then(|call| find(file, &call.path)) {
+                says.extend(h.lines.iter().map(|l| l.signal.as_str()));
+            }
             let listens = says
                 .iter()
-                .flat_map(|l| file.listeners(&l.signal))
+                .flat_map(|s| file.listeners(s))
                 .find(|(w, _)| w.name == t.workflow);
             if let Some((_, l)) = listens {
                 t.role = l.role.clone();

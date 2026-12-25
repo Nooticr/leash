@@ -195,6 +195,7 @@ What to notice:
 | `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [race](#race) |
 | `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
 | `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
+| `received(x)` | what the signal of the value `x` says of itself: `id`, `subject`, `source`, `time`, `expires`, `attributes`; none where no signal gave it | [emit](#emit) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -5021,7 +5022,11 @@ main(id: Int = 42) {
 ### emit
 
 ```leash,fragment
-emit <signal>(<value>)
+emit <signal>(<value>) [{
+  [id: <Text>] [subject: <Text>] [source: <Text>] [time: <moment>]
+  [attributes: <Map of texts>]
+  [expires: <30m | a date | a moment>]
+}]
 ```
 
 **Meaning.** Says that something happened. Every workflow with
@@ -5033,6 +5038,9 @@ emit itself again is refused. Between the members of a workspace that run on
 different machines the signal goes through a transport chosen at deployment
 (`leash serve <member> --transport nats://host:4222`); the program does not
 change.
+
+In braces is what the signal says of itself, read with `received(<name>)` where it is heard. A second one of the same `id` is the same event, whichever run says it.
+After it `expires`, nobody hears it.
 
 **Example.**
 
@@ -7947,11 +7955,11 @@ test "one nobody placed" {
 ### webhook
 
 ```leash,fragment
-webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | telegram | standard | header "<name>" | token "<name>"> key <VARIABLE> as <role> {
+webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | telegram | standard | cloudevents | header "<name>" | token "<name>"> key <VARIABLE> as <role> {
   [event: "<header>"]
   [id: "<header>"]
   [verify: <VARIABLE>]
-  on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>)
+  on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
   ...
 }
 ```
@@ -7988,6 +7996,48 @@ workflow note(invoice: Object) -> Text {
 ```
 
 [SPEC §12, webhook](https://github.com/nooticr/leash/blob/main/SPEC.md#what-another-service-says-webhook)
+
+### events
+
+```leash,fragment
+events <name> {
+  url: <"https://..." | VARIABLE>
+  [key: <VARIABLE>]
+  [header: "<header>"]
+  source: "<address>"
+  [form: <whole | headers>]
+  send <signal> [as "<type>"] [, <signal> [as "<type>"]]
+  ...
+}
+```
+
+**Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
+the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
+`header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
+not sent again. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Order { id: Text, total: Int }
+signal order_placed: Order
+
+events shop {
+  url:    EVENTS_URL
+  key:    EVENTS_KEY
+  source: "https://shop.example"
+  send order_placed as "com.example.order.placed"
+}
+
+workflow sell(o: Order) -> Text {
+  emit order_placed(o) { id: o.id }
+  return "sold"
+}
+```
+
+[SPEC §12, events](https://github.com/nooticr/leash/blob/main/SPEC.md#where-signals-go-besides-events)
 
 ## Tests and evals
 

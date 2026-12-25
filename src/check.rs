@@ -90,6 +90,11 @@ fn asks_in(steps: &[Step]) -> Vec<String> {
     out
 }
 
+/// What a condition on a signal may read: the signal, and what came with it.
+fn with_it(name: &str) -> HashSet<String> {
+    HashSet::from([name.to_string(), crate::attributes::key(name)])
+}
+
 /// " (did you mean `x`?)" when a known name is one or two keystrokes away.
 pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
@@ -420,6 +425,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.exposes();
     c.routes();
     c.webhooks();
+    c.events_out();
     c.program_policy();
     c.of_its_runs();
     for (line, m) in crate::keep::check(f) {
@@ -525,6 +531,9 @@ pub fn check(f: &File) -> Vec<String> {
             .chain((!w.body.listens.is_empty()).then(|| "received".to_string()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
+        if let Some(p) = crate::attributes::given(w) {
+            scopes[1].insert(crate::attributes::key(p));
+        }
         let mut params = HashSet::new();
         for p in &w.params {
             c.ty(&p.ty, w.line);
@@ -2234,12 +2243,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 if let Some((bound, cond, _)) = &l.skip {
-                    self.names(
-                        cond,
-                        &vec![HashSet::from([bound.clone()])],
-                        &mut vec![],
-                        l.line,
-                    );
+                    self.names(cond, &vec![with_it(bound)], &mut vec![], l.line);
                 }
                 if let Some((bound, cond, _)) = &l.urgent {
                     if l.gather.is_none() {
@@ -2248,12 +2252,7 @@ impl<'a> Checker<'a> {
                             format!("`on signal {} ... urgent`: without `gather` every signal begins its run at once already; `urgent` says which do not wait for the window (`gather 2m urgent e when ...`)", l.signal),
                         );
                     }
-                    self.names(
-                        cond,
-                        &vec![HashSet::from([bound.clone()])],
-                        &mut vec![],
-                        l.line,
-                    );
+                    self.names(cond, &vec![with_it(bound)], &mut vec![], l.line);
                 }
                 if let Some(p) = w.params.iter().skip(1).find(|p| p.default.is_none()) {
                     self.err(
@@ -2494,6 +2493,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The signal that begins the run of a test: one its workflow listens for.
+    fn begun_by_signal(&mut self, t: &TestDecl, s: &crate::ast::Emit) {
+        let hears = |w: &Workflow| w.body.listens.iter().any(|l| l.signal == s.signal);
+        if self.f.signal(&s.signal).is_none() {
+            let near = near(&s.signal, self.f.signals.iter().map(|x| x.name.as_str()));
+            let m = format!("test \"{}\": no signal `{}`{near}", t.name, s.signal);
+            self.err(s.line, m);
+        } else if !self.f.workflow(&t.workflow).is_some_and(hears) {
+            let m = format!(
+                "test \"{}\": `{}` does not listen for `{}`: `on signal {} as ...`, written in it, has a run begin for each",
+                t.name, t.workflow, s.signal, s.signal
+            );
+            self.err(s.line, m);
+        }
+    }
+
     /// A call that a test has a service send: to an address there is, of an
     /// event that is heard there, and for a run, of what it listens for.
     fn hook_of_test(&mut self, t: &TestDecl, call: &HookCall) {
@@ -2686,11 +2701,78 @@ impl<'a> Checker<'a> {
                         format!("`emit {}`: no signal of that name{hint}", l.signal),
                     );
                 }
-                let scope = vec![HashSet::from([l.bind.clone()])];
+                let scope = vec![with_it(&l.bind)];
                 if let Some((cond, _)) = &l.cond {
                     self.names(cond, &scope, &mut vec![], l.line);
                 }
                 self.names(&l.value, &scope, &mut vec![], l.line);
+                for (_, x) in l.said.iter().flat_map(|s| s.exprs()) {
+                    self.names(x, &scope, &mut vec![], l.line);
+                }
+            }
+        }
+    }
+
+    /// An `events` block: signals there are, each once, from a source that is
+    /// said.
+    fn events_out(&mut self) {
+        let mut seen: Vec<&str> = vec![];
+        for d in &self.f.events {
+            let what = format!("events {}", d.name);
+            if seen.contains(&d.name.as_str()) {
+                self.err(d.line, format!("{what}: there is another of that name"));
+            }
+            seen.push(&d.name);
+            let plain =
+                |t: &str| !t.is_empty() && !t.chars().any(|c| c.is_whitespace() || c.is_control());
+            if !plain(&d.source) {
+                self.err(
+                    d.line,
+                    format!("{what}: `source` says which program its events are from, as an address with no blank in it: `source: \"https://shop.example\"`"),
+                );
+            }
+            if d.sends.is_empty() {
+                self.err(
+                    d.line,
+                    format!("{what}: it sends nothing: `send order_placed`"),
+                );
+            }
+            if let Some(k) = &d.key {
+                let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+                if !k.chars().all(name) {
+                    self.err(
+                        d.line,
+                        format!("{what}: `key` is the NAME of a variable, in capitals (`EVENTS_KEY`), never the key itself"),
+                    );
+                }
+            }
+            if let Some(h) = &d.header {
+                let name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+                if h.is_empty() || !h.chars().all(name) {
+                    self.err(
+                        d.line,
+                        format!("{what}: `header` takes the name of a header, letters, digits and `-`: \"X-Api-Key\""),
+                    );
+                } else if d.key.is_none() {
+                    self.err(
+                        d.line,
+                        format!("{what}: `header` says where the key goes, and there is none: `key: EVENTS_KEY`"),
+                    );
+                }
+            }
+            for (i, (signal, kind, line)) in d.sends.iter().enumerate() {
+                if self.f.signal(signal).is_none() {
+                    let hint = near(signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                    self.err(*line, format!("{what}: no signal `{signal}`{hint}"));
+                } else if d.sends[..i].iter().any(|(s, ..)| s == signal) {
+                    self.err(*line, format!("{what}: `{signal}` is sent already"));
+                }
+                if kind.as_ref().is_some_and(|k| !plain(k)) {
+                    self.err(
+                        *line,
+                        format!("{what}: `send {signal} as` names the type of its events, with no blank in it: `as \"com.example.order.placed\"`"),
+                    );
+                }
             }
         }
     }
@@ -3217,6 +3299,7 @@ impl<'a> Checker<'a> {
     }
 
     fn err(&mut self, line: usize, msg: String) {
+        let msg = crate::attributes::in_words(msg);
         self.errs.push(format!("line {line}: {msg}"));
     }
 
@@ -3906,7 +3989,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Action::Emit(e) => {
-                    crate::expr::reads(&e.value, &mut vec![], &mut read);
+                    e.exprs()
+                        .for_each(|x| crate::expr::reads(x, &mut vec![], &mut read));
                     format!("`emit {}`: what it sends", e.signal)
                 }
                 Action::Kind(_, _, Some(w)) => {
@@ -4898,6 +4982,9 @@ impl<'a> Checker<'a> {
                     if let Some(call) = &t.hook {
                         self.hook_of_test(t, call);
                     }
+                    if let Some(s) = &t.said {
+                        self.begun_by_signal(t, s);
+                    }
                     for (arg, value) in &t.args {
                         match w.params.iter().find(|p| &p.name == arg) {
                             None => self.err(
@@ -5081,9 +5168,10 @@ impl<'a> Checker<'a> {
                             self.role(role, h.line);
                         }
                     }
-                    TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
-                        self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
-                    }
+                    TestStep::Signal(s) if self.f.signal(&s.signal).is_none() => self.err(
+                        s.line,
+                        format!("test \"{}\": no signal `{}`", t.name, s.signal),
+                    ),
                     TestStep::Webhook(call) => self.hook_of_test(t, call),
                     TestStep::Cancel(role, _) => {
                         self.role(role, t.line);
@@ -5435,6 +5523,9 @@ impl<'a> Checker<'a> {
             for call in t.hook.iter().chain(calls) {
                 values.extend(call.said().map(|e| (e, call.line)));
             }
+            if let Some(s) = &t.said {
+                values.extend(s.exprs().map(|e| (e, s.line)));
+            }
             for s in &t.steps {
                 if let TestStep::Answer(n, _, _, Some(when), _) = s {
                     if let Some(mut stands) = self.stands.get(n.as_str()).cloned() {
@@ -5474,9 +5565,10 @@ impl<'a> Checker<'a> {
                             values.push((e, g.line));
                         }
                     }
-                    TestStep::GivenQueue(_, e, line)
-                    | TestStep::Signal(_, e, line)
-                    | TestStep::Tenant(_, Some(e), line) => values.push((e, *line)),
+                    TestStep::Signal(s) => values.extend(s.exprs().map(|e| (e, s.line))),
+                    TestStep::GivenQueue(_, e, line) | TestStep::Tenant(_, Some(e), line) => {
+                        values.push((e, *line))
+                    }
                     TestStep::Tool(n, says, when) => {
                         values.extend(says.iter().map(|s| (s.expr(), t.line)));
                         let Some(when) = when else { continue };
@@ -7211,12 +7303,15 @@ impl<'a> Checker<'a> {
                         // The condition reads the signal under the name the
                         // step gives its result, and what the run has.
                         let mut inner = scopes.clone();
-                        inner.push(HashSet::from([w.out_name.clone()]));
+                        inner.push(with_it(&w.out_name));
                         let before = self.errs.len();
                         self.names(c, &inner, &mut vec![], w.line);
                         self.the_signal_is(before, &w.out_name, "the name after `->`");
                     }
                     self.bind(scopes, &w.out_name, w.line);
+                    if let Some(here) = scopes.last_mut() {
+                        here.insert(crate::attributes::key(&w.out_name));
+                    }
                 }
                 Step::Follow(f) => {
                     self.leave.push(Some("a `follow`: it ends on its `until`; `break` and `continue` belong to a `for` or a `repeat`"));
@@ -7235,7 +7330,7 @@ impl<'a> Checker<'a> {
                         }
                         if let Some(c) = &w.cond {
                             let mut inner = scopes.clone();
-                            inner.push(HashSet::from([w.bind.clone()]));
+                            inner.push(with_it(&w.bind));
                             let before = self.errs.len();
                             self.names(c, &inner, &mut vec![], f.line);
                             self.the_signal_is(before, &w.bind, "the name after `as`");
@@ -7418,7 +7513,9 @@ impl<'a> Checker<'a> {
                 }
                 Step::Emit(e) => {
                     self.a_signal(e);
-                    self.names(&e.value, scopes, &mut vec![], e.line);
+                    for x in e.exprs() {
+                        self.names(x, scopes, &mut vec![], e.line);
+                    }
                 }
                 Step::Keep(k) => {
                     use crate::ast::{KeepOp, Until};
@@ -9285,6 +9382,12 @@ impl<'a> Checker<'a> {
                         hint = format!(": the steps of a workflow read what was imported, and an `fn` or a test is given it: `fn rate({n}: {ty}, ...)`, called with `rate({n}, ...)`");
                     } else if read_in.is_some() {
                         hint = format!(": the steps of a workflow read an imported text by its name; an `fn` and a test read one that is imported as a function, `import \"...\" as {n}()`, written `{n}()`");
+                    }
+                    if let Some(of) = crate::attributes::of_key(n) {
+                        if self.f.asked.contains(n) {
+                            self.err(line, crate::attributes::refused(of));
+                            return;
+                        }
                     }
                     // Work of a queue, kept over the runs, is no value.
                     if self.f.queue(n).is_some() {

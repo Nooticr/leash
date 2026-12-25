@@ -123,7 +123,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             waited(self.file, workflow, &mut HashSet::new(), &mut names);
             for name in names {
                 // The earliest comes first.
-                if let Some(s) = inbox.list(&name, began, now, &had)?.first() {
+                let left = inbox.list(&name, began, now, &had)?;
+                if let Some(s) = left.iter().find(|s| !s.gone(now)) {
                     since = since.min(s.at);
                 }
             }

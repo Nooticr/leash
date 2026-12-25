@@ -9021,6 +9021,39 @@ listens begins a run, as it would for a signal emitted by a workflow. This is
 how the application says that something happened (a webhook, a mail, a
 payment) without naming who should care.
 
+#### What a signal says of itself
+
+```
+emit order_placed(order) {
+  id:         order.id                          // its own id: said twice, it is one event
+  subject:    "orders/{order.id}"               // what it is about
+  source:     "https://shop.example"            // where it is from
+  time:       order.placed_at                   // when it happened, where that is not now
+  attributes: Map { "region": order.region }    // whatever else, as texts
+  expires:    30m                               // or a date or a moment: nobody hears it after
+}
+```
+
+Each is optional. They stand beside the value, so that who carries a signal, chooses among several or throws it away
+needs to read no value, and no type has to make room for them.
+
+- **`received(o)`** gives them where a signal is at hand: for the first input of a workflow that listens, for the name of a
+  `wait for signal … -> o`, in the `where` of a wait, and in `skip o when` and `urgent o when`. It is a `Received`: `id`,
+  `signal`, `at` (when it came), `by`, `priority`, `urgent`, `subject: Text?`, `source: Text?`, `time` (when it happened: when it came, if
+  nobody says), `expires: Text?` and `attributes: Map<Text>`. It is none for a run that no signal began, and for a wait whose time ran out,
+  so it is asked about as the value is (`if p == none { … }`).
+- **An id of one's own is one event.** The second signal of that name with that id is a `duplicate`: it begins nothing and wakes nobody,
+  whichever run says it. Without one, the engine makes an id of the run and the step.
+- **`expires`** is of the signal: past that moment no workflow begins with it, and no wait takes it, though it may have been kept. It is on record as said, with
+  `expired`. `kept 30d` in the declaration is how long the engine keeps one that nobody took.
+- **What a stranger may have written.** `subject`, `source` and every attribute are untrusted text: they may have come from another service.
+  The rest is the engine's, save the `id` of an event from outside.
+- The name of an attribute is of small letters and digits, 40 at most; its text is a line of 1,000 characters at most.
+- **From outside**: `leash emit … --id --subject --source --time --expires`, and the same names in the body of `POST /signals`, `attributes` too.
+- **In a test**: `signal paid(Order { … }) { source: "https://bank.example" }` while a run waits, and `run ship from signal
+  order_placed(Order { … }) { id: "A7" }` for the run that a signal begins, with the role that listens. What `skip` leaves out, and what has expired, is
+  a run `refused`.
+
 Every run records what began it on its first line: the run and the step that
 spawned it or emitted the signal, the schedule and its moment, or who said it
 from outside. `leash status` shows it, and `leash team <program> --runs DIR`
@@ -13363,6 +13396,7 @@ outside. No server of yours stands between.
 | `standard` | the Standard Webhooks headers, held to their time (keys `whsec_…`) | the body's `type` | `webhook-id` |
 | `gitlab` | the Standard Webhooks headers for a signing token (`whsec_…`); else the secret token itself, in `X-Gitlab-Token` | `X-Gitlab-Event` (`"Push Hook"`) | `webhook-id`, or `Idempotency-Key` |
 | `telegram` | the `secret_token` itself, in `X-Telegram-Bot-Api-Secret-Token` | what the update holds: `"message"`, `"callback_query"` | the update's `update_id` |
+| `cloudevents` | nothing: the key itself, in `Authorization: Bearer` or as `?access_token=` in the address | the event's `type` | its `source` and `id` together |
 | `from header "X-…"` | that header: HMAC-SHA256 of the body, in hexadecimal or base 64, with or without `sha256=` before it | the header `event:` names | the header `id:` names |
 | `from token "X-…"` | nothing: that header holds the key itself | the header `event:` names | the header `id:` names |
 
@@ -13400,6 +13434,14 @@ outside. No server of yours stands between.
   with that tenant's own key (`<KEY>__<TENANT>`, or the one given in `PUT
   /tenants/<id>`); one with no key has no such address (`404`). A member's webhook
   is at `/members/<name>/github`, and the signal reaches the members that hear it.
+- *CloudEvents.* `from cloudevents` hears the format that [the CNCF publishes](https://cloudevents.io) for events
+  between programs, version 1.0, in the three forms it has over HTTP: the whole event as the body
+  (`application/cloudevents+json`), its attributes as `ce-` headers with its `data` as the body, and several in one body
+  (`application/cloudevents-batch+json`), which are answered one by one, under `events`. The value a line reads is the event's `data`; its `id`, `source`, `subject`, `time` and other attributes are what
+  `received(o)` says of the signal, `expirytime` is its `expires`, and a `where` may read them. One event is one `source` and one `id`. The `OPTIONS` request by which a sender
+  asks whether it may send here is answered with its origin allowed. In a test, `run ship from webhook "/events" "com.shop.order" { … }` gives the data alone, and with
+  no type after the address, the whole event.
+- *What the signal says of itself.* A line may add to it, as an `emit` does: `emit order_placed(o) { subject: o.id  expires: 1h }`.
 - *Without the service.* `leash webhook <program> /github --event issues --body
   issue.json` says which line hears a call and what it says, and begins nothing;
   with `--to http://localhost:7700` it signs the body with the key and sends it, as
@@ -13415,6 +13457,38 @@ outside. No server of yours stands between.
 
 A body may be 16 MiB, in JSON or as a form. The run's first line, and `leash
 status`, say which webhook and which event began it.
+
+### Where signals go besides: `events`
+
+```
+events shop {
+  url:    EVENTS_URL                    // or an address between quotes
+  key:    EVENTS_KEY                    // optional: sent as `Authorization: Bearer`
+  source: "https://shop.example"        // what each event says it is from
+  send order_placed as "com.example.order.placed"
+  send paid, refunded                   // the signal's own name is the type
+}
+```
+
+Other programs hear this one's signals as CloudEvents 1.0, over HTTP: one `POST` for each. That is what another Leash program (`webhook … from
+cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc and the bridges of most brokers take. The block is at the top of a file. The workflows do not change, and do not know.
+
+- *What is sent.* `type` is the text after `as`, or the signal's name; `source` is the signal's own, or the block's; `data` is the value. `subject`, `time`, `attributes` and `expires` (as
+  `expirytime`) are what the signal says of itself. The `id` is `<signal>/<its own id>`, or the run and the step, and is the same each time it is sent.
+  The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy.
+- *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. `header: "aeg-sas-key"` names the header the
+  key goes in, alone, in place of `Authorization: Bearer`.
+- *At least once, in the order they were said.* What runs have said is on their journals, and it is sent from there: a signal is sent even if the server stops
+  just after it was said. What has been sent is written in `runs/events/<name>.jsonl`. Any `2xx` is a yes. A `400`, `413`, `415` or `422` says that the event cannot be read: it is written down with the
+  reason, and the next one goes. Anything else (no answer, `401`, `404`, `429`, `5xx`) is tried again, after 1, 2, 4 … 60 seconds or when `Retry-After` says, and those after it
+  wait. One that a stop leaves in doubt is sent again with the same `id`. An event past its `expires` is not sent.
+- *Who sends.* `leash serve`, as they are said; `leash run`, at its end, with those of that run. What it could not send, it says, and a server over the same folder sends it. Signals said before the block was there are not
+  sent. Tests, `eval`s and replays send nothing.
+- *Whose they are.* A tenant's events carry its name in the attribute `tenant`. In a workspace, each member sends what its own runs say.
+- `policy { egress allow […] }` holds the address as it holds any other, `leash doctor` lists it with its variables, and a server does not begin while one of them is not set.
+
+Kafka, AMQP, MQTT and gRPC are not spoken: a bridge that takes CloudEvents over HTTP stands between. (Between the members of one organization, Leash
+speaks NATS itself: `--transport`, §8.)
 
 ### A workflow reached from outside: `expose`
 
@@ -15008,6 +15082,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   delivery's id: who holds an old call could send it again under another id. A
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
+- **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Kafka, AMQP, MQTT and gRPC are not
+  spoken: a bridge stands between, or an address that speaks JSON over HTTP. Data that is no JSON is heard as a text.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. Files go over and

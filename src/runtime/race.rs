@@ -1114,9 +1114,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(inbox) = &self.inbox else {
             return first;
         };
+        let now = self.clock();
         let all = self.journal.with(|j| {
             let any = j.of_kind("signal.waiting").next().is_some();
-            any.then(|| crate::inbox::heard_at(&j.events, &**inbox, |a| at.lane(a).is_some()))
+            any.then(|| crate::inbox::heard_at(&j.events, &**inbox, now, |a| at.lane(a).is_some()))
         });
         for (addr, moment) in all.into_iter().flatten() {
             let Some(lane) = at.lane(&addr) else {

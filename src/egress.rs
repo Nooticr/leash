@@ -443,6 +443,25 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             });
         }
     }
+    // Where the program's signals go.
+    for d in &f.events {
+        let (url, literal) = match (&d.url, &d.url_var) {
+            (Some(u), _) => (u.clone(), true),
+            (None, Some(v)) => match std::env::var(v) {
+                Ok(u) if !u.trim().is_empty() => (u, false),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        out.push(Dest {
+            what: format!("events {}", d.name),
+            url,
+            literal,
+            var: d.url_var.clone(),
+            agent: None,
+            line: d.line,
+        });
+    }
     // The search service of `leash.web_search`.
     for s in f.screens.iter().filter(|s| s.which == "web_search") {
         let (url, literal) = match (&s.url, &s.url_var) {

@@ -140,6 +140,16 @@ work](docs/src/ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try))
 places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 - `retry for 1h backoff 1m` goes on for an hour and no longer. `backoff 2s plus 5s` waits five seconds longer each time, and `jitter 1s to 5s` adds a part between the two.
 
+**Programs hear each other's events in the format others use: `webhook "/events" from cloudevents key EVENTS_KEY as robot { … }`, and `events shop { url: EVENTS_URL  source: "https://shop.example"  send order_placed as "com.example.order.placed" }`.**
+([Events between programs](docs/src/ch15-02-serving.md#events-between-programs-cloudevents)) [CloudEvents](https://cloudevents.io) 1.0 over HTTP is what Knative, EventBridge, Event Grid and the bridges of most
+brokers speak. They are heard whole, by their headers, or several at once. What runs say is sent from their journals, at least once and in order, and waits while the other side is down. Seven of the seventeenth round's readers' lines
+came down to an envelope written by hand.
+
+**A signal says more than its value: `emit order_placed(o) { id: o.id  subject: "orders/{o.id}"  attributes: Map { "region": "eu" }  expires: 30m }`.** ([What a signal says of
+itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)) Two runs that say one `id` say one event. After it expires nobody hears it. Whoever hears it reads the rest with `received(o)`, in the `where` of a wait
+and in `skip o when` too. `leash emit` takes `--subject`, `--source`, `--time` and `--expires`, and so does the body of `POST /signals`. A test says what a signal that begins a run holds: `run ship from
+signal order_placed(Order { … }) { id: "A7" }`.
+
 **A program of the machine, and a script, is given its input and read whole: `call jq(args: [".id"], stdin: doc) -> id: Text`.** ([Programs of the machine](docs/src/ch08-01-declaring.md#programs-of-the-machine))
 - `stdin: Text` and `env: Map { "FORMAT": "short" }`, for the programs a set lists with `allow` and for `run_shell`, `run_python` and `run_js`, which take `args: [...]` too.
   The program gives them, in a `call` or in `tools: [jq(stdin: doc)]`; an agent never writes them. `start_process` takes `env` as well.

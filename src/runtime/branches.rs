@@ -640,7 +640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 fresh: false,
             };
             match w.await_signal(&a, &p, b.grown, &wait) {
-                Ok(Some(item)) => {
+                Ok(Some((item, _))) => {
                     b.grown += 1;
                     let lane = w.one_more(c, f, at, item);
                     b.ready.push_back(lane);

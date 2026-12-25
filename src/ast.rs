@@ -734,7 +734,7 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
         match a {
             Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
             Action::Escalate(r) => out.extend(r.args.iter_mut()),
-            Action::Emit(e) => out.push(&mut e.value),
+            Action::Emit(e) => out.extend(e.exprs_mut()),
             Action::Kind(_, _, Some(when)) => out.push(&mut when.cond),
             _ => {}
         }
@@ -793,6 +793,10 @@ impl Body {
         out.extend(self.one_per.iter_mut().map(|o| &mut o.on));
         for r in &mut self.requires {
             out.extend([&mut r.on, &mut r.says]);
+        }
+        for l in &mut self.listens {
+            let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
+            out.extend(on.map(|(_, cond, _)| cond));
         }
         for l in &mut self.when_listens {
             out.push(&mut l.on);
@@ -930,7 +934,7 @@ impl Step {
                 }
                 Why::Failure(e) => out.push(e),
             },
-            Step::Emit(e) => out.push(&mut e.value),
+            Step::Emit(e) => out.extend(e.exprs_mut()),
             Step::WaitSignal(w) => {
                 out.extend(w.long.value_mut());
                 out.extend(w.cond.iter_mut());
@@ -1535,6 +1539,37 @@ impl Route {
     }
 }
 
+/// `events shop { url: ...  source: "..."  send order_placed as "..." }`: where
+/// the signals of this program go besides, as CloudEvents.
+#[derive(Debug, Clone)]
+pub struct EventsDecl {
+    pub name: String,
+    pub url: Option<String>,
+    /// The NAME of the variable that holds the address.
+    pub url_var: Option<String>,
+    /// The NAME of the variable that holds the key.
+    pub key: Option<String>,
+    /// `header: "aeg-sas-key"`: where the key goes; unsaid, it is
+    /// `Authorization: Bearer`.
+    pub header: Option<String>,
+    /// What an event says it is from, unless its signal says so itself.
+    pub source: String,
+    /// `form: headers`: its attributes as headers, and its value as the body;
+    /// unsaid (`whole`), all of it is in the body.
+    pub by_headers: bool,
+    /// Each signal, and the `type` its events have: its name when unsaid.
+    pub sends: Vec<(String, Option<String>, usize)>,
+    pub line: usize,
+}
+
+impl EventsDecl {
+    /// The `type` of the events of a signal, if it is sent.
+    pub fn kind_of(&self, signal: &str) -> Option<&str> {
+        let (s, kind, _) = self.sends.iter().find(|(s, ..)| s == signal)?;
+        Some(kind.as_deref().unwrap_or(s))
+    }
+}
+
 /// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`: where
 /// another service says that something happened. The server checks that the
 /// call is signed with the key, and the line that hears it says a signal.
@@ -1579,6 +1614,8 @@ pub struct Heard {
     pub cond: Option<(Expr, String)>,
     pub signal: String,
     pub value: Expr,
+    /// `{ id: p.id }`: what the signal says beside its value.
+    pub said: Option<Box<crate::attributes::Said>>,
     pub line: usize,
 }
 
@@ -1957,6 +1994,8 @@ pub struct Watch {
 pub struct Emit {
     pub signal: String,
     pub value: Expr,
+    /// `{ id: order.id  expires: 30m }`: what it says beside its value.
+    pub said: Option<Box<crate::attributes::Said>>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -6241,7 +6280,7 @@ pub enum TestStep {
     GivenRun(Box<GivenRun>),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
     /// signal arrives from outside.
-    Signal(String, Expr, usize),
+    Signal(Emit),
     /// `close fixes "A-17" done "mended" as clerk who ana`: while the run
     /// waits, or once it has ended, a person works an item of a queue.
     ItemHand(Box<ItemHand>),
@@ -6311,6 +6350,9 @@ pub struct TestDecl {
     /// `run greet from webhook "/github" "issues" { ... }`: the call of another
     /// service that begins it, in the place of its inputs.
     pub hook: Option<HookCall>,
+    /// `run ship from signal order_placed(Order { ... }) { source: "..." }`:
+    /// the signal that begins it, in the place of its inputs.
+    pub said: Option<Emit>,
     pub steps: Vec<TestStep>,
     /// Which of the steps stand under its own `run`, where those of the runs
     /// beside it are there too: they answer before the others.
@@ -6613,6 +6655,8 @@ pub struct File {
     pub signals: Vec<SignalDecl>,
     /// `webhook "/github" from github key GITHUB_SECRET as robot { ... }`.
     pub webhooks: Vec<Webhook>,
+    /// `events shop { url: ... send order_placed }`.
+    pub events: Vec<EventsDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
     /// `lock account(id: Text)`: what one run does at a time.

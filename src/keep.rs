@@ -59,27 +59,8 @@ pub fn item_types(file: &mut File) {
         made.extend(status_types());
     }
     // What `received` holds of each signal that began a run.
-    if file.workflows.iter().any(|w| !w.body.listens.is_empty()) {
-        use crate::ast::Type;
-        made.push(TypeDecl {
-            name: crate::ast::RECEIVED.into(),
-            params: vec![],
-            origin: None,
-            fields: vec![
-                ("id".into(), Type::Text),
-                ("signal".into(), Type::Text),
-                ("at".into(), Type::Text),
-                ("by".into(), Type::Text),
-                ("priority".into(), Type::Text),
-                ("urgent".into(), Type::Bool),
-            ],
-            docs: vec![],
-            choices: vec![],
-            untrusted: vec![],
-            labels: vec![],
-            variants: vec![],
-            line: 0,
-        });
+    if crate::attributes::is_named(file) {
+        made.push(crate::attributes::declared());
     }
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
@@ -2588,12 +2569,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     }
     if f.type_decl(crate::ast::RECEIVED)
         .is_some_and(|t| t.line != 0)
-        && f.workflows.iter().any(|w| !w.body.listens.is_empty())
+        && crate::attributes::is_read(f)
     {
         out.push((
             f.type_decl(crate::ast::RECEIVED).map_or(0, |t| t.line),
             format!(
-                "type `{}` is the language's own where a workflow listens for signals: what `received` holds. Choose another name",
+                "type `{}` is the language's own where a workflow listens for signals, or reads `received(...)`: what `received` holds. Choose another name",
                 crate::ast::RECEIVED
             ),
         ));

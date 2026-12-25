@@ -515,6 +515,7 @@ untrusted`, the number is taken for GitHub's own.
 | `gitlab` | GitLab: a signing token (`whsec_…`) or the older secret token. The event is what `X-Gitlab-Event` says: `on "Push Hook" p: Push` |
 | `telegram` | a bot's updates, with the `secret_token` you gave to `setWebhook`. The event is what the update holds: `"message"`, `"callback_query"` |
 | `standard` | the many that follow [Standard Webhooks](https://www.standardwebhooks.com/) (a key that begins with `whsec_`) |
+| `cloudevents` | any program that sends [CloudEvents](#events-between-programs-cloudevents), with the key itself in `Authorization: Bearer` or in the address |
 | `from header "X-Acme-Signature"` | one that signs the body with HMAC-SHA256 in a header of its own; `event: "X-Acme-Event"` and `id: "X-Acme-Delivery"`, inside the braces, name its other two |
 | `from token "X-Acme-Token"` | one that signs nothing and sends the key itself in a header. Whoever reads one such call can make another: take a signature where there is one |
 
@@ -542,6 +543,68 @@ Four things to know:
 [`examples/webhooks`](https://github.com/nooticr/leash/tree/main/examples/webhooks/)
 sorts the issues of a repository with an agent, asks a maintainer before it puts a
 label on one, and answers a Slack command.
+
+## Events between programs: CloudEvents
+
+[CloudEvents](https://cloudevents.io) is one form for an event, whoever says it. Knative, EventBridge, Event Grid, Eventarc and most
+brokers' bridges speak it over HTTP, so a program that speaks it is heard by programs that never heard of Leash. A `webhook` hears them,
+and an `events` block sends your signals as them:
+
+*Listing 15-3d: a shop that hears of orders and tells of parcels (parcels/main.leash)*
+
+```leash
+use roles { robot }
+
+type Order { id: Text, city: Text }
+type Parcel { order: Text }
+
+signal order_placed: Order
+signal parcel_sent: Parcel
+
+webhook "/events" from cloudevents key EVENTS_KEY as robot {
+  on "com.example.order.placed" o: Order emit order_placed(o)
+}
+
+events parcels {
+  url:    BUS_URL
+  key:    BUS_KEY
+  source: "https://parcels.example"
+  send parcel_sent as "com.example.parcel.sent"
+}
+
+workflow ship(o: Order) -> Text {
+  on signal order_placed as robot
+  emit parcel_sent(Parcel { order: o.id }) { id: o.id  subject: "orders/{o.id}" }
+  return "sent to {o.city}"
+}
+
+test "an order is shipped once it is placed" {
+  run ship from webhook "/events" "com.example.order.placed" { id: "A7", city: "Lyon" }
+  expect result == "sent to Lyon"
+  expect emitted parcel_sent
+}
+```
+
+**Hearing.** The value is the event's `data`. Its id, subject, source, time and other attributes are what [`received(o)`](ch11-01-signals.md#what-a-signal-says-of-itself) says.
+The one that sends shows your key in `Authorization: Bearer`, or in the address as `?access_token=`. The event may be whole in the body, or with its attributes
+in `ce-` headers, or one of several: you write nothing for it. The same event sent twice (one `source` and one `id`) begins one run.
+
+**Sending.** `ship` does not change, and does not know. Each `parcel_sent` becomes one `POST`:
+
+```json
+{"specversion": "1.0", "id": "parcel_sent/A7", "source": "https://parcels.example",
+ "type": "com.example.parcel.sent", "subject": "orders/A7", "time": "2027-01-04T09:00:00.120Z",
+ "datacontenttype": "application/json", "data": {"order": "A7"}}
+```
+
+- **Nothing is lost.** What a run said is on its journal, and the event is sent from there. If the other side is down, or says no to the key, the server tries again, after a second and then
+  less and less often, and those after it wait their turn. The run is not held up: it went on as soon as it had said it.
+- **It may come twice**, after a crash at the wrong moment, with the same `id`: whoever hears it can tell.
+- **An event the other side cannot read** (it answers `400`, `413`, `415` or `422`) is not sent again. The server says why, and `runs/events/parcels.jsonl` keeps it.
+- `leash run` sends what its run said before it ends, and says what it could not send.
+- `form: headers` puts the attributes in `ce-` headers. `header: "aeg-sas-key"` puts the key in a header of the service's own.
+
+Kafka, AMQP, MQTT and gRPC are not spoken. Put a bridge that takes CloudEvents over HTTP before them.
 
 ## Stopping
 

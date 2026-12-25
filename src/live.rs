@@ -2720,6 +2720,42 @@ impl LiveHost {
         Ok(turn)
     }
 
+    /// One POST of these bytes: the status it was answered with, the first
+    /// words of the answer, and how long it says to wait.
+    pub(crate) fn post_bytes(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        with_key: bool,
+        body: &[u8],
+        limit: Duration,
+    ) -> Result<(u16, String, Option<Duration>), String> {
+        crate::net::guard(url, with_key)?;
+        let mut req = self.agent_for(url).post(url).timeout(limit);
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        let r = match req.send_bytes(body) {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => return Err(unreachable(url, &e)),
+        };
+        if let Some(why) = crate::net::redirected(url, &r) {
+            return Err(why);
+        }
+        let wait = r
+            .header("retry-after")
+            .and_then(|v| v.trim().parse().ok())
+            .map(Duration::from_secs);
+        let code = r.status();
+        let mut said = vec![];
+        // An answer that is no yes says why; that of a yes is not read.
+        if !(200..300).contains(&code) {
+            use std::io::Read;
+            let _ = r.into_reader().take(4_000).read_to_end(&mut said);
+        }
+        Ok((code, String::from_utf8_lossy(&said).into_owned(), wait))
+    }
+
     /// One GET, answered in JSON, with the status it came under.
     pub(crate) fn get_json(
         &self,

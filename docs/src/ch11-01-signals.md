@@ -239,6 +239,73 @@ $ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/js
 An `Idempotency-Key` header, or an `id` in the body, plays the part of
 `--id`.
 
+## What a signal says of itself
+
+Some of what is known of an event is not the event: which delivery this is, where it comes from, until when it matters. An
+`emit` says it beside the value, and a listener reads it with `received(…)`:
+
+*Listing 11-56: an offer that expires, and a listener that reads where it is from (offers/main.leash)*
+
+```leash
+use roles { owner, robot }
+
+type Offer { id: Text, price: Int }
+signal offered: Offer
+
+workflow publish(o: Offer) -> Text {
+  access { run: [owner] }
+  emit offered(o) {
+    id: o.id
+    source: "https://shop.example"
+    attributes: Map { "region": "eu" }
+    expires: 30m
+  }
+  return "published"
+}
+
+workflow answer(o: Offer) -> Text {
+  on signal offered as robot
+  skip o when (received(o).attributes.get("region") ?? "") == "us"
+  access { run: [owner, robot] }
+  let r = received(o)
+  if r == none { return "begun by hand" }
+  return "{o.id} from {r.source ?? "nowhere"}"
+}
+
+test "from the shop" {
+  run answer from signal offered(Offer { id: "A7", price: 5 }) { source: "https://shop.example" }
+  expect result == "A7 from https://shop.example"
+}
+
+test "one for the other side of the sea" {
+  run answer from signal offered(Offer { id: "A7", price: 5 }) { attributes: Map { "region": "us" } }
+  expect refused
+}
+```
+
+```bash
+$ leash test offers
+```
+
+```text
+ok    from the shop
+ok    one for the other side of the sea
+2 test(s), 0 failed
+```
+
+- **`id`** makes two of them one: whichever run says `offered` with the id `A7` again, nobody begins twice. Give one whenever the event has a name of its own
+  (an order, an invoice). Without it, the id is made of the run and the step.
+- **`expires`** takes a length of time, a date or a moment. After it, nobody hears the signal: no run begins with it, and a run that waits does not take it.
+- **`subject`**, **`source`**, **`time`** and **`attributes`** are for whoever listens. They are [untrusted text](ch08-02-untrusted.md) where they are read, since a signal may come from another
+  service.
+- `received(o)` is none for a run that somebody began by hand, so the compiler asks you to say what happens then.
+
+A wait reads them too: `wait for signal paid where p.id == id && (received(p).source ?? "") == "https://bank.example" timeout 2d -> p`. From
+outside they are `--subject`, `--source`, `--time` and `--expires` of `leash emit`, and fields of the same names in the body of `POST /signals`.
+
+Another program can hear your signals, and you its, in a format that is not of Leash: see
+[events between programs](ch15-02-serving.md#events-between-programs-cloudevents).
+
 ## What the compiler refuses
 
 Signals are checked at both ends, so a listener never receives what it cannot
