@@ -126,6 +126,8 @@ pub fn declare(file: &mut File, sources: &[String]) {
             ("reasons".to_string(), Type::List(Box::new(text))),
         ];
         file.types.push(TypeDecl {
+            guards: vec![],
+            from: None,
             name: TYPE.to_string(),
             params: vec![],
             origin: None,

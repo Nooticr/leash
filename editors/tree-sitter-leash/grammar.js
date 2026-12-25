@@ -164,6 +164,7 @@ module.exports = grammar({
       choice(
         field('body', $.field_declaration_list),
         seq('=', field('value', $.union_type)),
+        seq(alias('from', $.identifier), field('from', $.string)),
       ),
     ),
 
@@ -171,13 +172,21 @@ module.exports = grammar({
 
     field_declaration_list: $ => seq(
       '{',
-      repeat(choice(',', $.field_declaration)),
+      repeat(choice(',', $.field_declaration, $.requirement)),
       '}',
+    ),
+
+    // `require age >= 0 else "an age is 0 or more"`
+    requirement: $ => seq(
+      'require',
+      field('condition', $._expression),
+      'else',
+      field('reason', $.string),
     ),
 
     // `body: Text untrusted pii(email)`
     field_declaration: $ => seq(
-      field('name', $.field_name),
+      field('name', choice($.field_name, alias('require', $.field_name))),
       ':',
       field('type', $._type),
       repeat(field('mark', $._mark)),

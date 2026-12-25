@@ -4636,6 +4636,20 @@ impl<'a> Typer<'a> {
             return Some(Type::Named(key));
         }
         let d = decl?;
+        // One whose every value is written out here is held to its type's
+        // `require`s before anything runs. (A test may write one to see it
+        // refused.)
+        if !d.guards.is_empty() && !self.tests && !open {
+            let out: Option<serde_json::Map<String, serde_json::Value>> = (items.iter())
+                .map(|i| match i {
+                    StructItem::Field(n, x) => spelt(x).map(|v| (n.clone(), v)),
+                    StructItem::Spread(_) => None,
+                })
+                .collect();
+            if let Some(why) = out.and_then(|v| crate::expr::never(d, &v, self.f)) {
+                self.err(line, format!("this {name} can never be made: {why}"));
+            }
+        }
         if !open {
             // What may be none may be left out.
             let missing: Vec<&str> = d
@@ -7521,21 +7535,8 @@ impl<'a> Typer<'a> {
                 if let Some(t) = declared.filter(|t| !t.guards.is_empty()) {
                     let mut given = serde_json::Map::new();
                     for (name, x) in &c.args {
-                        match x {
-                            Expr::Lit(v) => {
-                                given.insert(name.clone(), v.clone());
-                            }
-                            Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => {
-                                let text: String = parts
-                                    .iter()
-                                    .filter_map(|p| match p {
-                                        Part::Lit(t) => Some(t.as_str()),
-                                        _ => None,
-                                    })
-                                    .collect();
-                                given.insert(name.clone(), serde_json::Value::String(text));
-                            }
-                            _ => {}
+                        if let Some(v) = spelt(x) {
+                            given.insert(name.clone(), v);
                         }
                     }
                     if t.inputs.iter().all(|(n, _)| given.contains_key(n)) {
@@ -8093,6 +8094,26 @@ fn forget(told: usize) {
 }
 
 /// A signal by the name it has in a condition on it, and what came with it.
+/// The value of what is written out: a number, a text with nothing in it to
+/// work out, true or false.
+fn spelt(x: &Expr) -> Option<serde_json::Value> {
+    match x {
+        Expr::Lit(v) => Some(v.clone()),
+        Expr::Str(parts) => (parts.iter())
+            .map(|p| match p {
+                Part::Lit(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect::<Option<String>>()
+            .map(serde_json::Value::String),
+        Expr::Neg(x) => match &**x {
+            Expr::Lit(v) => v.as_i64().and_then(i64::checked_neg).map(Into::into),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn came(name: &str, ty: Ty) -> HashMap<String, Ty> {
     let with = Some(crate::attributes::ty(true));
     HashMap::from([(name.to_string(), ty), (crate::attributes::key(name), with)])

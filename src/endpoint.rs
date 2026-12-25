@@ -636,6 +636,8 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     let field = |n: &str, t: Type| (n.to_string(), t);
     let doc = |n: &str, d: &str| (n.to_string(), d.to_string());
     file.types.push(TypeDecl {
+        guards: vec![],
+        from: None,
         name: REPLY.to_string(),
         params: vec![],
         labels: vec![],

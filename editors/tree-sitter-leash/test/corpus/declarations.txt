@@ -465,3 +465,49 @@ api shop {
           (string_content))
         (string
           (string_content))))))
+
+================================================================================
+A type that holds to something, and one kept in a schema
+================================================================================
+
+type Pet {
+  name: Text
+  age: Int
+  require: Bool
+  require age >= 0 && age < 200 else "an age is from 0 to 199"
+}
+public type Order from "schemas/order.json#/$defs/Order"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (field_declaration
+        (field_name)
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (binary_expression
+            (identifier)
+            (integer)))
+        (string
+          (string_content)))))
+  (type_declaration
+    (visibility)
+    (type_identifier)
+    (identifier)
+    (string
+      (string_content))))

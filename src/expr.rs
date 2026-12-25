@@ -777,15 +777,23 @@ pub(crate) fn record_made(
         }
     }
     // A spread may carry fields the type does not have: keep the type's.
-    Ok(match file.type_decl(name) {
-        Some(decl) => Val::object(
-            decl.fields
-                .iter()
-                .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
-                .collect(),
-        ),
-        None => Val::object(m),
-    })
+    let Some(decl) = file.type_decl(name) else {
+        return Ok(Val::object(m));
+    };
+    let made = Val::object(
+        (decl.fields.iter())
+            .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
+            .collect(),
+    );
+    // And to what its type says its fields must meet.
+    if !decl.guards.is_empty() {
+        if let Value::Object(of) = made.out()? {
+            if let Some(why) = unmet(decl, &of, file).into_iter().next() {
+                return Err(format!("{name}: {why}"));
+            }
+        }
+    }
+    Ok(made)
 }
 
 /// `a + b`, `a == b`, `a < b`: two values worked out and put together by an
@@ -1605,6 +1613,9 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             if name == crate::endpoint::REPLY {
                 crate::endpoint::may_be_sent(v)?;
             }
+            if let Some(why) = unmet(decl, m, f).into_iter().next() {
+                return Err(format!("{name}: {why}"));
+            }
             true
         }
     };
@@ -1643,18 +1654,25 @@ pub fn misfits(v: &Value, t: &Type, f: &File) -> Vec<String> {
     };
     let found = match (t, v) {
         (Type::Named(name), Value::Object(m)) => match f.type_decl(name) {
-            Some(d) if d.variants.is_empty() && d.choices.is_empty() => d
-                .fields
-                .iter()
-                .flat_map(|(field, ty)| match m.get(field) {
-                    Some(x) => misfits(x, ty, f)
-                        .into_iter()
-                        .map(|e| format!("{name}.{field}: {e}"))
+            Some(d) if d.variants.is_empty() && d.choices.is_empty() => {
+                let of: Vec<String> = (d.fields.iter())
+                    .flat_map(|(field, ty)| match m.get(field) {
+                        Some(x) => misfits(x, ty, f)
+                            .into_iter()
+                            .map(|e| format!("{name}.{field}: {e}"))
+                            .collect(),
+                        None if matches!(ty, Type::Optional(_)) => vec![],
+                        None => vec![format!("{name} has no `{field}`")],
+                    })
+                    .collect();
+                // What it must hold to is asked of a whole one.
+                match of.is_empty() {
+                    true => (unmet(d, m, f).into_iter())
+                        .map(|why| format!("{name}: {why}"))
                         .collect(),
-                    None if matches!(ty, Type::Optional(_)) => vec![],
-                    None => vec![format!("{name} has no `{field}`")],
-                })
-                .collect(),
+                    false => of,
+                }
+            }
             _ => vec![],
         },
         (Type::List(inner), Value::Array(items)) => items
@@ -2153,13 +2171,80 @@ pub fn guard_failure(
     t: &crate::ast::ApiTool,
     f: &File,
 ) -> Option<String> {
-    for g in &t.guards {
-        let Some(rule) = f.rule(&g.rule) else {
-            continue;
-        };
-        let locals: Vec<(String, Value)> = t
-            .inputs
-            .iter()
+    let shown = |_: &Expr| -> Vec<String> {
+        let value = |n: &str| short(given.get(n).unwrap_or(&Value::Null), 60);
+        (t.inputs.iter())
+            .map(|(n, _)| format!("{n}: {}", value(n)))
+            .collect()
+    };
+    let first = broken(given, &t.inputs, &t.guards, f, &shown).next();
+    first
+}
+
+/// The `require`s of a type that a value of it, whose fields are of their
+/// types, does not meet.
+fn unmet(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Vec<String> {
+    if d.guards.is_empty() {
+        return vec![];
+    }
+    thread_local! {
+        static DEEP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct Out;
+    impl Drop for Out {
+        fn drop(&mut self) {
+            DEEP.set(DEEP.get() - 1);
+        }
+    }
+    // A condition that makes such a value itself would ask for ever.
+    DEEP.set(DEEP.get() + 1);
+    let _out = Out;
+    if DEEP.get() > 16 {
+        return vec![format!(
+            "a `require` of {} makes a value that is held to it too, and that has no end",
+            d.name
+        )];
+    }
+    // What the condition reads; what is personal or secret is not repeated.
+    let shown = |cond: &Expr| -> Vec<String> {
+        let mut read = vec![];
+        reads(cond, &mut vec![], &mut read);
+        (d.fields.iter())
+            .filter(|(n, _)| read.contains(n))
+            .map(|(n, _)| match d.labels.iter().any(|(l, _)| l == n) {
+                true => format!("this {n}"),
+                false => match of.get(n) {
+                    None | Some(Value::Null) => format!("{n}: none"),
+                    Some(Value::String(s)) if s.trim().is_empty() => format!("{n}: {s:?}"),
+                    Some(v) => format!("{n}: {}", short(v, 60)),
+                },
+            })
+            .collect()
+    };
+    broken(of, &d.fields, &d.guards, f, &shown).collect()
+}
+
+/// Why no value of a type has these fields, every one of which is there.
+pub(crate) fn never(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Option<String> {
+    let there = |(n, t): &(String, Type)| match of.get(n) {
+        Some(v) => conform(v, t, f).is_ok(),
+        None => matches!(t, Type::Optional(_)),
+    };
+    let whole = d.fields.iter().all(there);
+    unmet(d, of, f).into_iter().next().filter(|_| whole)
+}
+
+/// What is said of each `require` that these values do not meet.
+fn broken<'a>(
+    given: &'a Map<String, Value>,
+    fields: &'a [(String, Type)],
+    guards: &'a [crate::ast::Guard],
+    f: &'a File,
+    shown: &'a dyn Fn(&Expr) -> Vec<String>,
+) -> impl Iterator<Item = String> + 'a {
+    guards.iter().filter_map(move |g| {
+        let rule = f.rule(&g.rule)?;
+        let locals: Vec<(String, Value)> = (fields.iter())
             .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
             .collect();
         let none = HashMap::new();
@@ -2169,31 +2254,20 @@ pub fn guard_failure(
             scopes: &[],
             agents: &[],
         };
-        let held = match eval(&rule.body, &env, &locals, &mut crate::host::NoHost) {
-            Ok(Value::Bool(b)) => b,
-            Ok(_) => false,
-            Err(e) => {
-                return Some(format!(
-                    "{} (`require {}` could not be checked: {e})",
-                    g.says, g.src
-                ))
-            }
-        };
-        if !held {
-            let shown: Vec<String> = t
-                .inputs
-                .iter()
-                .map(|(n, _)| format!("{n}: {}", short(given.get(n).unwrap_or(&Value::Null), 60)))
-                .collect();
-            return Some(format!(
+        match eval(&rule.body, &env, &locals, &mut crate::host::NoHost) {
+            Ok(Value::Bool(true)) => None,
+            Ok(_) => Some(format!(
                 "{} (`require {}` does not hold for {})",
                 g.says,
                 g.src,
-                shown.join(", ")
-            ));
+                shown(&rule.body).join(", ")
+            )),
+            Err(e) => Some(format!(
+                "{} (`require {}` could not be checked: {e})",
+                g.says, g.src
+            )),
         }
-    }
-    None
+    })
 }
 
 /// What the agent is told of a tool: its description, and what a call to it
@@ -2761,7 +2835,20 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
                         .map(|(n, _)| n)
                         .collect();
-                    json!({"type": "object", "properties": props, "required": required})
+                    let mut shape =
+                        json!({"type": "object", "properties": props, "required": required});
+                    // What it must hold to, in the words a value that does
+                    // not is refused with.
+                    if !decl.guards.is_empty() {
+                        let says: Vec<String> = (decl.guards.iter())
+                            .map(|g| format!("\"{}\"", g.says))
+                            .collect();
+                        shape["description"] = json!(format!(
+                            "A value that breaks a rule of {name} is refused, with these words: {}.",
+                            says.join("; ")
+                        ));
+                    }
+                    shape
                 }
                 None => json!({"type": "object"}),
             }

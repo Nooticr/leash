@@ -463,6 +463,8 @@ pub fn declared() -> TypeDecl {
     ];
     let own = |n: &&str| n.to_string();
     TypeDecl {
+        guards: vec![],
+        from: None,
         name: crate::ast::RECEIVED.into(),
         params: vec![],
         origin: None,

@@ -822,6 +822,10 @@ fn fits<'a>(v: &'a Val, t: &'a Type, f: &'a File) -> bool {
                 (Some(d), Val::Text(s)) if d.variants.is_empty() => {
                     d.choices.iter().any(|c| *c == **s)
                 }
+                // What it must hold to is asked where `conform` is.
+                (Some(d), _) if !d.guards.is_empty() => v
+                    .out()
+                    .is_ok_and(|v| crate::expr::conform(&v, t, f).is_ok()),
                 (Some(_), Val::Object(o)) if o.held.has(t) => true,
                 (Some(d), Val::Object(o)) if d.choices.is_empty() || !d.variants.is_empty() => {
                     let fields = match d.variants.is_empty() {

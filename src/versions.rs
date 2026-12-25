@@ -132,6 +132,14 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
         let Ok(toks) = crate::lexer::lex(&text) else {
             continue;
         };
+        // The schemas its types are read from (`type Pet from "pet.json"`).
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let read = crate::openapi::held::written_out(&text, dir, root)
+            .map_err(|(line, why)| format!("{shown}:{line}: {why}"))?;
+        for (file, _) in &read.files {
+            let rel = relative(root, file).filter(|r| !all.contains(r));
+            all.extend(rel);
+        }
         for w in toks.windows(3) {
             use crate::lexer::Tok;
             if let (Tok::Ident(i), Tok::Str(p), Tok::Ident(a)) = (&w[0].tok, &w[1].tok, &w[2].tok) {

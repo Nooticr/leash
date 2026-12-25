@@ -273,7 +273,14 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         }
         named_in(&x.out, &mut items[at].uses);
     }
-    for r in &f.rules {
+    // (One that a `require` was made into is said where it stands.)
+    let own: std::collections::HashSet<&str> = (f.tools.iter())
+        .flat_map(|e| e.apis.iter().chain(&e.contracts))
+        .flat_map(|t| &t.guards)
+        .chain(f.types.iter().flat_map(|t| &t.guards))
+        .map(|g| g.rule.as_str())
+        .collect();
+    for r in (f.rules.iter()).filter(|r| !own.contains(r.name.as_str())) {
         let Some(at) = add(&mut items, "rule", &r.name, r.line, Cut::Whole) else {
             continue;
         };
@@ -308,6 +315,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     head: format!("{n}: {}", crate::expr::type_name(ty)),
                     notes,
                     doc: t.docs.iter().find(|(d, _)| d == n).map(|(_, d)| d.clone()),
+                });
+            }
+            for g in &t.guards {
+                it.parts.push(Part {
+                    head: format!("require {}", g.src),
+                    notes: vec![],
+                    doc: Some(g.says.clone()),
                 });
             }
             if !t.choices.is_empty() {

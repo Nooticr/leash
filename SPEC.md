@@ -5528,6 +5528,87 @@ there: to the agent that has the workflow as a tool, to whoever reads the card
 of an exposed one, and beside its box on a page (`page: yes`, §12). `//` is a
 comment for people and is told to no one.
 
+### What every value of a type holds to: `require`
+
+```
+type Booking {
+  guests: Int
+  from: Text
+  nights: Int
+  code: Text?
+  require guests >= 1 && guests <= 12 else "a table is for 1 to 12"
+  require nights > 0 else "a stay is one night at least"
+  require code == none || code.matches(r"^[A-Z]{4}$") else "a code is four capitals"
+}
+```
+
+`require condition else "why"` in a record type is a condition on its fields,
+which it reads by their names, one of them or several together. There is no
+`Booking` that breaks it, wherever it comes from:
+
+- **An input** of a workflow, from a person, a caller, a signal or a queue, is
+  refused before a run begins, with the reason and what was given.
+- **A model's answer** goes back to the model with the reason, and costs one of
+  the task's attempts, as an `ensure` that does not hold does (§5). The model
+  is told the reasons beforehand, in the description of the shape it is to
+  hand in. A task that gives such a type (or a list of them) needs no `ensure`
+  of its own.
+- **What a tool or a service answers**, and `T.from_json(text)`, fails as an
+  answer of the wrong type does.
+- **What the program makes**, `Booking { … }` and `Booking { ...b, nights: 0 }`,
+  ends the step, as any failure does (`on fail`, `try`). One written out in
+  full that can never hold is refused by `leash check`.
+
+The condition is a `rule`'s (§9): it asks no tool, reads no clock and changes
+nothing. A field that may be left out is asked first (`code == none || …`). A
+field labelled `pii` or `secret` is said by its name in the refusal, and what
+it held is not. An `enum`, and a type that takes a type (`Page<T>`), have none:
+put it on the record inside. What a type requires goes with it to another
+program of the workspace (`use shop { Booking }`). (A field may still be
+called `require`: it is one where `:` follows.)
+
+### A type kept in a schema: `type Order from "schemas/order.json"`
+
+```
+type Order    from "schemas/order.json"
+type Customer from "schemas/customer.yaml"
+type Address  from "schemas/shared.json#/$defs/Address"
+```
+
+Where the form of a value is kept in a JSON Schema, for the program and for
+whoever else reads it, the type is read from there: a file beside the program,
+in JSON or YAML, and a place in it after `#`. It is then a type like any
+other, as if it had been written out:
+
+- **The fields** with their types and what is said of each (`description`); one
+  that is not in `required`, or may be `null`, is `T?`. A text of a few
+  (`enum`, `const`) is a choice type. `allOf` is one record of its parts.
+- **Everything the schema holds a value to becomes a `require`:** `minLength`,
+  `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`,
+  `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, an
+  `enum` or a `const` of numbers, and the same of each item of a list.
+- **A record inside it** is a type of its own, named after both: the `line` of
+  `$defs` in `Order` is `OrderLine`, the record in its field `address` is
+  `OrderAddress`. One that the same file of the program reads under a name of
+  its own (`type Customer from "schemas/customer.yaml"`) has that name
+  wherever another schema refers to it (`"$ref": "customer.yaml"`).
+  `leash doc` shows every one with its fields.
+- **What a type cannot hold a value to** (`not`, `if`, `patternProperties`,
+  a pattern with a look-ahead, a field whose name is no name here) is no
+  secret: `leash analyze` says of each that the type is looser than the
+  schema. A field that the schema does not have is let through, also where
+  it says `additionalProperties: false`, and the program cannot read it.
+- **What cannot be a type is refused by `leash check`**, with what to write
+  instead: a schema of a list (`List<T>`), one with several forms (`Json`), a
+  field that must be there and has a name with `-` in it.
+
+A `$ref` names a place in the same file or a file beside it, inside the
+program's directory. One at an address (`https://…`) is refused: what a program
+holds values to does not change with a server. The schemas are part of the
+program: they are in its plan and in the versions that are kept, so that a
+run goes on with those it began with (§8), and a change to one is a change to
+the program.
+
 ### Operators
 
 From loosest to tightest: `||`; `&&`; a comparison (`==`, `!=`, `<`, `<=`,

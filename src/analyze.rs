@@ -1153,6 +1153,15 @@ fn lints(f: &ast::File, report: &mut Report) {
             .map(|s| s.uses(last(name), 0, s.toks.len()))
             .sum()
     };
+    for (line, why) in &f.looser {
+        out.push((
+            *line,
+            None,
+            Severity::Warning,
+            "looser-than-schema",
+            why.clone(),
+        ));
+    }
     let mut declared: Vec<(usize, &str, String)> = vec![];
     for d in &f.fns {
         match &d.method {
@@ -1170,12 +1179,14 @@ fn lints(f: &ast::File, report: &mut Report) {
             )),
         }
     }
-    // The rule a tool's `require` is made into is asked by the tool.
+    // The rule a `require` is made into is asked by its tool, or its type.
     let required: HashSet<&str> = f
         .tools
         .iter()
         .flat_map(|e| e.apis.iter().chain(&e.contracts))
-        .flat_map(|t| t.guards.iter().map(|g| g.rule.as_str()))
+        .flat_map(|t| &t.guards)
+        .chain(f.types.iter().flat_map(|t| &t.guards))
+        .map(|g| g.rule.as_str())
         .collect();
     for d in f
         .rules
@@ -1190,7 +1201,14 @@ fn lints(f: &ast::File, report: &mut Report) {
     }
     // A turn of a `session` has a type that the engine writes.
     let made = |d: &crate::ast::TypeDecl| f.sessions.iter().any(|s| s.line == d.line);
-    for d in f.types.iter().filter(|d| d.origin.is_none() && !made(d)) {
+    // One that came with another out of a schema is named by that schema.
+    let brought = |d: &crate::ast::TypeDecl| {
+        d.from.is_some()
+            && f.types.iter().any(|t| {
+                t.line == d.line && t.name != d.name && last(&d.name).starts_with(last(&t.name))
+            })
+    };
+    for d in (f.types.iter()).filter(|d| d.origin.is_none() && !made(d) && !brought(d)) {
         let what = if d.variants.is_empty() {
             "type"
         } else {

@@ -1149,6 +1149,9 @@ main(site: Url = "https://nord.example/about", count: Int = 2, sure: Bool = true
 ```leash,fragment
 type <Name> { <field>: <type>, <field>: <type>? , ... }
 type <Name><<T>> { <field>: <type>, ... }
+type <Name> { <field>: <type> ...  require <condition> else "<why>" }
+type <Name> from "<schema>.json"
+type <Name> from "<schema>.yaml#/<place>"
 ```
 
 **Meaning.** A record type. Each field has a type; a field whose type ends
@@ -1156,6 +1159,12 @@ in `?` may be left out when a value is built, and is then `none`. Fields are
 read with `.`. A field read that does not exist is refused with the fields
 the type has. A type may hold itself (a list of itself, an optional of
 itself), as long as a value can end.
+
+`require` is a condition on the fields that every value of the type holds to: an input that breaks it is refused, a model's answer goes back to the model with
+the reason, and a value the program makes fails there. A type with one needs no `ensure` on the task that gives it. Not in a type that takes a type.
+
+`from` reads the type from a JSON Schema beside the program, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length and pattern.
+A record inside `Order` is a type named after both, `OrderLine`. `leash doc` shows them, and `leash analyze` says what the type cannot hold a value to.
 
 **Example.**
 

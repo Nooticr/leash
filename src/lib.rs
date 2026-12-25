@@ -810,6 +810,8 @@ fn merge_read(
     // folder with a `main.leash` of its own is another program).
     // `workflows/email.leash` is the module `workflows::email`.
     let mut order: Vec<(PathBuf, String, String, String, Option<usize>)> = vec![];
+    // What the types each file reads from schemas were written out as.
+    let mut held: std::collections::HashMap<PathBuf, openapi::held::Read> = Default::default();
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
     let mut given_texts: Vec<String> = vec![];
     let mut seen: Vec<PathBuf> = vec![];
@@ -891,6 +893,13 @@ fn merge_read(
             &shown,
         )?;
         given_texts.extend(texts);
+        // And a type kept in a schema is the type it stands for.
+        let schemas =
+            openapi::held::written_out(&read_as, p.parent().unwrap_or(Path::new(".")), &file_root)
+                .map_err(|(line, why)| vec![format!("{shown}:{line}: {why}")])?;
+        given_texts.extend(schemas.files.iter().map(|(_, text)| text.clone()));
+        let read_as = schemas.text.clone();
+        held.insert(p.clone(), schemas);
         let f = match parser::parse_whole(&read_as, (found_files.len() - 1) * FILE_SPAN, None) {
             Ok(f) => f,
             Err(errors) => {
@@ -1196,6 +1205,29 @@ fn merge_read(
             SYNTAX.with(|s| s.set(true));
             vec![locate(&e, &files)]
         })?;
+        // What was written out of a schema is where the program names it.
+        if let Some(read) = held.get(&p).filter(|r| !r.types.is_empty()) {
+            let line = |name: &str| read.line_of(name).map(|n| idx * FILE_SPAN + n);
+            let mut rules = std::collections::HashMap::new();
+            for t in &mut f.types {
+                let Some(line) = line(&t.name).filter(|_| t.line % FILE_SPAN > read.lines) else {
+                    continue;
+                };
+                t.line = line;
+                t.from = read.from_of(&t.name);
+                for g in &mut t.guards {
+                    g.line = line;
+                    rules.insert(g.rule.clone(), line);
+                }
+            }
+            for r in &mut f.rules {
+                if let Some(line) = rules.get(&r.name) {
+                    r.line = *line;
+                }
+            }
+            let looser = read.looser.iter();
+            (merged.looser).extend(looser.map(|(n, m)| (idx * FILE_SPAN + n, m.clone())));
+        }
         let mut package_errs = package_errs.into_inner();
         // What the package keeps for itself may name what it likes: it is
         // not read with the program. A workflow or task of the package that

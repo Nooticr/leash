@@ -472,6 +472,10 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for t in &f.types {
+        let bare = t.fields.is_empty() && t.choices.is_empty();
+        if let Some(from) = t.from.as_ref().filter(|_| bare) {
+            c.err(t.line, format!("`type {} from {from:?}`: the file is read with the program's folder, and this program was given as a text alone", t.name));
+        }
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
         for choice in &t.choices {
@@ -8445,7 +8449,8 @@ impl<'a> Checker<'a> {
         let mut hard = t.ensures.iter().filter(|e| !e.soft()).peekable();
         let none = hard.peek().is_none();
         let judges_alone = !none && hard.all(|e| matches!(e, Ensure::Judge(..)));
-        if none && !(t.unchecked_ok && self.closed(&t.out_type, 0)) {
+        if none && !self.has_rules(&t.out_type) && !(t.unchecked_ok && self.closed(&t.out_type, 0))
+        {
             let closed = self.closed(&t.out_type, 0);
             let long = match t.out_type.solid() {
                 Type::Text => format!("{}.words <= 200", t.out_name),
@@ -9113,6 +9118,16 @@ impl<'a> Checker<'a> {
             if let Part::Expr(e) = p {
                 self.names(e, scopes, &mut vec![], line);
             }
+        }
+    }
+
+    /// Whether the type itself says what a value of it must hold to: a record
+    /// with a `require`, or a list of them.
+    fn has_rules(&self, t: &Type) -> bool {
+        match t.solid() {
+            Type::List(x) => self.has_rules(x),
+            Type::Named(n) => self.f.type_decl(n).is_some_and(|d| !d.guards.is_empty()),
+            _ => false,
         }
     }
 

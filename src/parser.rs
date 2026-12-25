@@ -1400,13 +1400,13 @@ impl<'s> Parser<'s> {
 
     /// `require cents <= 50000 else "a refund is at most 500.00"`, in a
     /// tool's contract.
-    fn guard(&mut self) -> PResult<Guard> {
+    fn guard(&mut self, when: &str, such: &str) -> PResult<Guard> {
         let line = self.line();
         self.expect_kw("require")?;
         let (expr, src) = self.expr_src()?;
         if !(self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_))) {
             return Err(format!(
-                "line {line}: a `require` says what it means when a call does not meet it: `require {src} else \"a refund is at most 500.00\"`"
+                "line {line}: a `require` says what it means when {when} does not meet it: `require {src} else \"{such}\"`"
             ));
         }
         self.bump();
@@ -1474,34 +1474,46 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// Each `require` of what has these fields, made a rule of the file.
+    fn rules_of(
+        own: &str,
+        fields: &[(String, Type)],
+        guards: &mut [Guard],
+        rules: &mut Vec<RuleDecl>,
+    ) {
+        if guards.is_empty() {
+            return;
+        }
+        let params: Vec<Param> = (fields.iter())
+            .map(|(n, ty)| Param {
+                name: n.clone(),
+                ty: ty.clone(),
+                default: None,
+                untrusted: false,
+                labels: Default::default(),
+                doc: None,
+            })
+            .collect();
+        for (i, g) in guards.iter_mut().enumerate() {
+            let Some(body) = g.expr.take() else { continue };
+            g.rule = format!("{own}_require_{}", i + 1);
+            rules.push(RuleDecl {
+                name: g.rule.clone(),
+                params: params.clone(),
+                body,
+                src: g.src.clone(),
+                line: g.line,
+            });
+        }
+    }
+
     /// The `require`s of an endpoint's tools, each made the rule of the
     /// file that holds its condition over the tool's inputs.
     fn guard_rules(e: &mut Endpoint, rules: &mut Vec<RuleDecl>) {
         let set = e.name.clone();
         for t in e.apis.iter_mut().chain(e.contracts.iter_mut()) {
-            let params: Vec<Param> = t
-                .inputs
-                .iter()
-                .map(|(n, ty)| Param {
-                    name: n.clone(),
-                    ty: ty.clone(),
-                    default: None,
-                    untrusted: false,
-                    labels: Default::default(),
-                    doc: None,
-                })
-                .collect();
-            for (i, g) in t.guards.iter_mut().enumerate() {
-                let Some(body) = g.expr.take() else { continue };
-                g.rule = format!("{set}_{}_require_{}", t.name, i + 1);
-                rules.push(RuleDecl {
-                    name: g.rule.clone(),
-                    params: params.clone(),
-                    body,
-                    src: g.src.clone(),
-                    line: g.line,
-                });
-            }
+            let own = format!("{set}_{}", t.name);
+            Self::rules_of(&own, &t.inputs, &mut t.guards, rules);
         }
     }
 
@@ -1908,7 +1920,10 @@ impl<'s> Parser<'s> {
             {
                 f.screens.push(self.screen()?);
             } else if self.is_kw("type") {
-                f.types.push(self.type_decl()?);
+                let mut t = self.type_decl()?;
+                let own = t.name.clone();
+                Self::rules_of(&own, &t.fields, &mut t.guards, &mut f.rules);
+                f.types.push(t);
             } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.types.push(self.enum_decl()?);
             } else if self.is_kw("fn") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -4793,7 +4808,7 @@ impl<'s> Parser<'s> {
                     self.once_word(&mut t)?;
                 } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                    let g = self.guard()?;
+                    let g = self.guard("a call", "a refund is at most 500.00")?;
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
@@ -4841,7 +4856,7 @@ impl<'s> Parser<'s> {
                 self.once_word(&mut t)?;
             } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
-                let g = self.guard()?;
+                let g = self.guard("a call", "a refund is at most 500.00")?;
                 t.guards.push(g);
             } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 if t.has_input {
@@ -7058,6 +7073,8 @@ impl<'s> Parser<'s> {
                 choices.push(self.string()?);
             }
             return Ok(TypeDecl {
+                guards: vec![],
+                from: None,
                 name,
                 params: vec![],
                 origin: None,
@@ -7070,14 +7087,49 @@ impl<'s> Parser<'s> {
                 line,
             });
         }
+        // `type Pet from "schemas/pet.json"`: written out by the program's
+        // folder, which has the file.
+        if self.is_kw("from") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            let from = self.string()?;
+            if !params.is_empty() {
+                return Err(format!(
+                    "line {line}: `{name}` is read from {from:?}: it takes no type"
+                ));
+            }
+            return Ok(TypeDecl {
+                guards: vec![],
+                from: Some(from),
+                name,
+                params: vec![],
+                origin: None,
+                fields: vec![],
+                docs: vec![],
+                untrusted: vec![],
+                labels: vec![],
+                choices: vec![],
+                variants: vec![],
+                line,
+            });
+        }
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut fields = vec![];
+        let mut guards = vec![];
         let mut untrusted = vec![];
         let mut said_labels: Vec<(String, Labels)> = vec![];
         let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
             let mut said = self.docs_before();
+            // A field may have that name: `require: Bool`.
+            if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                if !params.is_empty() {
+                    return self.stop(&format!("`{name}` takes types: what a value of it must hold to is said of a type that takes none"));
+                }
+                guards.push(self.guard("a value", "an age is no less than zero")?);
+                self.eat_sym(",");
+                continue;
+            }
             let f = self.ident()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
@@ -7104,6 +7156,8 @@ impl<'s> Parser<'s> {
         self.type_params.clear();
         self.expect_sym("}")?;
         Ok(TypeDecl {
+            guards,
+            from: None,
             name,
             params,
             origin: None,
@@ -7225,6 +7279,8 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(TypeDecl {
+            guards: vec![],
+            from: None,
             name,
             params,
             origin: None,

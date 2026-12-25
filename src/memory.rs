@@ -390,6 +390,8 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
     if s.lessons {
         let fields = ["refused", "reason", "source", "better"];
         return crate::ast::TypeDecl {
+            guards: vec![],
+            from: None,
             name: s.turn_type(),
             params: vec![],
             labels: vec![],
@@ -416,6 +418,8 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
         };
     }
     let mut turn = crate::ast::TypeDecl {
+        guards: vec![],
+        from: None,
         name: s.turn_type(),
         params: vec![],
         labels: vec![],

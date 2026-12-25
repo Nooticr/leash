@@ -251,6 +251,8 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
         };
     }
     let bare = |name: &str| TypeDecl {
+        guards: vec![],
+        from: None,
         name: name.to_string(),
         params: vec![],
         labels: vec![],
@@ -292,10 +294,14 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
         ),
     ];
     file.types.push(TypeDecl {
+        guards: vec![],
+        from: None,
         choices: FailKind::ALL.iter().map(|k| k.name().into()).collect(),
         ..bare(KIND)
     });
     file.types.push(TypeDecl {
+        guards: vec![],
+        from: None,
         docs: (all.iter())
             .map(|(n, _, d)| (n.to_string(), d.to_string()))
             .collect(),

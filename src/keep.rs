@@ -65,6 +65,8 @@ pub fn item_types(file: &mut File) {
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
         made.push(TypeDecl {
+            guards: vec![],
+            from: None,
             name: s.type_name(),
             params: vec![],
             origin: None,
@@ -106,6 +108,8 @@ pub fn item_types(file: &mut File) {
 fn status_types() -> Vec<TypeDecl> {
     use crate::ast::Type;
     let blank = |name: &str| TypeDecl {
+        guards: vec![],
+        from: None,
         name: name.into(),
         params: vec![],
         origin: None,
@@ -270,6 +274,8 @@ fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
         }
     }
     TypeDecl {
+        guards: vec![],
+        from: None,
         name: q.item_type(),
         params: vec![],
         origin: None,

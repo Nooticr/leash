@@ -425,6 +425,150 @@ result is a `Line` gets back a whole line, each field held to its type.
 [Records](ch07-01-records.md) covers them in full, along with `enum`, a type
 that is one of several shapes.
 
+### What every value holds to
+
+`Int` says a number of guests is a whole number, not that it is a number of
+guests: `-3` is an `Int` too. A `require` line in the type says what else is
+so:
+
+*Listing 3-55: a booking that cannot be wrong (booking/main.leash)*
+
+```leash
+use roles { owner }
+
+type Booking {
+  guests: Int
+  nights: Int
+  code: Text?
+  require guests >= 1 && guests <= 12 else "a table is for 1 to 12"
+  require nights > 0 else "a stay is one night at least"
+  require code == none || code.matches(r"^[A-Z]{4}$") else "a code is four capitals"
+}
+
+workflow book(b: Booking, longer: Int = 0) -> Text {
+  let kept = Booking { ...b, nights: b.nights + longer }
+  return "{kept.guests} guests, {kept.nights} nights"
+}
+
+test "a table for two" {
+  run book(b: Booking { guests: 2, nights: 3 }) as owner
+  expect result == "2 guests, 3 nights"
+}
+
+test "nobody comes: no run begins" {
+  run book(b: Booking { guests: 0, nights: 3 }) as owner
+  expect refused "a table is for 1 to 12"
+}
+
+test "and the program cannot make one either" {
+  run book(b: Booking { guests: 2, nights: 3 }, longer: -3) as owner
+  expect failed "a stay is one night at least"
+}
+```
+
+```text
+ok    a table for two  (4 events)
+ok    nobody comes: no run begins  (0 events)
+ok    and the program cannot make one either  (5 events)
+3 test(s), 0 failed
+```
+
+After `require` comes a condition on the fields, by their names, and after
+`else` the reason, which whoever gave the value reads. A field that may be left
+out is asked about first: `code == none || ...`. The condition holds wherever a
+`Booking` comes from. One that a caller sends is refused, and no run begins. One
+that a model hands in goes back to it with the reason, as with an
+[`ensure`](ch06-02-ensure.md), so a task that gives a `Booking` needs no
+`ensure` for it. One that the program writes fails there, and one written out
+that can never hold (`Booking { guests: 0, nights: 3 }`) is refused by `leash
+check`.
+
+### A type that others read too
+
+The form of an order is often written down already, for the shop's site and the
+accounting program as much as for you: in a JSON Schema. Keep the file beside
+the program, and the type is read from it:
+
+```json
+{
+  "type": "object",
+  "description": "What a customer ordered.",
+  "required": ["id", "lines"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^ORD-[0-9]{4}$", "description": "The shop's own number."},
+    "state": {"enum": ["new", "paid", "sent"]},
+    "lines": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/line"}}
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["sku", "count"],
+      "properties": {
+        "sku": {"type": "string"},
+        "count": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}
+```
+
+*Listing 3-56: an order, as its schema says it (orders/main.leash)*
+
+```leash,with=order.json
+use roles { owner }
+
+type Order from "order.json"
+
+workflow take(o: Order) -> Text {
+  let pieces = o.lines.map(l => l.count).sum
+  return "{o.id}: {pieces} pieces, {o.state ?? "new"}"
+}
+
+test "an order" {
+  run take(o: Order {
+    id: "ORD-0001",
+    lines: [OrderLine { sku: "mug", count: 2 }, OrderLine { sku: "cup", count: 1 }]
+  }) as owner
+  expect result == "ORD-0001: 3 pieces, new"
+}
+
+test "a number that is no order's" {
+  run take(o: Order { id: "17", lines: [OrderLine { sku: "mug", count: 2 }] }) as owner
+  expect refused "`id` has the form"
+}
+
+test "an order of nothing" {
+  run take(o: Order { id: "ORD-0001", lines: [] }) as owner
+  expect refused "`lines` has at least 1 item"
+}
+```
+
+```text
+ok    an order  (4 events)
+ok    a number that is no order's  (0 events)
+ok    an order of nothing  (0 events)
+3 test(s), 0 failed
+```
+
+A field that is not `required` ends in `?`. A bound, a length and a pattern
+become `require` lines. A record inside is a type named after both: the `line`
+of `Order` is `OrderLine`. `leash doc` shows what was read, with its fields:
+
+```text
+- `id: Text`: The shop's own number.
+- `state: OrderState?`
+- `lines: List<OrderLine>`
+- `require id.matches(r"^ORD-[0-9]{4}$")`: `id` has the form ^ORD-[0-9]{4}$
+- `require lines.len >= 1`: `lines` has at least 1 item
+```
+
+The file may be YAML, may name a place in a larger one
+(`from "shop.json#/$defs/Order"`), and may refer to others beside it. A schema
+can say more than a type can hold to (`not`, `if`): `leash analyze` says what
+was left out. The schema is part of the program. When it changes, new runs are
+held to the new one, and a run that had begun goes on with the one it began
+with.
+
 ## Choice types
 
 The last kind of type is the one that matters most when a model makes

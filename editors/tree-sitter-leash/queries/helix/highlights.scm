@@ -226,6 +226,11 @@
   (identifier) @constant.builtin
   (#any-of? @constant.builtin
     "done" "failed" "blocked" "waiting" "cancelled" "refused" "stopped" "transient" "begun" "ok"))
+(requirement
+  ["require" "else"] @keyword)
+(type_declaration
+  (identifier) @keyword
+  (#eq? @keyword "from"))
 (tool_declaration
   (identifier) @keyword
   (#any-of? @keyword

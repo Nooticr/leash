@@ -2604,8 +2604,9 @@ fn play_run<'f>(
     let inputs = match given {
         Ok(Value::Object(inputs)) => inputs,
         Ok(_) => Map::new(),
+        // What a type refuses is refused before anything runs.
         Err(m) => {
-            fail(&mut report, m);
+            unheard = Some(m);
             Map::new()
         }
     };

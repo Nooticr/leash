@@ -98,6 +98,8 @@ pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -
         .zip(args.iter().cloned())
         .collect();
     TypeDecl {
+        guards: vec![],
+        from: None,
         name: name.to_string(),
         params: vec![],
         origin: Some((base.name.clone(), args.to_vec())),

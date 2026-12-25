@@ -5510,6 +5510,12 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
         next_after(&s, at("2026-12-11T17:07:31Z")).unwrap(),
         at("2026-12-11T17:15:00Z")
     );
+    // In seconds too, from the round minute.
+    let s = first("schedule every 10s as owner");
+    assert_eq!(
+        next_after(&s, at("2026-12-11T17:07:31Z")).unwrap(),
+        at("2026-12-11T17:07:40Z")
+    );
     // `at` happens once.
     let s = first(r#"schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner overlap allow"#);
     assert!(s.overlap);
@@ -5548,7 +5554,7 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
             r#"schedule cron "0 9 * * *""#,
             "says who the run is started as",
         ),
-        ("schedule every 10s as owner", "a minute at least"),
+        ("schedule every 500ms as owner", "a second at least"),
         (
             r#"schedule at "tomorrow" as owner"#,
             "is not a date and time",

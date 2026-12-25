@@ -158,6 +158,13 @@ gives it both ([A run that several signals begin](docs/src/ch11-01-signals.md#a-
 `leash signals . paid` lists the signals that are kept for runs under way; `leash signals . drop paid A2` takes one back ([What a signal says of
 itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)). The server does the same: `DELETE /carried/jobs?where=…`, `GET /signals`, `DELETE /signals/paid/A2`.
 
+**A type says what its values hold to: `type Booking { guests: Int  require guests >= 1 && guests <= 12 else "a table is for 1 to 12" }`.** ([What every value holds
+to](docs/src/ch03-02-types.md#what-every-value-holds-to)) An input that breaks it is refused before a run begins, a model's answer goes back to it with the reason, and a value the program
+makes fails there. `leash check` refuses one written out that can never hold. The rules go with the type to another program of the workspace.
+
+**A type kept in a JSON Schema: `type Order from "schemas/order.json"`.** ([A type that others read too](docs/src/ch03-02-types.md#a-type-that-others-read-too)) The fields, what is said of each, and a `require` for each
+bound, length and pattern are read from the file, in JSON or YAML, with the files it refers to beside it. `leash doc` shows what was read, and `leash analyze` says what a type cannot hold a value to.
+
 **`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
 took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).
 

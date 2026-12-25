@@ -5063,6 +5063,13 @@ pub struct TypeDecl {
     /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
     /// shapes, each with what it carries. Empty for anything else.
     pub variants: Vec<Variant>,
+    /// `require age >= 0 else "an age is no less than zero"`: what the fields
+    /// of a value must hold to, beside being of their types. Each is a `rule`
+    /// that takes the fields.
+    pub guards: Vec<Guard>,
+    /// `type Pet from "schemas/pet.json"`: the file it is read from. A program
+    /// read from its folder has the type written out here instead.
+    pub from: Option<String>,
     pub line: usize,
 }
 
@@ -5925,9 +5932,10 @@ impl Endpoint {
     }
 }
 
-/// One `require` of a tool's contract: a condition on the arguments of a
-/// call, and what is said when they do not meet it. The condition itself
-/// is a `rule` of the file, made from it, that takes the tool's inputs.
+/// One `require` of a tool's contract, or of a type: a condition on the
+/// arguments of a call, or on the fields of a value, and what is said when
+/// they do not meet it. The condition itself is a `rule` of the file, made
+/// from it, that takes the tool's inputs, or the type's fields.
 #[derive(Debug, Clone)]
 pub struct Guard {
     /// The rule that holds the condition.
@@ -6668,6 +6676,9 @@ pub struct Score {
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
+    /// Where a type read from a schema is looser than the schema, by the line
+    /// that reads it.
+    pub looser: Vec<(usize, String)>,
     /// For each task (`name@line`), the names its `reads:` lists that are
     /// files or hold some, as the types pass found them: what its model is
     /// shown.

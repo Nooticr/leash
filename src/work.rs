@@ -298,6 +298,8 @@ pub fn declare(
                 t.line
             )),
             None => file.types.push(TypeDecl {
+                guards: vec![],
+                from: None,
                 name: name.to_string(),
                 params: vec![],
                 labels: vec![],

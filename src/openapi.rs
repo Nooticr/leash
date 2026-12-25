@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
+pub mod held;
+
 /// So many tools are written without being chosen: more than an agent is
 /// offered well, or a person reads.
 const MOST: usize = 60;
@@ -61,17 +63,22 @@ pub fn read(from: &str) -> Result<Value, String> {
     parse(&text).map_err(|why| format!("{from}: {why}"))
 }
 
-/// A document in JSON or in YAML.
-pub fn parse(text: &str) -> Result<Value, String> {
+/// What is written in JSON or in YAML.
+fn value_of(text: &str) -> Result<Value, String> {
     let text = text.trim_start_matches('\u{feff}');
-    let doc = match text.trim_start().starts_with('{') {
-        true => serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?,
+    match text.trim_start().starts_with('{') {
+        true => serde_json::from_str(text).map_err(|e| format!("not JSON: {e}")),
         false => {
             let all = yaml_rust2::YamlLoader::load_from_str(text)
                 .map_err(|e| format!("neither JSON nor YAML: {e}"))?;
-            all.first().map(|y| of_yaml(y, 0)).unwrap_or(Value::Null)
+            Ok(all.first().map(|y| of_yaml(y, 0)).unwrap_or(Value::Null))
         }
-    };
+    }
+}
+
+/// An OpenAPI document, in JSON or in YAML.
+pub fn parse(text: &str) -> Result<Value, String> {
+    let doc = value_of(text)?;
     let version = |k: &str| match &doc[k] {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -476,13 +483,30 @@ struct Writer<'a> {
     sending: bool,
     door: &'a Door,
     left_out: Vec<String>,
+    /// For `type Pet from "pet.json"`: what the schema says of a value beside
+    /// its shape is written too, as `require`s, and every field is, whichever
+    /// way it goes.
+    held: bool,
+    /// The type of the program that is being written: a shape under it with a
+    /// name of the document's own is named after both, `PetTag`.
+    under: String,
+    /// The name the next type has, as the program gives it.
+    exact: Option<String>,
+    /// What a schema says that a type cannot hold a value to, by where.
+    looser: Vec<String>,
 }
 
 impl<'a> Writer<'a> {
     /// A name no type has yet, as near `wanted` as there is.
     fn a_name(&mut self, wanted: &str) -> String {
+        if let Some(name) = self.exact.take() {
+            return name;
+        }
         let wanted = camel(wanted);
-        let mut tries = vec![wanted.clone(), format!("{}{wanted}", camel(&self.set))];
+        let mut tries = vec![wanted.clone()];
+        if !self.held {
+            tries.push(format!("{}{wanted}", camel(&self.set)));
+        }
         tries.extend((2..).take(10_000).map(|n| format!("{wanted}{n}")));
         let name = (tries.into_iter())
             .find(|n| !self.names.contains(n))
@@ -536,14 +560,17 @@ impl<'a> Writer<'a> {
             return self.shape(v, near, None);
         };
         // One type both ways, but where a field goes one way only.
-        let two = self.goes_one_way(v, &mut HashSet::new());
+        let two = !self.held && self.goes_one_way(v, &mut HashSet::new());
         let sent = if two && self.sending { " sent" } else { "" };
         let whole = format!("{}{sent}", shape["$ref"].as_str().unwrap_or(name));
         if let Some(known) = self.named.get(&whole) {
             let null = known.ends_with('?');
             return (known.trim_end_matches('?').to_string(), null);
         }
-        let near = format!("{name}{}", if sent.is_empty() { "" } else { " input" });
+        let near = match self.held {
+            true => format!("{} {name}", self.under),
+            false => format!("{name}{}", if sent.is_empty() { "" } else { " input" }),
+        };
         let (ty, null) = self.shape(v, &near, Some(&whole));
         let mark = if null { "?" } else { "" };
         self.named.insert(whole, format!("{ty}{mark}"));
@@ -572,6 +599,9 @@ impl<'a> Writer<'a> {
 
     /// Whether a field is of the way that is written now.
     fn goes(&self, v: &Value) -> bool {
+        if self.held {
+            return true;
+        }
         let own = follow(self.doc, v).map_or(v, |(v, _)| v);
         let not = if self.sending {
             "readOnly"
@@ -650,6 +680,17 @@ impl<'a> Writer<'a> {
             return (self.choice(&[only], near), null);
         }
         if kinds.is_empty() {
+            // Nothing but the values: they say what they are.
+            let all = (shape["enum"].as_array().into_iter().flatten()).chain(shape.get("const"));
+            let all: Vec<&Value> = all.filter(|v| !v.is_null()).collect();
+            let of = |is: fn(&Value) -> bool| !all.is_empty() && all.iter().all(|v| is(v));
+            if of(|v| v.is_i64()) {
+                kinds.push("integer");
+            } else if of(Value::is_number) {
+                kinds.push("number");
+            } else if of(Value::is_boolean) {
+                kinds.push("boolean");
+            }
             let has = |k: &str| shape.get(k).is_some_and(|v| !v.is_null());
             if has("properties") || has("allOf") {
                 kinds.push("object");
@@ -690,7 +731,7 @@ impl<'a> Writer<'a> {
             .map(|w| quoted(w))
             .collect();
         let words = all.join(" | ");
-        if let Some(name) = self.choices.get(&words) {
+        if let Some(name) = self.choices.get(&words).filter(|_| self.exact.is_none()) {
             return name.clone();
         }
         let name = self.a_name(near);
@@ -737,6 +778,7 @@ impl<'a> Writer<'a> {
         self.next += 1;
         self.types.insert(place, String::new());
         let mut out = String::new();
+        let mut rules = vec![];
         if let Some(says) = shape["description"].as_str().map(|s| words(s, 200)) {
             if !says.is_empty() {
                 out.push_str(&format!("/// {says}\n"));
@@ -748,6 +790,9 @@ impl<'a> Writer<'a> {
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
             let may_miss = null || !must.contains(k.as_str()) || ty == name;
             let says = said_of(v, own, 160);
+            if self.held {
+                rules.extend(self.rules(k, own, &ty, may_miss));
+            }
             if !says.is_empty() {
                 out.push_str(&format!("  /// {says}\n"));
             }
@@ -762,6 +807,17 @@ impl<'a> Writer<'a> {
                 "  // The service also has: {}\n",
                 words(&all.join(", "), 300)
             ));
+            if self.held {
+                let at = format!("the field {}", quoted(all[0]));
+                self.looser
+                    .push(format!("{at}, which is no name a field has"));
+            }
+        }
+        for r in rules {
+            out.push_str(&format!("  {r}\n"));
+        }
+        if self.held {
+            self.unsaid(&shape, &name);
         }
         out.push_str("}\n");
         self.types.insert(place, out);
@@ -1605,13 +1661,7 @@ pub fn write(
     }
     let at = address(doc, from);
     let door = door(doc, &set, &ops, at.as_deref());
-    let mut names: HashSet<String> = [
-        "Text", "Int", "Number", "Bool", "Url", "Money", "Json", "Audio", "Image", "Video",
-        "Document", "Model3D", "File", "Approval", "Agent", "List", "Map", "Self",
-    ]
-    .iter()
-    .map(|n| n.to_string())
-    .collect();
+    let mut names = own_types();
     names.extend(taken.iter().cloned());
     let mut w = Writer {
         doc,
@@ -1624,6 +1674,10 @@ pub fn write(
         sending: false,
         door: &door,
         left_out: vec![],
+        held: false,
+        under: String::new(),
+        exact: None,
+        looser: vec![],
     };
     let mut tools = vec![];
     for o in &ops {
@@ -1686,6 +1740,17 @@ pub fn write(
         left_out: w.left_out,
         keys,
     })
+}
+
+/// The names of the language's own types.
+fn own_types() -> HashSet<String> {
+    [
+        "Text", "Int", "Number", "Bool", "Url", "Money", "Json", "Audio", "Image", "Video",
+        "Document", "Model3D", "File", "Approval", "Agent", "List", "Map", "Self",
+    ]
+    .iter()
+    .map(|n| n.to_string())
+    .collect()
 }
 
 /// More requests than are written unasked: what there is to choose from.

@@ -257,6 +257,8 @@ impl Item {
         let mut out = vec![];
         match self {
             Item::Type(t) => {
+                // What it must hold to comes with it.
+                out.extend(t.guards.iter().map(|g| g.rule.clone()));
                 t.fields.iter().for_each(|(_, ty)| walk(ty, &mut out));
                 for v in &t.variants {
                     v.fields.iter().for_each(|(_, ty)| walk(ty, &mut out));
@@ -883,7 +885,11 @@ pub(crate) fn bring_in(
                 let mut said = t.clone();
                 said.line = 0;
                 said.variants.iter_mut().for_each(|v| v.line = 0);
-                plan.push(format!("use {owner}::{name} {said:?}"));
+                said.guards.iter_mut().for_each(|g| g.line = 0);
+                // (One with nothing to hold to is said as it was before a
+                // type could say it: the plan of what waits is the same.)
+                let said = format!("{said:?}").replace("guards: [], from: None, ", "");
+                plan.push(format!("use {owner}::{name} {said}"));
                 t.line = line;
                 t.variants.iter_mut().for_each(|v| v.line = line);
                 file.types.push(t);
