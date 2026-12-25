@@ -420,7 +420,7 @@ fn an_address_comes_with_the_call() {
         )]
     );
     // Nothing said, and it is no place of the public web.
-    assert!(said("", &to).contains("is plain http"));
+    assert!(said("", &to).contains("over plain http"));
     let near = json!({"callback": format!("https://127.0.0.1:{port}/hook")});
     let why = said("", &near);
     assert!(
@@ -1081,4 +1081,61 @@ main(last: Text) {{
         3
     );
     assert!(matches!(run("404"), Outcome::Failed(why) if why.contains("note")));
+}
+
+/// A redirect is not followed. A tool that gives the whole reply has it for
+/// its answer, and one that says it is fine too: in a run as in a test.
+#[test]
+fn a_redirect_is_an_answer_where_the_program_says_so() {
+    let (port, asked) = service();
+    let src = format!(
+        r#"use roles {{ owner }}
+api store {{
+  url: "http://127.0.0.1:{port}"
+  tool moved() -> HttpReply get "/302" "Where it is now."
+  tool fine() -> Text get "/302" "It is moved, and that is fine." fails 302 as ok
+  tool lost() -> Text get "/302" "It has to be here."
+}}
+workflow whole() -> Text {{ call moved() -> r: HttpReply  return "{{r.status}} {{r.location ?? "?"}}" }}
+workflow words() -> Text {{ call fine() -> r: Text  return r }}
+workflow fails() -> Text {{ call lost() -> r: Text  return r }}
+main(which: Text) -> Text {{
+  match which {{
+    "whole" => {{ run whole() -> r  return r }}
+    "words" => {{ run words() -> r  return r }}
+    _ => {{ run fails() -> r  return r }}
+  }}
+}}
+test "whole" {{
+  run whole() as owner
+  tool moved returns HttpReply {{ status: 302, body: "", type: "text/plain", location: "/v2" }}
+  expect result == "302 /v2"
+}}
+test "words" {{
+  run words() as owner
+  tool fine fails "302 moved"
+  expect result == "moved"
+}}
+test "not here" {{
+  run fails() as owner
+  tool lost fails "302 moved"
+  expect failed "302"
+}}
+"#
+    );
+    for t in Program::parse(&src).unwrap().test() {
+        assert_eq!(t.failures, Vec::<String>::new(), "{}", t.name);
+    }
+    let done = |which: &str| match play(&src, json!({"which": which})) {
+        Outcome::Done(v) => v,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(done("whole"), json!("302 ?"));
+    assert_eq!(done("words"), json!("ok"));
+    let out = play(&src, json!({"which": "fails"}));
+    assert!(
+        matches!(&out, Outcome::Failed(why) if why.contains("a redirect is not followed")),
+        "{out:?}"
+    );
+    assert_eq!(asked.lock().unwrap().len(), 3);
 }

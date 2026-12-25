@@ -1264,9 +1264,17 @@ pub fn prove(
             None => Some(format!(
                 "`{path}` ({addr}) was {what}, and is no longer at that place in the program"
             )),
-            Some((label, _)) if !of_kind(label) => Some(format!(
-                "`{path}` ({addr}) was {what}, and the program now has `{label}` at that place"
-            )),
+            // Said by what a step does when it fails (`on fail { notify ... }`):
+            // its own place is that step's.
+            Some((label, _))
+                if !of_kind(label)
+                    && !(were.as_ref())
+                        .is_some_and(|w| (w.get(&place)).is_some_and(|(l, _)| !of_kind(l))) =>
+            {
+                Some(format!(
+                    "`{path}` ({addr}) was {what}, and the program now has `{label}` at that place"
+                ))
+            }
             Some((label, def)) if !field.is_empty() && *def as u64 != was => Some(format!(
                 "`{label}` ({addr}) was {what}, and has changed since"
             )),

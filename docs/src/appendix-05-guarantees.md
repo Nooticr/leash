@@ -87,7 +87,7 @@ machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
-address the program wrote is not meant for the one a service names. The one
+address the program wrote is not meant for the one a service names; a tool `-> HttpReply`, or one that says `fails 302 as ok`, has it for its answer, and it is not followed there either. The one
 exception is the web's `fetch_page` and `download_file`, which carry no key:
 they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)), and so does a `get` whose whole address comes with
 the call, which carries none either. The host

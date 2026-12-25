@@ -2441,9 +2441,9 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [as [query | header] "<name>"] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete> "<path with {input}>" [body <input>] [as form | as form[] | as parts] "<description>"
+  tool <name>(<input>: <type> [as [query | header] "<name>"] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options> "<path with {input}>" [body <input>] [as form | as form[] | as parts] "<description>"
   tool <name> {
-    <get|post|put|patch|delete> "<path>"
+    <get|post|put|patch|delete|head|options> "<path>"
     describe: "<description>"
     input { <input>: <type>, ... }
     output: <type>
@@ -2549,7 +2549,8 @@ is not right for that tool. A status, or words found anywhere in what the
 tool said (case ignored), then `as` one of the [failure kinds](#failure-kinds)
 or `as ok`. `as ok` makes what the service said the tool's answer. The first
 `fails` that matches wins over the engine's reading. A tool `-> HttpReply` answers with the `status`,
-`body`, `type` and `location` of the reply, and a `4xx` is then an answer.
+`body`, `type`, `location` and `headers` of the reply (a `Map<Text, Text>?`, names in small letters, no cookies), and a `4xx` and a
+redirect are then an answer. A `head` is always `-> HttpReply`.
 
 **Example.**
 
@@ -5904,7 +5905,7 @@ on event <event name> { <actions> }
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
 `tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
-and others. It does not see the run begin or end (use `before workflow`,
+`queue.aside` (an item failed for the last time) and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
 
@@ -6084,7 +6085,9 @@ main {
 autonomy: auto | notify | ask
 ```
 
-**Meaning.** In a workflow, or in a task.
+**Meaning.** In a task, or in a workflow, for each of its tasks. A `call` step
+is no task: what holds it is `approve tool_call` in the [policy](#policy), or
+an `ask` before it.
 
 | Value | Meaning |
 |---|---|
@@ -6122,7 +6125,7 @@ policy {
   limit tool_call <pattern> to <N>
   limit total <set>.<tool>.<input> to <N>
   limit turns <N>
-  limit tokens [input | output] <N>
+  limit tokens [input | output] <N> [per run]
   limit money "<amount>" <CURRENCY> [per day]
   limit rounds <N | unlimited>
   limit steps <N | unlimited>
@@ -7787,7 +7790,7 @@ route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
 
 **Meaning.** In a top-level workflow: puts it at a plain address of `leash
 serve`. A request begins a run, and what the workflow returns is the answer: JSON,
-or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text?, type: Text? }`, a
+or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text?, type: Text?, headers: Map<Text, Text>? }`, a
 type the program has once it has a route, says the status itself, and what the body is. The
 inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
 and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
@@ -8476,7 +8479,7 @@ main(note: Text? = none) {
 ```
 
 ```text
-main.leash:2:15: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+main.leash:2:15: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it and name what is there (`none => ..., it => it.len`)
        2 |   let n = note.len
 ```
 

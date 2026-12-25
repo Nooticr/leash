@@ -1447,7 +1447,7 @@ impl<'a> Checker<'a> {
     /// "If-Match"`) is somewhere it can go, and nothing else is there.
     fn sent_as(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
         let in_path = t.holes().unwrap_or_default();
-        let bodied = !matches!(t.method.as_str(), "get" | "delete") && t.whole.is_none();
+        let bodied = !t.bodiless() && t.whole.is_none();
         // Where each input is written, and the name it has there.
         let mut there = HashSet::new();
         for (name, ty) in &t.inputs {
@@ -1663,12 +1663,12 @@ impl<'a> Checker<'a> {
                 }
                 if !matches!(
                     t.method.as_str(),
-                    "get" | "post" | "put" | "patch" | "delete"
+                    "get" | "head" | "options" | "post" | "put" | "patch" | "delete"
                 ) {
                     self.err(
                         t.line,
                         format!(
-                            "tool `{}`: its request is `get`, `post`, `put`, `patch` or `delete` and a path, like `get \"/contacts/{{id}}\"`",
+                            "tool `{}`: its request is `get`, `post`, `put`, `patch`, `delete`, `head` or `options` and a path, like `get \"/contacts/{{id}}\"`",
                             t.name
                         ),
                     );
@@ -1686,11 +1686,17 @@ impl<'a> Checker<'a> {
                         format!("tool `{}`: the path starts with `/`, or with `?` when nothing but a query follows the `url` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
                     );
                 }
+                if t.method == "head" && !crate::endpoint::gives_reply(t.output.as_ref()) {
+                    self.err(
+                        t.line,
+                        format!("tool `{}`: a `head` is answered with no body, and its status and headers are read of the whole reply: `-> HttpReply`", t.name),
+                    );
+                }
                 if let Some(body) = &t.whole {
                     let of = t.inputs.iter().find(|(n, _)| n == body);
                     let in_path = t.holes().unwrap_or_default();
                     let why = match of {
-                        _ if matches!(t.method.as_str(), "get" | "delete") => {
+                        _ if t.bodiless() => {
                             format!("a `{}` has no body", t.method)
                         }
                         None => {
@@ -1717,7 +1723,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
-                if t.parts && (t.whole.is_some() || matches!(t.method.as_str(), "get" | "delete")) {
+                if t.parts && (t.whole.is_some() || t.bodiless()) {
                     let why = match &t.whole {
                         Some(b) => format!("the body is `{b}` alone"),
                         None => format!("a `{}` has no body", t.method),
@@ -1733,7 +1739,7 @@ impl<'a> Checker<'a> {
                             Type::List(_) | Type::Int | Type::Bool | Type::Number | Type::Money
                         )
                     };
-                    let why = if matches!(t.method.as_str(), "get" | "delete") {
+                    let why = if t.bodiless() {
                         format!("a `{}` has no body", t.method)
                     } else if let Some((n, _)) = whole.filter(|(_, ty)| !named(ty)) {
                         format!("`{n}` has no fields with names")
@@ -1746,7 +1752,7 @@ impl<'a> Checker<'a> {
                 }
                 // A file goes in a body: its path is of no use elsewhere.
                 let in_path = t.holes().unwrap_or_default();
-                let bodied = !matches!(t.method.as_str(), "get" | "delete");
+                let bodied = !t.bodiless();
                 for (name, ty) in &t.inputs {
                     let alone = |t: &Type| match t.solid() {
                         Type::List(i) => crate::sent::is_file(i),
@@ -3543,26 +3549,28 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// An agent named where it works (`agent:`, `agents:`, `by:`): it
-    /// exists, and it is given what it takes. Named with nothing, it is the
-    /// agent as a workflow above gave it its inputs, or with its defaults.
-    /// One handed to the workflow comes as it was given.
     /// A line of a test that says the task goes to another agent, or what one
-    /// that was given the floor says.
+    /// that was given the floor says. Of several tasks of the name, one that
+    /// may is enough.
     fn changes_hands(&mut self, n: &str, a: &ScriptAttempt, t: &TestDecl) {
         let all = crate::memory::tasks(self.f);
-        let Some(task) = all.into_iter().find(|t| t.name == n) else {
+        let tasks: Vec<&Task> = all.into_iter().filter(|t| t.name == n).collect();
+        if tasks.is_empty() {
             return;
-        };
+        }
         let of = |m: String| format!("test \"{}\": {m}", t.name);
         if let Some((to, _)) = &a.hands {
-            let Some(h) = &task.hands else {
+            let may: Vec<_> = (tasks.iter())
+                .filter_map(|t| Some((t, t.hands.as_ref()?)))
+                .collect();
+            if may.is_empty() {
                 let m = of(format!("task `{n}` never goes to another agent: one that may says to whom (`handoffs: [{to}]`)"));
                 return self.err(t.line, m);
-            };
-            let own = task.by.iter().chain(&h.to);
-            let known: Vec<&AgentRef> = own.collect();
-            let sure = !known.iter().any(|r| r.handed) && task.by.is_some();
+            }
+            let known: Vec<&AgentRef> = (may.iter())
+                .flat_map(|(t, h)| t.by.iter().chain(&h.to))
+                .collect();
+            let sure = !known.iter().any(|r| r.handed) && may.iter().all(|(t, _)| t.by.is_some());
             if self.f.agent(to).is_none() || sure && !known.iter().any(|r| r.name == *to) {
                 let names = known.iter().map(|r| r.name.as_str());
                 let hint = near(to, names.clone());
@@ -3574,12 +3582,17 @@ impl<'a> Checker<'a> {
                 self.err(t.line, m);
             }
         }
-        if a.says.is_some() && !task.hands.as_ref().is_some_and(|h| h.led) {
+        let led = |t: &&Task| t.hands.as_ref().is_some_and(|h| h.led);
+        if a.says.is_some() && !tasks.iter().any(led) {
             let m = of(format!("`says` is what an agent answers that was given the floor, in a task with `speakers:`. What `{n}` hands in is `returns`"));
             self.err(t.line, m);
         }
     }
 
+    /// An agent named where it works (`agent:`, `agents:`, `by:`): it
+    /// exists, and it is given what it takes. Named with nothing, it is the
+    /// agent as a workflow above gave it its inputs, or with its defaults.
+    /// One handed to the workflow comes as it was given.
     fn agent_use(&mut self, r: &AgentRef, scopes: &Scopes, inh: &Inherited<'a>) {
         if r.handed {
             self.held(r, scopes, "agent");
@@ -3855,6 +3868,10 @@ impl<'a> Checker<'a> {
                         Action::Notify(..) => format!("`notify {who}`: its message"),
                         _ => format!("`ask {who}`: its message"),
                     }
+                }
+                Action::Emit(e) => {
+                    crate::expr::reads(&e.value, &mut vec![], &mut read);
+                    format!("`emit {}`: what it sends", e.signal)
                 }
                 Action::Kind(_, _, Some(w)) => {
                     crate::expr::reads(&w.cond, &mut vec![], &mut read);
@@ -5608,6 +5625,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The `until` of a `repeat` that reads what the whole loop gives.
+    fn a_round_is(&mut self, before: usize, name: &str) {
+        let said = format!("`{name}` is read before anything produces it");
+        for e in &mut self.errs[before..] {
+            if let Some(i) = e.find(&said) {
+                e.truncate(i);
+                e.push_str(&format!("`{name}` is what the loop gives once it has ended: `until` is asked after each round, of what that round has made, by the name it has in there"));
+            }
+        }
+    }
+
     /// `for s in answer.sentences as it comes`: right after the task that
     /// gives `answer`, over pieces of it as they are written, and doing with
     /// them nothing that waits for the whole.
@@ -5968,6 +5996,10 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
+                Action::Emit(e) => {
+                    self.no_emit(&format!("{what}: "), e);
+                    continue;
+                }
                 Action::Kind(..) => continue,
             };
             if this < stage || (this == 2 && stage == 2) {
@@ -6093,6 +6125,10 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
+                Action::Emit(e) => {
+                    self.no_emit("", e);
+                    continue;
+                }
                 Action::Kind(..) => continue,
             };
             if this < stage || (this == 3 && stage == 3) || (this == 0 && stage == 0 && heard) {
@@ -6138,10 +6174,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn no_emit(&mut self, what: &str, e: &crate::ast::Emit) {
+        self.err(
+            e.line,
+            format!("{what}`emit` does not belong in `on fail`: the workflow says it once it has failed, `on error {{ emit {}(...) }}`, or a step does, after one that is gone on without (`on fail as why {{ skip }}`)", e.signal),
+        );
+    }
+
+    /// The signal an `emit` says is one of the program's.
+    fn a_signal(&mut self, e: &crate::ast::Emit) {
+        if self.f.signal(&e.signal).is_none() {
+            let hint = near(&e.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+            self.err(
+                e.line,
+                format!("`emit {}`: no signal of that name{hint}", e.signal),
+            );
+        }
+    }
+
     fn observers(&mut self, acts: &[Action], what: &str) {
         for a in acts {
             match a {
                 Action::Log(_) => {}
+                Action::Emit(e) => self.a_signal(e),
                 Action::Notify(r, _) => self.role(r, 0),
                 Action::Call(h) => {
                     if !self.f.handlers.contains(h) {
@@ -7246,13 +7301,7 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &c.out_name, c.line);
                 }
                 Step::Emit(e) => {
-                    if self.f.signal(&e.signal).is_none() {
-                        let hint = near(&e.signal, self.f.signals.iter().map(|s| s.name.as_str()));
-                        self.err(
-                            e.line,
-                            format!("`emit {}`: no signal of that name{hint}", e.signal),
-                        );
-                    }
+                    self.a_signal(e);
                     self.names(&e.value, scopes, &mut vec![], e.line);
                 }
                 Step::Keep(k) => {
@@ -7584,7 +7633,11 @@ impl<'a> Checker<'a> {
                     self.leave.pop();
                     self.loops.pop();
                     // The condition is read at the end of a round, with what it produced.
+                    let before = self.errs.len();
                     self.names(&r.until, scopes, &mut vec![], r.line);
+                    if let Some(b) = &r.bind {
+                        self.a_round_is(before, b);
+                    }
                     scopes.pop();
                     let yields = yields(&r.steps, false);
                     match &r.bind {
@@ -8670,6 +8723,8 @@ impl<'a> Checker<'a> {
             ("now", "let at = now()"),
             ("random", "let n = random(1, 6)"),
             ("uuid", "let id = uuid()"),
+            ("run_version", "let version = run_version()"),
+            ("run_id", "let id = run_id()"),
         ];
         if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
             let or = match name {
@@ -8764,13 +8819,20 @@ impl<'a> Checker<'a> {
                 None => match params.get(i) {
                     Some(p) => given.push(&p.name),
                     None => {
+                        // `T.from_json(text)`, where an `fn` of the program
+                        // has that name too.
+                        let own = ["from_json", "from_csv"].iter();
+                        let shadow = (own.filter(|n| what == format!("`{n}`"))).map(|n| {
+                            format!(": the language reads a text with `T.{n}(text)`, and an `fn` of the program that has its name stands in its way: give yours another")
+                        });
                         self.err(
                             line,
                             format!(
-                                "{what} takes {} value(s) ({}), got {}",
+                                "{what} takes {} value(s) ({}), got {}{}",
                                 params.len(),
                                 takes(),
-                                args.len()
+                                args.len(),
+                                shadow.collect::<String>()
                             ),
                         );
                         return;

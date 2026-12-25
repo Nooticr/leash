@@ -36,6 +36,20 @@ struct Leads {
 
 fn leads(file: &File) -> HashMap<String, Leads> {
     let offered = crate::offered::offered(file);
+    fn heard(file: &File, signal: &str, out: &mut Leads) {
+        for (l, how) in file.listeners(signal) {
+            match how.gather.is_some() {
+                true => out.gathers.push(l.name.clone()),
+                false => out.told.push(l.name.clone()),
+            }
+        }
+    }
+    /// What the hooks of a workflow say, whoever answered.
+    fn hooks(file: &File, b: &crate::ast::Body, out: &mut Leads) {
+        for e in b.hooks.iter().flat_map(crate::ast::Hook::says) {
+            heard(file, &e.signal, out);
+        }
+    }
     /// `answered`: a person has answered on the way here.
     fn steps(
         file: &File,
@@ -44,14 +58,6 @@ fn leads(file: &File) -> HashMap<String, Leads> {
         mut answered: bool,
         out: &mut Leads,
     ) {
-        let heard = |signal: &str, out: &mut Leads| {
-            for (l, how) in file.listeners(signal) {
-                match how.gather.is_some() {
-                    true => out.gathers.push(l.name.clone()),
-                    false => out.told.push(l.name.clone()),
-                }
-            }
-        };
         for s in list {
             // What comes after a person's answer is not begun by itself.
             if answered && matches!(s, Step::Emit(_)) {
@@ -76,11 +82,14 @@ fn leads(file: &File) -> HashMap<String, Leads> {
                     let full = mine.filter_map(|n| offered.iter().find(|(x, _)| x == n));
                     out.inside.extend(full.map(|(_, f)| f.clone()));
                 }
-                Step::Emit(e) => heard(&e.signal, out),
-                Step::Workflow(w) => steps(file, offered, &w.body.steps, answered, out),
+                Step::Emit(e) => heard(file, &e.signal, out),
+                Step::Workflow(w) => {
+                    hooks(file, &w.body, out);
+                    steps(file, offered, &w.body.steps, answered, out)
+                }
                 other => {
                     if let Step::Watch(w) = other {
-                        heard(&w.signal, out);
+                        heard(file, &w.signal, out);
                     }
                     for b in other.blocks() {
                         steps(file, offered, b, answered, out);
@@ -95,6 +104,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     };
     let one = |w: &Workflow| {
         let mut out = Leads::default();
+        hooks(file, &w.body, &mut out);
         steps(file, &offered, &w.body.steps, false, &mut out);
         let leads = Leads {
             inside: known(out.inside),

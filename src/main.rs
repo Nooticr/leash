@@ -747,6 +747,10 @@ fn real_main() -> i32 {
             for w in p.retry_warnings() {
                 println!("  {w}");
             }
+            // A call that reads as held for a person, and is not.
+            for w in p.unasked_warnings() {
+                println!("  {w}");
+            }
             // Work a loop may lose with nobody the wiser.
             for w in p.loss_warnings() {
                 println!("  {w}");
@@ -1971,7 +1975,11 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     }
     if instead {
         println!("{journal} has ended: the new run goes on in its place");
-        for left in leash::travel::not_undone(journal) {
+        for left in f
+            .stands
+            .into_iter()
+            .chain(leash::travel::not_undone(journal))
+        {
             eprintln!("{journal}: not undone: {left}");
         }
     }

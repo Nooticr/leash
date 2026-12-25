@@ -742,6 +742,7 @@ fn said_plain(acts: &[Action]) -> String {
             Action::Abort => parts.push("the run fails".to_string()),
             Action::Skip => parts.push("the run goes on without it".to_string()),
             Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
+            Action::Emit(e) => parts.push(format!("the signal `{}` is said", e.signal)),
             Action::Kind(..) | Action::Wait(_) | Action::Backoff(..) => {}
         }
     }

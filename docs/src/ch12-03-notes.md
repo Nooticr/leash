@@ -634,6 +634,15 @@ fixes aside` lists what is set aside, with why the last run failed; once the
 cause is gone, `leash carried . fixes ready ID` lets it be taken again, from
 the start.
 
+The workflow can say more itself: `on event queue.aside { ... }` is played in the run that failed
+for the last time, and may tell people, call your application or [emit a signal](ch10-01-on-fail.md):
+
+```leash,fragment
+workflow deliver() -> Int {
+  on event queue.aside { notify owner "An order cannot be delivered"  emit dead(order.id) }
+  ...
+```
+
 Only a run that failed with the item in hand counts, or an `isolated` loop
 that went on without it. The items behind it in the same loop are let go,
 ready. What the program puts back itself, with `defer` or `add`, is no

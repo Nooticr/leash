@@ -844,7 +844,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
   their end. In the last third of it none begins another step, so that a call is not
   sent only to be cut. Then the process exits 0. A run that has more to do, or one
   accepted and still waiting for a place, is picked up from its journal at
-  the next start. A second signal stops it at once.
+  the next start. Where several servers share the folder, another begins it within
+  a minute. A second signal stops it at once.
 - **Crashes.** After a `kill -9` the next start resumes every run that was
   under way; a tool call that was sent and not answered is sent again under
   the same idempotency key.
@@ -1566,7 +1567,12 @@ sent. That is a 200. To say more, return a `HttpReply`, a type every program wit
 ```leash,fragment
 HttpReply { status: 303  body: ""  location: "/tickets/{id}" }
 HttpReply { status: 200  body: table  type: "text/csv" }
+HttpReply { status: 200  body: text  type: "text/csv"  headers: Map { "content-disposition": "attachment; filename=\\"may.csv\\"" } }
 ```
+
+Of `headers`, those that speak of the answer itself are sent: `etag`, `last-modified`, `expires`, `vary`, `allow`,
+`link`, `retry-after`, `content-disposition` and `content-language`. The others are the server's own to say, and are
+left out.
 
 Under `reply: json`, a `body` that is JSON already is sent as it is (`body: { ok: true }.to_json`); any
 other text is sent as a JSON text.

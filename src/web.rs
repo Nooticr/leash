@@ -159,6 +159,11 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
     }
     if lower.starts_with("http://") {
         if !rules.allows_plain(&host) && !crate::net::plain_http_allowed() {
+            if let Some(why) = crate::egress::private_host(&host) {
+                return Some(format!(
+                    "{why}, over plain http: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names, by its name (`egress allow [\"{host}\"]`)"
+                ));
+            }
             return Some(format!(
                 "{shown} is plain http: an address that comes with a call is https, and http only at a host an `egress allow` of the policy names (`egress allow [\"http://*\"]`: at any)"
             ));
@@ -174,7 +179,7 @@ pub fn refusal(rules: &Rules, url: &str) -> Option<String> {
     if !rules.names_host(&host, true) {
         if let Some(why) = crate::egress::private_host(&host) {
             return Some(format!(
-                "{why}: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names"
+                "{why}: an address that comes with a call reaches this machine or its network only at a host an `egress allow` of the policy names, by its name (`egress allow [\"{host}\"]`)"
             ));
         }
     }

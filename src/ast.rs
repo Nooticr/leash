@@ -465,6 +465,8 @@ pub enum Action {
     /// played from there.
     Escalate(AgentRef),
     Ask(String, Vec<Part>, Vec<Choice>),
+    /// `on error { emit invalid(order) }`: a hook says a signal.
+    Emit(Emit),
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
     Call(String),
@@ -552,6 +554,26 @@ pub enum Hook {
     OnFinalize(Vec<Action>),
     /// Pattern over the full tool name, the condition, its source text.
     Gate(String, Expr, String),
+}
+
+impl Hook {
+    /// The signals it says.
+    pub fn says(&self) -> impl Iterator<Item = &Emit> {
+        let acts: &[Action] = match self {
+            Hook::Before(_, acts)
+            | Hook::After(_, acts)
+            | Hook::OnFail(acts, _)
+            | Hook::OnEvent(_, acts)
+            | Hook::OnError(acts)
+            | Hook::OnCancel(acts)
+            | Hook::OnFinalize(acts) => acts,
+            Hook::Gate(..) => &[],
+        };
+        acts.iter().filter_map(|a| match a {
+            Action::Emit(e) => Some(e),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -682,6 +704,7 @@ pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
         match a {
             Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
             Action::Escalate(r) => out.extend(r.args.iter_mut()),
+            Action::Emit(e) => out.push(&mut e.value),
             Action::Kind(_, _, Some(when)) => out.push(&mut when.cond),
             _ => {}
         }
@@ -5710,6 +5733,11 @@ pub struct ApiTool {
 }
 
 impl ApiTool {
+    /// Whether its request has no body: what it is given goes in the address.
+    pub fn bodiless(&self) -> bool {
+        matches!(self.method.as_str(), "get" | "delete" | "head" | "options")
+    }
+
     /// Whether it reads a resource of its MCP server, by its address.
     pub fn is_resource(&self) -> bool {
         self.method == "resource"

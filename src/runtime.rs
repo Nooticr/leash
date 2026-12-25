@@ -2054,11 +2054,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Before the run says it is over: each item this failure sets aside is
     /// said on the record and to a person, once. No run takes it after this
     /// one, so no other would say it.
-    fn say_set_aside(&mut self, wf: &Workflow, out: &Outcome) {
+    fn say_set_aside(&mut self, wf: &'a Workflow, out: &Outcome) {
         let (Some(named), Some(board)) = (self.failed_on(out), self.board.clone()) else {
             return;
         };
         let now = self.clock();
+        // The workflow is over, and what it says of this event still holds.
+        let of_it = |h: &&&Hook| matches!(h, Hook::OnEvent(k, _) if k == "queue.aside");
+        let had = self.hooks.len();
+        self.hooks
+            .extend(wf.body.hooks.iter().filter(|h| of_it(&h)));
         for (queue, most) in self.tries() {
             let Ok(items) = crate::board::kept(
                 &*board,
@@ -2102,6 +2107,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+        self.hooks.truncate(had);
     }
 
     /// The items of a queue a loop goes through, by their place in it; empty
@@ -4436,6 +4442,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.scopes.remove(0);
                     self.note(addr, path, role, &m);
                 }
+                Action::Emit(e) => {
+                    let ended = self.what_ended_it(end);
+                    self.scopes.insert(0, ended);
+                    let v = self.ev(&e.value);
+                    self.scopes.remove(0);
+                    let n = self.trigger ^ key_of(&[origin, &e.signal]);
+                    let (a, p) = (format!("{addr}@{n:08x}"), format!("{path}/{}", e.signal));
+                    let sent = v.and_then(|v| self.send_signal(&a, &p, &e.signal, v, None));
+                    // The workflow ends as it did: a hook changes nothing of it.
+                    if let Err(Stop::Failed(m)) = sent {
+                        let of = format!("emit {}", e.signal);
+                        self.emit(
+                            addr,
+                            path,
+                            "handler.failed",
+                            n,
+                            json!({"handler": of, "reason": m}),
+                        );
+                    }
+                }
                 Action::Call(name) => {
                     let data = json!({"handler": name, "hook": origin, "status": end["status"], "reason": end["reason"]});
                     // Journal first: a handler runs at most once per run,
@@ -5226,7 +5252,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.stop_here()?;
                     let v = self.ev(&em.value)?;
-                    self.send_signal(&a, &p, &em.signal, v, em.def)?;
+                    self.send_signal(&a, &p, &em.signal, v, Some(em.def))?;
                 }
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
@@ -15404,7 +15430,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// it once); each workflow that listens begins a run of its own, as the
     /// role it listens as, unless its `skip` says this signal is not worth
     /// one, or it gathers signals (its runs are begun later, from the inbox).
-    fn send_signal(&mut self, a: &str, p: &str, name: &str, v: Value, def: u32) -> R<()> {
+    fn send_signal(&mut self, a: &str, p: &str, name: &str, v: Value, def: Option<u32>) -> R<()> {
         if self.journal.recorded(a, "signal.emitted", 0).is_some() {
             return Ok(());
         }
@@ -15879,7 +15905,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .push(HashMap::from([(w.item.clone(), t["item"].clone())]));
             let v = self.ev(&w.value);
             self.scopes.pop();
-            self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, v?, w.def)?;
+            self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, v?, Some(w.def))?;
         }
         self.emit(
             &a,
@@ -17198,12 +17224,11 @@ fn rule_need(d: &Value, role: String) -> crate::policy_scope::Need {
     }
 }
 
-/// The role of whoever said no: of several that were asked, the one that did.
+/// The role of whoever said no: of several that were asked, or whom it was
+/// passed on to, the one that did.
 fn said_no<'s>(s: &'s AskStep, answer: &'s Value) -> &'s str {
-    match (answer["by"].as_str(), s.also.is_empty()) {
-        (Some(by), false) if !by.is_empty() => by,
-        _ => &s.role,
-    }
+    let by = answer["by"].as_str().filter(|by| !by.is_empty());
+    by.unwrap_or(&s.role)
 }
 
 /// Whether an expression in the words of a check says `answered`.

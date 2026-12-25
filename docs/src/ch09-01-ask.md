@@ -447,10 +447,10 @@ is one of three: `retry` (one more attempt), `provide` (the person writes
 the note, held to the same `ensure`s) or `abort`. [`on fail`](ch10-01-on-fail.md)
 covers it in full.
 
-## A whole workflow or task held: `autonomy`
+## A task, or every task of a workflow, held: `autonomy`
 
-`ask` puts one question at one place. `autonomy` holds a whole workflow, or
-a task, and is written as a setting:
+`ask` puts one question at one place. `autonomy` is a setting. On a task it
+holds that task; on a workflow, each of its tasks:
 
 ```leash,fragment
 autonomy: auto | notify | ask
@@ -461,6 +461,12 @@ autonomy: auto | notify | ask
 | `auto` | runs and goes on |
 | `notify` | runs, goes on, and tells those who decide |
 | `ask` | waits for a person's approval before running |
+
+It speaks of the work of agents. A `call` the program makes itself is no task,
+and goes out as it is written, `autonomy: ask` or not: `leash check` warns of
+one that acts and that nobody was asked about. To hold it, put an `ask` before
+it, or say `approve tool_call shop.refund by clerk` in the policy
+([Approvals](ch09-02-approvals.md)).
 
 `notify` and `ask` need someone to tell or ask, so the compiler refuses them
 with no `decide` role in force:

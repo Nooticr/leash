@@ -218,7 +218,23 @@ pub(super) struct Board {
     aside: Vec<(usize, String, &'static str)>,
     pub end: Option<End>,
     words: Vec<Word>,
+    peeked: Peeked,
 }
+
+/// The last look at what there is for the lanes that wait while another one
+/// works: what had been kept in this process by then (`inbox::rang`), when it
+/// is looked at again whatever was, and before when it is not.
+#[derive(Default)]
+struct Peeked {
+    rang: u64,
+    next: Option<Instant>,
+    rest: Option<Instant>,
+    /// The signal each was played for already.
+    of: HashMap<usize, Moment>,
+}
+
+/// How long before it is looked again for what another process may have kept.
+const EACH: Duration = Duration::from_millis(400);
 
 /// What brought each lane as far as it is, as the journal says up to this
 /// line: when the last signal it heard came, or the last answer to a question
@@ -1113,6 +1129,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
         first
     }
 
+    /// Whether a signal or an answer has come for one of those that wait while
+    /// another is at work: that one is looked at now, and not at the end of
+    /// its pause. It takes a tenth of the time at most.
+    fn peek(&self, at: &Place, b: &mut Board, now: Instant) {
+        let rang = crate::inbox::rang();
+        let p = &b.peeked;
+        let due = p.rang != rang || p.next.is_none_or(|t| t <= now);
+        if b.waiting.is_empty() || !due || p.rest.is_some_and(|t| t > now) {
+            return;
+        }
+        self.journal.with(|j| j.catch_up());
+        let came = self.hear_yet(at);
+        for i in 0..b.waiting.len() {
+            let lane = b.waiting[i].0;
+            let heard = came
+                .get(&lane)
+                .filter(|m| b.peeked.of.get(&lane) != Some(m));
+            let told = || {
+                let had = b.news.get(&lane).map_or(0, |n| n.answers);
+                self.news(at, lane).answers > had
+            };
+            if heard.is_some() || told() {
+                if let Some(m) = heard {
+                    b.peeked.of.insert(lane, m.clone());
+                }
+                b.waiting[i].1 = now;
+                b.waiting[i].2 = LOOK_MS.0 / 2;
+            }
+        }
+        let took = now.elapsed();
+        b.peeked.rang = rang;
+        b.peeked.next = Some(Instant::now() + EACH);
+        b.peeked.rest = Some(Instant::now() + took * 10);
+    }
+
     /// One worker: takes a lane that may be played, plays it as far as it
     /// goes, and takes the next, until it is decided and wound up. `self` is
     /// how the run stood when the contest began: each look at a lane starts
@@ -1183,6 +1234,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     bell.notify_all();
                     return;
                 }
+                self.peek(at, &mut b, now);
                 if let Some(i) = b.waiting.iter().position(|w| w.1 <= now) {
                     let w = b.waiting.remove(i);
                     break (w.0, w.2);
@@ -1195,7 +1247,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // Until the first of those that wait is to be looked at.
                 let nap = b.waiting.iter().map(|w| w.1 - now).min();
-                let nap = nap.map_or(MOST, |n| n.clamp(Duration::from_millis(1), MOST));
+                let nap = nap.map_or(MOST, |n| {
+                    n.clamp(Duration::from_millis(1), crate::inbox::RINGS)
+                });
                 // The items another block counts ring no bell here.
                 let nap = match c.of {
                     Of::Branches(list, _)

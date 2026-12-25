@@ -1129,6 +1129,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(ev) = self.journal.done_event(a) else {
             return Ok(());
         };
+        // What it read is read already for the steps after it, as it is in a
+        // run that was never begun again.
+        let slot = |s: &Value, of: &Value| {
+            let of = of["memory"].as_str().unwrap_or("");
+            format!("{of}\u{0}{}", s["key"].as_str().unwrap_or(""))
+        };
+        let read: Vec<Value> = self.journal.with(|j| {
+            let of_memory =
+                |e: &&Value| matches!(e["kind"].as_str(), Some("memory.read" | "memory.recalled"));
+            j.at(a).filter(of_memory).cloned().collect()
+        });
+        for e in &read {
+            let d = &e["data"];
+            let found = d["subjects"].as_array();
+            let (into, all) = match found {
+                Some(all) => (&self.kept_found, &all[..]),
+                None => (&self.kept_seen, std::slice::from_ref(d)),
+            };
+            for s in all.iter().filter(|s| s["value"] != json!({"erased": true})) {
+                let held = (s["version"].as_u64().unwrap_or(0), s["value"].clone());
+                into.lock().unwrap().insert(slot(s, d), held);
+            }
+        }
         let proposals = ev["data"]["remembers"]
             .as_array()
             .cloned()

@@ -63,7 +63,7 @@ main {
 ```
 
 ```text
-main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+main.leash:5:18: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it and name what is there (`none => ..., it => it.len`)
 ```
 
 Comparing a value that may be `none` with a value is refused too, because

@@ -3806,7 +3806,7 @@ machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
-address the program wrote is not meant for the one a service names. The one
+address the program wrote is not meant for the one a service names; a tool `-> HttpReply`, or one that says `fails 302 as ok`, has it for its answer, and it is not followed there either. The one
 exception is the web's `fetch_page` and `download_file`, which carry no key:
 they follow five redirects at most, each held to the policy (*The web*, §3), and so does a `get` whose whole address comes with
 the call, which carries none either. The host
@@ -7294,6 +7294,7 @@ on fail { retry 2 then ask owner "…" { retry | provide | abort } }
 on fail auth { ask owner "Reconnect {source}" { retry | abort } }   // by kind of failure (below)
 gate tool_call linkedin.* { require quota.week < 400 } // blocks
 on error    { notify owner "Failed" call alert_ops }   // this workflow ends failed
+on error    { emit trouble(failure_reason) }           // or says a signal, that others listen to
 on finalize { call archive_run }                       // this workflow ends, done, failed or stopped
 on cancel   { log stopped  call release_seat }         // this workflow is stopped before its end
 ```
@@ -7437,9 +7438,10 @@ says nothing of a 429. One status a line. Where nothing answered (no connection,
 answer in time), the words are the engine's own, and no `fails` with words reads them.
 
 **A tool can answer with the whole reply: `-> HttpReply`.** `status`, `body` (as it was sent, a text),
-`type` (its media type) and `location`, for a program that goes one way on a 422 and another on a 409. Any
-`4xx` is then an answer, and no failure. A `429` and a `5xx` are asked again as for any tool, and fail if they stay.
-The program has the type once it has such a tool, or a route.
+`type` (its media type), `location` and `headers` (`Map<Text, Text>?`: names in small letters, one said several times joined by `, `, `set-cookie` left out,
+the values of the program's keys masked), for a program that goes one way on a 422 and another on a 409. Any
+`4xx` is then an answer, and no failure, and so is a redirect (`302`, with where it leads in `location`), which is not followed. A `429` and a `5xx` are asked again as for any tool, and fail if they stay.
+The program has the type once it has such a tool, or a route. A tool may be a `head` (which has no body, and is always `-> HttpReply`) or an `options`: both only read.
 
 **What an `on fail` can hold.**
 
@@ -7590,7 +7592,15 @@ read back, and `tool.broken` is read back as well.
 
 `on event` listens to what happens inside the workflow. It does not see the run
 begin or end around it (`before workflow`, `on finalize` and `on error` are for
-that), nor what hooks themselves do.
+that), nor what hooks themselves do. `on event queue.aside` is played in the run
+whose failure set the item aside, as that run ends.
+
+**A hook may say a signal: `emit name(value)`** in `before`, `after`, `on event`, `on error` and `on
+finalize`. The value is held to the signal's type and reads what a hook's message
+reads, but nothing that may not be there; it is said once, begins who listens, and counts in a
+ring of signals as a step's does. What is wrong with it, a value that is not there when it is said among it, is an
+event (`handler.failed`) and changes nothing of the run. In `on error`, `failure_reason` is untrusted where a
+step of the workflow may fail with a stranger's words. It is refused in `on cancel`, `on fail` and a question's `timeout`.
 
 **What a hook's message reads.** A hook of a workflow is played at every
 step below it, so its message may name anything the workflow reads or
@@ -7644,6 +7654,11 @@ them. Where it is, it is for the roles it names and for those who may `run` it o
 to, whoever may run it), who may answer one question (`answer finalise: [director]`: whoever else it is put to sees it, takes it and prepares it, and is refused when they answer), who may `pass` a question on to
 another person (else, whoever has it in hand: `holder` in the list is them), who may `release` it from somebody's hands (else, the others it is for; whoever has it
 always may), who may `suspend` its time and let it go on for as long as they like (else, whoever has it, where the question says `suspend up to`), and who sees, on their worklist, the questions that are `offered` to others and those `taken` by others (else, nobody).
+
+Said in a workflow, `autonomy` speaks of each of its tasks. A `call` the
+program makes itself is no task and goes out as it is written; `leash check`
+warns of one that acts, in a workflow that says `autonomy: ask`, before which
+nobody was asked and which no line of the policy puts to a person.
 
 `autonomy: notify` and `autonomy: ask` need someone to tell or ask: a
 workflow (or a task) that says either, with no `access { decide: [...] }` in
@@ -7911,7 +7926,7 @@ what its tasks spend is the run's (§4, *A workflow offered as a tool*).
 
 ### Rules the owner can adjust
 
-`autonomy` says how far a whole workflow or task goes alone; `approve` and
+`autonomy` says how far the tasks of a workflow, or one task, go alone; `approve` and
 `gate` hold every call to a tool the same way. A `rule` in the policy says it
 call by call, from what the call is given, and lets the owner move it while
 the program runs, without a new version, within bounds the code sets:
@@ -12814,7 +12829,8 @@ it came from is not touched, and is not forked while a process plays it.
 - Runs that it `spawn`ed after the point are not stopped: they are runs of their own.
 - It is for who may fork and may cancel. A run that has ended, or that was replaced already, is refused, and which run goes on in its place is said.
 - It is one move. Where the machine stops in the middle, the same command goes on with it, under the same id.
-- `not_undone` in the answer, and lines of the command, name the steps after the point whose `undo` failed, or that acted and have none.
+- `not_undone` in the answer, and lines of the command, name the steps after the point whose `undo` failed, or that acted and have none (called a tool that acts, wrote a
+  shared note or a memory, added to a queue, said a signal) with no `undo` below them in the same steps.
 
 Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
 `{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}`, or `{"failed": true, "as": "owner"}`, writes the
@@ -13829,9 +13845,10 @@ Text a caller sends is untrusted, as an exposed workflow's is.
 
 **The answer.** The result, as `reply:` says: JSON, or a `Text` sent as
 `text/html` or `text/plain`. A workflow that returns `HttpReply { status: Int, body: Text,
-location: Text?, type: Text? }`, a type the program has once it has a route, says the status itself, from 200
+location: Text?, type: Text?, headers: Map<Text, Text>? }`, a type the program has once it has a route, says the status itself, from 200
 to 599, where a `3xx` leads, and what the body is where `reply:` does not say it (`type: "text/csv"`; not a page, which `reply: html` is). `location` is a path of this server or an `https` address of a host in the policy's `egress
-allow`; any other makes the answer a 500, and is not sent. Under `reply: json`, a body that is JSON already is sent as it
+allow`; any other makes the answer a 500, and is not sent. Of `headers`, `etag`, `last-modified`, `expires`, `vary`, `allow`, `link`, `retry-after`,
+`content-disposition` and `content-language` are sent, where the value is one plain line; the others are the server's own. Under `reply: json`, a body that is JSON already is sent as it
 is, and any other text as a JSON text.
 
 **An answer that comes as it is written: `streams`.** It names tasks, as for an `expose`. With `reply: text` the body

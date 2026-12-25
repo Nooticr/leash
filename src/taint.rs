@@ -1855,6 +1855,22 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// What is played once a workflow is over reads why it is, where the
+    /// program has no name of its own by that word.
+    fn once_over(&mut self, what: &str, plays: impl FnOnce(&mut Self)) {
+        let had = self.vars.contains_key(crate::failure::REASON);
+        if !had {
+            let met = self.fails.get(&self.wf).cloned().unwrap_or_default();
+            let t = Self::why_failed(what, &met);
+            let ty = Some(Type::Text);
+            self.bind(crate::failure::REASON, V { t, ty });
+        }
+        plays(self);
+        if !had {
+            self.vars.remove(crate::failure::REASON);
+        }
+    }
+
     /// The steps of an `isolated` block, and the list of what it set aside.
     fn set_aside(&mut self, name: &Option<String>, steps: impl FnOnce(&mut Self)) {
         let before = std::mem::take(&mut self.met);
@@ -1889,6 +1905,14 @@ impl<'f> Taint<'f> {
             self.ambient.push(t);
         }
         self.steps(&b.steps, ret, yields);
+        // The signals its hooks say, of what its steps have made.
+        for e in b.hooks.iter().flat_map(crate::ast::Hook::says) {
+            self.line = e.line;
+            self.once_over("why the workflow failed", |t| {
+                let v = t.ev(&e.value, &mut vec![]);
+                t.emitted(&e.signal, &v);
+            });
+        }
         self.ambient.truncate(mark);
         self.agents.pop();
     }
@@ -2102,17 +2126,9 @@ impl<'f> Taint<'f> {
                 }
                 Step::Undo(u) => {
                     // Played once the workflow is over, for whatever it met.
-                    let had = self.vars.contains_key(crate::failure::REASON);
-                    if !had {
-                        let met = self.fails.get(&self.wf).cloned().unwrap_or_default();
-                        let t = Self::why_failed("why the workflow is undone", &met);
-                        let ty = Some(Type::Text);
-                        self.bind(crate::failure::REASON, V { t, ty });
-                    }
-                    self.steps(&u.steps, ret, yields);
-                    if !had {
-                        self.vars.remove(crate::failure::REASON);
-                    }
+                    self.once_over("why the workflow is undone", |t| {
+                        t.steps(&u.steps, ret, yields)
+                    });
                 }
                 Step::Hold(h) => {
                     self.line = h.line;

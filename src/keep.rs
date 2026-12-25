@@ -256,6 +256,29 @@ pub fn engine_types(q: &QueueDecl) -> Vec<(&'static str, crate::ast::Type)> {
     ]
 }
 
+/// The type of what an `expect` reads of a queue's item beside what a run is
+/// given of it, or in the place of a field of its own (`own`). None for a
+/// name that says nothing more; a type of none where it depends on the item.
+pub fn told_in_a_test(
+    name: &str,
+    own: Option<&crate::ast::Type>,
+) -> Option<Option<crate::ast::Type>> {
+    use crate::ast::Type;
+    let ty = match name {
+        // It is a text there, whatever the field is.
+        "id" => own.is_none_or(|t| *t == Type::Text).then_some(Type::Text),
+        "state" | "handed_by" => Some(Type::Text),
+        "accepted" | "escalated" | "refused" => Some(Type::Bool),
+        "history" => Some(Type::List(Box::new(Type::Text))),
+        "by" | "failed" | "aside" if own.is_some() => return None,
+        "by" => Some(Type::Text),
+        "failed" => Some(Type::Int),
+        "aside" => Some(Type::Bool),
+        _ => return None,
+    };
+    Some(ty)
+}
+
 fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
     let mut fields = t.fields.clone();
     for (name, ty) in engine_types(q) {

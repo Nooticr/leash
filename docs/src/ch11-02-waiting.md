@@ -360,7 +360,7 @@ main(thread: Text = "t-17") {
 ```
 
 ```text
-main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it
+main.leash:6:15: `.text` is read of a Reply?, which may be none: read it with `?.text`, say what stands for none with `??`, or `match` it and name what is there (`none => ..., it => it.text`)
 ```
 
 ### Waiting for one thing or another

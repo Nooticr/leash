@@ -576,6 +576,32 @@ pub fn gives_reply(out: Option<&Type>) -> bool {
     matches!(out, Some(Type::Named(n)) if n == REPLY)
 }
 
+/// The headers of a run's own answer that its caller is sent: those that say
+/// something of what is answered. The rest are the server's to write.
+const SENT_ON: [&str; 9] = [
+    "etag",
+    "last-modified",
+    "content-disposition",
+    "content-language",
+    "link",
+    "retry-after",
+    "allow",
+    "expires",
+    "vary",
+];
+
+pub fn sent_on(headers: &Value) -> Vec<(&'static str, String)> {
+    let all = headers.as_object().into_iter().flatten();
+    all.filter_map(|(name, v)| {
+        let low = name.to_ascii_lowercase();
+        let name = SENT_ON.into_iter().find(|n| *n == low)?;
+        let v = v.as_str()?;
+        let plain = v.len() <= 4096 && v.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+        plain.then(|| (name, v.to_string()))
+    })
+    .collect()
+}
+
 /// The type a route's workflow may return, put in a program that has a route,
 /// and what a tool of an `api` may answer with (`-> HttpReply`).
 pub fn derive_types(file: &mut File) -> Vec<String> {
@@ -619,6 +645,10 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             field("body", Type::Text),
             field("location", Type::Optional(Box::new(Type::Text))),
             field("type", Type::Optional(Box::new(Type::Text))),
+            field(
+                "headers",
+                Type::Optional(Box::new(Type::Map(Box::new(Type::Text)))),
+            ),
         ],
         docs: vec![
             doc("status", "the status of the answer: 200, 303, 404..."),
@@ -630,6 +660,10 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             doc(
                 "type",
                 "what `body` is, where `reply` does not say it: \"text/xml\", \"text/csv\"",
+            ),
+            doc(
+                "headers",
+                "the headers of an answer, each under its name in small letters: `r.headers?.get(\"etag\")`",
             ),
         ],
         choices: vec![],

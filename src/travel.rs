@@ -208,6 +208,51 @@ pub struct Forked {
     pub changed: Vec<(String, Value)>,
     /// With `--failed`: the steps that are tried again, by their path.
     pub again: Vec<String>,
+    /// What the run it came from did after that point and has no `undo` for.
+    pub stands: Vec<String>,
+}
+
+/// What a run did in the events it leaves behind that nothing puts right: it
+/// acted, and no `undo` stands after it. One `undo` answers for what is
+/// written above it in the same steps.
+fn stands(file: &File, evs: &[Value], kept: &[Value]) -> Vec<String> {
+    let kept: std::collections::HashSet<&str> =
+        kept.iter().filter_map(|e| e["k"].as_str()).collect();
+    let mut out: Vec<(&str, String)> = vec![];
+    let left = |e: &&Value| !e["k"].as_str().is_some_and(|k| kept.contains(k));
+    for e in evs.iter().filter(left) {
+        let (d, addr) = (&e["data"], e["addr"].as_str().unwrap_or(""));
+        let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+        let acts = |tool: &str| (file.contract(tool)).is_none_or(crate::taint::acts);
+        let what = match e["kind"].as_str().unwrap_or("") {
+            "undo.ready" => {
+                let steps = addr.rsplit_once('.').map_or("", |(before, _)| before);
+                let above = |a: &str| {
+                    let rest = a.strip_prefix(steps);
+                    rest.is_some_and(|r| steps.is_empty() || r.starts_with(['.', '[']))
+                };
+                out.retain(|(a, _)| !above(a));
+                continue;
+            }
+            "note.written" if d["per_run"] != true => format!("wrote `{}`", of("note")),
+            "memory.written" | "memory.forgotten" => {
+                format!("changed the memory `{}`", of("memory"))
+            }
+            "queue.put" => format!("added to `{}`", of("queue")),
+            "signal.emitted" => format!("said the signal `{}`", of("signal")),
+            "metric.posted" => format!("posted `{}`", of("metric")),
+            "tool.called" if acts(&of("tool")) => format!("called `{}`", of("tool")),
+            _ => continue,
+        };
+        let path = e["path"].as_str().unwrap_or("");
+        out.push((
+            addr,
+            format!("{path}: {what}, and no `undo` stands after it"),
+        ));
+    }
+    let mut said: Vec<String> = out.into_iter().map(|(_, s)| s).collect();
+    said.dedup();
+    said
 }
 
 /// Whether an event is of the step a person named: by its address, its path
@@ -553,6 +598,7 @@ pub fn cut(
             dropped,
             changed: vec![],
             again: paths,
+            stands: vec![],
         };
         return Ok((kept, done));
     }
@@ -680,7 +726,8 @@ pub fn cut(
         }
         _ => vec![],
     };
-    let mut kept: Vec<Value> = evs.into_iter().take(cut).collect();
+    let left = evs.split_off(cut.min(evs.len()));
+    let mut kept = evs;
     let mut data = json!({"from": from, "at": cut, "by": by, "of": total});
     // The hash of the line it goes on from: the new run's chain starts anew,
     // and this says which line of the old one it began after.
@@ -692,6 +739,7 @@ pub fn cut(
     }
     kept.extend(beside);
     let stood = kept.len();
+    let stands = stands(file, &left, &kept);
     let forked = named(&mut kept, id);
     if !now.is_empty() {
         data["set"] = Value::Array(now);
@@ -718,6 +766,7 @@ pub fn cut(
         dropped: total - stood,
         changed,
         again: vec![],
+        stands,
     };
     Ok((kept, done))
 }

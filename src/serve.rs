@@ -1802,12 +1802,10 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         }
         // Accepted by a server that stopped before it could begin it.
         if len == 0 {
-            let old = |p: &str| {
-                let at = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-                at.and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= crate::journal::ABANDONED)
-            };
-            if full && old(&launch_file(&journal)) {
+            if lock(&sweeper.active).contains(&id) {
+                still_begins(&journal);
+            } else if !lock(&sweeper.unbegun).contains_key(&id) && nobody_begins(&journal) {
+                println!("leash: run {id} was accepted by a server that is gone: beginning it");
                 spawn_run(sweeper, id, None);
             }
             continue;
@@ -2440,10 +2438,7 @@ fn journal_missed(
         "workflow": workflow, "inputs": inputs, "context": {}, "as": s.role, "origin": origin,
         "since": crate::inbox::now_ms(), "missed": format!("missed: {why}"),
     });
-    let tmp = format!("{}.tmp", launch_file(&path));
-    if crate::private::write(&tmp, launch.to_string()).is_ok()
-        && std::fs::rename(&tmp, launch_file(&path)).is_ok()
-    {
+    if keep_launch(&path, launch) {
         spawn_run(server, id.to_string(), None);
     }
 }
@@ -3532,7 +3527,12 @@ fn begin_ready(
                 its.iter().any(|id| crate::schedule::going(runs, id))
             }
         };
-        if busy || crate::pause::holds_workflow(runs, &wf).is_some() {
+        if busy {
+            continue;
+        }
+        // Let go of, it begins at once: nothing on the board will say so.
+        if crate::pause::holds_workflow(runs, &wf).is_some() {
+            next = Some(next.map_or(now + 2_000, |n| n.min(now + 2_000)));
             continue;
         }
         let tag = if server.tenant == "default" {
@@ -6552,7 +6552,7 @@ fn forked(server: &Arc<Server>, from: &str, path: &str, b: &Value) -> Result<Val
         "dropped": done.dropped, "changed": changed, "again": done.again});
     if instead {
         said["instead"] = json!(true);
-        said["not_undone"] = json!(crate::travel::not_undone(path));
+        said["not_undone"] = json!([done.stands, crate::travel::not_undone(path)].concat());
     }
     Ok(said)
 }
@@ -6798,10 +6798,7 @@ fn begin_as(
     if asked {
         go_ahead(server, id);
     }
-    let tmp = format!("{}.tmp", launch_file(&path));
-    if crate::private::write(&tmp, launch.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, launch_file(&path));
-    }
+    keep_launch(&path, launch);
     spawn_run(
         server,
         id.to_string(),
@@ -6867,6 +6864,54 @@ type Launch = (String, Value, Value, String, Value);
 /// Where what a run is begun with waits for its first line.
 fn launch_file(journal: &str) -> String {
     format!("{journal}.launch")
+}
+
+/// Keeps what an accepted run is begun with, and which server will begin it.
+fn keep_launch(journal: &str, mut with: Value) -> bool {
+    let (pid, host) = crate::journal::here();
+    with["by"] = json!({"pid": pid, "host": host});
+    let tmp = format!("{}.tmp", launch_file(journal));
+    crate::private::write(&tmp, with.to_string()).is_ok()
+        && std::fs::rename(&tmp, launch_file(journal)).is_ok()
+}
+
+/// How long ago a server last said that it has a run to begin.
+fn begins_since(file: &std::path::Path) -> Option<Duration> {
+    let at = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
+    at.elapsed().ok()
+}
+
+/// A run this server accepted still waits for a place: said each minute, for
+/// a server of another machine, which cannot see whether this one is there.
+fn still_begins(journal: &str) {
+    let file = launch_file(journal);
+    let file = std::path::Path::new(&file);
+    if begins_since(file).is_some_and(|a| a >= Duration::from_secs(60)) {
+        if let Ok(f) = std::fs::File::options().append(true).open(file) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+}
+
+/// Whether the server that accepted a run is gone, and the run not begun: no
+/// place was free yet, and no other server knows of it.
+fn nobody_begins(journal: &str) -> bool {
+    let file = launch_file(journal);
+    let file = std::path::Path::new(&file);
+    let Some(l) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return false;
+    };
+    let by = &l["by"];
+    let (Some(pid), Some(host)) = (by["pid"].as_u64(), by["host"].as_str()) else {
+        // Accepted by a version that did not say who.
+        return begins_since(file).is_some_and(|a| a >= crate::journal::ABANDONED);
+    };
+    // An earlier process may have had this one's number.
+    (pid as u32, host.to_string()) == crate::journal::here()
+        || crate::journal::there(pid as u32, host, file).is_none()
 }
 
 /// How long a run that was accepted and cannot begin (its tenant has no key
@@ -7015,6 +7060,11 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     lock(&server.starting).insert(id.clone(), wf.to_string());
                 }
                 let _ = crate::private::create_new(&path);
+                // This server's to begin from now on.
+                let (pid, host) = crate::journal::here();
+                if l["by"] != json!({"pid": pid, "host": host}) {
+                    keep_launch(&path, l.clone());
+                }
                 if let Some(who) = l["who"].as_str() {
                     lock(&server.starters).insert(id.clone(), who.to_string());
                 }
@@ -8897,6 +8947,7 @@ fn routed(
                 }
                 headers.push(("location", to.to_string()));
             }
+            headers.extend(endpoint::sent_on(&result["headers"]));
             let own = result["type"].as_str();
             if own.is_some_and(|t| !endpoint::media_type(t)) {
                 eprintln!("leash: `{}`: a run answered with the type {}: it is written as in \"text/xml\" or \"text/plain; version=0.0.4\"", e.path, result["type"]);

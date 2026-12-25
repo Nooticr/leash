@@ -261,7 +261,7 @@ main(order: Text? = none) {
 ```
 
 ```text
-main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it
+main.leash:2:19: `.upper` is read of a Text?, which may be none: read it with `?.upper`, say what stands for none with `??`, or `match` it and name what is there (`none => ..., it => it.upper`)
        2 |   let code = order.upper
          |                   ^^^^^^
 1 error(s): nothing was run

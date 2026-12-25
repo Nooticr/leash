@@ -84,6 +84,8 @@ struct Table {
     /// and until when it is good.
     found: HashMap<usize, Found>,
     asked: Option<(Instant, Instant)>,
+    /// What had been kept in this process by then (`inbox::rang`).
+    rang: u64,
 }
 
 pub(super) struct Looks<'s> {
@@ -158,6 +160,14 @@ impl<'a> Runtime<'a, '_> {
         let now = Instant::now();
         let wrote = self.case.wrote();
         let written = t.waiting.iter().any(|w| w.wrote != wrote);
+        // A signal or an answer was kept, for one of these or for another.
+        let rang = crate::inbox::rang();
+        if rang != t.rang && t.asked.is_none_or(|(_, good)| good <= now) {
+            t.rang = rang;
+            for w in t.waiting.iter_mut() {
+                w.look = w.look.min(now);
+            }
+        }
         if !written && !t.waiting.iter().any(|w| w.look <= now) {
             return None;
         }
@@ -222,7 +232,9 @@ impl<'a> Runtime<'a, '_> {
             }
             let now = Instant::now();
             let next = t.waiting.iter().map(|w| w.look.max(now) - now).min();
-            let nap = next.map_or(MOST, |n| n.clamp(Duration::from_millis(5), MOST));
+            let nap = next.map_or(MOST, |n| {
+                n.clamp(Duration::from_millis(5), crate::inbox::RINGS)
+            });
             drop(looks.bell.wait_timeout(t, nap));
         }
         None

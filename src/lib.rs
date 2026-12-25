@@ -169,6 +169,7 @@ pub mod tried_again;
 pub mod tune;
 pub mod types;
 pub mod ucp;
+pub mod unasked;
 pub mod unchecked;
 pub mod unrecorded;
 pub mod unsaid;
@@ -2220,6 +2221,15 @@ impl Program {
     /// warns of.
     pub fn loss_warnings(&self) -> Vec<String> {
         losses::warnings(&self.file)
+            .into_iter()
+            .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
+            .collect()
+    }
+
+    /// The calls that `autonomy: ask` does not hold: what `leash check` warns
+    /// of.
+    pub fn unasked_warnings(&self) -> Vec<String> {
+        unasked::warnings(&self.file)
             .into_iter()
             .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
             .collect()

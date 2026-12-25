@@ -85,6 +85,30 @@ workflow beside() -> Text {
   return out
 }
 
+workflow esc() -> Text {
+  access { run: [owner]  decide: [owner] }
+  x = race {
+    call run_shell(script: "sleep 6; echo slept") -> out: Text
+    yield out
+  } or {
+    wait for signal go -> heard
+    yield "stopped: {heard}"
+  } or {
+    ask owner -> said: Text { label: "Stop?" }
+    yield "told: {said}"
+  }
+  return x
+}
+
+workflow listens() -> Text {
+  access { run: [owner]  decide: [owner] }
+  parallel {
+    call run_shell(script: "sleep 6; echo slept") -> out: Text
+    wait for signal go timeout 1h -> heard
+  }
+  return "{out.trim} {heard ?? "nothing"}"
+}
+
 workflow deadline() -> Text {
   access { run: [owner]  decide: [owner] }
   ask owner -> go: Approval { label: "Go?"  timeout 2s then abort }
@@ -1437,6 +1461,101 @@ fn the_runs_of_a_server_that_dies_are_taken_up_by_another() {
         !b.log().contains(&format!("run {asked} was left")),
         "{}",
         b.log()
+    );
+}
+
+/// A server that dies has accepted more than it had begun. The other begins
+/// those too, with what they were accepted with, and none that the living one
+/// still has in hand.
+#[test]
+fn what_a_server_that_dies_had_accepted_is_begun_by_another() {
+    let dir = project("accepted");
+    let runs = dir.join("runs");
+    let env = [("LEASH_SWEEP_SECS", "1"), ("LEASH_RESCAN_SECS", "600")];
+    let mut a = serve(&dir, &runs, &["--max-runs", "1"], &env);
+    let b = serve(&dir, &runs, &["--max-runs", "2"], &env);
+    let first = start(&a, "slow", json!({"secs": "60"}));
+    until_state(&a, &first, "running");
+    let left: Vec<String> = (0..4)
+        .map(|i| start(&a, "echo", json!({"word": format!("w{i}")})))
+        .collect();
+    // While the first lives, they are its own: it has no place for them yet.
+    std::thread::sleep(Duration::from_millis(2500));
+    for id in &left {
+        let len = std::fs::metadata(runs.join(format!("{id}.jsonl"))).unwrap();
+        assert_eq!(len.len(), 0);
+    }
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    for (i, id) in left.iter().enumerate() {
+        let v = until_state(&b, id, "done");
+        assert_eq!(v["output"], json!(format!("echo w{i}")), "{v}");
+        let k = kinds(&runs.join(format!("{id}.jsonl")));
+        assert_eq!(k.iter().filter(|k| *k == "run.started").count(), 1);
+        assert!(!runs.join(format!("{id}.jsonl.launch")).exists());
+        let said = format!("run {id} was accepted by a server that is gone");
+        assert_eq!(b.log().matches(&said).count(), 1, "{}", b.log());
+    }
+}
+
+/// What is said to a run while a step of it is at work is heard at once by
+/// the way, or the branch, that waits for it: not at its next look, which is
+/// two seconds away by then.
+#[test]
+fn what_is_said_beside_work_is_heard_at_once() {
+    let dir = project("at-once");
+    let runs = dir.join("runs");
+    let s = serve(&dir, &runs, &[], &[]);
+    let now = || {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        t.unwrap().as_millis() as u64
+    };
+    let when = |id: &str, kind: &str| -> Option<u64> {
+        let text = std::fs::read_to_string(runs.join(format!("{id}.jsonl"))).ok()?;
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|e| e["kind"] == kind)?["ts"]
+            .as_u64()
+    };
+    let raced = start(&s, "esc", json!({}));
+    let told = start(&s, "esc", json!({}));
+    let beside = start(&s, "listens", json!({}));
+    // Long enough for the looks to be far apart.
+    std::thread::sleep(Duration::from_millis(2600));
+    let ask = until_state(&s, &told, "waiting")["pending"][0]["id"].clone();
+    let answered = now();
+    let url = s.url(&format!("/runs/{told}/answers"));
+    let (code, body, _) = call(
+        "POST",
+        &url,
+        &[],
+        Some(json!({"ask": ask, "answer": "provide", "value": "enough", "as": "owner"})),
+    );
+    assert_eq!(code, 200, "{body}");
+    let at = now();
+    let (code, body, _) = call(
+        "POST",
+        &s.url("/signals"),
+        &[],
+        Some(json!({"signal": "go", "value": "esc", "as": "owner"})),
+    );
+    assert_eq!(code, 201, "{body}");
+    // What was at work is let end, and only then does each run.
+    let v = until_state(&s, &told, "done");
+    assert_eq!(v["output"], json!("told: enough"));
+    assert!(when(&told, "race.won").unwrap() - answered < 900, "{v}");
+    let v = until_state(&s, &raced, "done");
+    assert_eq!(v["output"], json!("stopped: esc"));
+    for id in [&raced, &beside] {
+        let heard = when(id, "signal.received").unwrap_or_else(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            when(id, "signal.received").expect("heard")
+        });
+        assert!(heard - at < 900, "{} ms", heard - at);
+    }
+    assert_eq!(
+        until_state(&s, &beside, "done")["output"],
+        json!("slept esc")
     );
 }
 

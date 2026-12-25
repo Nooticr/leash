@@ -2696,9 +2696,14 @@ impl<'s> Parser<'s> {
                         "[crm.find]"
                     }
                 ));
+            } else if self.is_kw("suspend") || self.is_kw("pass") || self.is_kw("release") {
+                let w = self.written();
+                return self.stop(&format!(
+                    "`{w}` is a setting of a question (`ask clerk -> paid: Approval {{ timeout 1d then abort  suspend up to 5d }}`): what a line `approve tool_call` says of time is `timeout 1d`, and no answer by then is a no"
+                ));
             } else {
                 return Err(format!(
-                    "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
+                    "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `limit tokens 250000`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
                 ));
             }
             self.eat_sym(",");
@@ -4556,13 +4561,18 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "sql"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     self.request_of(&mut t)?;
                 } else if self.resource(&mut t, api)? {
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
+                } else if api
+                    && matches!(self.peek(), Tok::Ident(w) if w == "header" || w == "headers")
+                    && matches!(self.peek_n(1), Tok::Sym("{"))
+                {
+                    return self.stop(&format!("a header of the call is an input that says so: `tool {}(etag: Text as header \"If-Match\") ...`. One that every tool of the `api` sends stands beside its `url`: `headers {{ \"Accept-Language\": \"fr\" }}`", t.name));
                 } else {
                     break;
                 }
@@ -4661,7 +4671,12 @@ impl<'s> Parser<'s> {
             t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
             return Ok(true);
         }
-        if !api && matches!(word.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+        if !api
+            && matches!(
+                word.as_str(),
+                "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+            )
+        {
             return Err(format!(
                 "line {line}: tool `{}`: a request (`{word} \"/path\"`) is for a tool of an `api {{ url: ... }}`; this set is an MCP server, which has its own tools, and gives what it holds by its address (`resource \"docs://{{name}}\"`)",
                 t.name
@@ -5315,7 +5330,16 @@ impl<'s> Parser<'s> {
                     (Tok::Ident(v), Tok::Sym(")" | ",")) => {
                         format!("`{called}({v}: {v})`, not `{called}({v})`")
                     }
-                    _ => format!("`{called}(id: \"7\")`, not `{called}(\"7\")`"),
+                    // The names it has, where the workflow stands above.
+                    (Tok::Str(_) | Tok::Int(_), _) => {
+                        let name = self.first_input(&called).unwrap_or("name");
+                        let given = self.written();
+                        format!("`{called}({name}: {given})`, not `{called}({given})`")
+                    }
+                    _ => {
+                        let name = self.first_input(&called).unwrap_or("name");
+                        format!("`{called}({name}: ...)`, not `{called}(...)`")
+                    }
                 };
                 return self.stop(&format!(
                     "each value is given by the name of its input: {how}"
@@ -9907,7 +9931,14 @@ impl<'s> Parser<'s> {
             } else {
                 TokenSide::Both
             };
-            return Ok(Policy::LimitTokens(side, self.int()?, line));
+            let n = self.int()?;
+            let tail = self.limit_tail(line)?;
+            if tail.0.is_some() || tail.2.is_some() || tail.3.is_some() || tail.4 {
+                return Err(format!(
+                    "line {line}: tokens are counted for one run (`limit tokens 250000`): over a window, for an agent or for a key, what is limited is `turns` or `money`"
+                ));
+            }
+            return Ok(Policy::LimitTokens(side, n, line));
         }
         if let Some(which) = self.run_limit_word() {
             // `limit steps 50000000`, `limit rounds unlimited`.
@@ -9949,7 +9980,7 @@ impl<'s> Parser<'s> {
             return Ok(counted(Counting::Money(currency, text), micros, tail));
         }
         Err(format!(
-            "line {line}: a limit is on `tool_call set.tool to N`, `total set.tool.input to N`, `turns N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`, and may go on with `per hour`, `per customer(input)` or `for agent`"
+            "line {line}: a limit is on `tool_call set.tool to N`, `total set.tool.input to N`, `turns N`, `tokens N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`, and may go on with `per hour`, `per customer(input)` or `for agent`"
         ))
     }
 
@@ -10623,8 +10654,16 @@ impl<'s> Parser<'s> {
 
     /// Actions up to the closing brace, which is left for the caller.
     fn actions(&mut self) -> PResult<Vec<Action>> {
+        self.actions_up_to(&[])
+    }
+
+    /// The same, where the settings of what they stand in may follow.
+    fn actions_up_to(&mut self, settings: &[&str]) -> PResult<Vec<Action>> {
         let mut v = vec![];
         while !self.is_sym("}") {
+            if !v.is_empty() && settings.iter().any(|w| self.is_kw(w)) {
+                break;
+            }
             if self.eat_kw("then") {
                 continue;
             }
@@ -10705,6 +10744,12 @@ impl<'s> Parser<'s> {
                 }
                 self.expect_sym("}")?;
                 v.push(Action::Ask(role, msg, choices));
+            } else if self.is_kw("emit") {
+                let line = self.line();
+                match self.step_emit(&mut 0, line)? {
+                    Step::Emit(e) => v.push(Action::Emit(e)),
+                    _ => unreachable!(),
+                }
             } else if self.eat_kw("abort") {
                 v.push(Action::Abort);
             } else if self.eat_kw("skip") {
@@ -10719,7 +10764,7 @@ impl<'s> Parser<'s> {
                 v.push(Action::Call(tool));
             } else {
                 return self.err(
-                    "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
+                    "expected `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`",
                 );
             }
         }
@@ -14796,7 +14841,11 @@ impl<'s> Parser<'s> {
                     };
                     return self.stop(&habits::nobody_answered(&word, &d));
                 }
-                a.timeout = Some((d, self.actions()?));
+                const SETTINGS: [&str; 13] = [
+                    "label", "show", "ensure", "teaches", "early", "priority", "due", "timeout",
+                    "else", "pass", "release", "suspend", "begin",
+                ];
+                a.timeout = Some((d, self.actions_up_to(&SETTINGS)?));
             } else if self.is_kw("else") && a.backup.is_none() {
                 // `else admin after 4h`: who else is asked, once that time passed.
                 self.bump();
@@ -15135,6 +15184,14 @@ impl<'s> Parser<'s> {
         let start = self.toks[self.pos].start;
         let e = self.expr()?;
         let end = self.toks[self.pos - 1].end;
+        // `where a == 1 and b == 2`
+        for (w, sign) in [("and", "&&"), ("or", "||")] {
+            if self.is_kw(w) && !matches!(self.peek_n(1), Tok::Sym("{")) {
+                return self.stop(&format!(
+                    "two conditions are joined by `{sign}`, not `{w}`: `a == 1 {sign} b == 2`"
+                ));
+            }
+        }
         Ok((e, self.src[start..end].to_string()))
     }
 
@@ -15406,6 +15463,12 @@ impl<'s> Parser<'s> {
                     if self.is_sym("[") && self.toks[self.pos - 1].end == self.toks[self.pos].start
                     {
                         self.expect_sym(")")?;
+                    }
+                    if matches!(args.last(), Some(Arg::Lambda(..))) {
+                        // `x => x with { a: 2 }`, `x => x.a and x.b`
+                        if let Some(why) = self.after_value() {
+                            return self.stop(why);
+                        }
                     }
                     self.eat_sym(",");
                 }

@@ -1661,6 +1661,27 @@ before: no check, value or instruction is left out.
   the other three describe no request a tool can make.
 - **An input says what the service calls it, and where it goes:** `size: Int as "page[size]"`, `dry: Bool as query "dry_run"` in a `post`, `etag: Text as header "If-Match"`.
   Headers were fixed texts for the whole `api`. `as parts` sends a form in parts without a file in it.
+- **The whole of a reply has its headers, and a tool may ask for nothing else.** `HttpReply` has `headers`: `r.headers?.get("x-total-count")`. A tool may be a `head` or an
+  `options`. A redirect is an answer to a tool `-> HttpReply`, and to one that says `fails 302 as ok`. A route's workflow gives headers with its reply: `etag`, `retry-after`,
+  `content-disposition` and six more are sent.
+- **A hook says a signal.** `on error { emit trouble(failure_reason) }`, and in `before`, `after`, `on event` and `on finalize`: one workflow can hear of every failure of a program.
+  `on event queue.aside` is played by the workflow whose failure set the item aside; it never was.
+
+**What the readers of the seventeenth outside round found.** Some of these are in 2.8.0 too.
+
+- *Runs that waited longer than they had to.* A run that a server had accepted and not begun when it died is begun by another server of the same folder, where it waited for the
+  first to come back. A signal, or a person's answer, is heard at once in a run that is at work beside its `wait`; it was heard when that work ended. Work that came while its
+  workflow was paused is begun soon after it goes on, not a minute later.
+- *Said wrongly.* A question passed on from a clerk to a manager and refused says "rejected by manager", where it said clerk. A run that is replaced (`fork --instead yes`) names
+  what it had done after that point and nothing puts right, not only the `undo`s that failed.
+- *Refused wrongly.* A waiting run whose `isolated` loop had set an item aside can be moved to a new version. `["check"] + ["store"]` is a list of the few texts asked for. A
+  question's settings may stand after its `timeout`. Two tasks of one name may be in one program where one of them hands over. `limit tokens 200000 per run` is what `limit tokens 200000` says.
+- *A task that reads a memory* finds what the run first read of it after a restart too, as it did in a run that never stopped.
+- *In tests.* A `watch` remembers what it had seen from one `run` of a test to the next, as it does for real. `given past = [...]` gives the work of several people. A field that is
+  `Json` is read in an `expect` as in a workflow.
+- **`leash check` warns of a `call` that acts in a workflow that says `autonomy: ask`**, where nobody was asked. `autonomy` holds tasks, and the book read as if it held every step.
+- *Messages.* Over a dozen name what was meant: `and` for `&&`, `x with { ... }`, `until` reading the round, a topic of a broker, `notes` inside a workflow, headers after a path, a call
+  that leaves out the names of its inputs.
 
 ## 2.8.0 (2026-12-22)
 

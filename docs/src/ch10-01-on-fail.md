@@ -814,6 +814,7 @@ The actions a hook may hold are:
 | `log <word>` | a line on the journal (`hook.fired`) |
 | `notify <role> ["<message>"]` | tell the people of a role |
 | `call <handler>` | send a POST to your application, through a declared `handlers` block |
+| `emit <signal>(<value>)` | say a [signal](ch11-01-signals.md): who listens to it is begun. Not in `on cancel` nor `on fail` |
 
 Here is the welcome note with every kind of hook:
 
@@ -887,7 +888,7 @@ Each hook has its own reason to exist:
   does not exist is refused. It does not see the run begin or end: the next
   three hooks are for that.
 - **`on error`** plays when the workflow ends failed. It observes the
-  failure; it does not turn it into a success.
+  failure; it does not turn it into a success. `failure_reason` has the words of it.
 - **`on finalize`** plays whenever the workflow ends, done, failed or
   stopped: the place to archive or release what the run held.
 - **`on cancel`** plays when someone stops the run while this workflow is
@@ -909,6 +910,39 @@ an event brings is read there. The call is written on the journal first, so it
 leaves at most once per run, however often the run is played. A handler that answers
 with an error is an event of its own (`handler.failed`), not a failure of
 the run. [Tools](ch08-01-declaring.md) shows how handlers are declared.
+
+One channel for all that goes wrong in a program is a signal that each workflow says
+when it fails, and one workflow that listens:
+
+*Listing 10-16a: every failure on one channel (main.leash)*
+
+```leash
+use roles { owner, support }
+
+type Trouble { order: Text, why: Text }
+signal trouble: Trouble
+
+workflow deliver(order: Text, street: Text) -> Text {
+  on error { emit trouble(Trouble { order: order, why: failure_reason }) }
+  if street == "" { fail "order {order} has no street" }
+  return "sent to {street}"
+}
+
+workflow heard(t: Trouble) -> Text {
+  on signal trouble as support
+  notify support "{t.order}: {t.why}"
+  return t.why
+}
+
+test "a failure is said on the channel" {
+  run deliver(order: "o-7", street: "") as owner
+  expect failed "has no street"
+  expect emitted trouble(order: "o-7", why: "order o-7 has no street") 1 times
+}
+```
+
+The signal is said once, and the run fails as it would have. Where the reason is a stranger's text (a tool that is
+`untrusted` failed), it is untrusted in the signal too, and `heard` could not hand it to an agent that acts.
 
 `gate` is also written among the hooks: it is a condition every matching tool
 call must meet, and it is covered with the other checks on tools in

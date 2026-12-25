@@ -322,6 +322,17 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
     let mut lines = text.lines();
     let pid = lines.next()?.trim().parse::<u32>().ok()?;
     let host = lines.next().unwrap_or("").trim().to_string();
+    there(pid, &host, path)
+}
+
+/// Who took what a file of the folder is about in hand: this process.
+pub(crate) fn here() -> (u32, String) {
+    (std::process::id(), machine())
+}
+
+/// The process `pid` of `host`, where it is still there and has in hand what
+/// the file at `path` is about. Of its own files a process knows better.
+pub(crate) fn there(pid: u32, host: &str, path: &std::path::Path) -> Option<String> {
     let who = format!(
         "process {pid}{}",
         if host.is_empty() {
@@ -1859,6 +1870,8 @@ impl Journal {
             }
             data
         });
+        // A run at work that waits for it beside is told.
+        crate::inbox::ring();
         Ok(())
     }
 

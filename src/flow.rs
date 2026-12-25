@@ -319,6 +319,19 @@ impl<'f> Walk<'f> {
             }
         }
         self.steps(&b.steps, &at);
+        for e in b.hooks.iter().flat_map(Hook::says) {
+            self.said(e, at.top);
+        }
+    }
+
+    /// What a signal sends goes to each workflow it begins.
+    fn said(&mut self, em: &'f crate::ast::Emit, top: &str) {
+        let from = self.from(&em.value, top, em.line);
+        for (listener, _) in self.f.listeners(&em.signal) {
+            if let Some(p) = listener.params.first() {
+                self.give((listener.name.clone(), p.name.clone()), from.clone());
+            }
+        }
     }
 
     fn steps(&mut self, steps: &'f [Step], at: &At<'f>) {
@@ -385,14 +398,7 @@ impl<'f> Walk<'f> {
                     }
                 }
                 Step::Break(_) | Step::Continue(_) => {}
-                Step::Emit(em) => {
-                    let from = self.from(&em.value, top, em.line);
-                    for (listener, _) in self.f.listeners(&em.signal) {
-                        if let Some(p) = listener.params.first() {
-                            self.give((listener.name.clone(), p.name.clone()), from.clone());
-                        }
-                    }
-                }
+                Step::Emit(em) => self.said(em, top),
                 Step::Keep(k) if k.later_signals().next().is_some() => {
                     for (signal, value) in k.later_signals() {
                         let from = self.from(value, top, k.line);

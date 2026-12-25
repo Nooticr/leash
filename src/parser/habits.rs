@@ -35,7 +35,7 @@ pub(super) const STEPS: [&str; 28] = [
 ];
 
 /// The first words of what a file declares, for the same.
-const ITEMS: [&str; 26] = [
+const ITEMS: [&str; 30] = [
     "import",
     "let",
     "agent",
@@ -62,6 +62,10 @@ const ITEMS: [&str; 26] = [
     "knowledge",
     "queue",
     "lock",
+    "api",
+    "notes",
+    "webhook",
+    "session",
 ];
 
 /// How the rounds of a loop are played side by side.
@@ -576,6 +580,17 @@ impl Parser<'_> {
             "retry" | "abort" | "escalate" | "backoff" => {
                 format!("`{w}` is no step, but an action of an `on fail {{ ... }}`")
             }
+            "notes" | "memory" | "queue" | "session"
+                if matches!(next, Tok::Ident(_) | Tok::Sym("{")) =>
+            {
+                format!(
+                    "`{w}` is declared at the top of a file, outside `main` and every workflow{}",
+                    match w {
+                        "notes" => " (`notes case per run { shut: Bool = false }`, for a run's own); the notes of one workflow stand among its first lines, `notes { runs: Int = 0 }`",
+                        _ => "",
+                    }
+                )
+            }
             "fn" | "type" | "enum" | "rule" | "trait" | "impl" | "test" | "eval" | "policy" => {
                 format!("`{w}` is declared at the top of a file, outside `main` and every workflow")
             }
@@ -890,6 +905,21 @@ impl Parser<'_> {
         &self.src[t.start..t.end]
     }
 
+    /// The first thing a workflow of this file says it takes.
+    pub(super) fn first_input(&self, name: &str) -> Option<&str> {
+        self.toks.windows(4).find_map(|t| {
+            let [kind, of, open, first] = t else {
+                return None;
+            };
+            let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
+            let one = (is(&kind.tok, "workflow") || is(&kind.tok, "tool")) && is(&of.tok, name);
+            match (&open.tok, &first.tok) {
+                (Tok::Sym("("), Tok::Ident(input)) if one => Some(input.as_str()),
+                _ => None,
+            }
+        })
+    }
+
     /// The word this file declares the name being read with (`task`, `fn`).
     fn declared_as(&self) -> Option<&str> {
         self.toks
@@ -973,7 +1003,7 @@ impl Parser<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn no_item<T>(&self) -> PResult<T> {
-        const EXPECTED: &str = "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`";
+        const EXPECTED: &str = "expected a declaration: `use`, `import`, `let`, `type`, `enum`, `trait`, `impl`, `fn`, `rule`, `agent`, `team`, `tools`, `api`, `handlers`, `signal`, `webhook`, `queue`, `memory`, `notes`, `knowledge`, `lock`, `policy`, `task`, `workflow`, `main`, `test` or `eval`";
         let w = match self.peek() {
             Tok::Ident(_) => self.written(),
             Tok::Sym("/") if matches!(self.peek_n(1), Tok::Sym("*")) => {
@@ -991,6 +1021,8 @@ impl Parser<'_> {
             "var" | "val" | "const" => format!(
                 "there is no `{w}`: a value for the whole file is an `fn` that takes nothing, `fn most() -> Int {{ 30 }}`"
             ),
+            // `signal lit: Light from "kafka://host/topic"`
+            "from" if matches!(self.peek_n(1), Tok::Str(_)) => "what comes from elsewhere is sent to the server, which says the signal: `POST /signals`, or a workflow with a `route` or a `webhook` that says `emit` of it. A program reads no broker's topic itself: what does (a small bridge, or the broker's own push to an address) sends each message on".into(),
             "from" | "include" | "require" | "using" => format!(
                 "there is no `{w}`: every `.leash` file of the program's folder is read with it, and what `tasks/email.leash` makes public is `tasks::email::send`"
             ),

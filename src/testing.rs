@@ -143,7 +143,7 @@ type Open = Arc<Mutex<HashMap<String, Result<Vec<usize>, String>>>>;
 fn as_a_service(said: String) -> String {
     let status = said.split(|c: char| !c.is_ascii_digit()).next();
     match status.and_then(|d| d.parse::<u16>().ok()) {
-        Some(400..=599) if said.len() == 3 || said[3..].starts_with([' ', ':']) => {
+        Some(300..=599) if said.len() == 3 || said[3..].starts_with([' ', ':']) => {
             format!("HTTP {said}")
         }
         _ => said,
@@ -364,6 +364,8 @@ fn not_so_many(who: &str, did: &str, count: usize, want: usize) -> String {
     };
     match want {
         0 => is,
+        // One is what is wanted where no number is said.
+        1 if count == 0 => is,
         n => format!("{is}, and not {}", times(n)),
     }
 }
@@ -1180,8 +1182,9 @@ impl Host for TestHost<'_> {
             TestStep::Given(n, e) if n == name => eval_in(self.file, e, &Value::Null).ok(),
             _ => None,
         })?;
+        // The list is one answer: all of it is used.
         let mut asked = self.asked.lock().unwrap();
-        *asked.entry(format!("given\u{0}{name}")).or_default() += 1;
+        asked.insert(format!("given\u{0}{name}"), usize::MAX);
         Some(said)
     }
 
@@ -2025,6 +2028,8 @@ struct World {
     timed: bool,
     /// What the run before this one put on record.
     above: Vec<Value>,
+    /// What the program's `watch` lines have seen, in one run as in the next.
+    watched: Arc<crate::events::MemorySeen>,
 }
 
 /// A run of the test that waited when the next one began. It goes on as a
@@ -2895,8 +2900,8 @@ fn play_run<'f>(
     let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
     let stopper = crate::host::Stopper::new();
-    // Signals the test sends, and what its watchers have seen, last as long
-    // as the test: each walk of the run is a look at the same inbox.
+    // Signals the test sends last as long as the test: each walk of the run
+    // is a look at the same inbox.
     let own_inbox = Arc::new(crate::inbox::MemoryInbox::new());
     let inbox = Arc::new(Beside {
         own: own_inbox.clone(),
@@ -2913,7 +2918,7 @@ fn play_run<'f>(
         .iter()
         .map(|a| a.journal.events.len())
         .collect();
-    let watched = Arc::new(crate::events::MemorySeen::new());
+    let watched = world.watched.clone();
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     let played = world.played.clone();

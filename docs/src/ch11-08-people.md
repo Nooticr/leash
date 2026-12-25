@@ -430,7 +430,7 @@ test "a clerk prepares it, and a director signs" {
 ```
 
 Ana has the question on her worklist, takes it, and keeps a draft with it. Her answer is refused, and the refusal names who may give it. Eva
-finds the draft and answers. The question has to be put to one of the roles that may answer it.
+finds the draft and answers. The question may be put to clerks alone, as long as one of them can pass it to a person who may answer: `pass` finds her among the people of the program.
 
 ## Who the people are
 

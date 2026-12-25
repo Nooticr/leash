@@ -365,7 +365,7 @@ draft at the writer:
 
 ```bash
 $ curl -s -X POST http://127.0.0.1:7741/members/writer/runs \
-    -H 'Content-Type: application/json' -d '{"workflow":"write","input":{"title":"Spring menu"}}'
+    -H 'Content-Type: application/json' -d '{"workflow":"write","inputs":{"title":"Spring menu"}}'
 {"id":"r1a27620dda2000","workflow":"write","plan":"2ccc95e217cd0d5385cc0eaf9df031cacbe993587675545fa39b407a378cb47f"}
 ```
 

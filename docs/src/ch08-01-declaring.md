@@ -42,7 +42,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
+  tool <name>(<input>: <type> [= <default>], ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete|head|options> "<path>" "<description>"
   ...
 }
 ```
@@ -441,7 +441,7 @@ tool <name>(<input>: <type>, ...) [-> <type>] [once [by <input>]] [acts | reads]
   [fails <status or "words"> as <kind | ok>]
 
 tool <name> {
-  [<get|post|put|patch|delete> "<path>"]
+  [<get|post|put|patch|delete|head|options> "<path>"]
   describe: "<description>"
   input  { <input>: <type>, ... }
   output: <type>
@@ -892,9 +892,20 @@ call book(day: day) -> r: HttpReply
 if r.status == 422 { say "Not that day: {r.body}" }
 ```
 
-`HttpReply` has the `status`, the `body` as a text, its `type`, and where it leads (`location`). Any `4xx` is then an
-answer. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails,
+`HttpReply` has the `status`, the `body` as a text, its `type`, where it leads (`location`), and its `headers`, whose names
+are in small letters: `r.headers?.get("x-total-count")`, `r.headers?.get("etag")`. A cookie the service would set is left out. Any `4xx` is then an
+answer, and so is a redirect, which is not followed. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails,
 unless a line says otherwise (`fails 500 as ok`).
+
+A `head` asks for the headers alone, and an `options` what may be asked at an address. A `head` has no body to be read
+as anything else, so its tool is always `-> HttpReply`. Both only read:
+
+```leash,fragment
+tool there(id: Int) -> HttpReply  head "/photos/{id}"  "Whether there is a photo, and how large."
+
+call there(id: 7) -> r: HttpReply
+say r.headers?.get("content-length") ?? "no size given"
+```
 
 ## A tool server: `tools`
 

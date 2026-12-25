@@ -109,17 +109,47 @@ pub(crate) struct Reply {
     session: Option<String>,
 }
 
-/// An answer whole, for a tool `-> HttpReply`: its status, what it says and
-/// what kind of thing that is. A key that a service sends back is masked.
+/// An answer whole, for a tool `-> HttpReply`: its status, what it says,
+/// what kind of thing that is and its headers. A key that a service sends
+/// back is masked.
 fn whole_reply(r: ureq::Response) -> Result<Value, String> {
-    let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
-    let (status, location, kind) = (r.status(), of("location"), of("content-type"));
+    let head = Head::of(&r);
     let body = r.into_string().map_err(|e| e.to_string())?;
-    Ok(reply_of(status, &body, location, kind))
+    Ok(head.with(&body))
 }
 
-fn reply_of(status: u16, body: &str, location: Value, kind: Value) -> Value {
-    json!({"status": status, "body": crate::redact::text(body), "location": location, "type": kind})
+/// The part of an answer that comes before its body.
+struct Head {
+    status: u16,
+    location: Value,
+    kind: Value,
+    headers: serde_json::Map<String, Value>,
+}
+
+impl Head {
+    fn of(r: &ureq::Response) -> Head {
+        let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
+        let mut headers = serde_json::Map::new();
+        for name in r.headers_names() {
+            // A cookie signs its bearer in: it is no part of a record.
+            if name == "set-cookie" {
+                continue;
+            }
+            let said = crate::redact::text(&r.all(&name).join(", "));
+            headers.insert(name, Value::String(said));
+        }
+        Head {
+            status: r.status(),
+            location: of("location"),
+            kind: of("content-type"),
+            headers,
+        }
+    }
+
+    fn with(self, body: &str) -> Value {
+        json!({"status": self.status, "body": crate::redact::text(body), "location": self.location,
+            "type": self.kind, "headers": self.headers})
+    }
 }
 
 /// The body of an answer as the value it is: JSON where it is that, else a
@@ -624,7 +654,7 @@ impl LiveHost {
             _ => None,
         };
         let method = tool.method.to_uppercase();
-        let in_query = whole.is_some() || matches!(method.as_str(), "GET" | "DELETE");
+        let in_query = whole.is_some() || tool.bodiless();
         let mut url = given.clone().unwrap_or_else(|| {
             let joined = if path.contains('?') { "&" } else { "?" };
             match own {
@@ -788,6 +818,18 @@ impl LiveHost {
                             .filter(|_| method == "GET" && hops < crate::web::MOST_HOPS)
                             .and_then(|r2| Some((r2, r.header("location")?)));
                         let Some((held, to)) = next else {
+                            // Not followed, and read: the program takes the
+                            // whole reply, or says that this one is fine.
+                            if crate::endpoint::gives_reply(tool.output.as_ref()) {
+                                return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
+                            }
+                            let code = r.status();
+                            let kind = r.header("content-type").unwrap_or("").to_string();
+                            let text = r.into_string().unwrap_or_default();
+                            if crate::failure::done(Some(code), &text, &tool.fails) {
+                                let text = crate::redact::text(&text);
+                                return Ok(value_of(text, &kind, tool.output.as_ref()));
+                            }
                             return Err(why);
                         };
                         url = crate::web::next(held, &url, to)?;
@@ -912,16 +954,15 @@ impl LiveHost {
                         .and_then(|v| v.parse::<u64>().ok())
                         .map(|w| format!(" (retry after {w}s)"))
                         .unwrap_or_default();
-                    let of = |h: &str| r.header(h).map_or(Value::Null, |v| json!(v));
-                    let (kind, location) = (of("content-type"), of("location"));
+                    let head = Head::of(&r);
                     let text = r.into_string().unwrap_or_default();
                     // `fails 409 as ok`: that is the answer, whole.
                     if crate::failure::done(Some(code), &text, &tool.fails) {
                         if crate::endpoint::gives_reply(tool.output.as_ref()) {
-                            return Ok(reply_of(code, &text, location, kind));
+                            return Ok(head.with(&text));
                         }
                         let text = crate::redact::text(&text);
-                        let kind = kind.as_str().unwrap_or("");
+                        let kind = head.kind.as_str().unwrap_or("");
                         return Ok(value_of(text, kind, tool.output.as_ref()));
                     }
                     let short = cut(&text);

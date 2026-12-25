@@ -210,6 +210,22 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// How often this process has kept a signal or an answer: a run at work in it
+/// that waits for one beside looks as soon as there is one, and need not read
+/// its files again and again.
+static RANG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn ring() {
+    RANG.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn rang() -> u64 {
+    RANG.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// How long a run that waits beside its work rests between two looks at that.
+pub(crate) const RINGS: std::time::Duration = std::time::Duration::from_millis(40);
+
 /// An inbox that lives as long as the engine that holds it.
 #[derive(Default)]
 pub struct MemoryInbox(Mutex<Vec<Signal>>);
@@ -397,6 +413,7 @@ impl Inbox for FileInbox {
         let _ = std::fs::remove_file(&tmp);
         match linked {
             Ok(()) => {
+                ring();
                 self.tidy();
                 Ok(true)
             }

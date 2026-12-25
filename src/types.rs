@@ -188,12 +188,22 @@ fn written(e: &Expr) -> Option<Vec<String>> {
     // A branch that gives `none` gives no text: the value is one of the
     // others', or none.
     fn branch(e: &Expr) -> Option<Vec<String>> {
-        if none_written(e) {
+        if none_written(e) || matches!(e, Expr::List(items) if items.is_empty()) {
             return Some(vec![]);
         }
         written(e)
     }
+    // A list, written out in one place or in several added together.
+    fn listed(e: &Expr) -> bool {
+        match e {
+            Expr::List(_) => true,
+            Expr::If(_, a, b) => listed(&a.value) && listed(&b.value),
+            Expr::Binary(a, "+", b) => listed(a) && listed(b),
+            _ => false,
+        }
+    }
     match e {
+        Expr::Binary(a, "+", b) if listed(e) => Some([branch(a)?, branch(b)?].concat()),
         Expr::List(items) if !items.is_empty() => items.iter().map(spelled).collect(),
         // Every branch a text written out: the value is one of them.
         Expr::If(_, a, b) => {
@@ -819,6 +829,14 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
         for set in &f.shared_notes {
             left.insert(set.name.clone(), Some(Type::Named(set.type_name())));
+        }
+        // Each queue, as the list of its items.
+        for q in &f.queues {
+            let item = q.item_type();
+            if f.type_decl(&item).is_some() {
+                let item = Box::new(Type::Named(item));
+                left.insert(q.name.clone(), Some(Type::List(item)));
+            }
         }
         // Each memory, as the list of what it holds.
         for m in &f.memories {
@@ -2144,7 +2162,11 @@ impl<'a> Typer<'a> {
                     (None, None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image | Type::Video | Type::Document | Type::Model3D | Type::File) => self.err(
                         line,
                         format!(
-                            "{what} is a text, where {} is expected: a {name} is one of {}, and a text could be anything",
+                            "{what} {} a text, where {} is expected: a {name} is one of {}, and a text could be anything",
+                            match g {
+                                Type::List(_) => "holds",
+                                _ => "is",
+                            },
                             article(inner_w),
                             crate::expr::one_of(&choices)
                         ),
@@ -3198,7 +3220,7 @@ impl<'a> Typer<'a> {
             self.err(
                 line,
                 format!(
-                    "`.{name}` is read of {}, which may be none: read it with `?.{name}`, say what stands for none with `??`, or `match` it",
+                    "`.{name}` is read of {}, which may be none: read it with `?.{name}`, say what stands for none with `??`, or `match` it and name what is there (`none => ..., it => it.{name}`)",
                     article(t)
                 ),
             );
@@ -3254,7 +3276,14 @@ impl<'a> Typer<'a> {
                 }
             }
             if let Some(decl) = self.decl(n).filter(|d| d.choices.is_empty()) {
-                if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
+                let own = decl.fields.iter().find(|(f, _)| f == name);
+                // What a test reads of an item says more than a run is given.
+                if self.tests && n.ends_with(".item") {
+                    if let Some(ty) = crate::keep::told_in_a_test(name, own.map(|(_, t)| t)) {
+                        return ty;
+                    }
+                }
+                if let Some((_, ty)) = own {
                     return Some(ty.clone());
                 }
                 if name != "exists" && crate::members::typed(name, t, 0).is_none() {
@@ -4218,7 +4247,17 @@ impl<'a> Typer<'a> {
                                     ),
                                 );
                             }
-                            if x == y || y.is_hole() {
+                            // Some of a few texts, and others written out
+                            // that are of them too: `steps + ["store"]`.
+                            let of_it = |t: &Type, e: &Expr| {
+                                let some = choices_of(t).zip(written(e));
+                                some.is_some_and(|(c, all)| all.iter().all(|s| c.contains(s)))
+                            };
+                            if **y == Type::Text && of_it(x, r) {
+                                a.clone()
+                            } else if **x == Type::Text && of_it(y, l) {
+                                b.clone()
+                            } else if x == y || y.is_hole() {
                                 a.clone()
                             } else if x.is_hole() {
                                 b.clone()
@@ -5716,6 +5755,16 @@ impl<'a> Typer<'a> {
         any(self, &format!("another {}", type_name(t)))
     }
 
+    /// What an `emit` sends is of its signal's type.
+    fn emitted(&mut self, e: &crate::ast::Emit, scopes: &Scopes) {
+        let got = self.expr(&e.value, scopes, &mut vec![], e.line);
+        if let Some(sig) = self.f.signal(&e.signal) {
+            self.member(&e.value, &Some(sig.ty.clone()), e.line);
+            let what = format!("what `emit {}` sends", e.signal);
+            self.fits(&got, &sig.ty, e.line, &what);
+        }
+    }
+
     fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
         // What a failure says of itself reads as text, under a name the
         // program has not taken.
@@ -5735,6 +5784,9 @@ impl<'a> Typer<'a> {
             }
             if let Action::Escalate(r) = a {
                 self.agent_ref(r, scopes);
+            }
+            if let Action::Emit(e) = a {
+                self.emitted(e, scopes);
             }
             if let Action::Kind(_, at, Some(w)) = a {
                 let t = self.expr(&w.cond, scopes, &mut vec![], *at);
@@ -7301,18 +7353,7 @@ impl<'a> Typer<'a> {
                 }
                 bind(scopes, &c.out_name, Some(c.out_type.clone()), None);
             }
-            Step::Emit(e) => {
-                let got = self.expr(&e.value, scopes, &mut vec![], e.line);
-                if let Some(sig) = self.f.signal(&e.signal) {
-                    self.member(&e.value, &Some(sig.ty.clone()), e.line);
-                    self.fits(
-                        &got,
-                        &sig.ty,
-                        e.line,
-                        &format!("what `emit {}` sends", e.signal),
-                    );
-                }
-            }
+            Step::Emit(e) => self.emitted(e, scopes),
             Step::Keep(k) => {
                 use crate::ast::{KeepOp, Until};
                 for l in k.lates() {

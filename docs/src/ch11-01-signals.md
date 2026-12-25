@@ -118,6 +118,9 @@ authority it runs under, and the role must be one that may run the workflow.
 The first input, `spike`, must have the signal's type. Any other input needs
 a default, since nobody is there to give it.
 
+Ten signals begin ten runs, side by side, and any of them may end first. Where what came first
+has to be done first, say `one per` what they are about: `one per spike.day` ([One for each](ch11-07-one-for-each.md)).
+
 The tests say what each run should do. `expect emitted signup_spike` holds
 when the run said the signal, whoever listens; `expect begun celebrate` holds
 when a signal (or a `spawn`) began that workflow.
@@ -353,9 +356,10 @@ not declared is refused where it is emitted or heard.
 
 ## What a team cannot do
 
-No agent sends a message to another, and no workflow reads another's result
-except through a signal's value or a figure (the last section of this
-chapter). Everything that passes between workflows is typed, on record in
+No agent sends a message to another while both work: within one task they
+[hand it over, or talk](ch08-05-together.md), and between workflows none reads
+another's result except through a signal's value, a queue, notes or a figure (the
+last section of this chapter). Everything that passes between workflows is typed, on record in
 both journals, and in the audit. A signal is not a request: it does not ask
 anyone to do anything, it says what happened, and the listeners decide,
 each under its own role, policy and checks.

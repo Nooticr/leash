@@ -299,7 +299,10 @@ test "the critic is heard before it is printed" {
 - A speaker has the tools it brings itself, and may use them before it answers.
   The task's own tools are the leader's.
 - `up to 6` is how many times the floor is given.
-- `work(agree).log` is the whole talk, each part under the name of who said it.
+- `work(agree).log` is the whole talk, each part under the name of who said it, with the tools it called. A word that
+  someone sent in with `leash tell` is on the journal (`task.told`), and not in it.
+- What a speaker says is what the next one reads. What its tools answered it does not see: a speaker says what
+  matters of it.
 
 ## What does not go together
 
@@ -309,7 +312,7 @@ given its task whole and answers once, a `quarantined` one, and one whose model
 draws or hears. With `outside`, a remote agent, among the `handoffs` of Listing 8-26:
 
 ```text
-
+main.leash:43:8: task `reply`: `handoffs` names `outside`, a remote agent, which is given its task whole and answers once: call it from a task of its own
 ```
 
 `handoffs` and `speakers` do not go with `best of`, `reuse` or a given `answer` either.
@@ -319,7 +322,7 @@ draws or hears. With `outside`, a remote agent, among the `handoffs` of Listing 
 | When | Write |
 |---|---|
 | the order of the work is known | one `task` after the other, each `by` its agent |
-| a `match` can tell who should do it | `by: route(kind)`, a [value](ch05-03-variants.md) |
+| a `match` can tell who should do it | `by: chosen`, where `let chosen = match kind { "tax" => billing, _ => tech }`: an agent is a [value](ch05-03-variants.md) |
 | parts of the work are to be done apart, and read by one agent | [workflows as tools](ch08-01-declaring.md#a-workflow-as-a-tool), each with an answer of its own |
 | the work belongs to somebody else from here on | `handoffs` |
 | the result is better for being talked over | `speakers` |

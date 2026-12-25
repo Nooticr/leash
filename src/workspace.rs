@@ -2000,6 +2000,14 @@ pub fn facts(file: &File) -> Facts {
             line: l.line,
         }));
     }
+    fn hooks(b: &ast::Body, wf: &str, f: &mut Facts) {
+        let says = b.hooks.iter().flat_map(ast::Hook::says);
+        f.says.extend(says.map(|e| Says {
+            signal: e.signal.clone(),
+            workflow: wf.to_string(),
+            line: e.line,
+        }));
+    }
     fn walk(steps: &[Step], wf: &str, f: &mut Facts) {
         for s in steps {
             match s {
@@ -2068,6 +2076,7 @@ pub fn facts(file: &File) -> Facts {
                 _ => {}
             }
             if let Step::Workflow(w) = s {
+                hooks(&w.body, wf, f);
                 walk(&w.body.steps, wf, f);
             }
             for b in s.blocks() {
@@ -2091,6 +2100,7 @@ pub fn facts(file: &File) -> Facts {
                 v.push(a.name.clone());
             }
         }
+        hooks(&w.body, &w.name, &mut f);
         walk(&w.body.steps, &w.name, &mut f);
         if let Some(a) = &w.body.autonomy {
             if *a == ast::Autonomy::Ask {
