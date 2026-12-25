@@ -995,6 +995,11 @@ mod tests {
                 ok(&[key], body, &Headers::new()).is_err(),
                 "{from}: unsigned"
             );
+            // A request may hold several events: each is read by itself
+            // (`cloudevents.rs`), and the request has no name.
+            if *from == EVENTS {
+                continue;
+            }
             let e = read(&w, &h, body).unwrap();
             assert_eq!(e.name, "order.paid", "{from}");
             assert_eq!(
