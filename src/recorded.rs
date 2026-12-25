@@ -1096,6 +1096,7 @@ fn answer_line(
             w => w.to_string(),
         },
         refused: None,
+        fresh: false,
     });
     let named = match (&by, who) {
         (None, _) => String::new(),

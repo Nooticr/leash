@@ -838,6 +838,7 @@ fn by_hand(
         blocked: h.blocked,
         evidence: evidence.as_ref(),
         draft: words.as_ref(),
+        fresh: h.by.fresh,
     };
     crate::keep_admin::act_at(file, board, &h.queue, &text(&h.id)?, &h.what, &hand, now)
 }
@@ -3419,6 +3420,7 @@ fn play_run<'f>(
                             let mut with = crate::people::Doing {
                                 at: Some(frozen.unwrap_or_else(crate::inbox::now_ms) + skew),
                                 file: Some(file),
+                                fresh: by.as_ref().is_some_and(|b| b.fresh),
                                 ..Default::default()
                             };
                             match choice.as_str() {

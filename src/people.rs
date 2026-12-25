@@ -152,6 +152,16 @@ pub const HANDS: [&str; 9] = [
     "claim", "begin", "pass", "release", "note", "draft", "share", "suspend", "resume",
 ];
 
+/// What may be done `fresh`: as if nobody had worked on it.
+pub const FRESH: [&str; 3] = ["pass", "release", "begin"];
+
+pub fn not_fresh(what: &str) -> String {
+    format!(
+        "`{what}` leaves the work as it is: what is done `fresh` is one of {}",
+        FRESH.join(", ")
+    )
+}
+
 /// The events of it, one for each.
 pub const KINDS: [&str; 9] = [
     "ask.claimed",
@@ -174,6 +184,9 @@ pub struct Doing<'a> {
     pub note: Option<&'a str>,
     pub value: Option<&'a Value>,
     pub at: Option<u64>,
+    /// Handed on, given back or begun as it was at first: the draft of
+    /// whoever had it is on record, and not with it any more.
+    pub fresh: bool,
     /// The program, where whoever does it has it: who its people are.
     pub file: Option<&'a File>,
 }
@@ -250,6 +263,18 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     // By whom, where it stands still at the will of one who may stop it.
     let (mut paused, mut at_will) = (0, None);
     let id = ask["data"]["id"].as_str().unwrap_or("").to_string();
+    // `begin at once`: whoever has it is at it, and one that names a single
+    // person is theirs from when it is put.
+    let at_once = ask["data"]["context"]["at_once"] == true;
+    let theirs = |ask: &Value, at: u64| match (at_once, the_one(&ask["data"])) {
+        (true, Some((role, who))) => json!({"by": role, "who": who, "at": at, "begun": at}),
+        _ => Value::Null,
+    };
+    let put = ask["data"]["at"].as_u64().or(ask["ts"].as_u64());
+    held = match held {
+        Value::Null => theirs(ask, put.unwrap_or(0)),
+        held => held,
+    };
     for e in hands.get(id.as_str()).into_iter().flatten() {
         let (d, kind) = (&e["data"], e["kind"].as_str().unwrap_or(""));
         let at = d["at"].as_u64().or(e["ts"].as_u64()).unwrap_or(0);
@@ -283,7 +308,7 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
                     ask["data"]["backup"] = json!("");
                 }
                 moved += 1;
-                held = Value::Null;
+                held = theirs(ask, at);
                 continue;
             }
             _ if d["n"] != n => continue,
@@ -313,13 +338,22 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
                 held["still"] = json!(held["still"].as_u64().unwrap_or(0) + stood);
             }
         }
+        if d["fresh"] == true {
+            draft = Value::Null;
+        }
         match kind {
             "ask.claimed" if !mine => {
                 held = json!({"by": d["by"], "who": d["who"], "at": at});
+                if at_once {
+                    held["begun"] = json!(at);
+                }
             }
             "ask.begun" => held["begun"] = json!(at),
             "ask.passed" => {
-                held = json!({"by": d["by"], "who": d["to"], "from": d["who"], "at": at})
+                held = json!({"by": d["by"], "who": d["to"], "from": d["who"], "at": at});
+                if at_once {
+                    held["begun"] = json!(at);
+                }
             }
             "ask.released" => held = Value::Null,
             "ask.drafted" => {
@@ -366,6 +400,24 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     }
 }
 
+/// The single person an open question is put to, and as what.
+fn the_one(d: &Value) -> Option<(&str, &str)> {
+    let one = |v: &'_ Value| v.as_array().is_some_and(|a| a.len() == 1);
+    let (roles, only) = (&d["roles"], &d["context"]["people"]["only"]);
+    match one(roles) && one(only) {
+        true => Some((roles[0].as_str()?, only[0].as_str()?)),
+        false => None,
+    }
+}
+
+/// Whether nothing happens to a question by time alone: that whoever has it
+/// has laid it aside is then said of it, and stops nothing.
+fn no_clock(d: &Value) -> bool {
+    let c = &d["context"];
+    let clocks = ["timeout_ms", "backup", "moves", "release", "suspend"];
+    d["timeout"].is_null() && clocks.iter().all(|k| c[*k].is_null())
+}
+
 /// `access { pass: [holder, manager] }`: whoever has it in hand.
 pub const HOLDER: &str = "holder";
 
@@ -383,7 +435,8 @@ pub fn stands_still(d: &Value, now: u64) -> bool {
     let most = lasts(&d["context"]["suspend"]).unwrap_or(0);
     let left = most.saturating_sub(d["still"].as_u64().unwrap_or(0));
     let since = d["suspended"].as_u64();
-    since.is_some_and(|s| d["at_will"] == true || now < s.saturating_add(left))
+    let at_will = d["at_will"] == true || no_clock(d);
+    since.is_some_and(|s| at_will || now < s.saturating_add(left))
 }
 
 /// When an open question will have been open for so long: the time it stood
@@ -560,9 +613,15 @@ impl Journal {
         if !moves && !["release", "note"].contains(&what) {
             may_answer(d, me)?;
         }
+        if with.fresh {
+            if !FRESH.contains(&what) {
+                return Err(not_fresh(what));
+            }
+            data["fresh"] = json!(true);
+        }
         match what {
             "claim" if one_name(held, me.who) => return Ok(()),
-            "begin" if d["claimed"]["begun"].is_u64() => return Ok(()),
+            "begin" if d["claimed"]["begun"].is_u64() && !with.fresh => return Ok(()),
             "pass" | "share" => {
                 let to = to.ok_or_else(|| format!("`{what}` says to whom: `to`"))?;
                 if what == "share" && held.is_empty() {
@@ -614,6 +673,11 @@ impl Journal {
                     return Ok(());
                 }
                 data["at_will"] = json!(true);
+            }
+            "suspend" if no_clock(d) && right.is_none() => {
+                if d["suspended"].is_u64() {
+                    return Ok(());
+                }
             }
             "suspend" => {
                 let Some(most) = d["context"]["suspend"].as_str() else {
@@ -815,10 +879,14 @@ pub struct OnItem {
     /// Their role is none that the queue is for: they may have been asked
     /// for help.
     pub outside: bool,
+    /// Handed on, given back or begun with no draft of whoever had it.
+    pub fresh: bool,
+    /// The queue says `begin at once`: whoever has it is at it.
+    pub at_once: bool,
 }
 
-pub const ON_ITEM: [&str; 8] = [
-    "take", "begin", "pass", "release", "close", "note", "draft", "share",
+pub const ON_ITEM: [&str; 10] = [
+    "take", "begin", "pass", "release", "close", "note", "draft", "share", "suspend", "resume",
 ];
 
 /// `Op::Person`, carried out on the board.
@@ -833,7 +901,12 @@ pub(crate) fn on_item(
     };
     let (queue, id, who) = (p.queue.as_str(), p.id.as_str(), p.who.as_str());
     let all = items(m, queue);
-    let held = all.values().filter(|i| i["state"] == "taken").count();
+    let held = all.values().filter(|i| crate::keep::at_work(i)).count();
+    let full = p.wip.filter(|w| held >= *w).map(|_| {
+        format!(
+            "`{queue}` has {held} items in hand, as many as it says (`at most {held} taken`): one is closed, given back or laid aside (`suspend`) first"
+        )
+    });
     let Some(it) = all.get_mut(id) else {
         return Err(format!("`{queue}` has no item `{id}`"));
     };
@@ -865,6 +938,12 @@ pub(crate) fn on_item(
             it["state"].as_str().unwrap_or("")
         ));
     }
+    if p.fresh {
+        if !FRESH.contains(&p.what.as_str()) {
+            return Err(not_fresh(&p.what));
+        }
+        it["draft"] = Value::Null;
+    }
     // Being at it is having it in hand, and so is keeping a draft of it.
     let takes = !taken && ["begin", "draft"].contains(&p.what.as_str());
     match p.what.as_str() {
@@ -885,9 +964,42 @@ pub(crate) fn on_item(
             }
             return Ok(json!({"id": id, "state": "taken", "by": holder}));
         }
+        "suspend" | "resume" if !taken => {
+            return Err(format!(
+                "item `{id}` of `{queue}` is in nobody's hands: nobody is at it"
+            ))
+        }
+        // Laid aside while they wait for something: still theirs, and no
+        // more one of those the queue counts as in hand.
+        "suspend" | "resume" => {
+            let since = it["person"]["suspended"].as_u64();
+            match (p.what == "suspend", since) {
+                (true, Some(_)) => {}
+                (true, None) => {
+                    it["person"]["suspended"] = json!(now);
+                    history(it, now, who, "suspended", &p.note);
+                }
+                (false, None) => {
+                    return Err(format!(
+                        "item `{id}` of `{queue}` is not laid aside: nothing to resume"
+                    ))
+                }
+                (false, Some(since)) => {
+                    if let Some(full) = full {
+                        return Err(full);
+                    }
+                    let still = it["person"]["still"].as_u64().unwrap_or(0);
+                    it["person"]["still"] = json!(still + now.saturating_sub(since));
+                    it["person"]["suspended"] = Value::Null;
+                    history(it, now, who, "resumed", &p.note);
+                }
+            }
+            it["updated"] = json!(now);
+            return Ok(json!({"id": id, "state": "taken", "by": holder}));
+        }
         "begin" | "draft" if !takes => {
             match p.what == "begin" {
-                true if it["person"]["begun"].is_u64() => {}
+                true if it["person"]["begun"].is_u64() && !p.fresh => {}
                 true => {
                     it["person"]["begun"] = json!(now);
                     history(it, now, who, "begun", &p.note);
@@ -921,10 +1033,10 @@ pub(crate) fn on_item(
             } else {
                 it["assignee"] = json!(to);
             }
-            if !taken && p.wip.is_some_and(|w| held >= w) {
-                return Err(format!(
-                    "`{queue}` has {held} items in hand, as many as it says (`at most {held} taken`): one is closed or given back first"
-                ));
+            // One laid aside is not counted, and is in hand again.
+            let laid = it["person"]["suspended"].is_u64();
+            if let (Some(full), true) = (full, !taken || laid) {
+                return Err(full);
             }
             taken_early(it);
             forgiven(it);
@@ -936,10 +1048,11 @@ pub(crate) fn on_item(
             if to != who {
                 it["person"]["from"] = json!(who);
             }
-            match p.what.as_str() {
-                "begin" => it["person"]["begun"] = json!(now),
-                "draft" => it["draft"] = json!({"who": who, "at": now, "value": p.draft}),
-                _ => {}
+            if p.what == "begin" || p.at_once {
+                it["person"]["begun"] = json!(now);
+            }
+            if p.what == "draft" {
+                it["draft"] = json!({"who": who, "at": now, "value": p.draft});
             }
             let line = match p.what == "pass" {
                 true => [&format!("to {to}"), p.note.as_str()]
@@ -988,7 +1101,11 @@ pub(crate) fn on_item(
             it["by"] = json!(who);
             it["until"] = Value::Null;
             log(it, now, who, to, &p.note);
-            let since = it["person"]["at"].as_u64().unwrap_or(now);
+            // The time it was laid aside is no time spent on it.
+            let still = it["person"]["still"].as_u64().unwrap_or(0);
+            let laid = it["person"]["suspended"].as_u64();
+            let still = still + laid.map_or(0, |s| now.saturating_sub(s));
+            let since = it["person"]["at"].as_u64().unwrap_or(now) + still;
             now_closed(it, queue, now);
             if p.counted {
                 crate::staff::ended(m, who, queue, since, now);

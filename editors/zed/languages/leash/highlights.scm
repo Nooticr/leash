@@ -136,6 +136,29 @@
   (identifier) @_from
   (#any-of? @_from "before" "with")
   (#eq? @keyword "fork"))
+; `holds account(id)`, above the steps of a workflow.
+(clause
+  .
+  (identifier) @keyword
+  .
+  (identifier)
+  (#eq? @keyword "holds"))
+; `begin at once`, `pass "bo" fresh as clerk`.
+(clause
+  (identifier) @keyword
+  .
+  (identifier) @_at
+  .
+  (identifier) @_once
+  (#eq? @keyword "begin")
+  (#eq? @_at "at")
+  (#eq? @_once "once"))
+(clause
+  (identifier) @keyword
+  .
+  (identifier) @_as
+  (#eq? @keyword "fresh")
+  (#eq? @_as "as"))
 ; `lock account(id: Text) guards balances`, `signal pallet: Pallet kept 30d`.
 (clause
   .

@@ -67,6 +67,9 @@ syn match   leashKeyword     "\<one\>\ze\s\+per\>"
 " `lock account(id: Text) guards balances`, `signal pallet: Pallet kept 30d`,
 " `on change shop.mugs as clerk`.
 syn match   leashKeyword     "\<guards\>\ze\s\+\w"
+syn match   leashKeyword     "^\s*\zsholds\>\ze\s\+\w"
+syn match   leashKeyword     "\<begin\s\+at\s\+once\>"
+syn match   leashKeyword     "\<fresh\>\ze\s\+as\>"
 syn match   leashKeyword     "\<kept\>\ze\s\+\d"
 syn match   leashKeyword     "\%(\<on\s\+\)\@<=change\>\ze\s\+\w"
 syn match   leashKeyword     "^\s*\zsfork\>\ze\s\+\%(before\|with\|failed\)\>"

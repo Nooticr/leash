@@ -83,20 +83,23 @@ leash: a workflow language for agents
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
-                [--always [run]] [--when COND] [--program DIR]
+                [--always [run]] [--when COND] [--then alike|case|any] [--program DIR]
                                          `--reason`: with `reject`, why: on record, and what an
                                          agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets;
                                          `--always run`: for the rest of this run only
+                                         `--then`: the next piece of work, theirs and begun: another
+                                         of the same question, the next of this run, or the first
   leash answer <RUN.jsonl> <ask-id> <claim|begin|pass NAME|release|note WORDS|draft JSON
-                |share NAME|suspend|resume> --as ROLE --who NAME
+                |share NAME|suspend|resume> --as ROLE --who NAME [--fresh yes]
                                          what a person does with a question besides answering it:
                                          `claim`: nobody else answers it then; `begin`: they are at
                                          it; `pass`: to somebody; `draft`: half an answer, kept
                                          with it; `share`: with somebody who helps; `suspend`: its
-                                         time stands still, where it says `suspend up to`
+                                         time stands still, where it says `suspend up to`;
+                                         `--fresh`: passed on, given back or begun with no draft
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
   leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
                                          stop a run, or every run of a workflow that has not
@@ -123,7 +126,9 @@ leash: a workflow language for agents
                                          --watch: kept up to date until the run ends;
                                          json: every step's state, attempts, model, tokens,
                                          checks and output, and with its program, the whole
-                                         plan as the run played it (`graph`)
+                                         plan as the run played it (`graph`); --values yes
+                                         with it: what the run was given, and what each step
+                                         gave, whole
   leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
@@ -337,18 +342,19 @@ leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
-                                         on a queue that is `for` people also `queue take|begin ID`,
+                                         on a queue that is `for` people also `queue take|begin|suspend|resume ID`,
                                          `queue pass|share ID NAME`, `queue note ID WORDS` and
                                          `queue draft ID JSON`, each with --as ROLE --who NAME (and
                                          `close` with --evidence JSON);
                                          `--figures`: time to take and close, reopened, overdue, approvals
   leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
-                [--state offered|taken] [--sort pressing|priority|due|oldest|newest] [--limit N]
-                [--runs DIR] [--json yes]
+                [--step NAME] [--state offered|taken|suspended] [--where COND] [--limit N]
+                [--sort pressing|priority|due|oldest|newest|FIELD|-FIELD] [--runs DIR] [--json yes]
                                          what waits for people: the open questions of every run, and
-                                         the items of the queues people work, the most pressing first
+                                         the items of the queues people work, the most pressing first;
+                                         `--where 'cents > 1000'`, `--sort -cents`: by what it is about
   leash next   <program> --as ROLE --who NAME [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
-                [--sort ...] [--runs DIR] [--json yes]
+                [--step NAME] [--where COND] [--sort ...] [--begin yes] [--runs DIR] [--json yes]
                                          the first of them that nobody has, theirs from now on
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`

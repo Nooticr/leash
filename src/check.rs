@@ -8906,6 +8906,9 @@ impl<'a> Checker<'a> {
             Expr::Rule(name, _) if name == crate::expr::WORK => {}
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");
+                if let Some(why) = crate::staff::no_ranks(self.f, name) {
+                    self.err(line, why);
+                }
                 if args.len() != f.params.len() {
                     let takes: Vec<&str> = f.params.iter().map(|p| p.0).collect();
                     self.err(

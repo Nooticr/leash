@@ -15441,6 +15441,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if s.early {
             context["early"] = json!(true);
         }
+        if s.at_once {
+            context["at_once"] = json!(true);
+        }
         // Its own workflow says who may do what with it, or the one that
         // plays that one.
         let who = |right: &str| self.accesses.iter().rev().find_map(|a| a.own(right));

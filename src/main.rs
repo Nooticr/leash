@@ -101,20 +101,23 @@ const USAGE: &str = "leash: a workflow language for agents
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--who NAME] [--value JSON] [--reason TEXT] [--edits JSON]
-                [--always [run]] [--when COND] [--program DIR]
+                [--always [run]] [--when COND] [--then alike|case|any] [--program DIR]
                                          `--reason`: with `reject`, why: on record, and what an
                                          agent hears where the policy says `refused skip`
                                          `--edits`: a queued call approved with these inputs changed
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets;
                                          `--always run`: for the rest of this run only
+                                         `--then`: the next piece of work, theirs and begun: another
+                                         of the same question, the next of this run, or the first
   leash answer <RUN.jsonl> <ask-id> <claim|begin|pass NAME|release|note WORDS|draft JSON
-                |share NAME|suspend|resume> --as ROLE --who NAME
+                |share NAME|suspend|resume> --as ROLE --who NAME [--fresh yes]
                                          what a person does with a question besides answering it:
                                          `claim`: nobody else answers it then; `begin`: they are at
                                          it; `pass`: to somebody; `draft`: half an answer, kept
                                          with it; `share`: with somebody who helps; `suspend`: its
-                                         time stands still, where it says `suspend up to`
+                                         time stands still, where it says `suspend up to`;
+                                         `--fresh`: passed on, given back or begun with no draft
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
   leash cancel <program> --workflow NAME --as ROLE [--reason TEXT] [--runs DIR] [--spawned yes]
                                          stop a run, or every run of a workflow that has not
@@ -357,18 +360,19 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR] [--figures]
                                          work carried to later runs; `queue add JSON [replacing] [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`;
-                                         on a queue that is `for` people also `queue take|begin ID`,
+                                         on a queue that is `for` people also `queue take|begin|suspend|resume ID`,
                                          `queue pass|share ID NAME`, `queue note ID WORDS` and
                                          `queue draft ID JSON`, each with --as ROLE --who NAME (and
                                          `close` with --evidence JSON);
                                          `--figures`: time to take and close, reopened, overdue, approvals
   leash worklist <program> [--as ROLE] [--who NAME] [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
-                [--state offered|taken] [--sort pressing|priority|due|oldest|newest] [--limit N]
-                [--runs DIR] [--json yes]
+                [--step NAME] [--state offered|taken|suspended] [--where COND] [--limit N]
+                [--sort pressing|priority|due|oldest|newest|FIELD|-FIELD] [--runs DIR] [--json yes]
                                          what waits for people: the open questions of every run, and
-                                         the items of the queues people work, the most pressing first
+                                         the items of the queues people work, the most pressing first;
+                                         `--where 'cents > 1000'`, `--sort -cents`: by what it is about
   leash next   <program> --as ROLE --who NAME [--workflow NAME] [--run RUN.jsonl] [--queue NAME]
-                [--sort ...] [--runs DIR] [--json yes]
+                [--step NAME] [--where COND] [--sort ...] [--begin yes] [--runs DIR] [--json yes]
                                          the first of them that nobody has, theirs from now on
   leash locks  <program> [release NAME [KEY]] [--runs DIR] [--transport URL]
                                          the locks runs hold (`hold`) and wait for, since when; `release`
@@ -922,6 +926,7 @@ fn real_main() -> i32 {
                         role: flag("as"),
                         who: flag("who"),
                         evidence: evidence.as_ref(),
+                        fresh: flag_on(&flags, "fresh"),
                         ..Default::default()
                     };
                     let dir = std::path::Path::new(dir);
@@ -6105,6 +6110,7 @@ fn cmd_hand(
     };
     let mut with = leash::people::Doing {
         value: half.as_ref(),
+        fresh: flag_on(flags, "fresh"),
         ..Default::default()
     };
     match what {
@@ -6136,6 +6142,21 @@ fn cmd_hand(
     Ok(0)
 }
 
+/// The runs of a folder, each named by its journal, as every command that
+/// takes a run does.
+fn journals_of(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut journals: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    journals.sort();
+    let named = journals.iter().map(|j| j.display().to_string());
+    named.map(|j| (j.clone(), j)).collect()
+}
+
 /// `leash worklist`: what waits for people, in every run and queue; `leash
 /// next`: the first of it, and theirs from now on.
 fn cmd_worklist(program: &str, flags: &HashMap<String, String>, next: bool) -> Result<i32, String> {
@@ -6147,20 +6168,8 @@ fn cmd_worklist(program: &str, flags: &HashMap<String, String>, next: bool) -> R
         .iter()
         .filter_map(|w| Some((w.to_string(), flags.get(*w)?.clone())))
         .collect();
-    let look = worklist::Look::of(&program.file, &said)?;
-    let mut journals: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .collect();
-    journals.sort();
-    // Named by its journal, as every command that takes a run does.
-    let runs: Vec<(String, String)> = journals
-        .iter()
-        .map(|j| (j.display().to_string(), j.display().to_string()))
-        .collect();
+    let look = worklist::Look::of(&program.file, &said, next)?;
+    let runs = journals_of(dir);
     let board = leash::board::FileBoard(dir.join("board.json"));
     let json = flag_on(flags, "json");
     if next {
@@ -6275,6 +6284,15 @@ fn cmd_answer(
     }
     let who = flags.get("who").map(String::as_str);
     let program = flags.get("program").map(String::as_str).unwrap_or(".");
+    let goes_on = match flags.get("then") {
+        Some(how) => {
+            let who = who.unwrap_or("");
+            Some(leash::worklist::after_answer(
+                how, role, who, path, path, id,
+            )?)
+        }
+        None => None,
+    };
     match &edits {
         Some(e) => {
             // The program the edits are held to: named, or this directory's.
@@ -6293,6 +6311,17 @@ fn cmd_answer(
         "recorded: {}{role} answered `{answer}` to {id}. Run again with the same journal to continue.",
         who.map(|w| format!("{w} as ")).unwrap_or_default()
     );
+    if let Some(look) = goes_on {
+        let dir = std::path::Path::new(path).parent();
+        let dir = dir.filter(|d| !d.as_os_str().is_empty());
+        let dir = dir.unwrap_or(std::path::Path::new("."));
+        let board = leash::board::FileBoard(dir.join("board.json"));
+        let runs = journals_of(dir);
+        match leash::worklist::next(&load(program)?.file, &board, &runs, &look)? {
+            Some(v) => println!("next: {}", leash::worklist::shown(&v)),
+            None => println!("nothing more is offered yet"),
+        }
+    }
     Ok(0)
 }
 

@@ -849,6 +849,7 @@ main {
 | `scaled(text, places)` | `Int?`: the number a text writes, times ten to the places (`scaled("1 060,00 €", 2)` is `106000`) |
 | `decimal(n, places)`, `grouped(n, places)` | `Text`: `decimal(106050, 2)` is `"1060.50"`, `grouped(106050, 2)` is `"1,060.50"` |
 | `add_days(date, n)`, `days_between(a, b)`, `weekday(date)` | on dates written `YYYY-MM-DD` |
+| `above(name)`, `under(name)` | whom one of the program's [people](ch11-08-people.md#who-the-people-are) answers to, nearest first, and who answers to them |
 | `date_in(text)` | `Text?`: the first date a text writes, as `YYYY-MM-DD` |
 | `padded(n, width)` | `Text`: `padded(7, 3)` is `"007"` |
 | `json(value)` | `Text`: the value as JSON |
@@ -4318,7 +4319,7 @@ ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ..
   [priority <urgent | high | normal | low>]  [due [by] <date> | due in <duration>]
   [else <role> after <duration, a minute or more>]
   [pass to <role>[(<person>, ...)] after <duration>] ...
-  [release after <duration>]  [suspend up to <duration>]
+  [release after <duration>]  [suspend up to <duration>]  [begin at once]
   [timeout <duration> then <notify ... | abort>]
   [early: yes]
 }
@@ -4350,6 +4351,9 @@ the task `describe`, which must `learn` from a [lessons](#lessons) store.
   person, by `priority` and `due`; `leash next` and `POST /worklist/next` hand out the first.
 - `pass to manager("mia") after 1d` makes it theirs and nobody else's; several are in the order of time. `release after 2h` counts from when it was
   taken. `suspend up to 5d` lets whoever has it stop its time (`suspend`, `resume`), for so long in all: `else`, `pass to` and `timeout` wait too.
+  With no clock at all, it is laid aside for as long as they like.
+- `begin at once`: whoever has it has begun it. One for a single person is in their hands as it is put. `then` beside an answer brings
+  [the next piece](ch11-08-people.md#one-piece-after-another), and `fresh` beside `pass`, `release` or `begin` drops the draft.
 - `early: yes` puts it as its workflow begins, and it may be answered before its turn. It reads what the workflow is given and nothing a step makes, has no
   `timeout`, `else`, `pass to`, `release` or `suspend`, and stands in no `if` and no loop ([Before its turn](ch11-08-people.md#before-its-turn)).
 
@@ -5038,6 +5042,7 @@ workflow desk() -> Text {
 ```leash,fragment
 [<name> =] hold <lock>[(<key>, ...)] [shared], ... [within <duration>] { ... } [else { ... }]
 [<name> =] hold <lock>(one of <list>) [within <duration>] -> <who> { ... } [else { ... }]
+holds <lock>[(<key>, ...)] [shared], ... [within <duration>]          // above the steps: around all of them
 ```
 
 **Meaning.** Plays the block while this run holds every [lock](#lock) named,
@@ -7005,7 +7010,7 @@ workflow weekly() -> Text {
 
 ```leash,fragment
 queue <name>: <record type> by <field> [owned by <agent>] [helped by <agent>, ...] [for <role>, ...] [seen by <role>, ...]
-    [at most <N> taken] [at most <N> attempts] [evidence <type>]
+    [at most <N> taken] [at most <N> attempts] [evidence <type>] [begin at once]
 ```
 
 **Meaning.** At the top of a file: a durable queue of work carried between
@@ -7016,7 +7021,7 @@ Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-cl
 on its items; any workflow hands work over with `add` and `defer`, and reads
 where an item stands with `q.status(key)`. `helped by care`: workflows of
 `care` may add evidence and a comment with `mark`. `for clerk, manager`: people of these roles take, begin, pass on, share,
-release, note, draft and close its items by hand, each under their name, and find them on their
+release, note, draft, lay aside and close its items by hand, each under their name, and find them on their
 [worklist](ch11-08-people.md#a-queue-that-people-work). `seen by manager`: these roles see them there too, and nobody else but the `for` roles does. `at most 2 taken`: no more
 than two items held at once. An item whose run failed waits before it is
 ready again (five minutes, then four times longer each time, six hours at

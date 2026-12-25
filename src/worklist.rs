@@ -2,11 +2,11 @@
 //! for people, over every run and queue, the most pressing first, and the
 //! next of it taken in hand in one go.
 
-use crate::ast::File;
+use crate::ast::{Arg, Expr, File, Part};
 use crate::board::Board;
 use crate::people::{self, Person, Whose};
 use serde_json::{json, Value};
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 
 /// What is looked for, and in which order.
 #[derive(Debug, Clone, Default)]
@@ -18,15 +18,24 @@ pub struct Look {
     pub workflow: Option<String>,
     pub run: Option<String>,
     pub queue: Option<String>,
-    /// `offered`: nobody has it; `taken`: somebody does.
+    /// Only the questions of that name, whichever run asks.
+    pub step: Option<String>,
+    /// `offered`: nobody has it; `taken`: somebody does; `suspended`: they
+    /// have laid it aside.
     pub state: Option<String>,
+    /// `cents > 1000 && store == "north"`: what the work itself says.
+    pub only: Option<Expr>,
+    /// One of `SORTS`, or a field of the work itself; `-cents`, the most
+    /// first.
     pub sort: Option<String>,
     pub limit: Option<usize>,
+    /// The next piece is begun, and not only taken.
+    pub begin: bool,
 }
 
 /// The words a look is told by, as a query and as flags.
-pub const WORDS: [&str; 8] = [
-    "as", "who", "workflow", "run", "queue", "state", "sort", "limit",
+pub const WORDS: [&str; 11] = [
+    "as", "who", "workflow", "run", "queue", "step", "state", "where", "sort", "limit", "begin",
 ];
 
 pub const SORTS: [&str; 5] = ["pressing", "priority", "due", "oldest", "newest"];
@@ -34,7 +43,7 @@ pub const SORTS: [&str; 5] = ["pressing", "priority", "due", "oldest", "newest"]
 impl Look {
     /// As it was asked for, held to the program: a word that is none of
     /// these, or that names nothing, is said and not passed over.
-    pub fn of(file: &File, said: &[(String, String)]) -> Result<Look, String> {
+    pub fn of(file: &File, said: &[(String, String)], next: bool) -> Result<Look, String> {
         let mut look = Look::default();
         for (k, v) in said {
             let one = Some(v.trim().to_string()).filter(|v| !v.is_empty());
@@ -62,11 +71,29 @@ impl Look {
                     look.queue = one;
                 }
                 "state" => {
-                    known(&["offered", "taken"], "state")?;
+                    known(&["offered", "taken", "suspended"], "state")?;
                     look.state = one;
                 }
+                "step" => look.step = one,
+                "where" => {
+                    look.only = match &one {
+                        Some(w) => Some(condition(w)?),
+                        None => None,
+                    }
+                }
+                "begin" => {
+                    known(&["yes", "no", "true", "false"], "answer to `begin`")?;
+                    look.begin = ["yes", "true"].contains(&v.trim());
+                }
+                // One of these orders, or a field of the work.
                 "sort" => {
-                    known(&SORTS, "order")?;
+                    let field = v.trim().trim_start_matches('-');
+                    if field.is_empty() || !field.split('.').all(is_name) {
+                        return Err(format!(
+                            "no order `{v}`: {}, or a field of the work (`cents`, `-cents` for the most first)",
+                            SORTS.join(", ")
+                        ));
+                    }
                     look.sort = one;
                 }
                 "limit" => {
@@ -81,9 +108,17 @@ impl Look {
                 }
             }
         }
-        if look.queue.is_some() && (look.workflow.is_some() || look.run.is_some()) {
+        let of_a_run = look.workflow.is_some() || look.run.is_some() || look.step.is_some();
+        if look.queue.is_some() && of_a_run {
             return Err(
-                "a queue is no part of a run: `queue` goes without `workflow` and `run`".into(),
+                "a queue is no part of a run: `queue` goes without `workflow`, `run` and `step`"
+                    .into(),
+            );
+        }
+        if look.begin && !next {
+            return Err(
+                "`begin` goes with the next piece, which is taken and begun: a list begins nothing"
+                    .into(),
             );
         }
         Ok(look)
@@ -143,7 +178,10 @@ pub fn waiting(
             .as_ref()
             .is_none_or(|w| q["workflow"] == w.as_str())
     });
-    if look.workflow.is_none() && look.run.is_none() {
+    if let Some(step) = &look.step {
+        all.retain(|q| same_step(q, step));
+    }
+    if look.workflow.is_none() && look.run.is_none() && look.step.is_none() {
         for mut i in people::to_work(file, board, &whose)? {
             if look.queue.as_ref().is_none_or(|q| i["queue"] == q.as_str()) {
                 i["kind"] = json!("item");
@@ -157,10 +195,18 @@ pub fn waiting(
     };
     // One that waits for its day is offered to nobody yet.
     let offered = |v: &Value| !taken(v) && (v["kind"] == "question" || v["state"] == "ready");
+    let laid = |v: &Value| !v["suspended"].is_null() || !v["in_hand"]["suspended"].is_null();
     match look.state.as_deref() {
         Some("taken") => all.retain(taken),
+        Some("suspended") => all.retain(laid),
         Some(_) => all.retain(offered),
         None => {}
+    }
+    if let Some(only) = &look.only {
+        for name in names(only) {
+            has_field(&all, &name)?;
+        }
+        all.retain(|v| holds(file, only, v));
     }
     let rank = |v: &Value| {
         let p = v["priority"].as_str().unwrap_or("normal");
@@ -179,10 +225,149 @@ pub fn waiting(
         "priority" => all.sort_by_key(|v| (rank(v), since(v))),
         "oldest" => all.sort_by_key(since),
         "newest" => all.sort_by_key(|v| Reverse(since(v))),
-        _ => all.sort_by_key(|v| (rank(v), due(v), since(v))),
+        "pressing" => all.sort_by_key(|v| (rank(v), due(v), since(v))),
+        field => {
+            let (name, down) = match field.strip_prefix('-') {
+                Some(f) => (f, true),
+                None => (field, false),
+            };
+            if SORTS.contains(&name) {
+                return Err(format!(
+                    "`{name}` is an order of its own: leave the `-` out"
+                ));
+            }
+            has_field(&all, name)?;
+            // What does not say it comes last, whichever way it goes.
+            all.sort_by(|a, b| {
+                let (x, y) = (said(a, name), said(b, name));
+                match (x.is_null(), y.is_null()) {
+                    (false, false) if down => compared(&y, &x),
+                    (false, false) => compared(&x, &y),
+                    (a, b) => a.cmp(&b),
+                }
+                .then_with(|| (rank(a), due(a), since(a)).cmp(&(rank(b), due(b), since(b))))
+            });
+        }
     }
     all.truncate(look.limit.unwrap_or(usize::MAX));
     Ok(all)
+}
+
+fn is_name(w: &str) -> bool {
+    let mut cs = w.chars();
+    cs.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && cs.all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether a question is the one of that name: `pay`, or as its run writes
+/// it where it is played inside others.
+fn same_step(q: &Value, step: &str) -> bool {
+    let path = q["step"].as_str().unwrap_or("");
+    path == step
+        || path
+            .rsplit(['.', '/', '>'])
+            .next()
+            .is_some_and(|l| l.trim() == step)
+}
+
+/// What the work itself says: of an item, its value; of a question, what it
+/// shows.
+fn work(v: &Value) -> &Value {
+    match v["kind"] == "question" {
+        true => &v["show"],
+        false => &v["value"],
+    }
+}
+
+fn said(v: &Value, name: &str) -> Value {
+    let mut at = work(v);
+    for part in name.split('.') {
+        at = &at[part];
+    }
+    at.clone()
+}
+
+/// A name that nothing of the list has is a mistake, and said.
+fn has_field(all: &[Value], name: &str) -> Result<(), String> {
+    if all.is_empty() || all.iter().any(|v| !said(v, name).is_null()) {
+        return Ok(());
+    }
+    let mut known: Vec<&str> = vec![];
+    for k in all
+        .iter()
+        .filter_map(|v| work(v).as_object())
+        .flat_map(|o| o.keys())
+    {
+        if !known.contains(&k.as_str()) {
+            known.push(k);
+        }
+    }
+    Err(match known.is_empty() {
+        true => format!("nothing on the list has a `{name}`: what it shows has no fields"),
+        false => format!(
+            "nothing on the list has a `{name}`: there is {}",
+            known.join(", ")
+        ),
+    })
+}
+
+fn compared(a: &Value, b: &Value) -> Ordering {
+    let money = |v: &Value| crate::money::Money::parse(v.as_str()?).ok();
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap_or(0.0), y.as_f64().unwrap_or(0.0));
+            x.total_cmp(&y)
+        }
+        _ => {
+            let amounts = money(a).zip(money(b)).and_then(|(x, y)| x.order(&y).ok());
+            amounts.unwrap_or_else(|| crate::expr::text(a).cmp(&crate::expr::text(b)))
+        }
+    }
+}
+
+/// `where`: a condition over the fields of the work, as one is written in a
+/// program, of fields, values and what compares them.
+fn condition(src: &str) -> Result<Expr, String> {
+    let wrong = |m: &str| {
+        format!("`where` is a condition over the fields of the work, `cents > 1000 && store == \"north\"`: {m}")
+    };
+    let e = crate::parser::parse_condition(src).map_err(|m| wrong(&m))?;
+    fn plain(e: &Expr) -> bool {
+        match e {
+            Expr::Lit(_) | Expr::Var(_) => true,
+            Expr::Str(parts) => parts.iter().all(|p| matches!(p, Part::Lit(_))),
+            Expr::Field(e, _) | Expr::Not(e) | Expr::Neg(e) => plain(e),
+            Expr::Binary(a, _, b) => plain(a) && plain(b),
+            Expr::List(all) => all.iter().all(plain),
+            Expr::Call(of, how, args) => {
+                ["contains", "starts_with", "ends_with", "lower", "len"].contains(&how.as_str())
+                    && plain(of)
+                    && args.iter().all(|a| matches!(a, Arg::Expr(e) if plain(e)))
+            }
+            _ => false,
+        }
+    }
+    match plain(&e) {
+        true => Ok(e),
+        false => Err(wrong(
+            "it compares fields and values, and calls nothing but `contains`, `starts_with`, `ends_with`, `lower` and `len`",
+        )),
+    }
+}
+
+/// The fields a condition reads.
+fn names(e: &Expr) -> Vec<String> {
+    let mut out = vec![];
+    crate::expr::reads(e, &mut vec![], &mut out);
+    out
+}
+
+/// Whether the condition holds of a piece of work: not where it lacks what
+/// is asked of it.
+fn holds(file: &File, only: &Expr, v: &Value) -> bool {
+    let fields = work(v);
+    let known = names(only).iter().all(|n| !fields[n.as_str()].is_null());
+    known && crate::testing::eval_in(file, only, fields).is_ok_and(|r| r == true)
 }
 
 /// As the server and `--json yes` give it: the questions and the items, each
@@ -215,10 +400,36 @@ pub fn next(
         );
     };
     crate::staff::says(file, role, who)?;
+    let hand = if look.begin { "begin" } else { "claim" };
     if look.state.is_some() || look.limit.is_some() {
         return Err("the next piece of work is the first that is offered: `state` and `limit` are for the worklist".into());
     }
     let me = Person::new(role, Some(who));
+    // The next of one case may be in their hands already: it names them, or
+    // was put to them before.
+    if look.run.is_some() && look.begin {
+        let taken = Some("taken".into());
+        let look = Look {
+            state: taken,
+            ..look.clone()
+        };
+        let theirs = |v: &Value| {
+            let of = v["claimed"]["who"].as_str().unwrap_or("");
+            v["suspended"].is_null() && people::one_name(of, me.who)
+        };
+        let all = waiting(file, board, runs, &look)?;
+        if let Some(mut v) = all.into_iter().find(theirs) {
+            let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            let run = text("run");
+            if let Some((_, path)) = runs.iter().find(|(id, _)| *id == run) {
+                crate::hand(path, &text("ask"), "begin", &me, &Default::default())?;
+            }
+            if v["claimed"]["begun"].is_null() {
+                v["claimed"]["begun"] = json!(crate::inbox::now_ms());
+            }
+            return Ok(Some(v));
+        }
+    }
     // What they may look at and not work on is not taken.
     let look = Look {
         state: Some("offered".into()),
@@ -236,8 +447,11 @@ pub fn next(
             let Some((_, path)) = runs.iter().find(|(id, _)| *id == run) else {
                 continue;
             };
-            if crate::hand(path, &text("ask"), "claim", &me, &Default::default()).is_ok() {
+            if crate::hand(path, &text("ask"), hand, &me, &Default::default()).is_ok() {
                 v["claimed"] = json!({"by": me.role, "who": me.who});
+                if look.begin {
+                    v["claimed"]["begun"] = json!(crate::inbox::now_ms());
+                }
                 return Ok(Some(v));
             }
             continue;
@@ -246,15 +460,20 @@ pub fn next(
         if full.contains(&queue) {
             continue;
         }
-        let hand = crate::keep_admin::Hand {
+        let by = crate::keep_admin::Hand {
             role,
             who,
             ..Default::default()
         };
-        match crate::keep_admin::act(file, board, &queue, &text("id"), "take", &hand) {
+        let what = if look.begin { "begin" } else { "take" };
+        match crate::keep_admin::act(file, board, &queue, &text("id"), what, &by) {
             Ok(_) => {
                 v["state"] = json!("taken");
                 v["in_hand"] = json!({"by": me.role, "who": me.who});
+                if look.begin {
+                    let now = crate::keep::show(crate::inbox::now_ms());
+                    v["in_hand"]["begun"] = json!(now);
+                }
                 return Ok(Some(v));
             }
             // `at most 2 taken`: no other of that queue either.
@@ -263,6 +482,78 @@ pub fn next(
         }
     }
     Ok(None)
+}
+
+/// What whoever has just finished a piece of work goes on with, taken and
+/// begun for them: another of the same kind, the next of the same case, or
+/// whatever comes first.
+pub const THEN: [&str; 3] = ["alike", "case", "any"];
+
+/// `then`, asked of the work that is being finished: `kind` is the question
+/// (as `pending` has it) with its workflow and its run, or the queue.
+pub enum Finished<'a> {
+    Question {
+        run: &'a str,
+        workflow: &'a str,
+        step: &'a str,
+    },
+    Item(&'a str),
+}
+
+pub fn then(how: &str, role: &str, who: &str, done: &Finished) -> Result<Look, String> {
+    if !THEN.contains(&how) {
+        return Err(format!(
+            "`then` is what comes next for them: {}, not `{how}`",
+            THEN.join(", ")
+        ));
+    }
+    if who.trim().is_empty() {
+        return Err("`then` hands the next piece of work to somebody: say who (`who`)".into());
+    }
+    let mut look = Look {
+        role: Some(role.to_string()),
+        who: Some(who.trim().to_string()),
+        begin: true,
+        ..Default::default()
+    };
+    match (how, done) {
+        ("any", _) => {}
+        ("case", Finished::Question { run, .. }) => look.run = Some(run.to_string()),
+        ("case", Finished::Item(q)) => {
+            return Err(format!(
+                "an item of `{q}` is of no run: `then` is `alike` (the next of `{q}`) or `any`"
+            ))
+        }
+        (_, Finished::Question { workflow, step, .. }) => {
+            look.workflow = Some(workflow.to_string());
+            look.step = Some(step.to_string());
+        }
+        (_, Finished::Item(q)) => look.queue = Some(q.to_string()),
+    }
+    Ok(look)
+}
+
+/// The look for what comes after an open question of a run is answered.
+pub fn after_answer(
+    how: &str,
+    role: &str,
+    who: &str,
+    run: &str,
+    path: &str,
+    ask: &str,
+) -> Result<Look, String> {
+    let j = crate::journal::Journal::existing(path)?;
+    let open = j.pending();
+    let q = open.iter().find(|q| q["data"]["id"] == ask);
+    // One answered already is told so by its answer.
+    let step = q.and_then(|q| q["path"].as_str()).unwrap_or("");
+    let workflow = j.workflow_name().unwrap_or("");
+    let done = Finished::Question {
+        run,
+        workflow,
+        step,
+    };
+    then(how, role, who, &done)
 }
 
 /// A line or two of each, for a terminal.
@@ -322,8 +613,12 @@ pub fn shown(v: &Value) -> String {
         (_, true) => "\n    `reject` declines it, and the step ends there",
         _ => "",
     };
+    let about = match &v["show"] {
+        Value::Null => String::new(),
+        v => format!("\n    {}", crate::expr::short(v, 100)),
+    };
     format!(
-        "{}  ({of})\n    {} {} since {}{held}{still}{marks}{no}{}",
+        "{}  ({of}){about}\n    {} {} since {}{held}{still}{marks}{no}{}",
         text(&v["message"]),
         text(&v["run"]),
         text(&v["ask"]),

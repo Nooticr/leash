@@ -81,6 +81,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "csv_rows", params: &[("text", Text)], gives: Rows, says: "the rows of a CSV text under its header, each a list of its fields (quoted fields read whole, blank lines left out)" },
     Function { name: "csv_header", params: &[("text", Text)], gives: TextList, says: "the names in the first row of a CSV text" },
     Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that starts with them: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\", and not \"Received by: Ana\"; none if no line does" },
+    // The program's people (`people: staff`), by whom each answers to.
+    Function { name: "above", params: &[("who", Text)], gives: TextList, says: "whom one of the program's people answers to, by the `under` of each: their own boss first, then that one's, and so on; empty for whoever answers to nobody" },
+    Function { name: "under", params: &[("who", Text)], gives: TextList, says: "everybody who answers to one of the program's people, those who do directly first" },
     // Files of the program's directory, read where they are needed.
     Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs, a workbook (.xlsx, .ods) by the rows of its one sheet, as CSV" },
     Function { name: "read_as", params: &[("path", Text), ("letters", Text)], gives: Text, says: "the same, for a text that may not be in UTF-8: read_as(\"clients.csv\", \"windows-1252\") reads what Excel saved on Windows in Western Europe; one that is good UTF-8 is read as that" },

@@ -474,6 +474,47 @@ test "labelled" {
 
 ---
 
+## Who answers to whom
+
+For a program that says who its [`people`](../ch11-08-people.md#who-the-people-are) are, each with an `under`: the name of whoever
+they answer to. Both stop the run for a name that is none of them.
+
+### `above(who: Text) -> List<Text>`
+
+Everyone over one of the people: their own boss first, then that one's, and so on. Empty for whoever is at the top.
+
+### `under(who: Text) -> List<Text>`
+
+Everyone who answers to one of the people, those who do directly first.
+
+```leash
+use roles { owner, clerk, manager }
+
+type Staff { name: Text, role: Text, under: Text? }
+
+fn staff() -> List<Staff> {
+  [
+    Staff { name: "ana", role: "clerk", under: "mo" },
+    Staff { name: "bo", role: "clerk", under: "mo" },
+    Staff { name: "mo", role: "manager", under: "zoe" },
+    Staff { name: "zoe", role: "owner", under: none },
+  ]
+}
+
+people: staff()
+
+main(who: Text = "ana") {
+  say "{who} answers to {above(who).join(", then ")}"
+}
+
+test "up and down" {
+  run main()
+  expect above("ana") == ["mo", "zoe"]
+  expect above("zoe").is_empty
+  expect under("zoe") == ["mo", "ana", "bo"]
+}
+```
+
 ## Files of the program
 
 These read the program's own directory, given a path from there. A path

@@ -4915,6 +4915,7 @@ itself names `Number` is used in place of this one.
 | `add_days(date, n)`, `days_between(a, b)`, `weekday(date)` | on dates written `YYYY-MM-DD`: `add_days("2027-03-30", 15)` is `"2027-04-14"`, `days_between("2027-03-08", "2027-04-05")` is 28, `weekday("2027-04-05")` is `"Monday"` |
 | `date_in(text)` | `Text?`: the first date a text writes, however it is written (`"8 mars 2027"`, `"March 5th, 2027"`, `"20.3.2027"`, `"03/30/2027"`, `"2027-03-08"`; month names in English, French, German, Spanish, Italian and Finnish), as `YYYY-MM-DD` |
 | `padded(n, width)` | `Text`: zeros in front up to the width: `padded(7, 3)` is `"007"` |
+| `above(name)`, `under(name)` | `List<Text>`: whom one of the program's `people` answers to, nearest first; who answers to them (§8, *Work given to people*) |
 | `json(value)` | `Text`: any value written as JSON, a text quoted and escaped |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
 | `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header, which is left out (quoted fields read), and its header. The fields stand apart by commas, or by the semicolons or tabs that the header has more of outside quotes; a first line `sep=;` says so itself |
@@ -8489,25 +8490,30 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   `reason` (a `Text?`) and `asked`, how often it was put.
 - *In whose hands.* An open question is taken by one person (`claim`), passed on (`pass`, to anybody a `not` does not leave out, named in the brackets or not), given back (`release`, by
   who has it or by anybody else it is for) and written about (`note`). `begin` says that they are at it, and takes it; `draft` keeps half an answer with it, of any shape,
-  for whoever has it next; `share` lets another person note, draft and answer it too. While somebody has it, nobody else answers it, but those it is shared with. These are
+  for whoever has it next; `share` lets another person note, draft and answer it too. `pass`, `release` and `begin` may be `fresh`: the draft is dropped, and nobody has begun it. While somebody has it, nobody else answers it, but those it is shared with. These are
   lines of the journal (`ask.claimed`, `ask.begun`, `ask.passed`, `ask.released`, `ask.noted`, `ask.drafted`, `ask.shared`), end nothing and stop no clock.
 - *What time does.* `else R after D` puts it to another role as well (`ask.escalated`). `pass to R(names) after D` makes it theirs and nobody else's, in whoever's hands it was
   (`ask.moved`); there may be several, each later than the one before. `release after D` gives it back to all it is for, so long after it was taken (`ask.released`, with `after`).
   All but the last count from when it was put. `suspend up to D` lets whoever has it stop that time (`suspend`, `resume`: `ask.suspended`, `ask.resumed`), for no longer than `D`
-  in all, whether they resume it or not; `timeout` waits too. A server acts at the moment; so does `leash run`, and `leash tick`, when it is played next.
+  in all, whether they resume it or not; `timeout` waits too. A question with none of these lines may be laid aside with no limit. A server acts at the moment; so does `leash run`, and `leash tick`, when it is played next.
 - *Before its turn.* A question with `early: yes` is put as its workflow begins, before the first step, and may be answered from then on; the step takes the answer when the run
   comes to it. Its `context` has `early: true`. The compiler refuses one that reads what a step or a note gives, that has a `timeout`, `else`, `pass to`, `release` or `suspend`, or that
   stands in a block (`if`, `for`, `parallel`...). Where the workflow ends without coming to it, it is withdrawn.
 - *Who the people are.* `import "f.json" as n: T` is a value of the type `T`, held to it by the compiler, and part of the program. `people: n`, or `people: f()` with a function that takes
   nothing, once in a program, names a list of records with a `name` and a `role` or `roles`. A name of a person that is on no such list, or not for the role it is given for, is then refused: by the
   compiler where it is written out, by a run where it is worked out (the step fails), and by `leash` and the server (`403`) in an answer, a `pass`, a `take`, or as who begins a run.
+- *Who answers to whom.* A field `under` of these records (`Text`, `Text?` or `List<Text>`) is whom each answers to. The compiler holds it to the list: a name that is on it, and nobody over
+  themselves by however many others. `above(name)` is a `List<Text>` of everyone over somebody, nearest first, and `under(name)` of everyone below. A name that is none of the people stops the run. Both are refused in a program whose
+  people have no `under`; a `fn` of that name comes before them.
 - *One case, one person.* `person: R(<person>, ...)`, a setting of a workflow, is whom every question to the role `R` in it is for, unless the question names somebody: in the workflows written in it,
   and in those it plays by `run`, however deep, but where one of them has a `person: R(...)` of its own. It is worked out where the `run` stands. `ask R("R")` is for anyone of the role all the same. It does not go with a `spawn`, nor
   with a workflow that an agent plays as a tool.
+- *Begun at once.* `begin at once`, in a question, or after the `for` of a queue: whoever takes the work, or has it passed to them, has begun it. A question for one person
+  is in their hands, and begun, as it is put; so is one that `pass to R(name) after D` gives to one person.
 - *An answer given twice.* The same answer from the same person is answered as the first was (`"again": true`). From another it is a `409`: the
   one on record is somebody else's.
-- *A queue people work.* `for <roles>` lets people of those roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft` and `close` its items, each under a name. `seen by <roles>`: these see them too, and no other role does. The limit
-  `at most N taken` counts theirs too. `evidence` given by hand is held to the queue's type. An item is in one pair of hands, a run's or a person's.
+- *A queue people work.* `for <roles>` lets people of those roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft`, `suspend`, `resume` and `close` its items, each under a name. `seen by <roles>`: these see them too, and no other role does. The limit
+  `at most N taken` counts theirs too, but for what they laid aside (`suspend`): it is still theirs, and `resume` is refused while they have as many as they may. `evidence` given by hand is held to the queue's type. An item is in one pair of hands, a run's or a person's.
   What a person took is not a run's to close, mark, hand on or refuse, and neither is what was taken away from it (released while it held it):
   its step fails, and says who has it. An operator closes what a run holds only once it is released.
 - *Said once.* `due … else emit s(v)`, `hand … else [notify …] [emit s(v)]` and `then emit s(v)` say a signal once: when the item is due and open, when the
@@ -8515,16 +8521,20 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   (or `leash tick`) says it, as any signal is said: it begins listeners, and wakes runs that wait.
 - *What waits for a person.* `leash worklist <program> --as ROLE --who NAME` and `GET /worklist?as=&who=` list the open questions of every run
   and the items of the queues people work, but for what is in another's hands and what is not for them (or, where `access` or `seen by` lets them see it, with `yours: false`). What is late comes first, then
-  the higher `priority`, what is due sooner, what was put first; `sort` is `pressing` (that), `priority`, `due`, `oldest` or `newest`. `workflow`, `run`, `queue`, `state` (`offered`, `taken`) and
-  `limit` keep a part of it. A word that is none of these is refused.
-- *The next one.* `leash next` and `POST /worklist/next` take the same words, and put the first that nobody has in the hands of who asks. Two who ask at once get two.
+  the higher `priority`, what is due sooner, what was put first; `sort` is `pressing` (that), `priority`, `due`, `oldest` or `newest`, or a field of the work (`cents`, `-cents` for the most first,
+  `customer.name`): of what a question shows, or of the item. `workflow`, `run`, `step`, `queue`, `state` (`offered`, `taken`, `suspended`), `where` and
+  `limit` keep a part of it. `where` is a condition over these fields (`cents > 1000 && store == "north"`): comparisons, `&&`, `||`, `!`, and of the methods `contains`, `starts_with`, `ends_with`, `lower` and `len`.
+  Work without the field is left out by `where`, and stands last in a `sort`; a field that nothing on the list has is refused. So is a word that is none of these.
+- *The next one.* `leash next` and `POST /worklist/next` take the same words, and put the first that nobody has in the hands of who asks. Two who ask at once get two. With `begin` they have begun it.
+- *And then?* An answer, or the closing of an item, may ask for the next piece with `then`: `alike` (the same step, or the same queue), `case` (what the same run asks them next: the server waits for the run, ten seconds at most) or
+  `any`. It is taken and begun for whoever answered, and the reply has it (`next`, or `null`).
 
 | | Command line | Server | In a test |
 |---|---|---|---|
-| a question | `leash answer RUN ASK claim\|begin\|release\|pass NAME\|share NAME\|note WORDS\|draft JSON\|suspend\|resume --as ROLE --who NAME` | `POST /runs/{id}/answers` `{"ask", "answer": "claim\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume", "to"?, "note"?, "value"?, "as", "who"}` | `answer filed with claim as clerk who ana` |
-| an item | `leash carried <program> <queue> take\|begin\|release\|pass\|share\|note\|draft\|close … --as ROLE --who NAME [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|begin\|release\|pass\|share\|note\|draft\|close` `{"as", "who", "to"?, "note"?, "value"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
+| a question | `leash answer RUN ASK claim\|begin\|release\|pass NAME\|share NAME\|note WORDS\|draft JSON\|suspend\|resume --as ROLE --who NAME [--fresh yes]`; with an answer, `[--then alike\|case\|any]` | `POST /runs/{id}/answers` `{"ask", "answer": "claim\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume", "to"?, "note"?, "value"?, "fresh"?, "then"?, "as", "who"}` | `answer filed with claim as clerk who ana`, `with pass "bo" fresh as …` |
+| an item | `leash carried <program> <queue> take\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume\|close … --as ROLE --who NAME [--fresh yes] [--evidence JSON]` | `POST /carried/{queue}/{id}/take\|begin\|release\|pass\|share\|note\|draft\|suspend\|resume\|close` `{"as", "who", "to"?, "note"?, "value"?, "fresh"?, "then"?, "evidence"?, "reason"?, "outcome"?: "done\|blocked"}` | `take fixes "A-1" as clerk who ana` |
 | what waits | `leash worklist <program>` | `GET /worklist` | |
-| the next | `leash next <program> --as ROLE --who NAME` | `POST /worklist/next` `{"as", "who"}` | |
+| the next | `leash next <program> --as ROLE --who NAME` | `POST /worklist/next` `{"as", "who", "begin"?}` | |
 
 ### Data in flight: `mask`, `deny`, `allow`
 
@@ -9587,6 +9597,8 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   the block, and lets go as it ends, whichever way: its last step, a `break`,
   a `yield`, a step that fails, a run that is cancelled or stopped. A name the
   block makes is read after it. A `return` in it lets go, and ends the workflow.
+- **`holds account(id)`**, once and above the steps of a workflow, is a `hold` around all of them, with the same words (`shared`, several, `within`,
+  `one of … -> who`) and the same rules. It has no `else`: not had in time, the workflow fails.
 - **`said = hold ...`** (with a `let` or without) is what its steps `yield`,
   as for an `if`: every block has one, the `else` too. With no name, a
   `yield` in a `hold` is that of the loop or the `if` around it.

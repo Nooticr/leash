@@ -31,7 +31,10 @@ pub fn settle(file: &mut File) -> Vec<String> {
         return errs;
     };
     match read(file, &p.from, p.call) {
-        Ok(all) => file.people.as_mut().expect("it is there").all = all,
+        Ok((all, under)) => {
+            let p = file.people.as_mut().expect("it is there");
+            (p.all, p.under) = (all, under);
+        }
         Err(m) => {
             errs.push(format!("line {}: `people: {}`: {m}", p.line, p.from));
             return errs;
@@ -74,7 +77,137 @@ fn roles_written(file: &File) -> Vec<String> {
     errs
 }
 
-fn read(file: &File, from: &str, call: bool) -> Result<Vec<(String, Vec<String>)>, String> {
+type Named = Vec<(String, Vec<String>)>;
+
+/// The type of the list of people: that of an imported one, or what the
+/// function that makes it gives.
+fn record<'a>(file: &'a File, from: &str, call: bool) -> Option<&'a crate::ast::TypeDecl> {
+    let ty = match call {
+        false => file.texts.iter().find(|t| t.name == from)?.ty(),
+        true => file.fns.iter().find(|f| f.name == from)?.out.clone(),
+    };
+    match ty {
+        Type::List(of) => match *of {
+            Type::Named(n) => file.type_decl(&n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether each says whom they answer to: `under: Text`, `Text?`, or, where
+/// they answer to several, `List<Text>`.
+fn has_ranks(of: &crate::ast::TypeDecl) -> bool {
+    let under = of.fields.iter().find(|(n, _)| n == "under").map(|(_, t)| t);
+    match under {
+        Some(Type::Optional(t) | Type::List(t)) => **t == Type::Text,
+        Some(t) => *t == Type::Text,
+        None => false,
+    }
+}
+
+/// Why `above(...)` and `under(...)` have nothing to go by, where they have not.
+pub fn no_ranks(file: &File, name: &str) -> Option<String> {
+    if !matches!(name, "above" | "under") {
+        return None;
+    }
+    let example =
+        "`type Staff { name: Text, role: Text, under: Text? }`, the name of whoever they answer to";
+    let Some(p) = &file.people else {
+        return Some(format!(
+            "`{name}` goes by who the people of the program are, and it does not say: `people: staff`, each with {example}"
+        ));
+    };
+    let of = record(file, &p.from, p.call)?;
+    (!has_ranks(of)).then(|| {
+        format!(
+            "`{name}` goes by whom each of the program's people answers to, and a `{}` does not say: {example}",
+            of.name
+        )
+    })
+}
+
+/// `above(who)`, the chain over somebody, and `under(who)`, everybody below.
+pub fn answers_to(file: &File, name: &str, who: &str) -> Result<Value, String> {
+    let known = known(file, "", who).map_err(|m| format!("`{name}`: {m}"))?;
+    let none = vec![];
+    let ranks = file.people.as_ref().map_or(&none, |p| &p.under);
+    let next = |of: &str| -> Vec<&str> {
+        match name {
+            "above" => {
+                let own = ranks.iter().filter(|(n, _)| n == of);
+                own.flat_map(|(_, up)| up.iter().map(String::as_str))
+                    .collect()
+            }
+            _ => {
+                let below = ranks.iter().filter(|(_, up)| up.iter().any(|u| u == of));
+                below.map(|(n, _)| n.as_str()).collect()
+            }
+        }
+    };
+    let mut out: Vec<&str> = next(&known);
+    let mut at = 0;
+    while at < out.len() {
+        for n in next(out[at]) {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+        at += 1;
+    }
+    Ok(json!(out))
+}
+
+/// Whom each answers to, held to the list: each is one of them, and nobody
+/// answers to themselves, by however many others.
+fn ranks(list: &Value, all: &Named) -> Result<Named, String> {
+    let mut under: Named = vec![];
+    for one in list.as_array().into_iter().flatten() {
+        let name = one["name"].as_str().unwrap_or("").trim();
+        let several = one["under"].as_array().into_iter().flatten();
+        let bosses = one["under"].as_str().into_iter();
+        let bosses = bosses.chain(several.filter_map(Value::as_str));
+        let mut up = vec![];
+        for b in bosses.map(str::trim).filter(|b| !b.is_empty()) {
+            match all.iter().find(|(n, _)| one_name(n, b)) {
+                Some((n, _)) => up.push(n.clone()),
+                None => {
+                    let hint = crate::check::near(b, all.iter().map(|(n, _)| n.as_str()));
+                    return Err(format!(
+                        "`{name}` answers to `{b}` (`under`), who is none of the people{hint}"
+                    ));
+                }
+            }
+        }
+        under.push((name.to_string(), up));
+    }
+    // Nobody is over themselves.
+    for (name, _) in &under {
+        let mut chain = vec![name.as_str()];
+        let mut at = 0;
+        while at < chain.len() {
+            let own = under.iter().find(|(n, _)| n == chain[at]);
+            for b in own.into_iter().flat_map(|(_, up)| up) {
+                if b == name {
+                    let over = match chain[at] == name {
+                        true => String::new(),
+                        false => format!(", by way of `{}`", chain[at]),
+                    };
+                    return Err(format!(
+                        "`{name}` answers to `{name}` (`under`){over}: whoever is at the top answers to nobody"
+                    ));
+                }
+                if !chain.contains(&b.as_str()) {
+                    chain.push(b);
+                }
+            }
+            at += 1;
+        }
+    }
+    Ok(under)
+}
+
+fn read(file: &File, from: &str, call: bool) -> Result<(Named, Named), String> {
     let (ty, list) = match call {
         false => {
             let of = file.texts.iter().find(|t| t.name == from).ok_or_else(|| {
@@ -156,7 +289,11 @@ fn read(file: &File, from: &str, call: bool) -> Result<Vec<(String, Vec<String>)
         }
         all.push((name.to_string(), roles));
     }
-    Ok(all)
+    let under = match has_ranks(of) {
+        true => ranks(&list, &all)?,
+        false => vec![],
+    };
+    Ok((all, under))
 }
 
 /// Whether that name is one of the program's people, and of that role. The
@@ -301,10 +438,17 @@ pub fn of_the_case(file: &mut File) {
 
 /// As a client asks for it: the names, and the roles of each.
 pub fn listed(file: &File) -> Value {
-    let all = file.people.iter().flat_map(|p| &p.all);
-    json!(all
-        .map(|(n, r)| json!({"name": n, "roles": r}))
-        .collect::<Vec<_>>())
+    let Some(p) = &file.people else {
+        return json!([]);
+    };
+    let one = |(n, r): &(String, Vec<String>)| {
+        let mut one = json!({"name": n, "roles": r});
+        if let Some((_, up)) = p.under.iter().find(|(x, _)| x == n) {
+            one["under"] = json!(up);
+        }
+        one
+    };
+    json!(p.all.iter().map(one).collect::<Vec<_>>())
 }
 
 /// The texts an expression writes out: `"ana"`, `["ana", "bo"]`.

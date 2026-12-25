@@ -717,6 +717,9 @@ pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, 
                 .map_err(|e| format!("`{name}`: {e}"))?
         }
         None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, file)?,
+        None if matches!(name, "above" | "under") => {
+            crate::staff::answers_to(file, name, given[0].as_str().unwrap_or(""))?
+        }
         None => crate::math::call(name, &given)?,
     }))
 }

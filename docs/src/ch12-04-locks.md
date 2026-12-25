@@ -298,6 +298,9 @@ checked through the workflows it runs, starts, or gives an agent as a tool.
 
 ### A workflow that takes its own lock
 
+Where the lock is for all of a workflow, it is said once, above the steps, and there is no block to close. `holds account(id)` is a
+`hold` around every step, with `shared`, `within 10m` and several locks as there. If one cannot be had in time, the workflow fails.
+
 `credit` holds the account it changes, because anyone may begin it. A transfer
 that holds both accounts may run it all the same:
 
@@ -313,13 +316,11 @@ type Balance { id: Text, cents: Int }
 memory balances: Balance by id
 
 workflow credit(id: Text, cents: Int) -> Int {
-  sum_ = hold account(id) {
-    recall balances(id) -> b
-    let sum = (b?.cents ?? 0) + cents
-    remember balances(id) { cents: sum }
-    yield sum
-  }
-  return sum_
+  holds account(id)
+  recall balances(id) -> b
+  let sum = (b?.cents ?? 0) + cents
+  remember balances(id) { cents: sum }
+  return sum
 }
 
 workflow transfer(from: Text, to: Text, cents: Int) -> Int {
@@ -653,6 +654,7 @@ If you know these from another language, this is what each is called here:
 | Elsewhere | In Leash |
 |---|---|
 | mutex | `lock account(id: Text)` and `hold account(id) { ... }` |
+| a `synchronized` method | `holds account(id)`, above the steps of a workflow |
 | data behind a mutex (`Mutex<T>`), a monitor | `lock account(id: Text) guards balances` |
 | read-write lock | the same `lock`, held `shared` by those who read |
 | semaphore | `lock gpu at most 2` |

@@ -267,6 +267,12 @@ run it came from, which went on: an order had two. The new run takes the old one
   the run's journal: `leash status` shows it, and a fork has it as it stood. It was handed from workflow to workflow as inputs and results. ([The book](docs/src/ch12-03-notes.md#the-data-of-one-case-per-run))
 - **`wait until (loans(id)?.margin ?? 100) < 85 timeout 3d`**: a run waits for what is remembered of a subject, as it does for a note or a queue.
 - `person: clerk(handler)` goes with the case into the workflows it plays by `run`. Their questions went to any clerk.
+- **A worklist goes by what the work is about**: `--sort -cents`, `--where 'cents > 1000 && store == "north"'`, `--step paid`, over the fields a question shows and those of an item. There were four orders, none of them the program's.
+- **One piece after another**: `then` beside an answer (`--then alike`, `case` or `any`) replies with the next piece, taken and begun, and `begin at once` in a question or on a queue has work begin as somebody has it.
+- An item of a queue is laid aside and taken up again (`suspend`, `resume`), and is not counted in `at most N taken` meanwhile. A question with no clock may be too.
+- `pass`, `release` and `begin` may be `fresh`: whoever has it now begins from nothing. The draft always went along.
+- **Who answers to whom is known**: with a field `under` in the list of `people`, `above(name)` and `under(name)` give the chain and the team, and a boss who is nobody, or somebody over themselves, is found by `leash check`.
+- **A workflow says at its head what it holds**: `holds account(id)`, with no block around its steps.
 - `ensure paid "why"`, `ensure paid, "why"` and `ensure paid else fail "why"` are told how it is written: `ensure paid else "why"`.
 - One mistake is said once: a `parallel` whose first branch is refused no longer has its `and` refused too, nor `work(x).at`, read too soon, its field.
 - A test's `given loans("A") = { … }` needs no key field: it is the one in the brackets. A test that expects only that somebody is not let (`refused "…"`) is a test. `due by case.day` is `due case.day`.

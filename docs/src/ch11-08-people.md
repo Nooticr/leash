@@ -139,7 +139,9 @@ noted on 1.1
 | `pass NAME` | puts it in the hands of another of the role, named in the question or not: whoever is away hands on what was theirs. One whom a `not` leaves out is refused | who has it |
 | `release` | gives it back to all it is for | who has it, or another it is for: somebody falls ill |
 | `note "..."` | writes a line on it, for whoever comes next | anyone of the role it is asked of, named in it or not, but one whom a `not` leaves out; and who helps |
-| `suspend`, `resume` | its time stands still, where the question says [`suspend up to`](#what-time-does-to-it) | who has it |
+| `suspend`, `resume` | lays it aside and takes it up again: it stays theirs. Where the question has a clock, it says for how long, [`suspend up to`](#what-time-does-to-it) | who has it |
+
+`pass`, `release` and `begin` may be `fresh` (`--fresh yes`, or `"fresh": true`): the draft is thrown away, and whoever has it now begins from nothing.
 
 None of them ends the question. Each is on record with its hour and its person. Over HTTP they are answers too: `POST /runs/{id}/answers` with `{"ask": "1.1", "answer": "claim", "as": "clerk",
 "who": "ana"}`, with `to`, `note` or `value` (a draft) beside it. In a test they stand where an answer does, as in the third test above; `refused` at the end of a line says
@@ -155,7 +157,7 @@ A question may be left lying. What happens then is written in it:
 | `pass to manager("mia") after 1d` | it is Mia's now, and nobody else's, in whoever's hands it was. Several may follow one another, each later than the one before |
 | `release after 2h` | whoever took it and has not answered two hours after has it no more: it is anyone's again |
 | `timeout 4d then abort` | nobody is to answer it any more |
-| `suspend up to 5d` | whoever has it may let its time stand still while they wait for something, for five days in all |
+| `suspend up to 5d` | whoever has it may let its time stand still while they wait for something, for five days in all. A question with none of these lines has no clock, and may be laid aside for as long as they like |
 
 *Listing 11-51: a question that does not wait for one person (main.leash)*
 
@@ -252,8 +254,57 @@ list and on no other; without `--who`, it is all that waits for the role.
 - **`leash next` hands out the first**: the most pressing that nobody has, theirs from then on. A person who does one piece of
   work after another asks for nothing else.
 
+- **By what the work is about.** What a question `show`s and what an item says are fields to go by: `--sort -cents` puts the largest amount
+  first, `--sort customer.name` goes by name, and `--where 'cents > 1000 && store == "north"'` keeps a part. Work without such a field comes last, or is left out.
+
 `GET /worklist?as=clerk&who=ana&sort=due&limit=20` gives the same to an application, as `{"questions": [...], "items": [...]}`, and
 `POST /worklist/next` with `{"as": "clerk", "who": "ana"}` hands out the first.
+
+### One piece after another
+
+Whoever works through a pile does not want to go back to the list each time. An answer may ask for the next piece. It comes with the reply,
+in their hands and begun:
+
+```bash
+$ leash answer runs/letter-7.jsonl 1.1 provide --value '"a complaint"' --as clerk --who ana --then alike --program .
+recorded: ana as clerk answered `provide` to 1.1. Run again with the same journal to continue.
+next: What does the letter say?  (clerk)
+    {"id":"L-8","cents":4200}
+    runs/letter-8.jsonl 1.1 since 2026-12-24 23:49:25Z, begun by ana
+```
+
+| `then` | The next piece |
+|---|---|
+| `alike` | another of the same question, or of the same queue |
+| `case` | what the same run asks them next. A server waits up to ten seconds for the run to get there |
+| `any` | the first of their list |
+
+Over HTTP it is `"then": "alike"` beside an answer (`POST /runs/{id}/answers`) or beside the closing of an item, and the reply has `"next"`: the piece, or `null`. A desk
+where each piece is begun as soon as somebody has it says so in the program, with `begin at once`:
+
+*Listing 11-53: a claim that stays with its handler, one question after the other (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+workflow claim(id: Text, cents: Int, handler: Text) -> Text {
+  person: clerk(handler)
+  ask clerk -> seen: Text { label: "What is broken?"  show: id  begin at once }
+  ask clerk -> paid: Approval { label: "Pay it?"  show: cents  begin at once }
+  return "{seen}, paid by {work(paid).who}"
+}
+
+test "Ana has the second as she has answered the first" {
+  run claim(id: "C-1", cents: 400, handler: "ana") as owner
+  answer seen with provide "a tile" as clerk who ana
+  answer paid with draft "400 looks high" as clerk who ana
+  answer paid with pass "bo" fresh as clerk who ana
+  answer paid with approve as clerk who bo
+  expect result == "a tile, paid by bo"
+}
+```
+
+A question for one person is in their hands from the moment it is put, and one for several from the moment somebody takes it. Either way it has begun.
 
 ## Who sees it, and who may meddle
 
@@ -325,6 +376,17 @@ The type is yours: a `name` and a `role` (or `roles`, a list), and whatever else
 when the program is checked. From then on a name that is on no list is noticed wherever it is given: in the program and its
 tests by the compiler, in an answer, a `pass` or a `--who` when it is made. `people: staff()` takes the list from a function.
 
+`under` is a field that Leash knows: whom somebody answers to, a name (`Text?`, `none` for whoever is at the top) or several (`List<Text>`). Each has to be one of the
+people, and nobody may answer to themselves, by however many others; the compiler says who does. `above(name)` is then everyone over
+somebody, their own boss first, and `under(name)` everyone below:
+
+```leash,fragment
+ask manager(above(starter).first ?? "mo") -> fine: Approval {
+  label: "May they go?"
+  pass to owner(above(starter).last ?? "zoe") after 2d
+}
+```
+
 A question that none of them can answer would be open for ever. It is not put. The compiler refuses `ask manager` where nobody on the list is a manager,
 and a run whose brackets leave nobody (`not starter`, begun by the only clerk there is) fails the step: *nobody can answer it: `ana` began this run, and this
 question is for somebody else*. `on fail` is told, as of any step. A question that goes on to another role in time (`else`, `pass to`) is put, and waits for that.
@@ -392,8 +454,11 @@ ok    passed on, and it cannot be done  (9 events)
 2 test(s), 0 failed
 ```
 
-- `for clerk, manager` lets people of these roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft` and `close` its items, and
+- `for clerk, manager` lets people of these roles `take`, `begin`, `pass`, `share`, `release`, `note`, `draft`, `suspend`, `resume` and `close` its items, and
   puts them on their worklist. `at most 2 taken` counts what people hold as well as what runs hold.
+- What is laid aside (`suspend`) is still theirs and is not counted, so that they can take another while they wait for the hinge. `resume` is
+  refused as long as they have as many as they may.
+- `begin at once`, after `for clerk`, has whoever takes an item begin it.
 - `else emit overdue(f)` says the signal once, if the item is still open when it is due: a workflow that listens begins, and a run
   that waits for it goes on.
 - `then emit mended(f)` says it once the item is closed, whoever closes it, a person or a run. So the run that asked for
@@ -414,8 +479,8 @@ woke the run waiting for it: runs/broken-20261224-190147.jsonl
 ```
 
 `leash serve` does what `leash tick` does here, at once. Its routes are `POST /carried/fixes/north/take`, `/begin`, `/pass`,
-`/share`, `/note`, `/draft`, `/release` and `/close`, with `as` and `who` in the body, and `to`, `note`, `value`, `evidence`, `reason` and `outcome`
-(`"done"` or `"blocked"`) where they are meant. A field that is not meant is refused by its name.
+`/share`, `/note`, `/draft`, `/suspend`, `/resume`, `/release` and `/close`, with `as` and `who` in the body, and `to`, `note`, `value`, `fresh`, `evidence`, `reason`, `outcome`
+(`"done"` or `"blocked"`) and `then` where they are meant. A field that is not meant is refused by its name.
 
 An item is held by one at a time, a run or a person. When a person releases an item that a run has taken, that run can no longer
 close it: its step fails and says who has it now, instead of writing over what they did.
@@ -426,9 +491,10 @@ close it: its step fails and says who has it now, instead of writing over what t
 - `ask clerk(name)` is for one person, `ask clerk(not first.who, not starter)` for anyone but these; `work(x).who` says who answered.
 - `claim`, `pass`, `release`, `draft`, `share` and `note` say in whose hands an open question is, and what was found out meanwhile.
 - `release after`, `pass to ... after` and `suspend up to` say what time does to it; `early: yes` lets it be answered before its turn.
-- `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue, the most pressing first; `leash next` hands out the first.
+- `leash worklist` and `GET /worklist` show a person what waits for them, over every run and queue, the most pressing first, or by the fields of the work; `leash next` hands out the first.
+- `then` with an answer brings the next piece, and `begin at once` has work begin as somebody has it.
 - `access` says apart who may stop a run, pass its questions on and see them; `queue ... seen by` who sees its items.
-- `import "staff.json" as staff: List<Staff>` and `people: staff` make the names a program gives the names of its people.
+- `import "staff.json" as staff: List<Staff>` and `people: staff` make the names a program gives the names of its people; `above(name)` and `under(name)` say who answers to whom.
 - `queue ... for clerk` lets people work the items of a queue beside runs; `then emit` tells the program that one is closed.
 
 The next chapter, [What outlives a run](ch12-00-outlive.md), turns to what a program

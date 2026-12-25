@@ -1930,6 +1930,8 @@ pub struct QueueDecl {
     /// `seen by manager`: beside those, who may look at its items. Nobody
     /// else may, where it says so.
     pub seen: Vec<String>,
+    /// `begin at once`: whoever takes an item is at it from then on.
+    pub at_once: bool,
     pub line: usize,
 }
 
@@ -3558,6 +3560,9 @@ pub struct AskStep {
     /// `suspend up to 5d`: whoever has it may have its time stand still, for
     /// no longer than that in all.
     pub suspend: Option<String>,
+    /// `begin at once`: whoever has it is at it, and one that names a single
+    /// person is theirs from when it is put.
+    pub at_once: bool,
     /// `early: yes`: put as its workflow begins, and answered from then on,
     /// though the run comes to it later.
     pub early: bool,
@@ -4837,6 +4842,8 @@ pub struct People {
     pub from: String,
     pub call: bool,
     pub all: Vec<(String, Vec<String>)>,
+    /// Whom each answers to, by name (their `under`), where the list says it.
+    pub under: Vec<(String, Vec<String>)>,
     pub line: usize,
 }
 
@@ -5651,6 +5658,8 @@ pub struct By {
     /// `refused "began this run"`: the answer is not taken, for a reason with
     /// these words (any, when they are empty).
     pub refused: Option<String>,
+    /// `pass "bo" fresh`: with no draft of whoever had it.
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone)]

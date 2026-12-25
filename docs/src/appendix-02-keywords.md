@@ -259,6 +259,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `when … as`, `on change … as` | in a workflow: a run begins as a condition comes to hold, or at each change of something kept | [Notes and carried work](ch12-03-notes.md#something-changed-when-and-on-change) |
 | `kept` | after a signal: how long it is kept for a run that is not waiting yet | [Waiting](ch11-02-waiting.md#exactly-once) |
 | `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
+| `holds` | above the steps of a workflow: a `hold` around all of them | [Locks and unique ids](ch12-04-locks.md#a-workflow-that-takes-its-own-lock) |
+| `begin at once` | in a question, or after the `for` of a queue: whoever has it has begun it | [Work given to people](ch11-08-people.md#one-piece-after-another) |
+| `fresh` | in a test, after `pass`, `release` or `begin`: with nothing of what was drafted | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |

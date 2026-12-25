@@ -436,7 +436,9 @@ fn over_http() {
         .spawn()
         .unwrap();
     let began = std::time::Instant::now();
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+    // This server, and not one that another test had there a moment ago.
+    let its = format!("http://127.0.0.1:{port}/runs/r");
+    while ureq::get(&its).call().is_err() {
         assert!(began.elapsed().as_secs() < 20, "the server never listened");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

@@ -4565,7 +4565,19 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 .map(|s| decoded(&s.replace('+', "%2B")))
                 .collect();
             let segments: Vec<&str> = whole.iter().map(String::as_str).collect();
-            let (status, body) = crate::keep_admin::route(
+            // An item closed, and what they go on with.
+            let of = |k: &str| req.body[k].as_str().unwrap_or("");
+            let goes_on = match segments.as_slice() {
+                ["carried", q, _, "close"] if !req.body["then"].is_null() => {
+                    let done = crate::worklist::Finished::Item(q);
+                    match crate::worklist::then(of("then"), of("as"), of("who"), &done) {
+                        Ok(look) => Some(look),
+                        Err(m) => return respond(&stream, 400, &json!({"error": m})),
+                    }
+                }
+                _ => None,
+            };
+            let (status, mut body) = crate::keep_admin::route(
                 &server.program.file,
                 &board,
                 Some(std::path::Path::new(&server.runs)),
@@ -4574,6 +4586,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 &req.query,
                 &req.body,
             );
+            if let (Some(look), 200) = (goes_on, status) {
+                body["next"] = goes_on_with(server, &req, &look, None);
+            }
             respond(&stream, status, &body)
         }
         (_, ["once", ..]) => {
@@ -5034,6 +5049,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     note: b["note"].as_str(),
                     value: b.get("value"),
                     at: None,
+                    fresh: b["fresh"] == true,
                     file: Some(file),
                 };
                 return match crate::hand(&path, ask, answer, &me, &with) {
@@ -5041,6 +5057,18 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     Err(m) => respond(&stream, 400, &json!({"error": m})),
                 };
             }
+            // `then`: what they go on with, looked up while the question is
+            // still open.
+            let goes_on = match b["then"].as_str() {
+                None if b["then"].is_null() => None,
+                how => {
+                    let (how, who) = (how.unwrap_or("?"), b["who"].as_str().unwrap_or(""));
+                    match crate::worklist::after_answer(how, role, who, id, &path, ask) {
+                        Ok(look) => Some(look),
+                        Err(m) => return respond(&stream, 400, &json!({"error": m})),
+                    }
+                }
+            };
             let value = given_with(b, answer);
             // Which asking of the question this answers (`n`, as the run's status lists it):
             // a loop asks one question again, and an answer late for its asking must never
@@ -5112,7 +5140,11 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 Ok(()) => {
                     go_ahead(server, id);
                     spawn_run(server, id.to_string(), None);
-                    respond(&stream, 200, &json!({"recorded": true}))
+                    let mut said = json!({"recorded": true});
+                    if let Some(look) = goes_on {
+                        said["next"] = goes_on_with(server, &req, &look, Some(&path));
+                    }
+                    respond(&stream, 200, &said)
                 }
                 // The same answer sent again (a retry after a lost response):
                 // it is recorded already, and that is what is said. Another
@@ -5988,7 +6020,7 @@ fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> s
             .filter(|(k, _)| k != "tenant" && k != "token")
             .collect(),
     };
-    let look = match crate::worklist::Look::of(file, &said) {
+    let look = match crate::worklist::Look::of(file, &said, next) {
         Ok(look) => look,
         Err(m) => return respond(stream, 400, &json!({"error": m})),
     };
@@ -5998,6 +6030,26 @@ fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> s
             return respond(stream, 403, &json!({"error": m}));
         }
     }
+    let runs = runs_looked_at(server, req, &look);
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let answer = match next {
+        false => {
+            crate::worklist::waiting(file, &board, &runs, &look).map(crate::worklist::as_lists)
+        }
+        true => crate::worklist::next(file, &board, &runs, &look).map(|n| json!({ "next": n })),
+    };
+    match answer {
+        Ok(v) => respond(stream, 200, &v),
+        Err(m) => respond(stream, 400, &json!({"error": m})),
+    }
+}
+
+/// The runs a worklist goes through: the id and the journal of each.
+fn runs_looked_at(
+    server: &Arc<Server>,
+    req: &Request,
+    look: &crate::worklist::Look,
+) -> Vec<(String, String)> {
     let all = std::fs::read_dir(&server.runs).into_iter().flatten();
     let mut ids: Vec<String> = all
         .flatten()
@@ -6014,17 +6066,51 @@ fn worklist(server: &Arc<Server>, stream: &Conn, req: &Request, next: bool) -> s
         };
         path.map(|p| (id, p))
     };
-    let runs: Vec<(String, String)> = ids.into_iter().filter_map(may).collect();
+    ids.into_iter().filter_map(may).collect()
+}
+
+/// How long whoever has answered waits for the next question of their case:
+/// the run has to come to it first.
+const NEXT_OF_CASE: Duration = Duration::from_secs(10);
+
+/// The next piece of work, taken and begun for whoever has just finished
+/// one; nothing where nothing is. `case`: the run that was answered, which
+/// goes on meanwhile, looked at until it has a question for them, is over,
+/// or stands waiting for something else.
+fn goes_on_with(
+    server: &Arc<Server>,
+    req: &Request,
+    look: &crate::worklist::Look,
+    case: Option<&str>,
+) -> Value {
+    let file = &server.program.file;
     let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
-    let answer = match next {
-        false => {
-            crate::worklist::waiting(file, &board, &runs, &look).map(crate::worklist::as_lists)
-        }
-        true => crate::worklist::next(file, &board, &runs, &look).map(|n| json!({ "next": n })),
+    let next = || {
+        let runs = runs_looked_at(server, req, look);
+        let one = crate::worklist::next(file, &board, &runs, look);
+        one.unwrap_or_default().unwrap_or(Value::Null)
     };
-    match answer {
-        Ok(v) => respond(stream, 200, &v),
-        Err(m) => respond(stream, 400, &json!({"error": m})),
+    let Some(path) = case.filter(|_| look.run.is_some()) else {
+        return next();
+    };
+    let began = std::time::Instant::now();
+    let (mut size, mut still) = (0, std::time::Instant::now());
+    loop {
+        let written = std::fs::metadata(path).map_or(0, |m| m.len());
+        if written != size {
+            (size, still) = (written, std::time::Instant::now());
+            let one = next();
+            if !one.is_null() {
+                return one;
+            }
+        }
+        let quiet = still.elapsed() > Duration::from_secs(1);
+        let j = crate::journal::Journal::existing(path);
+        let rests = j.is_ok_and(|j| j.ended().is_some() || quiet && !j.pending().is_empty());
+        if rests || began.elapsed() > NEXT_OF_CASE {
+            return next();
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

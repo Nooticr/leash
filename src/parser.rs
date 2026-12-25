@@ -1886,6 +1886,7 @@ impl<'s> Parser<'s> {
                     from,
                     call,
                     all: vec![],
+                    under: vec![],
                     line,
                 });
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
@@ -2061,6 +2062,7 @@ impl<'s> Parser<'s> {
         // them; `at most 3 taken`; `evidence Receipt`. In any order.
         let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
         let (mut tries, mut people, mut seen) = (None, vec![], vec![]);
+        let mut at_once = false;
         loop {
             if self.is_kw("owned") && owner.is_none() {
                 self.bump();
@@ -2111,9 +2113,17 @@ impl<'s> Parser<'s> {
                 while self.eat_sym(",") {
                     seen.push(self.ident()?);
                 }
+            } else if !at_once && self.is_kw("begin") {
+                self.begin_at_once()?;
+                at_once = true;
             } else {
                 break;
             }
+        }
+        if at_once && people.is_empty() {
+            return Err(format!(
+                "line {line}: `begin at once` is said of work that people take: `queue {name}: ... for clerk begin at once`; what a run takes it is at already"
+            ));
         }
         f.queues.push(QueueDecl {
             name,
@@ -2126,6 +2136,7 @@ impl<'s> Parser<'s> {
             evidence,
             people,
             seen,
+            at_once,
             line,
         });
         Ok(())
@@ -5741,7 +5752,7 @@ impl<'s> Parser<'s> {
                     "reject" | "pass" | "note" | "share" if words => Some(self.expr()?),
                     _ => None,
                 };
-                let by = self.by_whom()?;
+                let by = self.by_whom(&choice)?;
                 t.steps.push(TestStep::Answer(n, choice, value, when, by));
             } else if self.is_kw("rule")
                 && matches!(self.peek_n(1), Tok::Ident(_))
@@ -5837,7 +5848,7 @@ impl<'s> Parser<'s> {
                 let value = self.one_value(&format!("signal {name}"))?;
                 t.steps.push(TestStep::Signal(name, value, l));
             } else if matches!(self.peek(), Tok::Ident(w) if crate::people::ON_ITEM.contains(&w.as_str()))
-                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Ident(w) if w != "as")
             {
                 t.steps.push(self.item_hand(l)?);
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
@@ -5953,7 +5964,7 @@ impl<'s> Parser<'s> {
                 );
             } else {
                 return self.err(
-                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `release`, `note` and `close`",
+                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
                 );
             }
         }
@@ -8976,6 +8987,7 @@ impl<'s> Parser<'s> {
         let mut b = Body::default();
         let mut n = 0usize;
         let mut frame = String::new();
+        let mut held = None;
         let began = self.line();
         while !self.is_sym("}") {
             let (at, steps_before) = (self.pos, b.steps.len());
@@ -9084,6 +9096,31 @@ impl<'s> Parser<'s> {
                     says,
                     line,
                 });
+            } else if self.is_kw("holds") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                return self.stop("what a workflow holds is said with no `:`, as a `hold` is: `holds account(id), prices shared within 10m`");
+            } else if self.is_kw("holds") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `holds account(id)`: a `hold` around all of its steps.
+                let line = self.line();
+                self.bump();
+                if held.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow says once what it holds: `holds account(id), prices shared`"
+                    ));
+                }
+                if !b.steps.is_empty() {
+                    return Err(format!(
+                        "line {line}: `holds` stands above the steps, which are all played while the lock is held; for some of them only, `hold account(id) {{ ... }}`"
+                    ));
+                }
+                let (on, within, who) = self.locks_asked(line)?;
+                if self.is_sym("{") {
+                    return self.stop("`holds account(id)` is for the whole workflow, and has no steps of its own; for some of its steps, `hold account(id) { ... }`");
+                }
+                if self.is_kw("else") {
+                    return self.stop("a workflow that `holds` a lock waits for it, or fails where `within` is over; to do something else then, `hold account(id) within 10m { ... } else { ... }` around its steps");
+                }
+                held = Some((at, next_num(&mut n), on, within, who, line));
             } else if self.is_kw("depth")
                 && matches!(self.peek_n(1), Tok::Sym(":"))
                 && matches!(self.peek_n(2), Tok::Int(_))
@@ -9301,6 +9338,26 @@ impl<'s> Parser<'s> {
             }
         }
         b.frame = crate::journal::key_of(&[&frame]);
+        if let Some((at, num, on, within, who, line)) = held {
+            if b.steps.is_empty() {
+                return Err(format!(
+                    "line {line}: `holds {}` and no step to play while it is held",
+                    on[0].lock
+                ));
+            }
+            b.steps = vec![Step::Hold(Hold {
+                bind: None,
+                on,
+                within,
+                who,
+                steps: std::mem::take(&mut b.steps),
+                els: None,
+                line,
+                else_line: 0,
+                num,
+                def: self.fingerprint(at),
+            })];
+        }
         if let Some(calls) = &b.calls {
             if !calls.give(&mut b.steps) {
                 return Err(format!(
@@ -11834,13 +11891,14 @@ impl<'s> Parser<'s> {
         }))
     }
 
-    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    /// What a `hold` asks for, and how long it waits: `account(id) shared,
+    /// till within 10m`, `desk(one of team) -> who`.
     #[inline(never)]
-    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
-        // `name = hold`: the name is part of what the step is.
-        let start = self.pos - if bind.is_some() { 2 } else { 0 };
-        self.bump();
-        let num = next_num(n);
+    #[allow(clippy::type_complexity)]
+    fn locks_asked(
+        &mut self,
+        line: usize,
+    ) -> PResult<(Vec<HoldOn>, Option<Within>, Option<String>)> {
         let mut on = vec![];
         loop {
             let lock = self.ident()?;
@@ -11914,6 +11972,17 @@ impl<'s> Parser<'s> {
             }
             _ => {}
         }
+        Ok((on, within, who))
+    }
+
+    /// `hold account(id), prices shared within 10m { ... } else { ... }`.
+    #[inline(never)]
+    fn step_hold(&mut self, bind: Option<String>, n: &mut usize, line: usize) -> PResult<Step> {
+        // `name = hold`: the name is part of what the step is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let num = next_num(n);
+        let (on, within, who) = self.locks_asked(line)?;
         if !self.is_sym("{") {
             return self.expected("expected `{` and the steps played while the lock is held (`hold account(id) { ... }`, `hold prices shared { ... }`, `hold deploy within 10m { ... }`)");
         }
@@ -14019,8 +14088,16 @@ impl<'s> Parser<'s> {
     }
 
     /// `as finance who dana`, in a test: who does it.
-    fn by_whom(&mut self) -> PResult<Option<By>> {
+    fn by_whom(&mut self, what: &str) -> PResult<Option<By>> {
+        let fresh = self.is_kw("fresh");
+        if fresh && !crate::people::FRESH.contains(&what) {
+            return self.stop(&crate::people::not_fresh(what));
+        }
+        self.eat_kw("fresh");
         if !self.is_kw("as") && !self.is_kw("who") && !self.is_kw("refused") {
+            if fresh {
+                return self.stop("say who does it, after `fresh`: `answer paid with pass \"bo\" fresh as clerk who ana`");
+            }
             return Ok(None);
         }
         let role = match self.eat_kw("as") {
@@ -14035,7 +14112,12 @@ impl<'s> Parser<'s> {
             (true, Tok::Str(_)) => Some(self.string()?),
             (said, _) => said.then(String::new),
         };
-        Ok(Some(By { role, who, refused }))
+        Ok(Some(By {
+            role,
+            who,
+            refused,
+            fresh,
+        }))
     }
 
     /// `take fixes "A-17" as clerk who ana`, in a test: a person works an
@@ -14072,7 +14154,7 @@ impl<'s> Parser<'s> {
             }
             _ => {}
         }
-        let Some(by) = self.by_whom()? else {
+        let Some(by) = self.by_whom(&what)? else {
             return self.stop(&format!(
                 "say who does it: `{what} {queue} ... as clerk who ana`"
             ));
@@ -14195,6 +14277,7 @@ impl<'s> Parser<'s> {
             moves: vec![],
             release: None,
             suspend: None,
+            at_once: false,
             early: false,
             press: Work::default(),
             teaches: None,
@@ -14264,6 +14347,9 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("release") && a.release.is_none() {
                 self.bump();
                 a.release = Some(self.after_so_long()?);
+            } else if self.is_kw("begin") && !a.at_once {
+                self.begin_at_once()?;
+                a.at_once = true;
             } else if self.is_kw("suspend") && a.suspend.is_none() {
                 self.bump();
                 if !(self.eat_kw("up") && self.eat_kw("to")) {
@@ -14275,12 +14361,21 @@ impl<'s> Parser<'s> {
                 if let Some(why) = self.no_colon(&["label", "show", "teaches", "early"]) {
                     return self.stop(&why);
                 }
-                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>` and `suspend up to <duration>` (a minute or more)");
+                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
             }
         }
         self.expect_sym("}")?;
         a.def = self.fingerprint(start);
         Ok(a)
+    }
+
+    /// `begin at once`: whoever has the work is at it.
+    fn begin_at_once(&mut self) -> PResult<()> {
+        self.bump();
+        if self.eat_kw("at") && self.eat_kw("once") {
+            return Ok(());
+        }
+        self.stop("work that is begun as soon as somebody has it says so with `begin at once`")
     }
 
     /// `after 4h`, of a question that is still open then.

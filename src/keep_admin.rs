@@ -187,7 +187,7 @@ fn item_json(i: &Value, owner: &str) -> Value {
         "in_hand": match i["person"].is_object() {
             true => json!({"by": i["person"]["by"], "who": i["person"]["who"], "from": i["person"]["from"],
                 "at": i["person"]["at"].as_u64().map(show), "begun": i["person"]["begun"].as_u64().map(show),
-                "with": i["person"]["with"]}),
+                "with": i["person"]["with"], "suspended": i["person"]["suspended"].as_u64().map(show)}),
             false => Value::Null,
         },
         "draft": i["draft"],
@@ -450,6 +450,8 @@ pub struct Hand<'a> {
     pub evidence: Option<&'a Value>,
     /// What there is of the work so far.
     pub draft: Option<&'a Value>,
+    /// With no draft of whoever had it.
+    pub fresh: bool,
 }
 
 /// What a person may do with an item: what an operator may (`release`,
@@ -555,6 +557,8 @@ pub fn act_at(
             draft: hand.draft.cloned().unwrap_or_default(),
             counted: file.asked.contains(crate::staff::WORKED),
             outside: !q.people.iter().any(|r| r == hand.role),
+            fresh: hand.fresh,
+            at_once: q.at_once,
         })
     } else {
         let who = match who {
@@ -727,12 +731,13 @@ pub fn route(
         {
             let of = |k: &str| body[k].as_str().unwrap_or("");
             let takes: &[&str] = match *what {
-                "pass" => &["to", "reason"],
+                "pass" => &["to", "reason", "fresh"],
                 "share" => &["to"],
                 "note" => &["note"],
                 "draft" => &["value"],
-                "close" => &["outcome", "reason", "evidence"],
+                "close" => &["outcome", "reason", "evidence", "then"],
                 "ready" => &[],
+                "release" | "begin" => &["reason", "fresh"],
                 _ => &["reason"],
             };
             // Said, and not dropped: what else is asked for is not done.
@@ -755,6 +760,7 @@ pub fn route(
                 blocked,
                 evidence: body.get("evidence").filter(|e| !e.is_null()),
                 draft: body.get("value"),
+                fresh: body["fresh"] == true,
             };
             ok(act(file, board, q, id, what, &hand))
         }
@@ -1012,7 +1018,7 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
 }
 
 /// `leash carried <program> [queue [state] | queue add JSON [replacing] [until DATE] |
-/// queue take|begin|release|ready|drop ID | queue pass|share ID NAME |
+/// queue take|begin|suspend|resume|release|ready|drop ID | queue pass|share ID NAME |
 /// queue note ID WORDS | queue draft ID JSON |
 /// queue close ID done|blocked [reason]]`, `by` the one who does it.
 pub fn carried_command(
@@ -1181,7 +1187,7 @@ pub fn carried_command(
             )?;
             println!("{}", r);
         }
-        [q, what, id] if matches!(what.as_str(), "take" | "begin" | "release" | "ready" | "drop") => {
+        [q, what, id] if matches!(what.as_str(), "take" | "begin" | "release" | "ready" | "drop" | "suspend" | "resume") => {
             act(file, board, q, id, what, by)?;
             println!("`{id}` of `{q}`: {what} done");
         }
@@ -1206,7 +1212,7 @@ pub fn carried_command(
             act(file, board, q, id, "close", &hand)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|begin|release|ready|drop ID | queue pass|share ID NAME | queue note ID WORDS | queue draft ID JSON | queue close ID done|blocked [reason]] [--as ROLE --who NAME]".into()),
+        _ => return Err("usage: leash carried <program> [--figures | queue [state|overdue|aside] | queue add JSON [replacing] [until DATE] | queue take|begin|suspend|resume|release|ready|drop ID | queue pass|share ID NAME | queue note ID WORDS | queue draft ID JSON | queue close ID done|blocked [reason]] [--as ROLE --who NAME] [--fresh yes]".into()),
     }
     Ok(0)
 }

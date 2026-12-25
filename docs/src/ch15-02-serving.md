@@ -753,7 +753,7 @@ the collector asks for.
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
 | `GET /runs/{id}?as=role&values=` | the state, every step, the open questions, the cost; with `values=yes`, what it was given and what each task, call, question, signal and follow gave |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
-| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be what a person [does with a question](ch11-08-people.md#in-whose-hands-it-is) besides answering it: `claim`, `begin`, `pass` and `share` (with `to`), `release`, `note` (with `note`), `draft` (with `value`), `suspend`, `resume` |
+| `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be what a person [does with a question](ch11-08-people.md#in-whose-hands-it-is) besides answering it: `claim`, `begin`, `pass` and `share` (with `to`), `release`, `note` (with `note`), `draft` (with `value`), `suspend`, `resume`; `fresh` drops the draft; `then` asks for [the next piece](ch11-08-people.md#one-piece-after-another), `next` in the reply |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
 | `POST /runs/cancel` | `{workflow, as, reason, spawned}`: every run of a workflow that has not ended |
 | `POST /runs/{id}/pause`, `/resume` | `{as, reason}`: the run does nothing new until it is resumed |
@@ -763,10 +763,10 @@ the collector asks for.
 | `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
 | `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed; `instead: true`: in the place of this one, which ends |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
-| `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work; `workflow`, `run`, `queue`, `state`, `sort` and `limit` too |
-| `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on |
+| `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work; `workflow`, `run`, `step`, `queue`, `state`, `where`, `sort` and `limit` too |
+| `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on, and begun with `begin: true` |
 | `GET /carried`, `/carried/{queue}?state=`, `/carried/figures` | the queues, the items of one, the [work figures](ch12-03-notes.md#work-figures-figures) |
-| `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/begin`, `/pass`, `/share`, `/note`, `/draft`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `value`, `evidence`, `reason`, `outcome` (`done` or `blocked`); `DELETE` drops |
+| `POST /carried/{queue}`, `/carried/{queue}/{id}/take`, `/begin`, `/pass`, `/share`, `/note`, `/draft`, `/suspend`, `/resume`, `/release`, `/ready`, `/close` | [hands on a queue](ch12-03-notes.md#hands-on-the-queue): `{as, who}`, and `to`, `note`, `value`, `fresh`, `evidence`, `reason`, `outcome` (`done` or `blocked`), `then`; `DELETE` drops |
 | `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` `{"value": …}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |
 | `GET /memory`, `GET`, `DELETE /memory/{name}/{subject}` | what a [memory](ch12-01-memory.md) holds of somebody |
 | `GET /once`, `DELETE /once/{tool}[/{value}]` | what is done [once by](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) an input |

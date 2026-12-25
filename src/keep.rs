@@ -928,6 +928,12 @@ pub(crate) fn now_closed(it: &mut Value, queue: &str, now: u64) {
     }
 }
 
+/// Whether an item counts as in hand: taken, and not laid aside by whoever
+/// has it.
+pub(crate) fn at_work(i: &Value) -> bool {
+    i["state"] == "taken" && !i["person"]["suspended"].is_u64()
+}
+
 /// A signal to say for an item, kept with it until a server has said it.
 fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
     if !it["unsaid"].is_array() {
@@ -1400,10 +1406,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
         } => {
             let mut out = vec![];
             // Work in progress: what runs hold already counts.
-            let held = items(m, queue)
-                .values()
-                .filter(|i| i["state"] == "taken")
-                .count();
+            let held = items(m, queue).values().filter(|i| at_work(i)).count();
             let room = wip.map(|w| w.saturating_sub(held));
             for (id, until) in ids {
                 if limit.is_some_and(|l| out.len() >= l) || room.is_some_and(|r| out.len() >= r) {

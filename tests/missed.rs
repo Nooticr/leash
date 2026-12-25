@@ -264,8 +264,10 @@ workflow too_old() -> Text {{
             .collect()
     };
     let s = serve(&program, &runs, 900);
+    // Its journal is there a moment before its first line is.
+    let begun = |f: &PathBuf| std::fs::read_to_string(f).is_ok_and(|t| t.contains('\n'));
     until("the night's run begins", 30, || {
-        of("nightly").len() == 1 && !of("often").is_empty()
+        of("nightly").len() == 1 && of("nightly").iter().all(begun) && !of("often").is_empty()
     });
     drop(s);
     assert!(of("passing").is_empty(), "{:?}", of("passing"));
