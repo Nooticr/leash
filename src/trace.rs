@@ -366,6 +366,18 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
     t.attr(root, "leash.workflow", workflow.clone());
     if let Some(e) = started {
         t.attr(root, "leash.run.role", e["data"]["by"].clone());
+        let marks = &e["data"]["marks"];
+        for (k, from) in [("name", "program"), ("version", "version")] {
+            if marks[from].is_string() {
+                t.attr(root, &format!("leash.program.{k}"), marks[from].clone());
+            }
+        }
+        if marks["tags"].is_array() {
+            t.attr(root, "leash.tags", marks["tags"].clone());
+        }
+        for (k, v) in marks["metadata"].as_object().into_iter().flatten() {
+            t.attr(root, &format!("leash.metadata.{k}"), v.clone());
+        }
     }
     let (mut turns, mut tokens_in, mut tokens_out) = (0i64, 0i64, 0i64);
 
@@ -488,6 +500,9 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         // Inside a loop: which item it is (`[2]` is the third).
                         if let Some(i) = addr.find('[') {
                             t.attr(s, "leash.item", &addr[i..]);
+                        }
+                        for (k, v) in d["metadata"].as_object().into_iter().flatten() {
+                            t.attr(s, &format!("leash.metadata.{k}"), v.clone());
                         }
                         t.tasks.insert(addr.to_string(), s);
                         if d["trace"] == false {
@@ -1072,6 +1087,11 @@ fn attrs(list: &[(String, Value)]) -> Vec<Value> {
                     json!({"intValue": n.to_string()})
                 }
                 Value::Number(n) => json!({"doubleValue": n.as_f64()}),
+                Value::Array(all) if all.iter().all(Value::is_string) => {
+                    let all: Vec<Value> =
+                        (all.iter()).map(|t| json!({ "stringValue": t })).collect();
+                    json!({"arrayValue": {"values": all}})
+                }
                 other => json!({"stringValue": other.to_string()}),
             };
             json!({"key": k, "value": value})

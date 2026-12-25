@@ -263,11 +263,22 @@ fn itself() -> Value {
 }
 
 /// The server a program is: the folder that holds it.
-fn program(name: &str) -> Value {
+fn program(name: &str, says: &Value) -> Value {
     let mut it = itself();
     if !name.is_empty() {
         it["name"] = json!(name);
         it["title"] = json!(name);
+    }
+    // What the program says it is, in its own words.
+    for (k, from) in [
+        ("name", "name"),
+        ("title", "name"),
+        ("title", "title"),
+        ("version", "version"),
+    ] {
+        if let Some(v) = says[from].as_str() {
+            it[k] = json!(v);
+        }
     }
     it
 }
@@ -276,7 +287,7 @@ const HOW: &str = "Each tool runs a workflow and answers with its result once it
 
 /// The greeting of the versions that have one: the version asked for when it
 /// is spoken here, or else the latest that begins this way.
-pub fn greeted(name: &str, params: &Value) -> Value {
+pub fn greeted(name: &str, says: &Value, params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or("");
     let version = BEFORE
         .iter()
@@ -284,7 +295,7 @@ pub fn greeted(name: &str, params: &Value) -> Value {
         .copied()
         .unwrap_or(BEFORE[0]);
     json!({"protocolVersion": version, "capabilities": offers(),
-        "serverInfo": program(name), "instructions": HOW})
+        "serverInfo": program(name, says), "instructions": HOW})
 }
 
 /// Tools, for a model; prompts, for a person to pick; resources, for either
@@ -294,9 +305,9 @@ fn offers() -> Value {
 }
 
 /// What a server is, for a client that greets nobody.
-pub fn discovered(name: &str) -> Value {
+pub fn discovered(name: &str, says: &Value) -> Value {
     lasting(json!({"supportedVersions": [NOW], "capabilities": offers(),
-        "instructions": HOW, "_meta": {SERVER: program(name)}}))
+        "instructions": HOW, "_meta": {SERVER: program(name, says)}}))
 }
 
 /// An answer that may be kept a while, by the one who asked: which tools

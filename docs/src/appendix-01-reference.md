@@ -7162,6 +7162,21 @@ workflow digest(topic: Text = "the week") -> Text {
 
 [SPEC §6, Starting on its own](https://github.com/nooticr/leash/blob/main/SPEC.md#starting-on-its-own-schedule)
 
+### program
+
+```leash,fragment
+program <name>.<name> {
+  version: "1.4.0"  title: "<text>"  summary: "<text>"
+  tags: ["<word>", ...]  metadata: { <name>: <text, whole number, true or false>, ... }
+}
+```
+
+**Meaning.** What the program says it is, once, at the top of one of its files. Every line may be left out. A workflow may have a `version:`, `tags:` and `metadata:` of its own, a
+task `metadata:`. A run keeps them as it began: `leash runs --tag eu`, `GET /runs?tag=eu`, and attributes of its trace. `leash doc` and `GET /workflows` show them; the card, the OpenAPI
+document, the A2A card and the MCP server say the version, title and tags. None of it is in the plan.
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
 ### zone
 
 ```leash,fragment

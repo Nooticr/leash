@@ -352,6 +352,55 @@ moved b2: 0 step(s) already played are kept as they are, and everything it waits
 `--approve yes` approves every run that can move; `--run ID` one of them.
 Both work whatever the policy says: they are the owner moving the runs.
 
+## What a program says it is
+
+The plan is a fingerprint, made by the compiler: it says whether two programs do
+the same, and nothing a person could remember. The number you give a release is
+yours to write, with whatever else you want to find a run by later:
+
+*Listing 15-10: a program with a name, a version and tags (orders/main.leash)*
+
+```leash
+program shop.orders {
+  version:  "1.4.0"
+  title:    "Orders of the shop"
+  summary:  "What is ordered, paid and sent."
+  tags:     ["orders", "eu"]
+  metadata: { team: "payments", desk: 12 }
+}
+
+use roles { owner }
+
+workflow refund(order: Text) -> Text {
+  label: "Give the money back"
+  tags: ["money"]
+  metadata: { team: "refunds" }
+  return "refunded {order}"
+}
+
+test "it is refunded" {
+  run refund(order: "A7") as owner
+  expect result == "refunded A7"
+}
+```
+
+A run keeps these words as it began:
+
+```bash
+leash runs --tag money
+```
+
+`GET /runs?tag=money` does the same on a server. The run's trace has them as
+attributes (`leash.program.version`, `leash.tags`, `leash.metadata.team`), so
+that the tool you send traces to can add up what a team's runs cost. A task may
+say `metadata: { ... }` too, for its own span. `leash doc` begins with the name,
+the version and the summary, and the description of an exposed workflow
+(OpenAPI, A2A, MCP) says the version, the title and the tags. `metadata` is for
+you: callers are not told it.
+
+None of it is in the plan. A run that waits goes on when only the version is
+new.
+
 ## Pruning versions
 
 Versions take disk space, and the ones no run needs can go:

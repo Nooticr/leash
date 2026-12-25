@@ -4587,6 +4587,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             // `?called=make_banner`: only the runs in which an agent started
             // that workflow as a tool, each with its calls.
             let called = query_value(&req.query, "called");
+            // `?tag=eu`: only those whose program or workflow has the tag.
+            let tag = query_value(&req.query, "tag");
             // `?last=50`: only so many, those written to last. The journals
             // of the others are not opened, however many there are.
             let last = match query_value(&req.query, "last").map(str::parse::<usize>) {
@@ -4632,7 +4634,9 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 let Ok(s) = crate::status(&path) else {
                     continue;
                 };
-                if wanted.is_some_and(|w| s["state"] != w) {
+                if wanted.is_some_and(|w| s["state"] != w)
+                    || (tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&s["marks"], t))
+                {
                     continue;
                 }
                 let mut run = json!({
@@ -4641,7 +4645,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
                     "started_at": s["started_at"], "ended_at": s["ended_at"],
                 });
-                for k in ["of", "shown"] {
+                for k in ["of", "shown", "marks"] {
                     if !s[k].is_null() {
                         run[k] = s[k].clone();
                     }
@@ -4897,21 +4901,33 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 .workflows
                 .iter()
                 .map(|w| {
-                    json!({
+                    let marks = &w.body.marks;
+                    let mut said = json!({
                         "name": w.name, "label": w.body.label,
                         "inputs": w.params.iter().map(|p| json!({
                             "name": p.name, "type": crate::expr::type_name(&p.ty), "required": p.default.is_none(),
                         })).collect::<Vec<_>>(),
                         "output": crate::expr::type_name(&w.out_type),
                         "access": w.body.access.as_ref().map(|a| json!({"run": a.run, "watch": a.watch, "decide": a.decide})),
-                    })
+                    });
+                    if let Some(v) = &marks.version {
+                        said["version"] = json!(v);
+                    }
+                    if !marks.tags.is_empty() {
+                        said["tags"] = json!(marks.tags);
+                    }
+                    if !marks.metadata.is_empty() {
+                        said["metadata"] = Value::Object(marks.facts());
+                    }
+                    said
                 })
                 .collect();
-            respond(
-                &stream,
-                200,
-                &json!({"plan": server.program.plan, "workflows": list, "roles": server.program.file.roles_written}),
-            )
+            let mut all = json!({"plan": server.program.plan, "workflows": list, "roles": server.program.file.roles_written});
+            let whole = crate::marks::program(&server.program.file);
+            if !whole.is_null() {
+                all["program"] = whole;
+            }
+            respond(&stream, 200, &all)
         }
         ("POST", ["runs"]) => start(server, &stream, &req),
         // The tenants: who is served, what each has, what each has used.
@@ -9925,9 +9941,16 @@ fn tool_answer(
     call: &mcp::Call,
 ) -> (u16, Value) {
     let done = match call.method.as_str() {
-        "initialize" if !call.now => Ok(mcp::greeted(&program_name(server), &call.params)),
+        "initialize" if !call.now => Ok(mcp::greeted(
+            &program_name(server),
+            &crate::marks::program(&server.program.file),
+            &call.params,
+        )),
         "ping" if !call.now => Ok(json!({})),
-        "server/discover" if call.now => Ok(mcp::discovered(&program_name(server))),
+        "server/discover" if call.now => Ok(mcp::discovered(
+            &program_name(server),
+            &crate::marks::program(&server.program.file),
+        )),
         "tools/list" => Ok(mcp::listed(&server.program.file, tools)),
         "tools/call" => tool_called(server, req, tools, call),
         "prompts/list" => Ok(mcp::prompts(&server.program.file, tools)),

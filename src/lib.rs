@@ -86,6 +86,7 @@ pub mod lsp;
 pub mod machine;
 pub mod made;
 pub mod maps;
+pub mod marks;
 pub mod markup;
 pub mod math;
 pub mod mcp;
@@ -1460,7 +1461,7 @@ fn merge_read(
         merged.sessions.extend(f.sessions);
         merged.asked.extend(f.asked);
         merged.used_failures.extend(f.used_failures);
-        sources.push(src.clone());
+        sources.push(marks::left_out(&src, &f.aside));
         merged.uses.extend(f.uses);
         merged.packages.extend(f.packages);
         merged.models.extend(f.models);
@@ -1496,6 +1497,11 @@ fn merge_read(
                 "`tenant` profile",
             ),
             (merged.quota.is_some(), f.quota.is_some(), "`quota`"),
+            (
+                merged.program.is_some(),
+                f.program.is_some() && pkg.is_none(),
+                "`program`",
+            ),
         ] {
             if mine && theirs {
                 return Err(vec![format!(
@@ -1508,6 +1514,10 @@ fn merge_read(
         }
         if f.quota.is_some() {
             merged.quota = f.quota;
+        }
+        // What a package says of itself is not said of the program.
+        if f.program.is_some() && pkg.is_none() {
+            merged.program = f.program;
         }
         if let Some(sb) = f.sandbox {
             if merged.sandbox.is_some() {
@@ -2082,8 +2092,8 @@ impl Program {
         migrate::seal(&mut file);
         file.made_base = base;
         Ok(Program {
+            plan: plan::plan_hash(&marks::left_out(src, &file.aside)),
             file: std::sync::Arc::new(file),
-            plan: plan::plan_hash(src),
             files: vec![],
             root: PathBuf::new(),
             on_model: None,
@@ -4040,6 +4050,11 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     let of = &j.events[0]["data"]["of"];
     if !of.is_null() {
         shown["of"] = of.clone();
+    }
+    // What the program and the workflow said of themselves as it began.
+    let marks = &j.events[0]["data"]["marks"];
+    if !marks.is_null() {
+        shown["marks"] = marks.clone();
     }
     Ok(shown)
 }

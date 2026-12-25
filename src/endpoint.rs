@@ -816,6 +816,13 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
         },
     });
+    // (Its `metadata` is for whoever runs the server, and is not told here.)
+    let marks = crate::marks::of(file, wf);
+    for k in ["version", "tags"] {
+        if !marks[k].is_null() {
+            card[k] = marks[k].clone();
+        }
+    }
     if !e.streams.is_empty() {
         card["streams"] = json!(e.streams);
     }
@@ -955,11 +962,17 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     } else {
         json!([{"token": []}])
     };
+    let marks = crate::marks::of(file, wf);
+    let version = match marks["version"].as_str() {
+        Some(v) => v.to_string(),
+        None => plan.chars().take(12).collect(),
+    };
+    let title = wf.body.label.as_ref().unwrap_or(&name);
     let mut doc = json!({
         "openapi": "3.1.0",
         "info": {
-            "title": name,
-            "version": plan.chars().take(12).collect::<String>(),
+            "title": title,
+            "version": version,
             "description": described(wf, e).unwrap_or_default(),
             "x-leash-contract": CONTRACT,
         },

@@ -332,6 +332,53 @@ program reaches it through a workflow that runs it. (A run already begun goes on
 journal says; whoever can write a journal can also write the program, so this is no
 wall against them.)
 
+### What a program says it is: `program`
+
+```
+program shop.orders {
+  version:  "1.4.0"
+  title:    "Orders of the shop"
+  summary:  "What is ordered, paid and sent."
+  tags:     ["orders", "eu"]
+  metadata: { team: "payments", desk: 12, "on call": true }
+}
+
+workflow refund(order: Text) -> Text {
+  label: "Give the money back"
+  version: "2.0.0"
+  tags: ["money"]
+  metadata: { team: "refunds" }
+  task word -> word: Text { by: clerk  metadata: { cost: "care" }  goal: "Write to {order}"  … }
+  …
+}
+```
+
+`program <name>`, once at the top of one of its files, is the name the program
+goes by, with a part before a dot where its names are kept apart
+(`shop.orders`); without it that is its folder's. Every line in it may be left
+out. `version` is three numbers (`"1.4.0"`, `"2.0.0-beta.1"`); `metadata` is
+whatever else you keep, each a text, a whole number or `true`/`false` written
+out. A workflow says a `version`, `tags` and `metadata` of its own: its tags
+are added to the program's, and the rest stands in the place of the
+program's. (Its title is its `label:`, and what it does its `///` lines.) A
+task says `metadata`.
+
+They are said to whoever looks after the program and whoever calls it:
+
+- a run keeps them as it began (`marks`): `leash runs --tag eu`,
+  `GET /runs?tag=eu`, and `GET /workflows`;
+- its trace has them as attributes (`leash.program.version`, `leash.tags`,
+  `leash.metadata.team`), a task's on the span of the task;
+- `leash doc` begins with them;
+- the card and the OpenAPI document of an exposed workflow, its A2A card and
+  the MCP server say the version, the title and the tags. `metadata` is not
+  told to callers.
+
+**None of it changes what a run does**, and none of it is in the plan (§8): a
+run that waits goes on when only the version is new, and two programs with one
+version and different steps are still two plans. What an imported package says
+of itself is not said of the program.
+
 ### Packages: code from another repository
 
 A module is a folder of the program; a **package** is another program's

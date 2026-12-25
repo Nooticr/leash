@@ -2342,6 +2342,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Ok(Some(of)) = crate::others::subject(self.file, wf, inputs) {
                     data["of"] = of;
                 }
+                let marks = crate::marks::of(self.file, wf);
+                if !marks.is_null() {
+                    data["marks"] = marks;
+                }
                 if !shared.is_empty() {
                     data["shared"] = Value::Object(shared);
                 }
@@ -9159,6 +9163,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             if t.untraced {
                 said["trace"] = json!(false);
+            }
+            if !t.metadata.is_empty() {
+                let facts: serde_json::Map<_, _> = t.metadata.iter().cloned().collect();
+                said["metadata"] = Value::Object(facts);
             }
             if let Some(given) = self.given_kept(t, given) {
                 said["given"] = given;

@@ -165,6 +165,9 @@ makes fails there. `leash check` refuses one written out that can never hold. Th
 **A type kept in a JSON Schema: `type Order from "schemas/order.json"`.** ([A type that others read too](docs/src/ch03-02-types.md#a-type-that-others-read-too)) The fields, what is said of each, and a `require` for each
 bound, length and pattern are read from the file, in JSON or YAML, with the files it refers to beside it. `leash doc` shows what was read, and `leash analyze` says what a type cannot hold a value to.
 
+**A program says what it is: `program shop.orders { version: "1.4.0"  title: "Orders"  tags: ["eu"]  metadata: { team: "payments" } }`.** ([What a program says it is](docs/src/ch15-03-versions.md#what-a-program-says-it-is)) A workflow
+has a `version:`, `tags:` and `metadata:` of its own, a task `metadata:`. A run keeps them (`leash runs --tag eu`, `GET /runs?tag=eu`), its trace has them as attributes, and OpenAPI, A2A and MCP say the version. None of it is in the plan.
+
 **`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
 took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).
 

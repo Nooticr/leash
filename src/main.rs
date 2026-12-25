@@ -134,7 +134,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          say something to the agents at work in a run, or to
                                          the one of a task: read before its next turn, and
                                          kept in the journal
-  leash runs   [DIR] [--state STATE] [--workflow NAME] [--since 7d] [--last 50] [--json yes]
+  leash runs   [DIR] [--state STATE] [--workflow NAME] [--tag TAG] [--since 7d] [--last 50] [--json yes]
                                          the runs of a folder (runs/), the last written to first:
                                          where each stands, what it waits for or why it ended,
                                          and what it cost
@@ -8393,6 +8393,7 @@ fn cmd_runs(dir: Option<&str>, flags: &HashMap<String, String>) -> Result<i32, S
     let wanted = leash::runs::Wanted {
         state,
         workflow: flags.get("workflow").cloned(),
+        tag: flags.get("tag").cloned(),
         since: since_flag(flags)?.map(|ms| leash::inbox::now_ms().saturating_sub(ms)),
         last,
     };

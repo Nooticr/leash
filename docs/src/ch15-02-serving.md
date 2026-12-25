@@ -105,7 +105,7 @@ HTTP/1.1 401 Unauthorized
 (Here and below, `curl -i` output is shown with its status line and body,
 the other headers left out.)
 
-`GET /workflows` says what the program can start, with each workflow's
+`GET /workflows` says [what the program is](ch15-03-versions.md#what-a-program-says-it-is) and what it can start, with each workflow's
 inputs and access:
 
 ```bash

@@ -217,7 +217,7 @@
     "keep" "knowledge" "knows" "label" "later" "learns" "least" "lessons" "let" "limit" "live" "loaded"
     "local" "lock" "mask" "match" "may" "members" "memory" "metric" "migrate" "moderation" "most" "must" "never" "not"
     "note" "notes" "notified" "notify" "of" "on" "once" "only" "outside" "output" "owned" "per" "persona" "pick" "picks" "pii"
-    "policy" "post" "price" "private" "prompt" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
+    "policy" "post" "price" "private" "program" "prompt" "propose" "provide" "public" "quarantined" "queue" "queued" "quorum" "quota"
     "reads" "redact" "reject" "remembers" "replacing" "require" "retries" "returns" "reuse" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "takes" "target"

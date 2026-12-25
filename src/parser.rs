@@ -24,6 +24,9 @@ pub struct Parser<'s> {
     pos: usize,
     /// Added to token lines when parsing an expression inside a string.
     line_off: usize,
+    /// The tokens of what the program only says of itself (`version:`,
+    /// `tags:`, `metadata:`, `program ... { }`): no part of what a step is.
+    aside: Vec<std::ops::Range<usize>>,
     /// Blocks (`for`, `if`, `repeat`, workflow-level `ensure`) seen so far in
     /// the workflow being read.
     blocks: usize,
@@ -1043,6 +1046,7 @@ impl<'s> Parser<'s> {
             toks,
             pos: 0,
             line_off,
+            aside: vec![],
             blocks: 0,
             explore: (None, None),
             named: None,
@@ -1797,6 +1801,152 @@ impl<'s> Parser<'s> {
         Ok(r)
     }
 
+    /// Where each thing stands that the program only says of itself: its
+    /// line, its first word, and how many times the line had that word before.
+    /// (An offset would not do: what is read here is the file with what it
+    /// takes from others written in.)
+    fn places_aside(&self) -> Vec<(usize, String, usize)> {
+        let mut out = vec![];
+        for r in &self.aside {
+            let first = &self.toks[r.start];
+            let Tok::Ident(word) = &first.tok else {
+                continue;
+            };
+            let before = (self.toks[..r.start].iter().rev())
+                .take_while(|t| t.line == first.line)
+                .filter(|t| matches!(&t.tok, Tok::Ident(w) if w == word))
+                .count();
+            out.push((first.line, word.clone(), before));
+        }
+        out
+    }
+
+    /// `version: "1.4.0"`, `tags: ["orders", "eu"]` or `metadata: { team:
+    /// "payments", desk: 12 }`, where one of them stands here.
+    fn marks(&mut self, m: &mut Marks) -> PResult<bool> {
+        let at = self.pos;
+        let read = self.mark(m)?;
+        if read {
+            self.aside.push(at..self.pos);
+        }
+        Ok(read)
+    }
+
+    fn mark(&mut self, m: &mut Marks) -> PResult<bool> {
+        let line = self.line();
+        let twice = |what: &str| Err(format!("line {line}: `{what}:` is said twice"));
+        if self.is_kw("version") && matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            self.bump();
+            let v = self.label()?;
+            if m.version.is_some() {
+                return twice("version");
+            }
+            if !crate::marks::is_version(&v) {
+                return Err(format!(
+                    "line {line}: `version: \"{v}\"`: a version is three numbers, \"1.4.0\", and may go on after a `-`: \"2.0.0-beta.1\""
+                ));
+            }
+            m.version = Some(v);
+        } else if self.is_kw("tags")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("["))
+        {
+            self.bump();
+            self.bump();
+            self.bump();
+            if !m.tags.is_empty() {
+                return twice("tags");
+            }
+            while !self.eat_sym("]") {
+                let t = self.label()?;
+                if t.trim().is_empty() || m.tags.contains(&t) {
+                    return Err(format!(
+                        "line {line}: `tags`: each a word or a few, said once: `tags: [\"orders\", \"eu\"]`"
+                    ));
+                }
+                m.tags.push(t);
+                if !self.eat_sym(",") {
+                    self.expect_sym("]")?;
+                    break;
+                }
+            }
+        } else if self.is_kw("metadata")
+            && matches!(self.peek_n(1), Tok::Sym(":"))
+            && matches!(self.peek_n(2), Tok::Sym("{"))
+        {
+            self.bump();
+            self.bump();
+            self.bump();
+            if !m.metadata.is_empty() {
+                return twice("metadata");
+            }
+            while !self.eat_sym("}") {
+                let line = self.line();
+                let key = match self.peek().clone() {
+                    Tok::Str(_) => self.label()?,
+                    _ => self.ident()?,
+                };
+                self.expect_sym(":")?;
+                let minus = self.eat_sym("-");
+                let value = match self.peek().clone() {
+                    Tok::Str(_) if !minus => Value::String(self.label()?),
+                    Tok::Int(n) => {
+                        self.bump();
+                        Value::from(if minus { -n } else { n })
+                    }
+                    Tok::Ident(w) if !minus && matches!(w.as_str(), "true" | "false") => {
+                        self.bump();
+                        Value::Bool(w == "true")
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `metadata: {{ {key}: ... }}`: a text, a whole number, `true` or `false`, written out: it is said of the program and not worked out in a run"
+                        ))
+                    }
+                };
+                if m.metadata.iter().any(|(k, _)| *k == key) {
+                    return Err(format!("line {line}: `metadata` says `{key}` twice"));
+                }
+                m.metadata.push((key, value));
+                self.eat_sym(",");
+            }
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `program shop.orders { version: "1.4.0"  title: "Orders"  summary:
+    /// "..."  tags: [...]  metadata: { ... } }`
+    fn program_decl(&mut self) -> PResult<ProgramDecl> {
+        let line = self.line();
+        self.bump();
+        let mut name = self.ident()?;
+        while self.eat_sym(".") {
+            name = format!("{name}.{}", self.ident()?);
+        }
+        let mut p = ProgramDecl {
+            name,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.eat_sym("}") {
+            if self.setting("title")? {
+                p.title = Some(self.label()?);
+            } else if self.setting("summary")? {
+                p.summary = Some(self.string()?.trim().to_string());
+            } else if !self.marks(&mut p.marks)? {
+                return self.err(
+                    "a `program` says `version:`, `title:`, `summary:`, `tags:` and `metadata:`",
+                );
+            }
+            self.eat_sym(",");
+        }
+        Ok(p)
+    }
+
     fn setting(&mut self, key: &str) -> PResult<bool> {
         if self.is_kw(key) && matches!(self.peek_n(1), Tok::Sym(":")) {
             self.bump();
@@ -1978,6 +2128,17 @@ impl<'s> Parser<'s> {
                     under: vec![],
                     line,
                 });
+            } else if self.is_kw("program")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{" | "."))
+            {
+                let at = self.pos;
+                let p = self.program_decl()?;
+                self.aside.push(at..self.pos);
+                if f.program.is_some() {
+                    return Err(format!("line {}: a program says once what it is", p.line));
+                }
+                f.program = Some(p);
             } else if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 // `zone "Europe/Paris"`: the time zone of the run's day.
                 let line = self.line();
@@ -2128,6 +2289,7 @@ impl<'s> Parser<'s> {
         f.applied = std::mem::take(&mut self.applied);
         f.asked = self.asked.take();
         f.used_failures = std::mem::take(&mut self.used_failures);
+        f.aside = self.places_aside();
         Ok(f)
     }
 
@@ -9699,6 +9861,8 @@ impl<'s> Parser<'s> {
             let (at, steps_before) = (self.pos, b.steps.len());
             if self.setting("label")? {
                 b.label = Some(self.label()?);
+            } else if self.marks(&mut b.marks)? {
+                // `version: "2.0.0"  tags: ["eu"]  metadata: { team: "pay" }`
             } else if self.is_kw("person") && matches!(self.peek_n(1), Tok::Sym(":")) {
                 // `person: clerk(handler)`: whom each `ask clerk` of it is
                 // for that names nobody.
@@ -10087,8 +10251,10 @@ impl<'s> Parser<'s> {
                 b.steps.push(self.step(&mut n)?);
                 b.steps.append(&mut self.queued);
             }
-            // Whatever was just read and is not a step frames the steps.
-            if b.steps.len() == steps_before {
+            // Whatever was just read and is not a step frames the steps,
+            // but for what is said of the workflow and changes nothing.
+            let aside = self.aside.last().is_some_and(|r| r.start == at);
+            if b.steps.len() == steps_before && !aside {
                 frame.push_str(&self.fingerprint_range(at, self.pos).to_string());
                 frame.push(' ');
             }
@@ -13802,23 +13968,13 @@ impl<'s> Parser<'s> {
     /// The words from token `start` to the one just read, as a number. Words,
     /// not characters: a comment or a new layout changes nothing.
     fn fingerprint(&self, start: usize) -> u32 {
-        let words: Vec<String> = self.toks[start..self.pos]
-            .iter()
-            .map(|t| match &t.tok {
-                Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
-                Tok::Str(s) => format!("{s:?}"),
-                Tok::Int(n) => n.to_string(),
-                Tok::Sym(s) => s.to_string(),
-                Tok::Eof => String::new(),
-            })
-            .collect();
-        crate::journal::key_of(&[&words.join(" ")])
+        self.fingerprint_range(start, self.pos)
     }
 
     fn fingerprint_range(&self, start: usize, end: usize) -> u32 {
-        let words: Vec<String> = self.toks[start..end]
-            .iter()
-            .map(|t| match &t.tok {
+        let words: Vec<String> = (self.toks[start..end].iter().enumerate())
+            .filter(|(i, _)| !self.aside.iter().any(|r| r.contains(&(start + i))))
+            .map(|(_, t)| match &t.tok {
                 Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
                 Tok::Str(s) => format!("{s:?}"),
                 Tok::Int(n) => n.to_string(),
@@ -14926,6 +15082,7 @@ impl<'s> Parser<'s> {
             example: None,
             allow_empty: false,
             untraced: false,
+            metadata: vec![],
             exact: false,
             unchecked_ok: false,
             reuse: None,
@@ -15056,6 +15213,7 @@ impl<'s> Parser<'s> {
             example: None,
             allow_empty: false,
             untraced: false,
+            metadata: vec![],
             exact: false,
             unchecked_ok: false,
             reuse: None,
@@ -15095,6 +15253,13 @@ impl<'s> Parser<'s> {
                     return self.err("`empty: ok` is the one thing to say of an empty result");
                 }
                 t.allow_empty = true;
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let mut marks = Marks {
+                    metadata: std::mem::take(&mut t.metadata),
+                    ..Default::default()
+                };
+                self.marks(&mut marks)?;
+                t.metadata = marks.metadata;
             } else if self.setting("trace")? {
                 if self.ident()? != "no" {
                     return self.err(

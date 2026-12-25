@@ -544,10 +544,16 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
     if takes_files {
         modes.push("*/*");
     }
+    let marks = crate::marks::of(file, wf);
+    let version = marks["version"].as_str().unwrap_or(plan);
+    let tags = match &marks["tags"] {
+        Value::Null => json!([e.name()]),
+        said => said.clone(),
+    };
     let mut card = json!({
         "name": in_words(e),
         "description": what,
-        "version": plan,
+        "version": version,
         "supportedInterfaces": [
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "0.3"},
@@ -563,7 +569,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str, base: &str) -> V
             "id": e.name(),
             "name": in_words(e),
             "description": format!("{what}. {}", takes(file, wf, e)).replace(".. ", ". "),
-            "tags": [e.name()],
+            "tags": tags,
         }],
     });
     if let Some(at) = crate::endpoint::signs_in_at(e) {

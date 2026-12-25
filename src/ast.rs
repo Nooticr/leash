@@ -1241,9 +1241,32 @@ impl Expr {
     }
 }
 
+/// What a program, a workflow or a task says of itself for whoever looks
+/// after it (`crate::marks`). It changes nothing of a run.
+#[derive(Debug, Clone, Default)]
+pub struct Marks {
+    /// `version: "1.4.0"`
+    pub version: Option<String>,
+    /// `tags: ["orders", "eu"]`
+    pub tags: Vec<String>,
+    /// `metadata: { team: "payments", desk: 12 }`
+    pub metadata: Vec<(String, serde_json::Value)>,
+}
+
+/// `program shop.orders { version: "1.4.0"  title: "Orders"  ... }`
+#[derive(Debug, Clone, Default)]
+pub struct ProgramDecl {
+    pub name: String,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub marks: Marks,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub label: Option<String>,
+    pub marks: Marks,
     /// The agents that work in this workflow, each with what it is given:
     /// `agent: writer(company)`, or `agents: [small(company), senior]`. The
     /// first performs the tasks below, unless a task names another (`by:`).
@@ -3561,6 +3584,8 @@ pub struct Task {
     /// `trace: no`: nothing of it is in the run's trace, which goes to a
     /// service of somebody else's. The journal has it.
     pub untraced: bool,
+    /// `metadata: { desk: "refunds" }`: said with what it did.
+    pub metadata: Vec<(String, serde_json::Value)>,
     /// `unchecked: ok`: what this task hands in is meant to be taken as it
     /// comes. Without it, a run says at its end which texts no check read.
     pub unchecked_ok: bool,
@@ -6676,6 +6701,9 @@ pub struct Score {
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
+    /// Where the file says something of itself that is no part of its plan
+    /// (`crate::marks::left_out`).
+    pub aside: Vec<(usize, String, usize)>,
     /// Where a type read from a schema is looser than the schema, by the line
     /// that reads it.
     pub looser: Vec<(usize, String)>,
@@ -6774,6 +6802,9 @@ pub struct File {
     pub zone: Option<(String, usize)>,
     /// `people: staff`
     pub people: Option<People>,
+    /// `program shop.orders { version: "1.4.0" ... }`: what the program says
+    /// it is.
+    pub program: Option<ProgramDecl>,
     /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
     /// may use of the server, and its share among them.
     pub quota: Option<QuotaDecl>,

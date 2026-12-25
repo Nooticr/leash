@@ -116,7 +116,7 @@ leash: a workflow language for agents
                                          say something to the agents at work in a run, or to
                                          the one of a task: read before its next turn, and
                                          kept in the journal
-  leash runs   [DIR] [--state STATE] [--workflow NAME] [--since 7d] [--last 50] [--json yes]
+  leash runs   [DIR] [--state STATE] [--workflow NAME] [--tag TAG] [--since 7d] [--last 50] [--json yes]
                                          the runs of a folder (runs/), the last written to first:
                                          where each stands, what it waits for or why it ended,
                                          and what it cost
@@ -446,7 +446,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash pause <program> [journal] --as <role>` | a run, every run of a workflow (`--workflow NAME`) or of the program does nothing new until it is resumed; `--reason`, `--runs DIR`; with no `--as`, what is paused |
 | `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash tell <program> <journal> TEXT --as <role>` | says something to the agents at work in a run, read before their next turn and kept in the journal; `--step NAME` for one task, `--by PERSON` for who speaks |
-| `leash runs [DIR]` | the runs of a folder (`runs/`), the last written to first; `--state`, `--workflow NAME`, `--since 7d`, `--last 50`, `--json yes` |
+| `leash runs [DIR]` | the runs of a folder (`runs/`), the last written to first; `--state`, `--workflow NAME`, `--tag TAG` (one of the [tags](ch15-03-versions.md#what-a-program-says-it-is) of the program or the workflow), `--since 7d`, `--last 50`, `--json yes` |
 | `leash status <journal> [program] [--format text\|json] [--values yes]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |

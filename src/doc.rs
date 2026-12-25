@@ -89,6 +89,9 @@ struct Module {
 /// Everything there is to show: the modules, each with its declarations.
 pub struct Docs {
     title: String,
+    /// What the program says it is, `key: value`, and its summary.
+    says: Vec<(String, String)>,
+    summary: Option<String>,
     modules: Vec<Module>,
     /// Packages with what they come from.
     packages: Vec<(String, String)>,
@@ -219,6 +222,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             });
         }
         named_in(&w.out_type, &mut it.uses);
+        it.facts.extend(marks_said(&w.body.marks));
         for s in &w.body.schedules {
             it.facts.push(("schedule".into(), s.src()));
         }
@@ -664,9 +668,15 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 .then(a.line.cmp(&b.line))
         });
     }
-    let title = root
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
+    let own = f.program.clone().unwrap_or_default();
+    let mut says = vec![];
+    if !own.name.is_empty() {
+        says.push(("program".into(), own.name.clone()));
+    }
+    says.extend(marks_said(&own.marks));
+    let folder = (root.file_name()).map(|n| n.to_string_lossy().to_string());
+    let title = (own.title.or(Some(own.name).filter(|n| !n.is_empty())))
+        .or(folder)
         .unwrap_or_else(|| "program".into());
     let mut packages: Vec<(String, String)> = f
         .packages_used
@@ -676,9 +686,27 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     packages.sort();
     Docs {
         title,
+        says,
+        summary: own.summary,
         modules,
         packages,
     }
+}
+
+/// A version, tags and metadata, as they are shown.
+fn marks_said(m: &crate::ast::Marks) -> Vec<(String, String)> {
+    let mut out = vec![];
+    if let Some(v) = &m.version {
+        out.push(("version".to_string(), v.clone()));
+    }
+    if !m.tags.is_empty() {
+        out.push(("tags".to_string(), m.tags.join(", ")));
+    }
+    for (k, v) in &m.metadata {
+        let v = v.as_str().map_or(v.to_string(), str::to_string);
+        out.push((k.clone(), v));
+    }
+    out
 }
 
 fn rank(kind: &str) -> usize {
@@ -1034,6 +1062,15 @@ impl<'a> Pages<'a> {
             Format::Md => {
                 let mut s = String::new();
                 let _ = writeln!(s, "# {}\n", d.title);
+                if let Some(says) = &d.summary {
+                    let _ = writeln!(s, "{says}\n");
+                }
+                for (k, v) in &d.says {
+                    let _ = writeln!(s, "- {k}: {v}");
+                }
+                if !d.says.is_empty() {
+                    s.push('\n');
+                }
                 let _ = writeln!(s, "The declarations of the program, one page for each module. Written by `leash doc`.\n");
                 let _ = writeln!(s, "## Modules\n");
                 for m in &own {
@@ -1053,6 +1090,16 @@ impl<'a> Pages<'a> {
             Format::Html => {
                 let mut s = String::new();
                 let _ = writeln!(s, "<h1>{}</h1>", esc(&d.title));
+                if let Some(says) = &d.summary {
+                    let _ = writeln!(s, "<p>{}</p>", esc(says));
+                }
+                if !d.says.is_empty() {
+                    s.push_str("<ul>\n");
+                    for (k, v) in &d.says {
+                        let _ = writeln!(s, "<li>{}: {}</li>", esc(k), esc(v));
+                    }
+                    s.push_str("</ul>\n");
+                }
                 let _ = writeln!(s, "<p>The declarations of the program, one page for each module. Written by <code>leash doc</code>.</p>");
                 let _ = writeln!(s, "<h2>Modules</h2>");
                 for m in &own {

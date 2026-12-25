@@ -22,6 +22,8 @@ pub const STATES: [&str; 8] = [
 pub struct Wanted {
     pub state: Option<String>,
     pub workflow: Option<String>,
+    /// Those whose program or workflow has this tag.
+    pub tag: Option<String>,
     /// Those that began at this time or later, in ms since the epoch.
     pub since: Option<u64>,
     /// No more than this many: those written to last. 0: all.
@@ -74,6 +76,7 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
             || w.workflow
                 .as_ref()
                 .is_some_and(|x| s["workflow"] != x.as_str())
+            || (w.tag.as_ref()).is_some_and(|t| !crate::marks::tagged(&s["marks"], t))
             || w.since
                 .is_some_and(|t| s["started_at"].as_u64().unwrap_or(0) < t)
         {
@@ -90,8 +93,10 @@ pub fn list(dir: &Path, w: &Wanted) -> (Vec<Value>, usize) {
             "goes_on": s["goes_on"],
             "why": why(&s),
         });
-        if !s["of"].is_null() {
-            run["of"] = s["of"].clone();
+        for k in ["of", "marks"] {
+            if !s[k].is_null() {
+                run[k] = s[k].clone();
+            }
         }
         out.push(run);
     }
