@@ -257,6 +257,16 @@ pub(crate) fn command(
             cmd.env(name, v);
         }
     }
+    for h in &set.env_set {
+        let missing = || {
+            let var = h.var.as_deref().unwrap_or(&h.name);
+            format!(
+                "`{program}`: `{var}` is not set here (`env` of `tools {}`)",
+                set.name
+            )
+        };
+        cmd.env(&h.name, h.value().ok_or_else(missing)?);
+    }
     // What this call gives it, with the values.
     cmd.envs(crate::reply::variables(args)?);
     cmd.env("LEASH_CALL_KEY", key);

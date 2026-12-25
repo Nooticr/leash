@@ -441,6 +441,12 @@ and still does where the task names nobody.
 where it said `get "/orders/{id}"`: the document gives the method, the path, the place of each input and the address. `leash check` refuses what the service does not do: an operation, an input or a field it has not, one it needs that
 the tool lacks, another type, a word of a choice the program does not know. The document is a file of the program and is kept with its versions.
 
+**An MCP server's prompts and lists are asked for by the program.** ([A server's prompts, and what it has](docs/src/ch08-01-declaring.md#a-servers-prompts-and-what-it-has-prompt-and-list)) `tool how(code: Text) -> Text prompt "review" "…"` has the
+server fill in its prompt, and `tool offered() -> List<Has> list "tools" "…"` asks what it has. Only its tools and resources were read before. `leash tools add` writes a line, in a comment, for each prompt.
+- `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }` gives a program started on this machine variables under names of its own; `env` took a list of the machine's only. A secret's name takes a variable, never a text.
+- What such a variable holds is hidden in what a run keeps, as `[secret:SHOP_TOKEN]`, for an MCP server too, where its name ends in `KEY`, `TOKEN`, `SECRET` or `PASSWORD`.
+- Tried against the protocol's own example server, 2.5.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.

@@ -306,3 +306,58 @@ workflow main() -> Text {{ call hey() -> r: Text  return r }}"#
     };
     assert!(why.contains("in 2031-01-01, and Leash in"), "{why}");
 }
+
+#[test]
+fn env_says_what_a_server_started_here_finds() {
+    std::env::set_var("SHOP_TOKEN_HERE", "t3");
+    let main = |env: &str| {
+        format!(
+            r#"
+tools local {{
+  command: "python3"
+  args: ["-I", "server.py"]
+  env: {{ {env} }}
+  use: [secret]
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call secret() -> c: Text
+  return c
+}}
+"#
+        )
+    };
+    let run = |name: &str, env: &str| {
+        let dir = project(name, &main(env));
+        let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        Engine::live(&p)
+            .journal(&journal(&format!("{name}.jsonl")))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    // Under a name of the program's, or its own.
+    let said = run("env", "MY_TOKEN: SHOP_TOKEN_HERE, \"PLACE\": \"attic\"");
+    assert!(
+        matches!(&said, Outcome::Done(v) if v == "t3/none"),
+        "{said:?}"
+    );
+    let said = run("env-not", "MY_TOKEN: A_VARIABLE_NOBODY_SETS");
+    assert!(
+        matches!(&said, Outcome::Failed(why) if why.contains("`A_VARIABLE_NOBODY_SETS` is not set here (`env`)")),
+        "{said:?}"
+    );
+    for (env, why) in [
+        (
+            "MY_TOKEN: \"abc\"",
+            "a secret is never written in a program",
+        ),
+        ("A: \"x\", A: \"y\"", "`env` says `A` twice"),
+        ("A: \"{b}\"", "is the same for every call of the run"),
+        ("\"A B\": \"x\"", "is no name of a variable"),
+    ] {
+        let dir = project("env-odd", &main(env));
+        let said = Program::load(&dir).err().unwrap_or_default().join("\n");
+        assert!(said.contains(why), "{env}: {said}");
+    }
+}

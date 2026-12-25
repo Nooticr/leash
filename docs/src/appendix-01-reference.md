@@ -2397,7 +2397,7 @@ tool <name> {
   input  { <input>: <type>, ... }
   output: <type>
   [once] [acts | reads] [untrusted]
-  [resource "<address with {input}>"]
+  [resource "<address with {input}>" | prompt "<name>" | list "tools" | "prompts" | "resources" | "templates"]
   [require <condition> else "<words>"]
 }
 ```
@@ -2415,8 +2415,11 @@ description and arguments, never the server's. Arguments are checked against
 
 A tool of an MCP server with `resource "docs://{name}"` reads what the server
 holds at that address, instead of calling a tool of the server. Every input
-has its place in the address; `{+path}` keeps the slashes of a path. It only
-reads: neither `once` nor `acts`.
+has its place in the address; `{+path}` keeps the slashes of a path. With
+`prompt "review"` it has the server fill in a prompt of its own, and answers its
+words (`-> Text`) or its messages (`-> List<T>`, with `role`, `text`, `file`);
+with `list "tools"` it answers what the server has. All three only read:
+neither `once` nor `acts`.
 
 The one-line form is the one the examples use. A tool of an MCP server with a
 contract must have a `describe` and an `input`.
@@ -3236,7 +3239,7 @@ test "the answer names its page" {
 ### Programs of the machine
 
 ```leash,fragment
-tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...] | { <NAME>: "<text>" | <VARIABLE>, ... }]
                [reads: [<program>, ...] | all]  [untrusted: [<program>, ...] | all]  [timeout: <duration>] }
 call <program>(args: [<text>, ...]  [, stdin: <text>]  [, env: <Map<Text, Text>>]) -> <name>: Text | ProcessReply
 ```
@@ -3271,14 +3274,16 @@ main {
 ### An MCP server started on this machine
 
 ```leash,fragment
-tools <name> { command: "<program>"  [args: ["<arg>", ...]]  [env: [<VARIABLE>, ...]]  [root: "<folder>"]  use: [<tool>, ...]  [timeout: <duration>] }
+tools <name> { command: "<program>"  [args: ["<arg>", ...]]  [env: [<VARIABLE>, ...] | { <NAME>: "<text>" | <VARIABLE>, ... }]  [root: "<folder>"]  use: [<tool>, ...]  [timeout: <duration>] }
 ```
 
 **Meaning.** The engine starts the program (found on the `PATH`, never a
 path, never through a shell) at the first call of a run, in `root`, and
 speaks MCP to it over its standard input and output. One process serves the
 whole run and is stopped at its end. It gets `PATH`, `HOME`, `LANG`, `TERM`,
-`TMPDIR` and the variables named in `env`, nothing else. Its tools are those
+`TMPDIR` and the variables of `env`, nothing else: `env: [GH_TOKEN]` by their
+own names, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }` by the names the
+program wants. Its tools are those
 of any MCP server: `use`, contracts, `reads`, `untrusted`, `once` and
 `tools.lock`. Pin the package's version in `args`. A set has a `url` or a
 `command`, not both.

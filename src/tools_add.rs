@@ -194,7 +194,7 @@ pub fn block(
     b.push_str("  ]\n");
     // Read when the program says so, in its own words: written as comments.
     if !reads.is_empty() {
-        b.push_str("  // It gives these by their address. To read one, uncomment its line and say what it is for:\n");
+        b.push_str("  // It gives these beside its tools. To read one, uncomment its line and say what it is for:\n");
         for r in reads.iter().take(MOST_READ) {
             b.push_str(&format!("  // {r}\n"));
         }
@@ -252,6 +252,43 @@ fn reader(given: &Value) -> Option<String> {
     ))
 }
 
+/// The same for a prompt of the server: what it takes, by the names it has.
+fn asker(given: &Value) -> Option<String> {
+    let name = given["name"].as_str().filter(|n| !n.is_empty())?;
+    let mut takes = vec![];
+    for a in given["arguments"].as_array().into_iter().flatten() {
+        let its = a["name"].as_str()?;
+        let plain = its.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && its.starts_with(|c: char| c.is_ascii_lowercase());
+        let own = match plain {
+            true => its.to_string(),
+            false => program_name(its),
+        };
+        let called = match own == its {
+            true => String::new(),
+            false => format!(" as {}", quoted(its)),
+        };
+        takes.push(match a["required"] == true {
+            true => format!("{own}: Text{called}"),
+            false => format!("{own}: Text?{called} = none"),
+        });
+    }
+    let said = given["description"].as_str().unwrap_or("");
+    let said = said.replace(['{', '}'], "");
+    let said: Vec<&str> = said.split_whitespace().collect();
+    let said: String = said.join(" ").chars().take(100).collect();
+    Some(format!(
+        "tool {}({}) -> Text prompt {} {}",
+        program_name(&format!("ask {name}")),
+        takes.join(", "),
+        quoted(name),
+        quoted(&match said.is_empty() {
+            true => format!("The words of the prompt {name}"),
+            false => said,
+        })
+    ))
+}
+
 /// What a server started this way lists: its tools, each with what it says
 /// of it, and the tools a program can write to read what it gives by its
 /// address.
@@ -285,7 +322,9 @@ pub fn listing(dir: &Path, set: &str, command: &str, args: &[String]) -> Result<
             ))
         })
         .collect();
-    Ok((tools, given.iter().filter_map(reader).collect()))
+    let mut reads: Vec<String> = given.iter().filter_map(reader).collect();
+    reads.extend(host.prompts(set).iter().filter_map(asker));
+    Ok((tools, reads))
 }
 
 /// Adds the package to the program in `dir`.

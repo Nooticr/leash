@@ -102,10 +102,11 @@ impl Server {
         command: &str,
         args: &[String],
         env: &[String],
+        set_env: &[crate::ast::Header],
         dir: &Path,
         limit: Duration,
     ) -> Result<Server, String> {
-        let mut s = Self::launch(set, command, args, env, dir)?;
+        let mut s = Self::launch(set, command, args, env, set_env, dir)?;
         let name = std::iter::once(command)
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
@@ -120,7 +121,7 @@ impl Server {
                 return Ok(s);
             }
             // It is another program by now: ask it.
-            s = Self::launch(set, command, args, env, dir)?;
+            s = Self::launch(set, command, args, env, set_env, dir)?;
         }
         let asked = s
             .ask("server/discover", crate::mcp::alone(json!({})))
@@ -143,7 +144,7 @@ impl Server {
                 })
             }
             Ok(Err(Missed::Gone | Missed::Quiet(_))) | Err(_) => {
-                Self::launch(set, command, args, env, dir)?
+                Self::launch(set, command, args, env, set_env, dir)?
                     .greet(None, limit)
                     .inspect(|_| greeted())
             }
@@ -193,6 +194,7 @@ impl Server {
         command: &str,
         args: &[String],
         env: &[String],
+        set_env: &[crate::ast::Header],
         dir: &Path,
     ) -> Result<Server, String> {
         let what = format!("tools `{set}` (`{command}`)");
@@ -222,6 +224,15 @@ impl Server {
             if let Ok(v) = std::env::var(&name) {
                 cmd.env(&name, v);
             }
+        }
+        for h in set_env {
+            let missing = || {
+                format!(
+                    "{what}: `{}` is not set here (`env`)",
+                    h.var.as_deref().unwrap_or(&h.name)
+                )
+            };
+            cmd.env(&h.name, h.value().ok_or_else(missing)?);
         }
         // Its own process group: stopping it stops what it started.
         #[cfg(unix)]

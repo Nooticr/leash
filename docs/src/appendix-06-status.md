@@ -297,14 +297,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
-- **The Model Context Protocol** is spoken in tools and resources, both ways,
-  and in prompts towards an assistant: no subscriptions, completions or long
+- **The Model Context Protocol** is spoken in tools, resources and prompts, both ways: no subscriptions, completions or long
   tasks (its `tasks` extension).
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
   the HTTP and SSE transport of 2024 against 1.30 of the Python library, both ways;
   its prompts and resources, and `leash mcp`, against those two clients; a
-  server's resources against the protocol's own example server, 2.5; and none of
+  server's resources, prompts and lists against the protocol's own example server, 2.5; and none of
   it against an assistant in service.
 - **Webhooks** are held to the signature their service documents. Three were
   called with calls signed by the services' own libraries (Stripe's, GitHub's,

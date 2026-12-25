@@ -1341,3 +1341,165 @@ fn a_stream_that_names_another_place_is_not_followed_there() {
         .iter()
         .all(|(h, _)| h.contains(" /sse ")));
 }
+
+// ---- a server's prompts, and lists of what it has ----
+
+/// Gives two prompts, and lists of all it has, two pages of its tools.
+fn stage(_: &str, body: &Value) -> (u16, Value) {
+    let p = &body["params"];
+    let said = |v: Value| (200, json!({"result": v}));
+    match (body["method"].as_str().unwrap(), p["name"].as_str()) {
+        ("server/discover", _) => said(json!({"supportedVersions": ["2026-07-28"]})),
+        ("prompts/get", Some("review")) => said(json!({"resultType": "complete",
+        "description": "Reviews a piece of code",
+        "messages": [
+            {"role": "user", "content": {"type": "text", "text": format!("Review this: {}", p["arguments"])}},
+            {"role": "assistant", "content": {"type": "text", "text": "I will."}},
+            {"role": "user", "content": {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}},
+        ]})),
+        ("tools/list", _) => said(match p["cursor"].as_str() {
+            None => {
+                json!({"tools": [{"name": "add", "description": "Adds.", "inputSchema": {"type": "object"}}], "nextCursor": "2"})
+            }
+            _ => json!({"tools": [{"name": "sub", "inputSchema": {"type": "object"}}]}),
+        }),
+        ("prompts/list", _) => said(
+            json!({"prompts": [{"name": "review", "arguments": [{"name": "code", "required": true}]}]}),
+        ),
+        ("resources/list", _) => said(json!({"resources": [{"uri": "docs://a", "name": "A"}]})),
+        ("resources/templates/list", _) => {
+            said(json!({"resourceTemplates": [{"uriTemplate": "docs://{x}", "name": "Any"}]}))
+        }
+        _ => (
+            200,
+            json!({"error": {"code": -32602, "message": "Unknown prompt: nope"}}),
+        ),
+    }
+}
+
+#[test]
+fn a_prompt_and_a_list_are_asked_of_a_server() {
+    let (url, heard) = stands_alone(stage);
+    let p = accepted(&format!(
+        r#"type Tone = "kind" | "strict"
+type Said {{ role: Text, text: Text, file: Image? }}
+type Whole {{ description: Text, messages: List<Said> }}
+type Has {{ name: Text, description: Text? }}
+type Place {{ uriTemplate: Text }}
+tools code {{
+  url: "{url}"
+  tool words(code: Text, tone: Tone, most: Int as "max lines", note: Text? = none) -> Text prompt "review" "How a review is asked for."
+  tool said(code: Text) -> List<Said> prompt "review" "How a review is asked for."
+  tool whole(code: Text) -> Whole prompt "review" "How a review is asked for."
+  tool nope() -> Text? prompt "nope" "No such prompt."
+  tool offered() -> List<Has> list "tools" "What it can do."
+  tool asked() -> Json list "prompts" "How it is asked."
+  tool files() -> List<Has> list "resources" "What it holds."
+  tool places() -> List<Place> list "templates" "Where it holds it."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  call words(code: "x = 1", tone: "kind", most: 3) -> a: Text
+  call said(code: "y") -> b: List<Said>
+  call whole(code: "z") -> c: Whole
+  call offered() -> d: List<Has>
+  call asked() -> e: Json
+  call files() -> f: List<Has>
+  call places() -> g: List<Place>
+  let last = b.at(3)
+  return "{{a}}|{{b.at(2).role}} {{b.at(2).text}}|{{last.file != none}}|{{c.description}} {{c.messages.len}}|{{d.map(x => x.name).join(" ")}}|{{e}}|{{f.at(1).name}} {{g.at(1).uriTemplate}}"
+}}"#
+    ));
+    let out = Engine::live(&p)
+        .journal(&scratch("prompts.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    let said = said(out);
+    let parts: Vec<&str> = said.split('|').collect();
+    // An argument is a text, under the name the server has for it, and one
+    // that is none is not sent.
+    assert!(
+        parts[0].starts_with(r#"Review this: {"code":"x = 1","tone":"kind","max lines":"3"}"#)
+            && parts[0].contains("\n\nI will.\n\n"),
+        "{said}"
+    );
+    assert_eq!(
+        parts[1..],
+        [
+            "assistant I will.",
+            "true",
+            "Reviews a piece of code 3",
+            "add sub",
+            r#"[{"name":"review","arguments":[{"name":"code","required":true}]}]"#,
+            "A docs://{x}"
+        ]
+    );
+    let heard = heard.lock().unwrap();
+    let get = heard.iter().find(|(_, b)| b["method"] == "prompts/get");
+    let (heads, _) = get.unwrap();
+    assert!(
+        heads.to_ascii_lowercase().contains("mcp-name: review"),
+        "{heads}"
+    );
+}
+
+#[test]
+fn what_is_said_of_a_prompt_or_a_list_is_checked() {
+    let with = |tool: &str| {
+        format!("type Row {{ a: Int }}\ntools lib {{\n  url: \"https://x.example/mcp\"\n  {tool}\n}}\nuse roles {{ owner }}\nworkflow main() -> Text {{ return \"a\" }}")
+    };
+    for (tool, why) in [
+        (
+            r#"tool a(row: Row) -> Text prompt "x" "Ask.""#,
+            "what a prompt is given is text: `row` is `Row`",
+        ),
+        (
+            r#"tool a() -> Text once prompt "x" "Ask.""#,
+            "a `prompt` is only read, and does nothing: leave out `once`",
+        ),
+        (
+            r#"tool a(n: Int) -> Json list "tools" "All.""#,
+            "a list is asked for whole, and takes no `n`",
+        ),
+        (
+            r#"tool a() -> Text list "tools" "All.""#,
+            "it answers a list: `-> List<T>`",
+        ),
+        (
+            r#"tool a() -> Json list "tool" "All.""#,
+            "a server lists its \"tools\", its \"prompts\"",
+        ),
+        (
+            r#"tool "x y" as a() -> Text prompt "x" "Ask.""#,
+            "its server knows a prompt by the name that `prompt` says",
+        ),
+        (
+            r#"tool a() -> Text prompt "x" list "tools" "Ask.""#,
+            "has a `prompt` already",
+        ),
+    ] {
+        let said = Program::parse(&with(tool)).err().unwrap_or_default();
+        assert!(said.join("\n").contains(why), "{tool}: {said:?}");
+    }
+    // A test says what they answer, as of any tool.
+    let p = accepted(
+        r#"tools lib {
+  url: "https://x.example/mcp"
+  tool how(code: Text) -> Text prompt "review" "How a review is asked for."
+}
+use roles { owner }
+main() -> Text {
+  call how(code: "x") -> words: Text
+  return words
+}
+test "said" {
+  tool how returns "Review it."
+  run main() as owner
+  expect result == "Review it."
+}"#,
+    );
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+}

@@ -197,10 +197,11 @@ fn look_by(
             }
         };
         let e = spelled.as_ref().unwrap_or(e);
-        // A resource is read by its address, which the program says: nothing
+        // A resource is read by its address, which the program says, and a
+        // prompt or a list likewise: nothing
         // its server says of it reaches an agent, so there is nothing to hold
         // it to.
-        let resource = |n: &String| e.contracts.iter().any(|c| &c.name == n && c.is_resource());
+        let resource = |n: &String| e.contracts.iter().any(|c| &c.name == n && c.is_asked());
         let tools: Vec<&String> = e.names.iter().filter(|n| !resource(n)).collect();
         if tools.is_empty() {
             continue;

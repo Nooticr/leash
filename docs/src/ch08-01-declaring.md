@@ -1470,9 +1470,62 @@ test "the page is read, then the question answered" {
 - **Text written by others** is marked `untrusted` here too.
 
 `leash tools add` writes a line like these, in a comment, for each address the
-server lists: keep the ones you need and say in your words what they are for. A
-server may also offer *prompts*. Leash does not read them: what your agents are
-told is written in your program.
+server lists: keep the ones you need and say in your words what they are for.
+
+### A server's prompts, and what it has: `prompt` and `list`
+
+A server may also hold *prompts*: words somebody wrote for a kind of work, with
+blanks to fill. A tool with `prompt` and its name there has the server fill it
+in. One with `list` asks what the server has:
+
+*Listing 8-9c: a team's own words for a review (main.leash)*
+
+```leash
+type Has { name: Text, description: Text? }
+
+tools code {
+  url: CODE_MCP_URL
+  tool how(code: Text) -> Text prompt "review" "How this team asks for a review."
+  tool known() -> List<Has> list "prompts" "Which prompts the server has."
+}
+
+agent reviewer { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(code: Text = "x = 1") {
+  agent: reviewer
+  call known() -> all: List<Has>
+  ensure all.any(p => p.name == "review") else "the server has no prompt called review"
+  call how(code: code) -> words: Text
+  answer: Text = task review {
+    goal: words
+    ensure answer.exists
+  }
+  return answer
+}
+
+test "the team's words are what the agent is told" {
+  run main()
+  tool known returns [Has { name: "review", description: none }]
+  tool how returns "Review this as a friend would: x = 1"
+  task review returns "Fine."
+  expect result == "Fine."
+}
+```
+
+- **What a prompt is given is text there.** An `Int` or a `Bool` is written out,
+  an input that is `none` is left out, and `most: Int as "max lines"` says what
+  the server calls one.
+- **`-> Text`** answers its words. `-> List<Said>`, with
+  `type Said { role: Text, text: Text, file: Image? }`, answers each message
+  apart, and `-> Json` what the server says of it as well.
+- **`list`** takes `"tools"`, `"prompts"`, `"resources"` or `"templates"`, and
+  answers all of them, in a type with the fields you need or as a `Json`.
+- **Nothing of it reaches an agent by itself.** Your program gives it on, as
+  above, or does not. If people you do not know write on that server, mark the
+  tool `untrusted`: its words are then kept from choosing what a tool that acts
+  is given.
+
+`leash tools add` writes a line for each prompt too.
 
 ### The lock
 
@@ -1597,7 +1650,7 @@ sandbox the next time you use git there. Let the program make the commit, with
 A `tools` block with `allow` makes programs of the machine into tools:
 
 ```leash,fragment
-tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...]]
+tools <name> { allow: [<program> [as <name>], ...]  [root: "<folder>"]  [paths: any]  [env: [<VARIABLE>, ...] | { <NAME>: "<text>" | <VARIABLE>, ... }]
                [reads: [<program>, ...] | all]  [untrusted: [<program>, ...] | all]  [timeout: <duration>] }
 ```
 
@@ -1605,7 +1658,7 @@ Each program listed is a tool that takes `args: List<Text>` and answers what
 it printed. It is started directly, never through a shell, so an argument is
 an argument and not a command line. It runs in `root`, a folder inside the
 program's directory; a path outside it, a `..` or a link is refused, unless the set says `paths: any`. Only
-`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`.
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed, and those you name: `env: [GH_TOKEN]`, or by a name the program wants, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }`.
 A program is listed by its name on the `PATH`. One with a hyphen is called with `_`
 (`allow: [redis-cli]`, then `call redis_cli(args: ["ping"])`), and `"clang++" as clang` gives one a name of yours.
 

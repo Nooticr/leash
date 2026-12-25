@@ -3384,8 +3384,25 @@ it, the policy, a test (`tool page returns "..."`) and the journal name it.
   and one text, a blank line between them, for any other.
 - *The words are the program's*: nothing the server says of a resource reaches an
   agent before it is read, so it has no entry in `tools.lock`.
-- *A server's prompts are not read.* They are words that tell a model what to do,
-  written elsewhere: what an agent is told is the program's to say.
+
+**A server's prompts, and lists of what it has.** Two more things are asked of an MCP server by a contract:
+
+```
+tools code {
+  url: CODE_MCP_URL
+  tool how(code: Text, most: Int as "max lines") -> Text untrusted prompt "review" "How this team asks for a review."
+  tool offered() -> List<Has> list "tools" "What the server can do."
+}
+```
+
+- *`prompt "review"`* has the server fill in the prompt it knows by that name (`prompts/get`). What it is given is text there: a `Text`, a `Url`, an `Int`,
+  a `Number`, a `Bool` or one of a few words is written out, an input that is `none` is left out, and `as "max lines"` says what the server calls one.
+  It answers its words, a blank line between its messages, for a contract that answers a `Text`; each message, `role`, `text` and for a picture or another file its `file`,
+  for one that answers a list (the words of each, for a `List<Text>`); and `description` and `messages` for any other.
+- *`list "tools"`*, `"prompts"`, `"resources"` or `"templates"` (of their addresses) asks for the whole list, page after page, each thing as the server writes it.
+  It takes no input and answers a list, of a type with the fields the program needs, or a `Json`.
+- Both only read: neither is `once` or `acts`, and neither has an entry in `tools.lock`. The words are an answer the program may use, `untrusted` where others
+  write them; nothing of them reaches an agent unless the program gives it on. A tool that a list names is not called by that: which are is in `use`.
 
 **An MCP server started on this machine**, a package run by its tool
 (`npx`, `uvx`, a binary installed with `cargo install`):
@@ -3402,7 +3419,9 @@ tools git {
 ```
 
 `command` names a program found on the `PATH`, never a path or a command
-line; its arguments go in `args`. The engine starts it, directly and never
+line; its arguments go in `args`. `env: { PLACE: "attic", TOKEN: SHOP_TOKEN }` gives it variables by names of its own, each a text or what a
+variable of the machine holds, which must then be set to begin a run; an `allow` set takes the same. A name that ends in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` takes a
+variable only: a secret is never written in a program. The engine starts it, directly and never
 through a shell, at the first call of a run, in `root` (as for `allow`), and
 speaks MCP to it over its standard input and output, one message a line; the
 same process answers every later call of the run and its branches, and is
@@ -15586,14 +15605,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   not get through (the address is down, or it is an older server with no
   `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
-- **The Model Context Protocol** is spoken in tools and resources, both ways,
-  and in prompts towards an assistant: no subscriptions, completions or long
+- **The Model Context Protocol** is spoken in tools, resources and prompts, both ways: no subscriptions, completions or long
   tasks (its `tasks` extension).
   Its tools were tried against the official Python library, versions 1.30 and
   2.4, both ways, and against the official TypeScript clients, 1.32 and 2.6;
   the HTTP and SSE transport of 2024 against 1.30 of the Python library, both ways;
   its prompts and resources, and `leash mcp`, against those two clients; a
-  server's resources against the protocol's own example server, 2.5; and none of
+  server's resources, prompts and lists against the protocol's own example server, 2.5; and none of
   it against an assistant in service.
 - **Webhooks** are held to the signature their service documents. Three were
   called with calls signed by the services' own libraries (Stripe's, GitHub's,

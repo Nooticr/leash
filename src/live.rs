@@ -456,6 +456,15 @@ impl LiveHost {
                         .filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]))
                         .filter_map(|h| h.var.clone()),
                 )
+                .chain(
+                    (file.tools.iter())
+                        .flat_map(|e| {
+                            let own = e.env_set.iter().filter_map(|h| h.var.as_ref());
+                            e.env.iter().chain(own)
+                        })
+                        .filter(|v| crate::net::names_a_secret(v))
+                        .cloned(),
+                )
                 .chain(file.agents.iter().filter_map(|a| a.key.clone()))
                 .chain(file.screens.iter().filter_map(|s| s.key.clone())),
         );
@@ -3233,6 +3242,12 @@ impl LiveHost {
         all
     }
 
+    /// The prompts of an MCP server, as it lists them: none, of most.
+    pub fn prompts(&mut self, set: &str) -> Vec<Value> {
+        self.pages(set, "prompts/list", "prompts")
+            .unwrap_or_default()
+    }
+
     /// A list a server gives, which it may give a page at a time.
     fn pages(&mut self, set: &str, method: &str, of: &str) -> Result<Vec<Value>, String> {
         let mut all = vec![];
@@ -3313,6 +3328,7 @@ impl LiveHost {
                         command,
                         &ep.args,
                         &ep.env,
+                        &ep.env_set,
                         &base.join(root),
                         limit.max(Duration::from_secs(60)),
                     )?));
@@ -3435,11 +3451,65 @@ impl LiveHost {
         })
     }
 
+    /// What an MCP server lists, each as it says it.
+    fn list(&mut self, set: &str, what: &str) -> Result<Value, String> {
+        let (method, of) = match what {
+            "templates" => ("resources/templates/list".to_string(), "resourceTemplates"),
+            what => (format!("{what}/list"), what),
+        };
+        self.pages(set, &method, of).map(Value::Array)
+    }
+
+    /// A prompt of an MCP server (`prompt "greet"`), filled in with what the
+    /// tool is given: its words, for a contract that answers a text; each
+    /// message of it, with who says it, for one that answers a list; and
+    /// both with what it is for, for any other.
+    fn prompt(&mut self, set: &str, tool: &ApiTool, args: &Value) -> Result<Value, String> {
+        let given: serde_json::Map<String, Value> = (args.as_object().into_iter().flatten())
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| {
+                let name = tool.sent(k).map_or(k.as_str(), |(_, called)| called);
+                (name.to_string(), json!(crate::expr::text(v)))
+            })
+            .collect();
+        let mut params =
+            json!({"name": tool.path, "arguments": given, "_meta": {"leash": self.from}});
+        let r = self.answered(set, "prompts/get", &mut params)?;
+        let root = self.file.root.clone();
+        let mut all = vec![];
+        for m in r["messages"].as_array().into_iter().flatten() {
+            let part = &m["content"];
+            let files = crate::seen::mcp_parts(&json!([part]), root.as_deref(), &tool.name)?;
+            let text = (part["text"].as_str())
+                .or(part["resource"]["text"].as_str())
+                .or(part["uri"].as_str())
+                .or(files.first().map(String::as_str))
+                .unwrap_or("");
+            let mut one = json!({"role": m["role"], "text": text});
+            if let Some(f) = files.first() {
+                one["file"] = json!(f);
+            }
+            all.push(one);
+        }
+        let words =
+            |all: &[Value]| -> Vec<Value> { all.iter().map(|m| m["text"].clone()).collect() };
+        Ok(match tool.output.as_ref().map(Type::solid) {
+            None | Some(Type::Text) => {
+                let words = words(&all);
+                let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+                json!(words.join("\n\n"))
+            }
+            Some(Type::List(of)) if *of.solid() == Type::Text => json!(words(&all)),
+            Some(Type::List(_)) => Value::Array(all),
+            _ => json!({"description": r["description"], "messages": all}),
+        })
+    }
+
     fn tool_call(&mut self, set: &str, params: &mut Value) -> Result<Value, String> {
         self.answered(set, "tools/call", params)
     }
 
-    /// A tool called (or a resource read), and called again while the server,
+    /// A tool called (or a resource or a prompt read), and called again while the server,
     /// which keeps nothing, asks to be reminded of where it was. What it asks
     /// of a person has nobody to answer it here.
     fn answered(&mut self, set: &str, method: &str, params: &mut Value) -> Result<Value, String> {
@@ -3933,8 +4003,8 @@ impl LiveHost {
         use crate::mcp;
         headers.push(("mcp-protocol-version", mcp::NOW.to_string()));
         headers.push(("mcp-method", method.to_string()));
-        let tool =
-            (method == "tools/call").then(|| params["name"].as_str().unwrap_or("").to_string());
+        let tool = matches!(method, "tools/call" | "prompts/get")
+            .then(|| params["name"].as_str().unwrap_or("").to_string());
         let of = match method {
             "resources/read" => params["uri"].as_str(),
             _ => tool.as_deref(),
@@ -4879,13 +4949,16 @@ impl Host for LiveHost {
             let purse = self.purse(ep, &mut args)?;
             return self.request(ep, tool, &args, key, purse.as_ref());
         }
-        let resource = self.tools.get(set).and_then(|e| {
-            e.contracts
-                .iter()
-                .find(|c| c.name == name && c.is_resource())
-        });
+        let resource = self
+            .tools
+            .get(set)
+            .and_then(|e| e.contracts.iter().find(|c| c.name == name && c.is_asked()));
         if let Some(tool) = resource.cloned() {
-            return self.resource(set, &tool, args);
+            return match tool.method.as_str() {
+                "prompt" => self.prompt(set, &tool, args),
+                "list" => self.list(set, &tool.path),
+                _ => self.resource(set, &tool, args),
+            };
         }
         // The server's own name for the tool, which may not be the program's.
         let remote = self

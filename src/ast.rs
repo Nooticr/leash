@@ -5905,6 +5905,15 @@ pub struct Header {
     pub var: Option<String>,
 }
 
+impl Header {
+    /// What it holds here: its text, or what its variable is set to.
+    pub fn value(&self) -> Option<String> {
+        self.text
+            .clone()
+            .or_else(|| std::env::var(self.var.as_deref()?).ok())
+    }
+}
+
 /// What stands for every tool of a set whose server says which they are
 /// (`use: all`), among the names of the set.
 pub const EVERY: &str = "*";
@@ -6078,6 +6087,10 @@ pub struct Endpoint {
     /// the few every program needs. It sees no other. The same for the
     /// programs of an `allow`.
     pub env: Vec<String>,
+    /// `env: { PLACE: "attic", TOKEN: SHOP_TOKEN }`: variables it is given
+    /// under a name of the program's choice, each a text or a variable of
+    /// the machine.
+    pub env_set: Vec<Header>,
     /// `paths: any`: the arguments of its programs are not read for paths
     /// that lead out of `root`: what they are given is no path (a query, a
     /// text), or may be any.
@@ -6299,11 +6312,18 @@ impl ApiTool {
         self.method == "resource"
     }
 
+    /// Whether it asks its MCP server for what is no tool of the server's: a
+    /// resource, a prompt, or a list of what it has. The program says which,
+    /// and nothing the server says of it reaches an agent.
+    pub fn is_asked(&self) -> bool {
+        matches!(self.method.as_str(), "resource" | "prompt" | "list")
+    }
+
     /// `post "{to}"`: the input that is the whole address of its request,
     /// when that comes with each call and not with the api.
     pub fn addressed_by(&self) -> Option<&str> {
         let name = self.path.strip_prefix('{')?.strip_suffix('}')?;
-        (!self.is_resource() && !name.contains(['{', '}', '+'])).then_some(name)
+        (!self.is_asked() && !name.contains(['{', '}', '+'])).then_some(name)
     }
 
     /// Where an input goes and what the service calls it, if it says so.

@@ -3069,12 +3069,18 @@ impl<'s> Parser<'s> {
             self.bump();
         }
         let name = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
-        if !api {
-            return Err(format!(
-                "line {line}: tool `{tool}`: `{input}` is sent under its own name: `as` is for a tool of an `api`, whose request the program writes"
-            ));
+        // Of an MCP server only a prompt takes one, which is said after its
+        // inputs: see `endpoint`.
+        if !api && place != Place::Own {
+            return Err(Self::under_its_own(line, tool, input));
         }
         Ok((input.to_string(), place, name))
+    }
+
+    fn under_its_own(line: usize, tool: &str, input: &str) -> String {
+        format!(
+            "line {line}: tool `{tool}`: `{input}` is sent under its own name: `as` is for a tool of an `api`, whose request the program writes"
+        )
     }
 
     /// `depth: Int = 1`, with its comma, and what `///` says of it: before
@@ -4370,6 +4376,56 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")
     }
 
+    /// `env: { PLACE: "attic", TOKEN: SHOP_TOKEN, HOME_PAGE }`: what a program
+    /// started on this machine finds in its environment.
+    fn env_set(&mut self, all: &mut Vec<Header>) -> PResult<()> {
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = match self.peek() {
+                Tok::Str(_) => self.string()?,
+                _ => self.ident()?,
+            };
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if !name.chars().all(plain)
+                || !name.starts_with(|c: char| c == '_' || c.is_alphabetic())
+            {
+                return Err(format!("line {line}: \"{name}\" is no name of a variable"));
+            }
+            if all.iter().any(|h| h.name == name) {
+                return Err(format!("line {line}: `env` says `{name}` twice"));
+            }
+            let mut h = Header {
+                name,
+                ..Default::default()
+            };
+            if !self.eat_sym(":") {
+                h.var = Some(h.name.clone());
+            } else if let Tok::Str(_) = self.peek() {
+                let text = self.raw_string()?;
+                if crate::net::names_a_secret(&h.name) && !text.is_empty() {
+                    return Err(format!(
+                        "line {line}: `{0}` holds a secret, and a secret is never written in a program: name the variable of the machine that holds it, without quotes (`{0}: MY_{1}`)",
+                        h.name,
+                        h.name.to_ascii_uppercase().trim_start_matches("MY_")
+                    ));
+                }
+                if text.contains(['{', '\0']) {
+                    return Err(format!(
+                        "line {line}: `{}` is the same for every call of the run: a plain text, or the NAME of a variable of the machine",
+                        h.name
+                    ));
+                }
+                h.text = Some(text.replace(OPEN, "{").replace(CLOSE, "}"));
+            } else {
+                h.var = Some(self.key_name()?);
+            }
+            all.push(h);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")
+    }
+
     /// `SHOP_KEY` or `SHOP_KEY per tenant`.
     fn key_var(&mut self) -> PResult<KeyVar> {
         Ok(KeyVar {
@@ -5190,22 +5246,37 @@ impl<'s> Parser<'s> {
             _ => return Ok(false),
         };
         let line = self.line();
-        if word == "resource" {
+        if matches!(word.as_str(), "resource" | "prompt" | "list") {
             if api {
                 return Err(format!(
-                    "line {line}: tool `{}`: a `resource` is an MCP server's, in a `tools` set; a tool of an `api` has a request, like `get \"/pages/{{id}}\"`",
+                    "line {line}: tool `{}`: a `{word}` is an MCP server's, in a `tools` set; a tool of an `api` has a request, like `get \"/pages/{{id}}\"`",
                     t.name
                 ));
             }
             if !t.method.is_empty() {
                 return Err(format!(
-                    "line {line}: tool `{}` has two `resource`: it reads one, at one address",
-                    t.name
+                    "line {line}: tool `{}` has {}: it asks its server for one thing",
+                    t.name,
+                    match t.method == word {
+                        true => format!("two `{word}`"),
+                        false => format!("a `{}` already", t.method),
+                    }
                 ));
             }
             self.bump();
-            t.method = word;
             t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            if word == "list"
+                && !matches!(
+                    t.path.as_str(),
+                    "tools" | "prompts" | "resources" | "templates"
+                )
+            {
+                return Err(format!(
+                    "line {line}: tool `{}`: a server lists its \"tools\", its \"prompts\", its \"resources\", and the \"templates\" of their addresses, not \"{}\"",
+                    t.name, t.path
+                ));
+            }
+            t.method = word;
             return Ok(true);
         }
         if !api
@@ -5339,6 +5410,9 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let remote = self.remote_tool(&e.name)?;
                 let t = self.tool_contract(line, false)?;
+                if let Some((input, ..)) = t.sent_as.first().filter(|_| t.method != "prompt") {
+                    return Err(Self::under_its_own(line, &t.name, input));
+                }
                 if let Some(remote) = remote {
                     Self::rename(&mut e, &t.name, remote, line)?;
                 }
@@ -5416,6 +5490,7 @@ impl<'s> Parser<'s> {
                     }
                     self.expect_sym("]")?;
                 }
+                "env" if !handlers && self.is_sym("{") => self.env_set(&mut e.env_set)?,
                 "env" if !handlers => {
                     for v in self.ident_list()? {
                         if !e.env.contains(&v) {
@@ -5644,7 +5719,9 @@ impl<'s> Parser<'s> {
                 e.line, e.name
             ));
         }
-        if e.command.is_none() && (!e.args.is_empty() || !e.env.is_empty() && !e.cli) {
+        if e.command.is_none()
+            && (!e.args.is_empty() || !(e.env.is_empty() && e.env_set.is_empty()) && !e.cli)
+        {
             return Err(format!(
                 "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine (`env` for the programs of an `allow` too)",
                 e.line, e.name

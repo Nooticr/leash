@@ -4597,6 +4597,18 @@ impl Program {
                 }
             }
         }
+        // What a program started here is given under a name of its own.
+        for e in &self.file.tools {
+            for var in e.env_set.iter().filter_map(|h| h.var.as_ref()) {
+                out.push(Need {
+                    what: format!("tools {} (`env`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
         // What a program of the machine is given beside its arguments.
         for e in self.file.tools.iter().filter(|e| e.cli) {
             for var in &e.env {

@@ -1325,8 +1325,11 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            for t in e.contracts.iter().filter(|t| t.is_resource()) {
-                self.resource(e, t);
+            for t in e.contracts.iter().filter(|t| t.is_asked()) {
+                match t.is_resource() {
+                    true => self.resource(e, t),
+                    false => self.asked(e, t),
+                }
             }
             for t in e.apis.iter().chain(&e.contracts) {
                 if let Some(by) = &t.once_by {
@@ -1470,7 +1473,7 @@ impl<'a> Checker<'a> {
                     && !e.cli
                     && !e.hub
                     // Nothing its server says of a resource is told to an agent.
-                    && !contract.is_some_and(ApiTool::is_resource)
+                    && !contract.is_some_and(ApiTool::is_asked)
                     && !self.f.locking
                     && !self.f.lock.as_ref().is_some_and(|l| l.contains_key(&full))
                 {
@@ -1648,6 +1651,50 @@ impl<'a> Checker<'a> {
                     t.name
                 ),
             );
+        }
+    }
+
+    /// A tool that asks its MCP server for a prompt, or for a list of what
+    /// it has.
+    fn asked(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let (name, what) = (&t.name, &t.method);
+        let f = self.f;
+        let words = |ty: &Type| matches!(ty, Type::Named(d) if f.type_decl(d).is_some_and(|d| !d.choices.is_empty()));
+        let mut no = |why: String| self.err(t.line, format!("tool `{name}`: {why}"));
+        if t.once || t.acts {
+            let word = if t.once { "once" } else { "acts" };
+            no(format!(
+                "a `{what}` is only read, and does nothing: leave out `{word}`"
+            ));
+        }
+        if e.remote.iter().any(|(n, _)| n == name) {
+            no(match what.as_str() {
+                "prompt" => "its server knows a prompt by the name that `prompt` says; the name of the tool is the program's, without `as`".into(),
+                _ => "a list has no name at its server; the name of the tool is the program's, without `as`".into(),
+            });
+        }
+        let out = t.output.as_ref().map(Type::solid);
+        if what == "list" {
+            if let Some((n, _)) = t.inputs.first() {
+                no(format!("a list is asked for whole, and takes no `{n}`"));
+            }
+            if !matches!(out, None | Some(Type::List(_) | Type::Json)) {
+                no("it answers a list: `-> List<T>`, where `T` is a type of what you need of each (`name: Text`, `description: Text?`), or `-> Json`".into());
+            }
+            return;
+        }
+        for (n, ty) in &t.inputs {
+            if !words(ty.solid())
+                && !matches!(
+                    ty.solid(),
+                    Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url
+                )
+            {
+                no(format!(
+                    "what a prompt is given is text: `{n}` is `{}`; give it as a `Text` (`{n}.to_json`)",
+                    crate::expr::type_name(ty)
+                ));
+            }
         }
     }
 

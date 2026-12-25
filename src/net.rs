@@ -171,6 +171,14 @@ pub fn guard(url: &str, carries_a_key: bool) -> Result<(), String> {
     }
 }
 
+/// Whether a variable of that name holds what is told to nobody.
+pub fn names_a_secret(var: &str) -> bool {
+    let var = var.to_ascii_uppercase();
+    ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"]
+        .iter()
+        .any(|w| var.ends_with(w))
+}
+
 /// Whether a request's headers carry a key.
 pub fn carries_a_key(headers: &[(&str, String)]) -> bool {
     headers.iter().any(|(k, _)| {

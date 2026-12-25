@@ -101,8 +101,8 @@ syn match   leashKeyword     "^\s*\zs\%(release\|pass\|restart\|away\|back\)\>\z
 syn match   leashKeyword     "\<\%(cover\|fresh\)\>\ze\s\+\%(\k\|\"\)"
 syn match   leashKeyword     "\<anyway\>"
 syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
-" A resource's address; elsewhere `resource` is a name like any other.
-syn match   leashKeyword     "\<resource\>\ze\s*\""
+" What an MCP server is asked for; elsewhere each is a name like any other.
+syn match   leashKeyword     "\<\%(resource\|prompt\|list\)\>\ze\s*\""
 
 " Constants.
 syn keyword leashBoolean     true false
