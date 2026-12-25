@@ -359,7 +359,7 @@ Other words mean something in one place only (`to`, `note`, `notes`,
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
 eval, `worked_out` in a task's checks, and `failure`, `source`,
-`failed_tool`, `failure_status`, `failure_reason` in an `on fail` message.
+`failed_tool`, `failure_status`, `failure_code`, `failure_reason` in an `on fail` message.
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 
@@ -4020,6 +4020,7 @@ main(quantity: Int = 3, unit_cents: Int = 250) {
 ```leash,fragment
 run <workflow>(<value>, <input>: <value>, ...) -> <name>
 run <workflow>(<values>) -> <name> { on fail { skip } }
+run <workflow>(<values>) -> <name> { on fail transient { retry 2 backoff 5s }  on fail { skip } }
 ```
 
 **Meaning.** Plays another workflow of the program inside this run and waits
@@ -4031,8 +4032,8 @@ role that may not run it may not run this one either.
 When it fails, this run fails with it. With `{ on fail { skip } }` it goes on
 without: `<name>` is a `T?`, none when the workflow failed, and
 `work(<name>).failed` is why. What the workflow had done is taken back as its
-`undo`s say, and its own `on fail` is played: whom it tells and what it tries
-again is said there.
+`undo`s say, and its own `on fail` is played: whom it tells and what its tasks try
+again is said there. A `retry` in the block plays the whole workflow again, as a [try](#try) does its steps.
 
 **Example.**
 
@@ -4467,7 +4468,7 @@ main {
 ### for
 
 ```leash,fragment
-[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind] [trip <N> | trip <P>% | trip never]] {
+[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind | with failure] [trip <N> | trip <P>% | trip never]] {
   <steps>
   yield <value>
 }
@@ -4496,7 +4497,8 @@ yields, in the order of the list, whatever order they finish in.
 - `isolated as lost`: an item that fails is set aside; the others go on.
   The loop gives what the others yielded, and `lost` is a
   `List<(Int, Text)>`: the position (from 1) and the reason of each failed
-  item. `with kind` adds the [failure kind](#failure-kinds) as a third part.
+  item. `with kind` adds the [failure kind](#failure-kinds) as a third part; `with failure` makes it a
+  `List<(Int, Failure)>`, with all that is known of each ([Failure](#failure)).
   A limit of the run, or a stop, still ends the run. The `notify` of an `on
   fail` written on the workflow is held back in such a loop, and said once
   if the workflow itself fails; one written on the task is said as it is. A
@@ -4786,7 +4788,7 @@ main(text: Text = "Nord makes anvils and ships them to forty countries.") {
 ### race
 
 ```leash,fragment
-race [isolated as <lost> [with kind]] { <steps> } or { <steps> } [or { <steps> } ...]
+race [isolated as <lost> [with kind | with failure]] { <steps> } or { <steps> } [or { <steps> } ...]
 <name> = race ... { <steps>  yield <value> } or { <steps>  yield <value> }
 ```
 
@@ -4820,6 +4822,65 @@ main(order: Text = "A-17") {
 ```
 
 [SPEC §6, Whichever comes first](https://github.com/nooticr/leash/blob/main/SPEC.md#whichever-comes-first-race-and-first-n)
+
+### try
+
+```leash,fragment
+[<name> =] try {
+  <steps>
+  yield <value>
+} on fail [<kind>, ...] [when <condition>] { [retry <N>] [backoff <duration>] [wait <duration>] [notify <role> "..."] [skip | abort] } ...
+```
+
+**Meaning.** Several steps that are one piece of work. When one of them fails, and its own
+`on fail` has not dealt with it, the `undo`s of this try are played, then the policy: all the steps
+again (`retry`), or the end, `skip` (the run goes on) or `abort` (it fails, as it does where no end is said).
+
+- `<name>` is what the `try` yields last: a `T?` where a part of the policy says `skip`, a `T` where none does.
+  Without a name, its `yield` is one of the block around it. `work(<name>).failure`, `.failed` and `.attempts` say how it went.
+- A call that failed is sent by the next try under the same `Idempotency-Key`; one of a `once` tool that was answered is not made again,
+  unless an `undo` right after it put it right.
+- `return` leaves the workflow. `break` and `continue` out of it, and `ask`, `escalate to` and `in place` in its policy, are refused.
+- Journal: `item.failed` for each try that failed, `wait.started` for each wait, `tries.spent` when the policy gives up.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+tools shop {
+  tool reserve(sku: Text) -> Text acts "Sets one aside."
+  tool release(id: Text)  -> Text acts "Lets it go."
+  tool pay(id: Text)      -> Text once "Pays for it."
+}
+
+main(sku: Text = "lamp") -> Text {
+  receipt = try {
+    call reserve(sku: sku) -> held: Text
+    undo { call release(id: held) }
+    call pay(id: held) -> paid: Text
+    yield paid
+  } on fail transient { retry 3 backoff 5s }
+    on fail { notify owner "{sku}: {failure_reason}"  skip }
+  return receipt ?? "not ordered: {work(receipt).failure?.kind ?? "other"}"
+}
+```
+
+[SPEC §6, Several steps as one piece of work](https://github.com/nooticr/leash/blob/main/SPEC.md#several-steps-as-one-piece-of-work-try)
+
+### Failure
+
+```leash,fragment
+work(<name>).failure            // Failure?
+isolated as <lost> with failure // List<(Int, Failure)>
+Failure { kind: "validation", reason: "...", code: "..." }
+```
+
+**Meaning.** What is known of a failure: `kind` (a `FailureKind`, one of the [nine](#failure-kinds)), `reason`, and where they are known `status` (an `Int?`),
+`code` (the service's own word, read from its JSON, or the one of a [fail](#fail)), `tool` and `step`. `fail` takes one: the failure goes on up as it was.
+A program with a type `Failure` of its own keeps that.
+
+[SPEC §6, What failed, as a value](https://github.com/nooticr/leash/blob/main/SPEC.md#what-failed-as-a-value-failure)
 
 ### wait
 
@@ -5577,10 +5638,12 @@ workflow desk(scan: List<Fix> = []) -> Text {
 ### fail
 
 ```leash,fragment
-fail "<reason with {values}>"
+fail "<reason with {values}>" [as <kind> [code "<word>"]]
+fail <a Failure>
 ```
 
-**Meaning.** The workflow stops there, failed, for that reason. The failure
+**Meaning.** The workflow stops there, failed, for that reason, of that [kind](#failure-kinds) (`other` where none is said) and with that code, for
+who reads the [failure](#failure). The failure
 policy and the hooks (`on error`, `on finalize`) are played; whoever started
 the run is told. In a loop with `isolated as`, only that item fails.
 
@@ -5670,7 +5733,8 @@ on fail {
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | skip | abort]
 }
-on fail <kind>[, <kind>] { [retry <N | unlimited> [in place]] [backoff <duration> [by <N>] [up to <duration>] [jitter]] [wait [<duration>]] [notify ...] [ask ... | skip | abort] }
+on fail <kind>[, <kind>] { [retry <N | unlimited> [in place] [for <duration>]] [backoff <duration> [by <N> | plus <duration>] [up to <duration>] [jitter [<duration> to <duration>]]] [wait [<duration>]] [notify ...] [ask ... | skip | abort] }
+on fail as <a policy with a name>
 ```
 
 **Meaning.** What happens when a task fails (its attempts are refused, or its
@@ -5688,8 +5752,10 @@ own holds: `retry 2`, then the run fails and whoever started it is told. A
 still before it; without the two words, the next attempt is a new conversation, told what was refused. It is for a result: in the
 plain `on fail`, or in a section for `output`.
 
-`retry unlimited` goes on until it works. It stands in a section for a kind, and says how long it waits: `on fail
+`retry unlimited` goes on until it works, `retry for 1h` for an hour, `retry 5 for 1h` five times and an hour at the most. They stand in a section for a kind, and say how long they wait: `on fail
 transient { retry unlimited backoff 2s up to 5m }`.
+
+`on fail as patient` stands for all that the [policy of that name](#failures) says.
 
 In the `ask` of an `on fail`, the person chooses: `retry` (one more attempt),
 `provide` (they supply the result, held to the same `ensure`s) or `abort`.
@@ -5750,8 +5816,8 @@ is refused.
   (`on fail transient when failure_reason.contains("deadlock") { … }`); it reads what the
   messages read, and is asked before the sections with none.
 - Its order: `retry n` (with `backoff 2s`, doubled each time, an hour at most, or `backoff 2s up to 30s`; `backoff 2s by 3`, three times
-  as long each time; `backoff 2s jitter` takes up to
-  half off each, differently in each run), `wait 1h` (or
+  as long each time; `backoff 2s plus 5s`, five seconds longer each time; `backoff 2s jitter` takes up to
+  half off each, differently in each run; `jitter 1s to 5s` adds so much), `wait 1h` (or
   `wait` alone: as long as the service asked), then `notify`, then one `ask`
   or `abort`. `escalate to` belongs to the plain block. `wait` and `backoff`
   are refused for `output`.
@@ -5760,7 +5826,7 @@ is refused.
 - Levels are read nearest first. A level with a section for the kind plays
   it; a level with only a plain `on fail` plays that, and stops there.
 - In the messages: `failure` (the kind), `source` (the tool set or provider),
-  `failed_tool`, `failure_status`, `failure_reason`.
+  `failed_tool`, `failure_status`, `failure_code`, `failure_reason`.
 
 **Example.**
 
@@ -5832,6 +5898,41 @@ main(text: Text = "Leash runs agents and holds them to checks.") {
 
 [SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks), [SPEC §2, An agent's own on fail](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agents-own-on-fail)
 
+### failures
+
+```leash,fragment
+[public] failures <name> {
+  on fail [<kind>, ...] [when <condition>] { <actions> } ...
+}
+```
+
+**Meaning.** What is done about failures, said once at the top of a file and used by name: `on fail as <name>` stands wherever an `on fail` does, and
+means what the policy says as if it were written there. What the place says itself, written before it, holds first: for the kinds it has a section of, and for every failure
+where it has a plain `on fail`. `leash check` warns of a policy that nothing uses.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+failures patient {
+  on fail transient { retry 5 backoff 2s up to 1m jitter }
+  on fail { notify owner "{failed_tool}: {failure_reason}"  abort }
+}
+
+api shop {
+  url: "https://shop.example"
+  tool stock(item: Text) -> Int get "/stock/{item}" "How many are left."
+}
+
+main(item: Text = "lamp") -> Int {
+  call stock(item: item) -> left: Int { on fail as patient }
+  return left
+}
+```
+
+[SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
+
 ### Hook actions
 
 | Action | Where | Meaning |
@@ -5840,7 +5941,8 @@ main(text: Text = "Leash runs agents and holds them to checks.") {
 | `notify <role> ["<message>"]` | any hook | tell the people of a role |
 | `call <handler>` | any hook but `on fail` | POST to a [handler](#handlers) |
 | `retry [N]` | `on fail` | N more attempts (one if no number) |
-| `backoff <duration> [by <N>]` | `on fail <kind>` | wait before each retry, doubled each time, or `N` times as long |
+| `retry [N] for <duration>` | `on fail <kind>` | as many as begin within so long |
+| `backoff <duration> [by <N> \| plus <duration>]` | `on fail <kind>` | wait before each retry, doubled each time, `N` times as long, or so much longer |
 | `wait [<duration>]` | `on fail <kind>` | hold the work before each retry |
 | `escalate to <agent>` | plain `on fail` | hand the task to another agent |
 | `ask <role> "<message>" { retry \| provide \| abort }` | `on fail` | a person decides |
@@ -5905,7 +6007,7 @@ on event <event name> { <actions> }
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
 `tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
-`queue.aside` (an item failed for the last time) and others. It does not see the run begin or end (use `before workflow`,
+`queue.aside` (an item failed for the last time), `item.failed`, `tries.spent` (a `try` gave up) and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
 

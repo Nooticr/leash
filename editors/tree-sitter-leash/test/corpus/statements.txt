@@ -769,3 +769,82 @@ workflow order() -> Text {
                 (identifier))
               (string
                 (string_content)))))))))
+
+==================
+several steps tried as one, and a policy with a name
+==================
+
+failures patient {
+  on fail transient { retry 5 backoff 2s plus 3s up to 1m jitter }
+}
+
+main() {
+  r = try {
+    call pay(id: "a") -> p: Text
+    yield p
+  } on fail as patient
+  fail "none left" as validation code "out_of_stock"
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (integer)
+            (identifier)
+            (duration)
+            (identifier)
+            (duration)
+            (identifier)
+            (identifier)
+            (duration)
+            (identifier))))))
+  (clause
+    (call_expression
+      (identifier)
+      (arguments))
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (block
+          (clause
+            (identifier)
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (string
+                    (string_content)))))
+            (arrow_binding
+              (identifier)
+              (type_identifier)))
+          (clause
+            (identifier)
+            (identifier)))
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (string
+          (string_content))
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))))))

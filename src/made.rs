@@ -190,6 +190,7 @@ fn besides(f: &File) -> Vec<&'static str> {
     );
     say(!f.rules.is_empty() || !f.rule_sets.is_empty(), "a `rule`");
     say(!f.rubrics.is_empty(), "a `rubric`");
+    say(!f.failures.is_empty(), "`failures`");
     say(!f.screens.is_empty(), "a `screen`");
     say(!f.fns.is_empty(), "an `fn`");
     say(
@@ -587,6 +588,11 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
     };
     let both = |n: &String| [n.clone(), bare(n).to_string()];
     crate::parser::declared_elsewhere(crate::parser::Declares {
+        failures: base
+            .failures
+            .iter()
+            .map(|n| (n.name.clone(), Some(n.acts.clone())))
+            .collect(),
         queues: base.queues.iter().flat_map(|q| both(&q.name)).collect(),
         rules: base.rules.iter().flat_map(|r| both(&r.name)).collect(),
         memories: base.memories.iter().flat_map(|m| both(&m.name)).collect(),

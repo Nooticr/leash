@@ -486,6 +486,15 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
         list.iter()
             .any(|s| matches!(s, Step::Ask(_)) || s.blocks().iter().any(|b| asks(b)))
     }
+    // A policy with a name that nothing uses says nothing of any failure.
+    let idle = |n: &&crate::ast::NamedFailures| !file.used_failures.contains(&n.name);
+    let idle = file.failures.iter().filter(idle).map(|n| {
+        let m = format!(
+            "`failures {0}` is used by nothing: `on fail as {0}`, in a workflow, a task, an agent or after a `call`, says that it holds there",
+            n.name
+        );
+        (n.line, m)
+    });
     file.workflows
         .iter()
         .filter(|w| {
@@ -507,6 +516,7 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
                 ),
             )
         })
+        .chain(idle)
         .collect()
 }
 
@@ -707,7 +717,14 @@ fn said_kind(sect: &[Action]) -> String {
     let r = crate::failure::retries(sect);
     let mut parts = vec![];
     if r.count > 0 {
+        let long = sect.iter().find_map(|a| match a {
+            Action::For(d) => Some(d),
+            _ => None,
+        });
         let mut t = match r.count {
+            n if n >= UNLIMITED && long.is_some() => {
+                format!("tried again for {}", long.map_or("", String::as_str))
+            }
             n if n >= UNLIMITED => "tried again until it works".to_string(),
             1 => "1 retry".to_string(),
             n => format!("{n} retries"),
@@ -727,6 +744,9 @@ fn said_kind(sect: &[Action]) -> String {
             _ => None,
         }) {
             t.push_str(&format!(", {w} before each"));
+        }
+        if let Some(d) = long.filter(|_| r.count < UNLIMITED) {
+            t.push_str(&format!(", for {d} at the most"));
         }
         if crate::failure::in_place(sect) {
             t.push_str(", in the same conversation");
@@ -770,7 +790,7 @@ fn said_plain(acts: &[Action]) -> String {
             Action::Skip => parts.push("the run goes on without it".to_string()),
             Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
             Action::Emit(e) => parts.push(format!("the signal `{}` is said", e.signal)),
-            Action::Kind(..) | Action::Wait(_) | Action::Backoff(..) => {}
+            Action::Kind(..) | Action::Wait(_) | Action::Backoff(..) | Action::For(_) => {}
         }
     }
     parts.join(", then ")

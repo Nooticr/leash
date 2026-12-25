@@ -84,7 +84,8 @@ every word below as taken.
 | `wait` | waits for a while, or for a signal | [Waiting](ch11-02-waiting.md) |
 | `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
-| `fail` | stops the workflow, failed, with a reason | [`on fail`](ch10-01-on-fail.md) |
+| `try` | several steps that are one piece of work, tried again together or gone on without | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
+| `fail` | stops the workflow, failed, with a reason, and with `as <kind> code "…"` where it says them | [`on fail`](ch10-01-on-fail.md) |
 | `ensure` | a condition a result must meet | [`ensure`](ch06-02-ensure.md) |
 | `return` | what the workflow hands back, at its end or from a branch | [Declaring a workflow](ch04-01-declaring.md) |
 | `yield` | the value a block or a loop's round hands out | [Control flow](ch03-05-control-flow.md) |
@@ -222,7 +223,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `never`, `always`, `may change`, `propose rule`, `because`, `when` | rules the owner can adjust, and proposals to change them | [Autonomy rules](ch09-03-autonomy.md) |
 | `every action`, `even untrusted` | one rule over every tool that acts; a bound whose role's choice holds for untrusted text | [Autonomy rules](ch09-03-autonomy.md) |
 | `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
-| `backoff`, `jitter` | in `on fail`: wait before each retry, doubled; each cut by a part of its own | [Kinds of failure](ch10-02-kinds.md) |
+| `backoff`, `jitter` | in `on fail`: wait before each retry, doubled (`by 3`, `plus 5s`, `up to 1m`); each cut by a part of its own, or made longer (`jitter 1s to 5s`) | [Kinds of failure](ch10-02-kinds.md) |
+| `retry for` | in `on fail`: tries for so long, `retry for 1h backoff 1m` | [Kinds of failure](ch10-02-kinds.md#until-it-works-retry-unlimited) |
+| `failures`, `on fail as` | what is done about failures, said once and used by name | [`on fail`](ch10-01-on-fail.md#the-same-policy-in-several-places-failures) |
 | `skip` | in the `on fail` of a `call`: goes on without its answer | [`on fail`](ch10-01-on-fail.md#a-call-that-fails) |
 
 ### Teams, signals and work over time
@@ -305,7 +308,7 @@ the places listed.
 | `result` | what the run handed back | in a test's `expect`, an eval |
 | `case` | the case being played | in an eval |
 | `worked_out` | what a task's tools answered | in a task's checks |
-| `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
+| `failure`, `source`, `failed_tool`, `failure_status`, `failure_code`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 

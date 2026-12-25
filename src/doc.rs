@@ -38,9 +38,9 @@ impl Format {
 }
 
 /// The order kinds are shown in on a page.
-const KINDS: [&str; 16] = [
-    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "lock", "rubric", "agent",
-    "tools", "api", "db", "schedule", "role",
+const KINDS: [&str; 17] = [
+    "workflow", "task", "fn", "rule", "type", "enum", "trait", "signal", "lock", "rubric",
+    "failures", "agent", "tools", "api", "db", "schedule", "role",
 ];
 
 /// One line under a declaration: a field, a variant, a tool, a method.
@@ -384,6 +384,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
     }
     for r in &f.rubrics {
         add(&mut items, "rubric", &r.name, r.line, Cut::Whole);
+    }
+    for r in &f.failures {
+        add(&mut items, "failures", &r.name, r.line, Cut::Whole);
     }
     for a in &f.agents {
         // Never its source: an agent's block may say where its key is.
@@ -1346,6 +1349,7 @@ fn plural(kind: &str) -> String {
         "signal" => "Signals",
         "lock" => "Locks",
         "rubric" => "Rubrics",
+        "failures" => "What is done about failures",
         "agent" => "Agents",
         "tools" => "Tool sets",
         "api" => "API tools",

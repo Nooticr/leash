@@ -206,8 +206,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             *nth += 1;
             let nth = *nth;
             let mut r = failure::retries(sect);
-            // No other try of it would be let through.
-            if why.contains(NO_WAY) {
+            let waits = r.waits_ms(&f_, nth, &format!("{}/{own}", self.run_id));
+            // No other try of it would be let through, or in time.
+            if why.contains(NO_WAY) || self.too_late(&own, n + 1, r.limit, waits, true) {
                 r.count = 0;
             }
             let sect = match nth > r.count && failure::hands_on(sect) {
@@ -216,14 +217,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             if nth <= r.count {
                 self.tried_enough(&f.called(), nth)?;
-                let waits = match r.wait {
-                    Some(Some(ms)) => ms,
-                    Some(None) => f_["wait_ms"].as_u64().unwrap_or(60_000),
-                    None => 0,
-                };
-                let back = r.held_ms(nth, &format!("{}/{own}", self.run_id));
-                if waits + back > 0 {
-                    self.hold(&own, &p, kind, n + 1, nth, waits + back)?;
+                if waits > 0 {
+                    self.hold(&own, &p, kind, n + 1, nth, waits)?;
                 }
                 continue;
             }

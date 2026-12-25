@@ -97,7 +97,26 @@
   (#any-of? @keyword.control.import "use" "import"))
 (clause
   (identifier) @keyword.control.exception
-  (#any-of? @keyword.control.exception "fail" "fails" "retry" "abort" "escalate" "error"))
+  (#any-of? @keyword.control.exception "try" "fail" "fails" "retry" "abort" "escalate" "error"))
+; `receipt = try { ... } on fail { ... }`
+(assignment
+  right: (identifier) @keyword.control.exception
+  (#eq? @keyword.control.exception "try"))
+; `fail "none left" as validation code "out_of_stock"`
+(clause
+  (identifier) @keyword
+  .
+  (string)
+  (#eq? @keyword "code"))
+; `backoff 2s plus 5s up to 1m`
+(clause
+  (identifier) @keyword
+  .
+  (_)
+  .
+  (identifier) @_plus
+  (#eq? @keyword "backoff")
+  (#eq? @_plus "plus")) @_backoff
 ; `stop news, size` and `and watch while news, size { ... }`: names anywhere
 ; else.
 (clause
@@ -267,6 +286,11 @@
   . (identifier) @keyword
   . (call_expression function: (identifier) @function)
   (#any-of? @keyword "rule" "eval" "rubric"))
+; `failures patient { ... }`
+(clause
+  . (identifier) @keyword
+  . (identifier) @function
+  (#eq? @keyword "failures"))
 ; `tools web { ... }`, `api crm { ... }`, `signal signup_spike: Spike`
 (clause
   (identifier) @keyword

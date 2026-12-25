@@ -1013,7 +1013,7 @@ pub const OWN: [&str; 21] = [
 /// the word that begins each to the line before the next, with that word
 /// (`public task` is `task`).
 pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
-    const BEGINS: [&str; 49] = [
+    const BEGINS: [&str; 50] = [
         "trial",
         "webhook",
         "workflow",
@@ -1027,6 +1027,7 @@ pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
         "rule",
         "rules",
         "rubric",
+        "failures",
         "tools",
         "api",
         "signal",

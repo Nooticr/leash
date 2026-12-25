@@ -984,6 +984,12 @@ impl<'a> Checker<'a> {
     /// A rule is a plain condition on what it is given: no tool, no model,
     /// nothing read from around it, and never itself.
     fn rules(&mut self) {
+        let mut seen = HashSet::new();
+        for n in &self.f.failures {
+            if !seen.insert(&n.name) {
+                self.err(n.line, format!("`failures {}` is declared twice", n.name));
+            }
+        }
         let until = crate::keep::until_rules(self.f);
         let mut seen = HashSet::new();
         for r in &self.f.rules {
@@ -5956,6 +5962,7 @@ impl<'a> Checker<'a> {
         let mut stage = 0;
         let (mut retries, mut backoffs, mut waits) = (0, 0, 0);
         let mut in_place = false;
+        let mut limited = false;
         for a in acts {
             let (this, name) = match a {
                 Action::Retry(_) => {
@@ -5964,6 +5971,10 @@ impl<'a> Checker<'a> {
                 }
                 Action::InPlace => {
                     in_place = true;
+                    continue;
+                }
+                Action::For(_) => {
+                    limited = true;
                     continue;
                 }
                 Action::Backoff(..) => {
@@ -6024,7 +6035,9 @@ impl<'a> Checker<'a> {
                 self.err(line, format!("{what} takes one `{w}`"));
             }
         }
-        if backoffs == 0 && waits == 0 && acts.iter().any(crate::failure::for_ever) {
+        if backoffs == 0 && waits == 0 && limited {
+            self.err(line, format!("{what}: `retry for` says how long it waits between two tries, or what fails at once is tried again at once, all that time: `retry for 10m backoff 2s up to 1m`"));
+        } else if backoffs == 0 && waits == 0 && acts.iter().any(crate::failure::for_ever) {
             self.err(line, format!("{what}: `retry unlimited` says how long it waits between two tries, or what fails at once is tried again at once, for ever: `retry unlimited backoff 2s up to 5m`"));
         }
         if (backoffs > 0 || waits > 0) && retries == 0 {
@@ -6163,6 +6176,10 @@ impl<'a> Checker<'a> {
                 }
                 Action::Retry(_) => (0, "retry"),
                 Action::InPlace => continue,
+                Action::For(_) => {
+                    self.err(line, "a plain `on fail` is for an answer that was refused, which time does not mend: `retry for 10m` belongs in an `on fail` for a kind of failure, `on fail transient { retry for 10m backoff 5s }`".into());
+                    continue;
+                }
                 Action::Escalate(_) => (1, "escalate"),
                 Action::Notify(..) => (2, "notify"),
                 Action::Ask(..) => (3, "ask"),

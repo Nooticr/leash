@@ -6,7 +6,7 @@
 //! numbers read into a short, closed list. This is that list, and the one
 //! place that reads them (SPEC §7, "Failure kinds").
 
-use crate::ast::{Action, Only};
+use crate::ast::{Action, Jitter, Only};
 
 /// The closed set of failure kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -238,7 +238,7 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
     use crate::ast::{Type, TypeDecl};
     // (`work(x)` holds one.)
     let theirs = |t: &&String| **t != crate::staff::WORKED;
-    if file.asked.iter().filter(theirs).next().is_none() {
+    if !file.asked.iter().any(|w| theirs(&w)) {
         return vec![];
     }
     if let Some(own) = (file.types.iter()).find(|t| [FAILURE, KIND].contains(&&*t.name)) {
@@ -689,6 +689,43 @@ pub fn no_kind(name: &str, line: usize) -> String {
 /// condition, and the line.
 pub type Head = (Vec<FailKind>, usize, Option<Only>);
 
+/// One `on fail`, as it is written.
+pub enum Written {
+    /// `on fail transient { ... }`; with no head, the plain block.
+    One(Option<Head>, Vec<Action>),
+    /// `on fail as patient`: all that this one says.
+    As(Vec<Action>),
+}
+
+/// Joins what an `on fail` says into the list that holds a level's policy.
+/// One used by name says what is left to say: what the level says itself, for
+/// a kind or for every failure, holds before it.
+pub fn join(list: &mut Vec<Action>, w: Written) -> Result<(), String> {
+    let named = match w {
+        Written::One(head, acts) => return merge(list, head, acts),
+        Written::As(named) => named,
+    };
+    let own = std::mem::take(list);
+    match plain(&own).is_empty() {
+        true => list.extend(plain(&named).iter().cloned()),
+        false => list.extend(plain(&own).iter().cloned()),
+    }
+    list.extend(own[plain(&own).len()..].iter().cloned());
+    for s in sections(&named) {
+        let said = |k: &FailKind| {
+            let own = sections(&own);
+            s.when.is_none() && own.iter().any(|o| o.when.is_none() && o.kinds.contains(k))
+        };
+        let kinds: Vec<FailKind> = s.kinds.iter().copied().filter(|k| !said(k)).collect();
+        if kinds.is_empty() && !s.kinds.is_empty() {
+            continue;
+        }
+        list.push(Action::Kind(kinds, s.line, s.when.cloned()));
+        list.extend(s.acts.iter().cloned());
+    }
+    Ok(())
+}
+
 /// Joins an `on fail` block into the list that holds a level's policy.
 /// `head` is None for the plain block. Order does not matter between the
 /// plain actions, which go first, and the sections; among the sections of
@@ -727,7 +764,11 @@ pub fn tries_of(own: &mut Vec<Action>, all: &[Action]) {
     let tries = |a: &&Action| {
         matches!(
             a,
-            Action::Retry(_) | Action::InPlace | Action::Backoff(..) | Action::Wait(_)
+            Action::Retry(_)
+                | Action::InPlace
+                | Action::For(_)
+                | Action::Backoff(..)
+                | Action::Wait(_)
         )
     };
     if own.iter().any(|a| tries(&a)) {
@@ -787,10 +828,16 @@ pub struct Retries {
     pub backoff: Option<u64>,
     /// How many times longer each wait is than the one before, in hundredths.
     pub by: u32,
+    /// How much longer (`plus 5s`), where it is said so.
+    pub plus: Option<u64>,
     /// The longest one wait of the backoff may be (`up to 30s`).
     pub most: Option<u64>,
     /// Whether each wait of the backoff is cut by a part of its own.
     pub jitter: bool,
+    /// Or made longer by one, between these two.
+    pub more: Option<(u64, u64)>,
+    /// How long after the first wait began a try may still begin.
+    pub limit: Option<u64>,
 }
 
 impl Retries {
@@ -799,16 +846,29 @@ impl Retries {
     /// it did, and a thousand runs that failed together do not come back
     /// together.
     pub fn held_ms(&self, n: u32, of: &str) -> u64 {
-        let Some(ms) = self.backoff.map(|b| backoff_ms(b, n, self.by, self.most)) else {
-            return 0;
+        let ms = match (self.backoff, self.plus) {
+            (None, _) => return 0,
+            (Some(b), None) => backoff_ms(b, n, self.by, self.most),
+            (Some(b), Some(plus)) => b
+                .saturating_add(plus.saturating_mul(u64::from(n.saturating_sub(1))))
+                .min(self.most.unwrap_or(3_600_000)),
         };
-        match self.jitter {
-            false => ms,
-            true => {
-                let part = u64::from(crate::journal::key_of(&[of, &n.to_string()])) % 1000;
-                ms / 2 + ms / 2 * part / 1000
+        let own = || u64::from(crate::journal::key_of(&[of, &n.to_string()]));
+        match (self.jitter, self.more) {
+            (_, Some((least, most))) => {
+                ms.saturating_add(least + (most - least).saturating_mul(own() % 1001) / 1000)
             }
+            (true, None) => ms / 2 + ms / 2 * (own() % 1000) / 1000,
+            (false, None) => ms,
         }
+    }
+
+    /// How long retry number `n` is held in all. `f`: the failure, which may
+    /// say how long the service asked for.
+    pub fn waits_ms(&self, f: &serde_json::Value, n: u32, of: &str) -> u64 {
+        let asked = || f["wait_ms"].as_u64().unwrap_or(60_000);
+        let own = self.wait.map_or(0, |w| w.unwrap_or_else(asked));
+        own.saturating_add(self.held_ms(n, of))
     }
 }
 
@@ -820,6 +880,7 @@ pub fn hands_on(sect: &[Action]) -> bool {
             a,
             Action::Retry(_)
                 | Action::InPlace
+                | Action::For(_)
                 | Action::Wait(_)
                 | Action::Backoff(..)
                 | Action::Log(_)
@@ -850,9 +911,13 @@ pub fn retries(sect: &[Action]) -> Retries {
         wait: None,
         backoff: None,
         by: 200,
+        plus: None,
         most: None,
         jitter: false,
+        more: None,
+        limit: None,
     };
+    let fine = |d: &str| crate::expr::fine_ms(d).map(|m| m as u64);
     for a in sect {
         match a {
             Action::Retry(n) => r.count += n,
@@ -868,8 +933,14 @@ pub fn retries(sect: &[Action]) -> Retries {
                 r.by = b.by.unwrap_or(200);
                 let most = b.most.as_deref().and_then(crate::expr::fine_ms);
                 r.most = most.map(|m| m as u64);
-                r.jitter = b.jitter;
+                r.plus = b.plus.as_deref().and_then(fine);
+                r.jitter = b.jitter == Jitter::Half;
+                r.more = match &b.jitter {
+                    Jitter::Between(a, b) => fine(a).zip(fine(b)).filter(|(a, b)| a <= b),
+                    _ => None,
+                };
             }
+            Action::For(d) => r.limit = fine(d),
             _ => {}
         }
     }

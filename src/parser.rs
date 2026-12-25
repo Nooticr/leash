@@ -63,6 +63,8 @@ pub struct Parser<'s> {
     /// Whether `work(...)` is a function, a rule or an agent of the program,
     /// and not what the agent of a task did.
     own_work: std::cell::OnceCell<bool>,
+    /// The named policies used: `on fail as patient`.
+    used_failures: std::collections::BTreeSet<String>,
     /// The tasks whose work is read: `work(triage)`.
     asked: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// `person: clerk(handler)`, of the workflow being read, and those of the
@@ -395,6 +397,7 @@ fn named_seen(
                 | "signal"
                 | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
+            || (depth == 0 && kw == "failures" && sym(toks.get(i + 1), "{"))
             || (depth == 0
                 && (name == "main" || name.ends_with("::main"))
                 && opens
@@ -700,6 +703,8 @@ pub struct Declares {
     pub queues: std::collections::HashSet<String>,
     pub rules: std::collections::HashSet<String>,
     pub memories: std::collections::HashSet<String>,
+    /// `failures patient { ... }`, and what each says once its file is read.
+    pub failures: std::collections::HashMap<String, Option<Vec<Action>>>,
 }
 
 impl Declares {
@@ -709,6 +714,10 @@ impl Declares {
         for w in lex(src).unwrap_or_default().windows(3) {
             if let (Tok::Ident(k), Tok::Ident(n), Tok::Sym(s)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 let of = match (k.as_str(), *s) {
+                    ("failures", "{") => {
+                        out.failures.insert(n.clone(), None);
+                        continue;
+                    }
                     ("queue", ":") => &mut out.queues,
                     ("rule", "(") => &mut out.rules,
                     ("memory", ":") => &mut out.memories,
@@ -722,6 +731,12 @@ impl Declares {
 
     /// And those of a file of `module`, by the names it gives them too.
     pub fn add(&mut self, more: Declares, module: &str) {
+        for n in more.failures.into_keys() {
+            if !module.is_empty() {
+                self.failures.insert(format!("{module}::{n}"), None);
+            }
+            self.failures.insert(n, None);
+        }
         for (from, to) in [
             (more.queues, &mut self.queues),
             (more.rules, &mut self.rules),
@@ -747,6 +762,25 @@ thread_local! {
 /// cleared by giving nothing.
 pub fn declared_elsewhere(all: Declares) {
     ELSEWHERE.with(|e| *e.borrow_mut() = all);
+}
+
+/// What the named policies of a file say, for the files read next.
+pub fn failures_known(all: Vec<NamedFailures>) {
+    ELSEWHERE.with(|e| {
+        let mut e = e.borrow_mut();
+        for n in all {
+            e.failures.insert(n.name, Some(n.acts));
+        }
+    });
+}
+
+/// The names that stand after `word` and before a `{`.
+fn toks_named(toks: &[Token], word: &str) -> Vec<String> {
+    let of = |w: &[Token]| match (&w[0].tok, &w[1].tok, &w[2].tok) {
+        (Tok::Ident(k), Tok::Ident(n), Tok::Sym("{")) if k == word => Some(n.clone()),
+        _ => None,
+    };
+    toks.windows(3).filter_map(of).collect()
 }
 
 /// What `declared_elsewhere` last said, taken: put back with it.
@@ -950,7 +984,7 @@ type LimitScope = (
 );
 
 /// The kinds a failure section is for, with its line, and its actions.
-type FailSection = (Option<crate::failure::Head>, Vec<Action>);
+type FailSection = crate::failure::Written;
 
 /// How deep a program may be written, in levels: a block in a block is
 /// [`STEP`] of them, a value in a value [`VALUE`], one more `+` on a sum one.
@@ -1027,6 +1061,7 @@ impl<'s> Parser<'s> {
             own_work: Default::default(),
             persons: vec![],
             asked: Default::default(),
+            used_failures: Default::default(),
             queued: vec![],
             out_types: vec![],
             inside: vec![],
@@ -1858,6 +1893,11 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.rubrics.push(self.rubric()?);
+            } else if self.is_kw("failures")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.failures.push(self.failures()?);
             } else if (self.is_kw("moderation")
                 || self.is_kw("injection_scan")
                 || self.is_kw("web_search"))
@@ -1999,7 +2039,7 @@ impl<'s> Parser<'s> {
                     continue;
                 }
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "failures" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -2062,6 +2102,7 @@ impl<'s> Parser<'s> {
         }
         f.applied = std::mem::take(&mut self.applied);
         f.asked = self.asked.take();
+        f.used_failures = std::mem::take(&mut self.used_failures);
         Ok(f)
     }
 
@@ -3043,9 +3084,9 @@ impl<'s> Parser<'s> {
             // when a task this agent performs is out of attempts.
             if key == "on" && self.is_kw("fail") {
                 self.bump();
-                let (kinds, acts) = self.fail_block()?;
+                let said = self.fail_block()?;
                 let (mut list, at) = a.on_fail.take().unwrap_or((vec![], line));
-                crate::failure::merge(&mut list, kinds, acts)
+                crate::failure::join(&mut list, said)
                     .map_err(|m| format!("line {line}: agent `{}` has {m}", a.name))?;
                 a.on_fail = Some((list, at));
                 continue;
@@ -9475,7 +9516,7 @@ impl<'s> Parser<'s> {
                 }
                 self.bump();
                 if self.eat_kw("fail") {
-                    let (kinds, acts) = self.fail_block()?;
+                    let said = self.fail_block()?;
                     // One list holds a workflow's whole `on fail`: the kinds
                     // join the hook already there. A second plain block is a
                     // hook of its own, as it always was.
@@ -9483,16 +9524,15 @@ impl<'s> Parser<'s> {
                         Hook::OnFail(l, _) => Some(l),
                         _ => None,
                     });
-                    match (last, kinds) {
-                        (Some(list), kinds)
-                            if kinds.is_some() || crate::failure::plain(list).is_empty() =>
-                        {
-                            crate::failure::merge(list, kinds, acts)
+                    let one_more = matches!(said, FailSection::One(None, _));
+                    match last {
+                        Some(list) if !one_more || crate::failure::plain(list).is_empty() => {
+                            crate::failure::join(list, said)
                                 .map_err(|m| format!("line {line}: this workflow has {m}"))?
                         }
-                        (_, kinds) => {
+                        _ => {
                             let mut list = vec![];
-                            crate::failure::merge(&mut list, kinds, acts)
+                            crate::failure::join(&mut list, said)
                                 .map_err(|m| format!("line {line}: {m}"))?;
                             b.hooks.push(Hook::OnFail(list, line));
                         }
@@ -10501,6 +10541,11 @@ impl<'s> Parser<'s> {
     /// the block.
     fn fail_block(&mut self) -> PResult<FailSection> {
         let line = self.line();
+        if self.is_kw("as") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            let name = self.ident()?;
+            return Ok(FailSection::As(self.failures_named(&name, line)?));
+        }
         let mut kinds = vec![];
         while matches!(self.peek(), Tok::Ident(_)) && !self.is_kw("when") {
             let name = self.ident()?;
@@ -10530,14 +10575,110 @@ impl<'s> Parser<'s> {
         };
         let acts = self.actions_block()?;
         let head = (!kinds.is_empty() || when.is_some()).then_some((kinds, line, when));
-        Ok((head, acts))
+        Ok(FailSection::One(head, acts))
+    }
+
+    /// `failures patient { on fail transient { ... }  on fail { ... } }`.
+    #[inline(never)]
+    fn failures(&mut self) -> PResult<NamedFailures> {
+        let line = self.line();
+        self.expect_kw("failures")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let mut acts = None;
+        while !self.eat_sym("}") {
+            if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
+                return self.err(&format!(
+                    "`failures {name} {{ ... }}` holds what is done when something fails, as it is written after a step: `failures {name} {{ on fail transient {{ retry 3 backoff 2s }} }}`"
+                ));
+            }
+            self.bump();
+            self.bump();
+            if self.is_kw("as") {
+                return self.err(&format!(
+                    "`failures {name}` says itself what is done: it does not go on with another by name"
+                ));
+            }
+            self.fail_into(&mut acts, &format!("`failures {name}`"), line)?;
+        }
+        let Some(acts) = acts else {
+            return Err(format!(
+                "line {line}: `failures {name}` is empty: say what is done when something fails, `failures {name} {{ on fail transient {{ retry 3 backoff 2s }} }}`"
+            ));
+        };
+        Ok(NamedFailures { name, acts, line })
+    }
+
+    /// What `failures <name> { ... }` says, wherever in the program it stands.
+    #[inline(never)]
+    fn failures_named(&mut self, name: &str, line: usize) -> PResult<Vec<Action>> {
+        let is = |t: &Tok, w: &str| matches!(t, Tok::Ident(k) if k == w);
+        let toks = self.all_tokens();
+        let here = toks.windows(3).position(|w| {
+            is(&w[0].tok, "failures") && is(&w[1].tok, name) && w[2].tok == Tok::Sym("{")
+        });
+        if let Some(at) = here {
+            // Read where it stands, whether that is further up or down.
+            let mut its: Vec<Token> = toks[at..].to_vec();
+            let mut deep = 0;
+            let closed = its.iter().position(|t| {
+                deep += i32::from(t.tok == Tok::Sym("{")) - i32::from(t.tok == Tok::Sym("}"));
+                deep == 0 && t.tok == Tok::Sym("}")
+            });
+            let last = closed.unwrap_or(its.len() - 1);
+            let end = Token {
+                tok: Tok::Eof,
+                ..its[last].clone()
+            };
+            its.truncate(last + 1);
+            its.push(end);
+            let kept = (self.pos, self.value_end, self.str_at);
+            let around = std::mem::replace(&mut self.toks, its);
+            self.pos = 0;
+            let said = self.failures();
+            self.toks = around;
+            (self.pos, self.value_end, self.str_at) = kept;
+            self.used_failures.insert(name.to_string());
+            return Ok(said?.acts);
+        }
+        let known = ELSEWHERE.with(|e| {
+            let e = e.borrow();
+            let acts = e.failures.get(name).cloned().flatten();
+            let own = name.rsplit("::").next().unwrap_or(name);
+            let named = e.failures.contains_key(own);
+            // Read for what it declares alone: its names are looked up later.
+            (acts, named && self.resolve.is_none())
+        });
+        match known {
+            (Some(acts), _) => {
+                self.used_failures.insert(name.to_string());
+                Ok(acts)
+            }
+            (None, true) => Ok(vec![Action::Skip]),
+            (None, false) => {
+                let all: Vec<String> = ELSEWHERE.with(|e| {
+                    let here = toks_named(self.all_tokens(), "failures");
+                    here.into_iter()
+                        .chain(e.borrow().failures.keys().cloned())
+                        .collect()
+                });
+                let deeper = all.iter().find(|n| n.ends_with(&format!("::{name}")));
+                let hint = match deeper {
+                    Some(n) => format!(" (there is `{n}`)"),
+                    None => crate::check::near(name, all.iter().map(String::as_str)),
+                };
+                Err(format!(
+                    "line {line}: `on fail as {name}`: the program has no `failures {name}`{hint}: declare it at the top of a file, `failures {name} {{ on fail transient {{ retry 3 backoff 2s }}  on fail {{ abort }} }}`"
+                ))
+            }
+        }
     }
 
     /// One `on fail` block of a task or an agent, joined to the others.
     fn fail_into(&mut self, into: &mut Option<Vec<Action>>, who: &str, line: usize) -> PResult<()> {
-        let (kinds, acts) = self.fail_block()?;
+        let said = self.fail_block()?;
         let list = into.get_or_insert_with(Vec::new);
-        crate::failure::merge(list, kinds, acts).map_err(|m| format!("line {line}: {who} has {m}"))
+        crate::failure::join(list, said).map_err(|m| format!("line {line}: {who} has {m}"))
     }
 
     /// `call pay(id: id) -> r: Text { within: 10s  on fail transient { retry 3 } }`:
@@ -10598,6 +10739,22 @@ impl<'s> Parser<'s> {
         let long = |d: &str| crate::expr::fine_ms(d).is_some_and(|ms| ms >= 10);
         match self.bump() {
             Tok::Dur(d) if long(&d) => {
+                let ms = crate::expr::fine_ms;
+                // `plus 5s`: each five seconds longer than the one before it.
+                let plus = match self.eat_kw("plus") {
+                    false => None,
+                    true => match self.bump() {
+                        Tok::Dur(p) if long(&p) => Some(p),
+                        _ => {
+                            return Err(format!(
+                                "line {line}: `backoff {d} plus` takes how much longer each wait is than the one before it: `backoff {d} plus 5s`"
+                            ))
+                        }
+                    },
+                };
+                if plus.is_some() && self.is_kw("by") {
+                    return self.err("a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both");
+                }
                 // `by 3`: each three times the one before it.
                 let by = match self.eat_kw("by") {
                     false => None,
@@ -10621,12 +10778,14 @@ impl<'s> Parser<'s> {
                         }
                     }
                 };
+                if by.is_some() && self.is_kw("plus") {
+                    return self.err("a backoff grows by a factor (`backoff 2s by 3`) or by a time (`backoff 2s plus 5s`), not by both");
+                }
                 let most = match self.is_kw("up") && self.is_kw_at(1, "to") {
                     false => None,
                     true => {
                         self.bump();
                         self.bump();
-                        let ms = crate::expr::fine_ms;
                         match self.bump() {
                             Tok::Dur(m) if ms(&m) >= ms(&d) => Some(m),
                             _ => {
@@ -10637,11 +10796,31 @@ impl<'s> Parser<'s> {
                         }
                     }
                 };
+                let jitter = match (self.eat_kw("jitter"), self.peek().clone()) {
+                    (false, _) => Jitter::None,
+                    // `jitter 1s to 5s`: so much more, from one to the other.
+                    (true, Tok::Dur(least)) => {
+                        self.bump();
+                        let to = self.eat_kw("to");
+                        match self.bump() {
+                            Tok::Dur(most) if to && ms(&most) >= ms(&least) => {
+                                Jitter::Between(least, most)
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait"
+                                ))
+                            }
+                        }
+                    }
+                    (true, _) => Jitter::Half,
+                };
                 Ok(Action::Backoff(Backoff {
                     first: d,
                     by,
+                    plus,
                     most,
-                    jitter: self.eat_kw("jitter"),
+                    jitter,
                 }))
             }
             _ => Err(format!(
@@ -10690,6 +10869,8 @@ impl<'s> Parser<'s> {
                         return self.stop("so many tries are no count any more: `retry unlimited backoff 2s up to 5m` goes on until it works")
                     }
                     _ if self.eat_kw("unlimited") => UNLIMITED,
+                    // `retry for 10m backoff 5s`: as often as that takes.
+                    _ if self.is_kw("for") => UNLIMITED,
                     _ => 1,
                 };
                 v.push(Action::Retry(n));
@@ -10697,6 +10878,12 @@ impl<'s> Parser<'s> {
                     self.bump();
                     self.bump();
                     v.push(Action::InPlace);
+                }
+                if self.eat_kw("for") {
+                    if !matches!(self.peek(), Tok::Dur(_)) {
+                        return self.err("`retry for` takes how long it is tried again: `retry for 10m backoff 5s`");
+                    }
+                    v.push(Action::For(self.duration("`retry for`")?));
                 }
                 if self.eat_kw("backoff") {
                     v.push(self.backoff()?);
@@ -15975,6 +16162,7 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.rules.iter().map(|r| r.name.clone()))
         .chain(f.rule_sets.iter().map(|r| r.name.clone()))
         .chain(f.rubrics.iter().map(|r| r.name.clone()))
+        .chain(f.failures.iter().map(|r| r.name.clone()))
         .chain(
             f.fns
                 .iter()

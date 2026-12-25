@@ -658,7 +658,8 @@ engine asks a busy service again by itself within them ([`tries:`](ch08-01-decla
 optional then.
 
 Each wait of a `backoff` is twice the one before it. `by` says otherwise: `backoff 2s by 3 up to 1m`
-waits 2s, 6s, 18s, 54s, then a minute each time, and `backoff 5s by 1` five seconds each time.
+waits 2s, 6s, 18s, 54s, then a minute each time, and `backoff 5s by 1` five seconds each time. `backoff 5s plus 5s` waits 5s, 10s,
+15s: each five seconds longer.
 
 An `on fail` on a workflow that has no task in it is played by nothing, and `leash
 check` warns of it.
@@ -704,9 +705,210 @@ test "the shop does not answer, and the page is made all the same" {
 ```
 
 `said` is a `Text?`, and `work(said).failed` is why there is none. What `opinions` does when
-it fails is its own to say: its retries, whom it tells, and what it takes back with
-[`undo`](ch10-03-undo.md). A limit of the whole run (`limit money`) still ends the whole run.
+it fails is its own to say: what its tasks try again, whom it tells, and what it takes back with
+[`undo`](ch10-03-undo.md). The block may also say that the whole of it is played again: `run opinions(product) -> said
+{ on fail transient { retry 2 backoff 10s }  on fail { skip } }`. A limit of the whole run (`limit money`) still ends the whole run.
 For many at once, [`isolated as`](ch11-05-side-by-side.md) sets aside those that failed.
+
+### Several steps that are one piece of work: `try`
+
+Some steps make sense together only. A lamp is set aside, then paid for: when the
+payment fails, the lamp must be let go, and trying again means setting one aside again.
+A policy on each `call` cannot say that. `try` makes one piece of the steps between its
+braces, and what follows says what is done when that piece fails:
+
+*Listing 10-13c: reserved and paid, or neither (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+api shop {
+  url: "https://shop.example/api"
+  tool reserve(sku: Text) -> Text  post "/reservations" "Sets one aside, and gives the number."
+  tool release(id: Text)  -> Text  delete "/reservations/{id}" "Lets it go."
+  tool pay(sku: Text, cents: Int) -> Text once post "/payments" "Pays, and gives the receipt."
+}
+
+main(sku: Text = "lamp", cents: Int = 4900) -> Text {
+  receipt = try {
+    call reserve(sku: sku) -> held: Text
+    undo { call release(id: held) }
+    call pay(sku: sku, cents: cents) -> paid: Text
+    yield "{held}, {paid}"
+  } on fail transient { retry 2 backoff 5s }
+    on fail when failure_code == "card_declined" {
+      notify clerk "{sku}: {failure_reason}"
+      skip
+    }
+
+  if receipt == none { return "Not ordered: {work(receipt).failure?.code ?? "it failed"}" }
+  return "Ordered: {receipt}"
+}
+
+test "the payment service was down once" {
+  run main() as owner
+  tool reserve returns "R-1" then returns "R-2"
+  tool release returns "gone"
+  tool pay fails "503 busy" then returns "P-9"
+  expect result == "Ordered: R-2, P-9"
+  expect called release(id: "R-1") 1 times
+}
+
+test "the card is refused" {
+  run main() as owner
+  tool reserve returns "R-1"
+  tool release returns "gone"
+  tool pay fails "402 \{\"error\": \{\"code\": \"card_declined\", \"message\": \"no funds\"\}\}"
+  expect result == "Not ordered: card_declined"
+  expect notified clerk "lamp: `call pay`: HTTP 402"
+  expect called release 1 times
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    the payment service was down once  (29 events)
+ok    the card is refused  (21 events)
+2 test(s), 0 failed
+```
+
+What happens in the first test, in order: `R-1` is reserved, the payment fails, `R-1` is released by its
+[`undo`](ch10-03-undo.md), five seconds go by, `R-2` is reserved and paid. In the second, no section but the
+one with the condition takes the failure: `R-1` is released, the clerk is told, and the run goes on without a receipt.
+
+- **`yield`** gives what the `try` is worth. Because a section says `skip`, `receipt` is a `Text?`; with no `skip` it would be a `Text`.
+  What is made inside, `held` and `paid`, is not read outside.
+- **A step deals with its own failure first.** A `call` with an `on fail` in the `try` makes its own retries. What they do not mend fails the `try`.
+- **The end** of the policy is `skip` or `abort`. With neither, the run fails with the reason, as it would have without the `try`.
+- **No `ask`** and no `escalate`: they are a task's. Write `skip`, and [ask](ch09-01-ask.md) in an `if` after it.
+
+**What a new try does not do twice.** A payment that failed may have gone through all the same: the answer was lost,
+not the money. The next try sends it under the same `Idempotency-Key`, so a service that reads the key pays once. A tool that is
+[`once`](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) and was answered in an earlier try is not
+called again: the try has the answer it gave, unless an `undo` right after the call put it right. What acts, is
+not `once`, and has no `undo` is done anew by each try, and `leash check` says so:
+
+```text
+main.leash:8: warning: this `try` is played again when it fails (`retry`), and each try that comes to `call reserve` does it anew: `shop.reserve` acts. What puts it right stands right after it, `undo { ... }`; or write `once` in its contract, and a later try is given what it answered
+```
+
+There is no `catch` and no `finally`. What is done about a failure is a step after the `try`, which reads what failed;
+what is done in both cases is a step after it too.
+
+### What failed, as a value
+
+`work(receipt).failure` is a `Failure?`, none when all went well. It has what a program needs to choose
+what comes next:
+
+| Field | Holds |
+|---|---|
+| `kind` | the [kind](ch10-02-kinds.md), one of nine words: `"transient"`, `"auth"`, … |
+| `reason` | what was said |
+| `status` | the HTTP status, an `Int?` |
+| `code` | the service's own word, a `Text?`: `card_declined`, read from the JSON it answered |
+| `tool`, `step` | the tool that failed and the name of the step, each a `Text?` |
+
+It is there for a `try`, a `run`, a `call` and a task that the run went on without. A loop gives one for each item it sets aside,
+with `isolated as lost with failure`. And a program says its own, with `fail … as <kind> code "…"`:
+
+*Listing 10-13d: gone, or not looked at (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+tools stock { tool left(sku: Text) -> Int reads "How many there are." }
+
+workflow order(sku: Text) -> Text {
+  call left(sku: sku) -> n: Int
+  if n == 0 { fail "no {sku} left" as validation code "out_of_stock" }
+  return "one {sku}"
+}
+
+main(skus: List<Text> = ["lamp", "rug"]) -> Text {
+  done = for sku in skus isolated as lost with failure {
+    run order(sku) -> got
+    yield got
+  }
+  let gone = lost.filter((n, f) => (f.code ?? "") == "out_of_stock").map((n, f) => skus.at(n))
+  let rest = lost.filter((n, f) => (f.code ?? "") != "out_of_stock").map((n, f) => "{f.tool ?? "a step"}: {f.reason}")
+  if rest.len > 0 { notify owner "Not looked at: {rest.join(", ")}" }
+  return "{done.join(", ")}; gone: {gone.join(", ")}"
+}
+
+test "one is gone" {
+  run main() as owner
+  tool left when sku == "lamp" returns 3
+  tool left when sku == "rug" returns 0
+  expect result == "one lamp; gone: rug"
+}
+
+test "one could not be looked at" {
+  run main() as owner
+  tool left when sku == "lamp" fails "503 busy"
+  tool left when sku == "rug" returns 2
+  expect result == "one rug; gone: "
+  expect notified owner "stock.left"
+}
+```
+
+The two failures are not the same news. A rug that is sold out is an answer; a stock service that is down is something the owner
+has to know. The code tells them apart, where the words of a reason would change with the first edit.
+
+To let a failure go on up as it was, fail with it: `fail work(got).failure ?? Failure { kind: "other", reason: "nobody said" }`.
+Whoever runs this workflow reads the same kind, the same code and the same status.
+
+### The same policy in several places: `failures`
+
+`calls { … }` holds for the calls of one workflow. A policy that several workflows, agents or steps share has a name, at the top of a file:
+
+*Listing 10-13e: one policy, used by name (main.leash)*
+
+```leash
+use roles { owner }
+
+failures patient {
+  on fail transient { retry 5 backoff 2s up to 1m jitter }
+  on fail quota     { retry for 1h backoff 1m plus 1m }
+  on fail           { notify owner "{failed_tool}: {failure_reason}"  abort }
+}
+
+api shop {
+  url: "https://shop.example"
+  tool stock(item: Text) -> Int get "/stock/{item}" "How many are left."
+  tool parcel(order: Text) -> Text once post "/parcels" "Orders a parcel, and gives its number."
+}
+
+main(order: Text = "A-17", item: Text = "lamp") -> Text {
+  call stock(item: item) -> left: Int? {
+    on fail validation { skip }
+    on fail as patient
+  }
+  call parcel(order: order) -> number: Text { on fail as patient }
+  return "{number}; {left ?? 0} left"
+}
+
+test "down for a moment" {
+  run main() as owner
+  tool stock fails "503 busy" then returns 4
+  tool parcel fails "429 slow down" then returns "P-9"
+  expect result == "P-9; 4 left"
+}
+
+test "an item the shop does not know, and a parcel it will not take" {
+  run main() as owner
+  tool stock fails "422 no such item"
+  tool parcel fails "422 no such order"
+  expect failed
+  expect notified owner "shop.parcel: HTTP 422"
+}
+```
+
+`on fail as patient` stands wherever an `on fail` does, and means what the policy says as if it were written there. Beside it,
+a step may say something of its own, written before: `stock` does without an item the shop does not know, and has the rest of `patient`.
+Kept in a file of its own, `care/retry.leash`, and marked `public`, it is `on fail as care::retry::patient` in the other folders.
 
 ## What a retry must not do twice
 

@@ -1018,7 +1018,22 @@ fn merge_read(
         }
         t.is_some()
     });
-    for (p, src, module, read_as, pkg) in order {
+    // The files that hold a policy with a name (`failures patient { ... }`)
+    // are read once before the others: what it says is written in wherever
+    // it is used.
+    let mut rounds: Vec<(usize, bool, _)> = vec![];
+    for (i, one) in order.iter().enumerate() {
+        if !parser::Declares::of(&one.3).failures.is_empty() {
+            rounds.push((i, true, one.clone()));
+        }
+    }
+    rounds.extend(
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(i, one)| (i, false, one)),
+    );
+    for (idx, ahead, (p, src, module, read_as, pkg)) in rounds {
         let shown = shown_of(&p);
         let file_root = pkg.map(|i| mounts[i].dir.clone()).unwrap_or(root.clone());
         // The packages this file reaches: the program's, or the package's own.
@@ -1037,8 +1052,9 @@ fn merge_read(
         // Every name the file reaches, by line: a package's declaration left
         // out is named by none.
         let reached = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-        let idx = files.len();
-        files.push(shown.clone());
+        if !ahead {
+            files.push(shown.clone());
+        }
         // A name is looked for in the file's own module, then in each
         // folder above it, up to the program's top: a file deeper down
         // reads what is declared higher up, and reaches deeper with a
@@ -1051,7 +1067,7 @@ fn merge_read(
         // What is not `public` is seen by its own module and those below
         // it only: reached from elsewhere, it is named in an error.
         let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-        if tracing {
+        if tracing && !ahead {
             let plain = |name: &str, _: usize| -> Option<String> {
                 (0..=parts.len()).rev().find_map(|k| {
                     let cand = if k == 0 {
@@ -1154,11 +1170,16 @@ fn merge_read(
             ));
             Some(cand)
         };
-        let mut f =
-            parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
-                SYNTAX.with(|s| s.set(true));
-                vec![locate(&e, &files)]
-            })?;
+        let read = parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve));
+        if ahead {
+            // (What is wrong in it is said when it is read in its turn.)
+            parser::failures_known(read.map(|f| f.failures).unwrap_or_default());
+            continue;
+        }
+        let mut f = read.map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &files)]
+        })?;
         let mut package_errs = package_errs.into_inner();
         // What the package keeps for itself may name what it likes: it is
         // not read with the program. A workflow or task of the package that
@@ -1390,6 +1411,7 @@ fn merge_read(
         merged.memories.extend(f.memories);
         merged.sessions.extend(f.sessions);
         merged.asked.extend(f.asked);
+        merged.used_failures.extend(f.used_failures);
         sources.push(src.clone());
         merged.uses.extend(f.uses);
         merged.packages.extend(f.packages);
@@ -1408,6 +1430,7 @@ fn merge_read(
         merged.rules.extend(f.rules);
         merged.rule_sets.extend(f.rule_sets);
         merged.rubrics.extend(f.rubrics);
+        merged.failures.extend(f.failures);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);

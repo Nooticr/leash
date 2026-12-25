@@ -22,6 +22,8 @@ syn case match
 
 " Declarations: the word, then the name it declares.
 syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tenant eval nextgroup=leashFuncName skipwhite
+" `failures patient { ... }`: a name elsewhere.
+syn match   leashDeclare     "\<failures\>\ze\s\+\k\+\s*{" nextgroup=leashFuncName skipwhite
 syn keyword leashStructure   agent tools api handlers skill workspace package lock nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl
@@ -40,6 +42,11 @@ syn keyword leashSelf        self Self
 syn keyword leashConditional if else match then otherwise when
 syn keyword leashRepeat      for in parallel race or repeat up to until untold break continue
 syn keyword leashStatement   return yield await fail abort retry wait hold
+" `receipt = try { ... } on fail { ... }`, `backoff 2s plus 5s`,
+" `fail "none left" as validation code "out_of_stock"`: names elsewhere.
+syn match   leashStatement   "\<try\>\ze\s*{"
+syn match   leashKeyword     "\%(\<backoff\s\+\d\+\w*\s\+\)\@<=plus\>"
+syn match   leashKeyword     "\%(\<as\s\+\k\+\s\+\)\@<=code\>\ze\s*\""
 " `parallel news { ... } and report after news { ... }`, `and each signal claim`.
 syn match   leashRepeat      "\%(^\s*\|}\s*\)\@<=and\>\ze\s*\%({\|\k\+\s*{\|\%(\k\+\s\+\)\?\%(after\|while\|if\)\>\)"
 " `stop news, size` and `and watch while news, size { ... }`: names elsewhere.

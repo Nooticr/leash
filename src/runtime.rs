@@ -7965,8 +7965,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut used = failed.saturating_sub(taken.len() as u32);
             let mut failed_plain = used;
             let mut counts: HashMap<String, u32> = HashMap::new();
+            // Those after which no other try would begin in time.
+            let mut late: HashMap<String, u32> = HashMap::new();
             let mut handed = false;
-            for (c, f) in taken.iter().zip(&fell) {
+            for (i, (c, f)) in taken.iter().zip(&fell).enumerate() {
                 handed = false;
                 match c {
                     // Not asked at all: nor would it be on a retry.
@@ -7981,7 +7983,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(c) => {
                         let n = counts.entry(c.key()).or_default();
                         *n += 1;
-                        if failure::hands_on(c.acts) && *n > failure::retries(c.acts).count {
+                        let r = failure::retries(c.acts);
+                        let nth = failed.saturating_sub((fell.len() - i - 1) as u32);
+                        let waits = r.waits_ms(f, *n, &format!("{}/{a}", self.run_id));
+                        let over = self.too_late(&a, nth, r.limit, waits, i + 1 == fell.len());
+                        if over {
+                            *late.entry(c.key()).or_default() += 1;
+                        }
+                        if failure::hands_on(c.acts) && (over || *n > r.count) {
                             handed = true;
                             used = (used + 1).max(rungs[at].attempts);
                         }
@@ -7992,6 +8001,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     at += 1;
                     used = 0;
                     counts.clear();
+                    late.clear();
                 }
             }
             // A person said no to a call of this task: trying again would
@@ -8088,18 +8098,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let key = c.key();
                     let n = counts.get(&key).copied().unwrap_or(0);
                     let r = failure::retries(c.acts);
-                    if n <= r.count + granted_kind.get(&key).copied().unwrap_or(0) {
+                    let more = granted_kind.get(&key).copied().unwrap_or(0);
+                    let late = late.get(&key).copied().unwrap_or(0);
+                    if n <= r.count.saturating_add(more) && late <= more {
                         self.tried_enough(&format!("task {}", t.name), n)?;
                         // Each retry is held back as the section says: its
                         // `wait`, and its `backoff` doubled each time.
-                        let said = last["wait_ms"].as_u64();
-                        let waits = match r.wait {
-                            Some(Some(ms)) => ms,
-                            Some(None) => said.unwrap_or(60_000),
-                            None => 0,
-                        };
-                        let back = r.held_ms(n, &format!("{}/{a}", self.run_id));
-                        hold = Some((c.kind, n, waits + back));
+                        let waits = r.waits_ms(&last, n, &format!("{}/{a}", self.run_id));
+                        hold = Some((c.kind, n, waits));
                     } else {
                         let told = c.agent_owned.then(|| first.values.clone());
                         spent = Some((c.acts, told, Some(c)));
@@ -8466,6 +8472,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// (`stay_ms`), and nothing at work beside this step would hold that up.
     fn leaves(&self, ms: u64) -> bool {
         ms > self.stay_ms && !self.beside && !self.in_hook && !self.winding && !self.no_sleep
+    }
+
+    /// `retry for 10m`: whether the try after failure `nth` of a step would
+    /// begin too late. `waits`: how long it is to be held, and `last`:
+    /// whether nothing came after that failure. What was held is on record
+    /// with the moment it ended, so that a run played again finds the same.
+    fn too_late(&self, base: &str, nth: u32, limit: Option<u64>, waits: u64, last: bool) -> bool {
+        // (The time a test itself takes is not the program's.)
+        let Some(limit) = limit.map(|l| match self.no_sleep {
+            true => l + (l / 20).min(5_000),
+            false => l,
+        }) else {
+            return false;
+        };
+        let held = |k: u32| {
+            let e = (self.journal).recorded(&format!("{base}#retry{k}"), "wait.started", 0)?;
+            Some((e["data"]["until"].as_u64()?, e["data"]["ms"].as_u64()?))
+        };
+        let from = (1..=nth)
+            .find_map(held)
+            .map(|(until, ms)| until - ms.min(until));
+        match (held(nth), from) {
+            (Some((until, _)), Some(from)) => until > from + limit,
+            (_, Some(from)) if last => self.clock() + waits > from + limit,
+            (_, None) if last => waits > limit,
+            _ => true,
+        }
     }
 
     /// The run is held back before a retry: `wait` and `backoff` of an

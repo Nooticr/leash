@@ -128,6 +128,18 @@ under the run's name and the place of the step. That was cut to 24 letters, of w
 With a limit of 2 turns a day a run of 2.8.0 took 12, and with one of 3 dollars it spent 12. **2.8.0 has this.** Each turn is counted now. Limits on calls
 (`limit tool_call`, `limit total`), those of one run, `budget`, and `limit money … per day` for the whole program were not concerned. What a limit refuses is said in amounts (`3.00 USD`).
 
+**Several steps are one piece of work: `receipt = try { … } on fail transient { retry 2 backoff 5s } on fail { skip }`.** What is reserved and then paid for was two calls, each with its
+own policy. When a step of a `try` fails, what this try did is put right by its `undo`s, and all of it is played again, or gone on without. ([Several steps that are one piece of
+work](docs/src/ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try))
+- `run order(sku) -> r { on fail … }` takes the same policy for a whole workflow, where it took `skip` alone.
+- A payment that failed is sent again under the same `Idempotency-Key`; what is `once` and was answered is not done anew. `leash check` warns of a call that each try would do again.
+- **A failure is a value**: `work(receipt).failure`, a `Failure` with its `kind`, `reason`, `status`, `code`, `tool` and `step`; `isolated as lost with failure`; `failure_code` in an `on fail`.
+- **A program says its own**: `fail "no lamp left" as validation code "out_of_stock"`, and `fail work(r).failure ?? …` hands one on as it was.
+
+**A policy said once: `failures patient { on fail transient { … } on fail { … } }`, and `on fail as patient` wherever it holds.** ([The same policy in several
+places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
+- `retry for 1h backoff 1m` goes on for an hour and no longer. `backoff 2s plus 5s` waits five seconds longer each time, and `jitter 1s to 5s` adds a part between the two.
+
 **A program reads a workbook: `Client.from_csv(sheet("clients.xlsx", "Clients"))`**, `.xlsx` and `.ods`, each cell in its own column and by what it holds: a day is `2026-03-14`.
 `sheets(path)` names its sheets, and `read(path)` gives the one of a workbook that has no other. ([Files of the program](docs/src/std/functions.md#files-of-the-program))
 - **A spreadsheet shown to a model had its cells moved**: an empty cell was left out, so what followed stood under the wrong heading, and a day was a number (`46095`). **2.8.0 has this**: an agent

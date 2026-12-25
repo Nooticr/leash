@@ -485,6 +485,9 @@ pub enum Action {
     /// the conversation it stood in: the agent reads why, with all it said and
     /// all its tools answered before it, and mends what it handed in.
     InPlace,
+    /// `retry for 10m backoff 2s`: no try begins once so long has gone by
+    /// since the first wait began.
+    For(String),
     /// `skip`: the run goes on without it, its value `none`.
     Skip,
 }
@@ -502,8 +505,21 @@ pub struct Backoff {
     pub first: String,
     /// In hundredths: `by 1.5` is 150.
     pub by: Option<u32>,
+    /// `plus 5s`: each is so much longer than the one before it.
+    pub plus: Option<String>,
     pub most: Option<String>,
-    pub jitter: bool,
+    pub jitter: Jitter,
+}
+
+/// What tells apart the waits of runs that failed together.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Jitter {
+    #[default]
+    None,
+    /// `jitter`: up to half off each wait.
+    Half,
+    /// `jitter 1s to 5s`: so much more, at the least and at the most.
+    Between(String, String),
 }
 
 impl Backoff {
@@ -515,14 +531,28 @@ impl Backoff {
             let part = part.trim_end_matches('0').trim_end_matches('.');
             out.push_str(&format!(" by {part}"));
         }
+        if let Some(plus) = &self.plus {
+            out.push_str(&format!(" plus {plus}"));
+        }
         if let Some(most) = &self.most {
             out.push_str(&format!(" up to {most}"));
         }
-        if self.jitter {
-            out.push_str(" jitter");
+        match &self.jitter {
+            Jitter::None => {}
+            Jitter::Half => out.push_str(" jitter"),
+            Jitter::Between(a, b) => out.push_str(&format!(" jitter {a} to {b}")),
         }
         out
     }
+}
+
+/// A policy with a name. Where it is used, it is written in at once: what
+/// reads the program finds its sections there as if they stood there.
+#[derive(Debug, Clone)]
+pub struct NamedFailures {
+    pub name: String,
+    pub acts: Vec<Action>,
+    pub line: usize,
 }
 
 /// `when failure_reason.contains("deadlock")`: the failures a section of an
@@ -6504,6 +6534,11 @@ pub struct File {
     pub rule_sets: Vec<crate::house::RuleSet>,
     /// `rubric brand_voice { … }`: criteria with a name, judged one by one.
     pub rubrics: Vec<RubricDecl>,
+    /// `failures patient { on fail transient { ... } }`: what is done about a
+    /// failure, said once and used by name (`on fail as patient`).
+    pub failures: Vec<NamedFailures>,
+    /// Those that something uses.
+    pub used_failures: std::collections::BTreeSet<String>,
     /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
     pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,

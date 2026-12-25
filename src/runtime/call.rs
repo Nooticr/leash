@@ -109,6 +109,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if f["reason"].as_str().is_some_and(|w| w.starts_with(NO_WAY)) {
                 r.count = 0;
             }
+            let waits = r.waits_ms(&f, nth, &format!("{}/{a}", self.run_id));
+            if self.too_late(&a, n + 1, r.limit, waits, true) {
+                r.count = 0;
+            }
             // Past its retries, a section that says nothing more leaves the
             // end to the plain policy.
             let sect = match nth > r.count && failure::hands_on(sect) {
@@ -117,14 +121,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             if nth <= r.count {
                 self.tried_enough(&format!("call {}", c.tool), nth)?;
-                let waits = match r.wait {
-                    Some(Some(ms)) => ms,
-                    Some(None) => f["wait_ms"].as_u64().unwrap_or(60_000),
-                    None => 0,
-                };
-                let back = r.held_ms(nth, &format!("{}/{a}", self.run_id));
-                if waits + back > 0 {
-                    self.hold(&a, &p, kind, n + 1, nth, waits + back)?;
+                if waits > 0 {
+                    self.hold(&a, &p, kind, n + 1, nth, waits)?;
                 }
                 continue;
             }

@@ -42,9 +42,9 @@ Nothing here reaches a model, a tool or a person: a task, a workflow, an
 
 /// Words that begin a declaration at the top of a file, when a name (or a
 /// brace) follows them.
-const DECLARES: [&str; 20] = [
+const DECLARES: [&str; 21] = [
     "fn", "type", "enum", "trait", "impl", "public", "rule", "rules", "rubric", "workflow", "task",
-    "agent", "signal", "notes", "queue", "lock", "use", "test", "eval", "team",
+    "agent", "signal", "notes", "queue", "lock", "use", "test", "eval", "team", "failures",
 ];
 
 /// Steps that reach outside: a model, a tool, a person, another run.

@@ -102,7 +102,8 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 10 years) the run is parked until its moment (§6). `wait n * 1m` and `wait until day` wait what the run works out |
 | `wait until desk.free > 0 timeout 3d -> held` | the run is parked until the program's notes, figures or queues are as it says, or the time is out (§6) |
 | `notify owner "text {x}"` | tells a role something, and waits for nobody; on record (`notify.sent`), told once |
-| `fail "reason"` | the workflow stops there, failed, for that reason |
+| `fail "reason"` | the workflow stops there, failed, for that reason. `fail "reason" as validation code "out_of_stock"` says its kind and a code, for who reads the failure (§6) |
+| `try { … } on fail { … }` | several steps that are one piece of work: tried again together, or gone on without (§6) |
 
 `return value` ends the workflow with its result: as its last step, or
 sooner, from inside an `if` or a `match` (§6). `undo { … }` says how what was
@@ -3986,10 +3987,11 @@ its parent can read as the workflow begins, and held to its type.
 `run opinions(product) -> said { on fail { skip } }` the run goes on: `said` is
 a `T?`, none when `opinions` failed, and `work(said).failed` says why (§6).
 What `opinions` did is taken back alone, as its `undo`s say; its own `on fail`
-is played, so what is tried again and who is told are said there (`skip` is all
-that the block here takes); what the whole run may spend, once spent, ends the
-whole run. It is a loop over one item that sets a failure aside (§6, *Items
-that fail alone*), and its steps stand at that item's address.
+is played, so what its tasks try again and who is told are said there; what the
+whole run may spend, once spent, ends the whole run. The block here takes what
+that of a `try` takes (§6, *Several steps as one piece of work*): with
+`{ on fail transient { retry 2 backoff 10s }  on fail { skip } }` the whole of
+`opinions` is played again, up to twice, before the run goes on without it.
 
 ```
 workflow polish(text: Text = draft, limit: Int = 80, by_whom: Agent = senior(company)) -> out: Text {
@@ -5941,7 +5943,9 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
 
 `isolated as lost with kind` gives each item of `lost` a third value, the kind
 of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
-kind == "auth")`. Each `item.failed` carries it as well.
+kind == "auth")`. `isolated as lost with failure` gives the position and all
+that is known of the failure, a `Failure` (§6, *What failed, as a value*):
+`lost.filter((n, f) => (f.code ?? "") == "card_declined")`. Each `item.failed` carries both as well.
 
 Without `isolated` nothing changes: the first failure ends the loop and the
 run, as above. (`compare/care` uses it: one email's failure is reported under
@@ -6102,6 +6106,80 @@ There is no `while`: a loop has no variable to change, so the only thing a
 `while` could read is what never changes. `repeat until` over a value carried
 with `previous` is a `while` that can end, and an `fn` that calls itself is a
 loop in pure code.
+
+### Several steps as one piece of work: `try`
+
+A `call` and a task each have an `on fail` of their own. Where two steps are
+done together or not at all (stock is reserved, then paid for), the policy is
+said of both:
+
+```
+order = try {
+  call reserve(sku: sku) -> held: Text
+  undo { call release(id: held) }
+  call pay(id: held, amount: price) -> receipt: Text
+  yield receipt
+} on fail transient { retry 3 backoff 5s }
+  on fail when failure_code == "card_declined" { notify clerk "{sku}: {failure_reason}"  skip }
+
+if order == none { return "not ordered: {work(order).failure?.reason ?? ""}" }
+```
+
+- **When a step of it fails**, what this try did is put right by the `undo`s that
+  stand in it, the last first, and by nothing else: what has none stands. Then the
+  policy is played: `retry` begins at the first step again, after its `wait` or
+  `backoff`; the end of the policy is `skip` (the run goes on after it) or `abort`
+  (the run fails with this failure, as it does where the policy says no end).
+- **A step's own `on fail` is played first.** What fails the `try` is a failure that
+  step did not deal with: a `call` past its retries, a task out of attempts, a
+  person's no, an `ensure`, a `fail`, a workflow it `run`s.
+- **What it gives** is what it `yield`s last. Its value is a `T?` where a part of the
+  policy says `skip`, and a `T` where none does. With no name on its left it need not yield, and in a loop or
+  another `try` its `yield` is one of the block around it. What is made inside is not read outside.
+  `return` leaves the workflow; `break` and `continue` out of it are refused.
+- **The policy** is made of the sections of §7, `on fail`, `on fail <kind>`, `on fail when …`, `on fail as <name>`, and has at
+  least one. `ask`, `escalate to` and `in place` are a task's, and refused. It reads what stands before the `try`, and the names of the failure.
+- **A later try is not a second order.** A call that failed is sent, by the next try,
+  under the same `Idempotency-Key`, where it is given the same values: the service may have done it
+  before it failed. A call of a tool that is `once`, answered in an earlier try, is not
+  made again, and gives what it answered (`once.found`), unless an `undo` right after it put it right: then
+  it is made anew. A call that acts, is not `once` and has no `undo` right after it is made again by
+  each try: `leash check` warns of it, and `retries idempotent only` (§7) refuses it. A question in it is asked again.
+- **What ends the run ends it here too**: a limit it has spent, a person who stops it.
+- **On record**: each try is an item of `loop.expanded`, `loop.grew`; one that failed is
+  `item.failed`, with its `failure`; a wait is `wait.started`, at `<step>#try<n>#retry<n>`; the end of the
+  tries without success is `tries.spent` (`tries`, `reason`, `skipped`). A run cut anywhere
+  reads back what each try did, and goes on in the one it was in.
+- `work(order).failure`, `.failed` and `.attempts` speak of the last try and of how many there were.
+
+`run order(sku) -> r { on fail … }` is the same, for a whole workflow.
+
+There is no `catch` and no `finally`: what is done about a failure is a step after
+the `try` that reads `work(order).failure`; what is done either way is a step after it too.
+
+### What failed, as a value: `Failure`
+
+`work(<name>).failure` is a `Failure?`: none where the step gave its result. The
+name is one a `try`, a `run` with an `on fail`, a `call` or a task gives, where the run
+goes on without it. `isolated as lost with failure` gives one for each item.
+
+| Field | What it holds |
+|---|---|
+| `kind: FailureKind` | the kind (§7), a choice of the nine words: `"transient"`, `"auth"`, … |
+| `reason: Text` | what it said |
+| `status: Int?` | the HTTP status, where a service answered with one |
+| `code: Text?` | the service's own word for it (`card_declined`), read from the JSON it answered: `error.code`, `code`, `errors[0].code`, `error` or `type`, the first that is a word; or the one a `fail … as … code` gave |
+| `tool: Text?` | the tool that failed, `shop.pay` |
+| `step: Text?` | the step it failed at, by the name it gives |
+
+**A program says its own failures**: `fail "no stock of {sku}" as validation code
+"out_of_stock"`. The kind is one of §7 (`other` where none is said), the code a word of
+the program's. `fail work(r).failure ?? Failure { kind: "other", reason: "…" }` fails with one that was read: it
+goes on up as it was, its code and its status with it, through as many workflows as it passes.
+The type is there once a program reads or makes one; a program with a type `Failure` of
+its own keeps that, and `work(…).failure` is then refused.
+
+A failure is as untrusted as the tool that said it: `reason` and `code` of an `untrusted` tool are marked.
 
 ### An answer gone through while it is written: `as it comes`
 
@@ -6408,6 +6486,7 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | `calls: List<TaskCall>` | the calls the agent made, in every attempt, in order: `tool` (`"books.find_invoice"`), `input` (what it was given, as JSON), `answer` (what the agent was told: its first 20,000 characters, then `…`, as much as the journal keeps of one), `ok`, `failed` (a `Text?`: why it did not, in full, where the agent may have been told only that it failed) |
 | `called: Text?` | the same calls and their answers as a text, one line each, cut as a session's `calls` are and without what the program gave a tool by itself; none when it made none. A session that a step writes keeps it: `calls: work(reply).called` |
 | `failed: Text?` | why it gave nothing: the reason of its last failure, where the program went on without it (`skip`); none when it gave its result |
+| `failure: Failure?` | the same with its kind, its status, its code and where it was (*What failed, as a value*) |
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
 | `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
@@ -7449,7 +7528,7 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
   an agent or a task, in any order; several kinds may share one
   (`on fail transient, quota { ... }`). A kind is written once in a level.
 - In a section, in this order: `retry n` (or `retry` alone, for one; `retry unlimited`, until it
-  works, which must say a `backoff` or a `wait`), with `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
+  works; `retry for 10m`, for so long; both must say a `backoff` or a `wait`), with `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
   asked in `Retry-After`, or a minute); then `notify`, then one `ask` or
   `abort`. `escalate to` is the plain block's.
 - **A section that says only how to try again** (`retry`, `backoff`, `wait`) leaves the end to
@@ -7483,15 +7562,20 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff, or as long as the
   section says: `backoff 1s up to 30s` is 1s, 2s, 4s, 8s, 16s, 30s, 30s, …). `by` says another
   factor, from 1 to 10 with two decimals at most: `backoff 2s by 3 up to 1m` is 2s, 6s, 18s, 54s,
-  1m, and `backoff 5s by 1` is 5s each time. `backoff 2s jitter`
+  1m, and `backoff 5s by 1` is 5s each time. `plus` says how much longer instead: `backoff 2s plus 5s up to 15s` is 2s,
+  7s, 12s, 15s, 15s. `backoff 2s jitter`
   takes up to half off each, a part that is each run's own, so that a thousand runs that
-  failed together do not come back together; a run played again waits as it did. Each
+  failed together do not come back together, and `backoff 2s jitter 1s to 5s` adds between one and five
+  seconds to each; a run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
   with the kind, the retry and `ms`), so a run killed while it holds waits
   only what is left. A hold of more than five minutes does not keep a
   process asleep: the run is **parked**, as for a long `wait` (§6), and
   goes on when the moment comes. `wait` and `backoff` are refused for a task's
   `output`: a model's result is not held back.
+- **`retry for 10m`** goes on trying for ten minutes, however many tries that makes; `retry 5 for 10m` is at most five.
+  The time counts from the first failure that was held (its `wait.started`). A try that would begin once it is over is
+  not waited for: the retries are spent, and the policy goes on with what follows. Like `wait`, it is for a section for a kind, and for a `call` and a `try`.
 - The retries of a section are those of its kind: `on fail transient { retry
   3 }` is three more tries after transient failures, however many other
   failures the task has had. The plain `on fail` counts the failures that no
@@ -7512,6 +7596,26 @@ on fail transient { retry 2 backoff 5s }                                        
 - Among the sections of a level, those with a condition are asked first, in the order written,
   and then the one without. There may be several with a condition for one kind.
 - Each section with a condition counts its own retries.
+
+**A policy with a name.** What several steps, agents or workflows do alike is said once, at the top of a file:
+
+```
+failures patient {
+  on fail transient { retry 5 backoff 2s up to 1m jitter }
+  on fail quota     { retry for 1h backoff 1m plus 1m }
+  on fail           { notify owner "{failed_tool}: {failure_reason}"  abort }
+}
+
+agent writer { …  on fail as patient }
+call stock(item: item) -> left: Int { on fail as patient }
+```
+
+- `on fail as patient` stands wherever an `on fail` does, and means what the policy says as if it were written there: it is
+  held to the rules of that place (a plain `on fail` with a `backoff` is a call's and a `try`'s, and refused of a task).
+- It may stand beside others. What the place says itself, before it, holds first: for the kinds it has a section of, and for every
+  failure where it has a plain `on fail`. The policy says the rest.
+- It is a name like an agent's: read in the whole program, by its path from another folder when it is `public`
+  (`on fail as care::retry::patient`). A policy goes on with no other by name. One that nothing uses is a warning of `leash check`.
 
 **Which one plays.** For a failure of a kind, the levels are read nearest
 first, as always: the task's own `on fail`, its agent's, then the workflows
@@ -7537,14 +7641,15 @@ engine gives none (`before`, `after`, `on event`, a question's `timeout`) is ref
 The `notify` and `ask` of an `on fail`, plain or by
 kind, and the condition of a section, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 `crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
-empty for a model), `failure_status` (the HTTP status, empty if none) and
+empty for a model), `failure_status` (the HTTP status, empty if none), `failure_code` (the service's own word for
+it, `card_declined`, or the program's; empty if none; §6) and
 `failure_reason` (what it said). A name the program has of its own is the
 program's. The kind is also on the journal's `task.attempt_failed`,
 `task.failed` and `tool.returned`, in `leash status` (`cost.failures` counts
 the refused attempts by kind), in the lines of `leash status`'s tree (`[auth]
 ...`) and in the trace (`leash.failure.kind`). A loop that sets items aside
 can read it: `isolated as lost with kind` makes each item of `lost` a
-`(Int, Text, Text)`, (position, reason, kind), and `item.failed` carries it.
+`(Int, Text, Text)`, (position, reason, kind), `with failure` an `(Int, Failure)`, and `item.failed` carries both.
 
 **A question is one for a source.** An `ask` in a section is put once for the
 kind and the source (`fail:auth:crm`) however many tasks meet the failure: a

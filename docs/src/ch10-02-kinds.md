@@ -258,6 +258,13 @@ and goes on after a restart. `leash status` says what the last failure was, and 
  A refusal of the service (`422`) is no `transient` failure, and ends the run as before. `retry unlimited` with no
 `backoff` and no `wait` does not compile: what fails at once would be tried again at once, for ever.
 
+**For so long, and no longer.** `retry for 1h backoff 1m` goes on for an hour, however many tries that makes, and then plays what
+follows: `retry for 1h backoff 1m plus 1m  notify owner "still closed"  abort`. `retry 5 for 1h` is five tries at the most. A try that would begin after the
+hour is not waited for.
+
+**A thousand runs that fail together** come back together, and the service falls over again. `jitter`, after the `backoff`, takes up to half off each
+wait, a part that is each run's own. `jitter 1s to 10s` adds between one and ten seconds instead.
+
 ### A used-up quota: `quota`
 
 Port 7812 answers `429` with `rate limit reached`:
@@ -439,7 +446,7 @@ the plain policy alone took three attempts.
 
 ## What a message can read
 
-The `notify` and `ask` of an `on fail`, plain or by kind, can name five
+The `notify` and `ask` of an `on fail`, plain or by kind, can name six
 values that describe the failure:
 
 | Name | Holds |
@@ -448,6 +455,7 @@ values that describe the failure:
 | `source` | the tool set (`crm`), or the provider of a model (`openai`) |
 | `failed_tool` | the tool, `crm.find`; empty for a model |
 | `failure_status` | the HTTP status, empty if there was none |
+| `failure_code` | the service's own word for it, `card_declined`, read from the JSON it answered; empty if there was none |
 | `failure_reason` | what the service said |
 
 The hooks at a workflow's end read less: `on error` has `failure` and `failure_reason`, `on cancel` has `failure_reason` (the
@@ -460,7 +468,8 @@ one of these names, the name means the program's value.
 The kind is also written on the journal (`task.attempt_failed`,
 `task.failed`, `tool.returned`) and in the run's trace. A loop that sets
 failed items aside can keep it: `isolated as lost with kind` makes each item
-of `lost` a `(Int, Text, Text)`: position, reason and kind.
+of `lost` a `(Int, Text, Text)`: position, reason and kind. `isolated as lost with failure` gives
+[all that is known of it](ch10-01-on-fail.md#what-failed-as-a-value).
 
 ## A tool that is not connected
 
@@ -639,7 +648,7 @@ ok    the item is locked for a moment  (14 events)
 2 test(s), 0 failed
 ```
 
-The condition is an expression that gives a yes or a no. It reads the five
+The condition is an expression that gives a yes or a no. It reads the six
 values of [the messages](#what-a-message-can-read), and what the program has
 there; it calls no tool. `failure_status` is text, since there may be none.
 
