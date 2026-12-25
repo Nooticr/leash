@@ -346,6 +346,8 @@ const USAGE: &str = "leash: a workflow language for agents
                                          an `api` with its tools and their types, in a file of the program.
                                          --only: a tag, a path (/pets), an operation's id, or `GET /pets`
   leash tools check <program>            has a locked tool changed on its server?
+                                         --for WHO, with either: a server that people sign in to
+                                         themselves is asked as this person
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR] [--transport URL]
@@ -399,6 +401,12 @@ const USAGE: &str = "leash: a workflow language for agents
   leash reuse  <program> [task] [--runs DIR]
                                          the results tasks keep to be used again (`reuse: 30d`), from which
                                          run, until when; `clear [TASK]`: the next run asks the agent
+  leash connect <program> <tools> --for WHO [--port 7700] [--runs DIR]
+                                         signs a person in to a service on their own account
+                                         (`account: per person`), in a browser of this machine
+  leash accounts <program> [drop <tools> WHO] [--runs DIR]
+                                         who is signed in to what, since when; `drop` forgets it
+                                         and tells the service
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -689,6 +697,8 @@ fn real_main() -> i32 {
                 | "locks"
                 | "once"
                 | "reuse"
+                | "connect"
+                | "accounts"
                 | "tick"
                 | "org"
                 | "tenants"
@@ -904,15 +914,20 @@ fn real_main() -> i32 {
         Some("prune") if pos.len() == 2 => cmd_prune(&pos[1], &flags),
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("deploy") if pos.len() == 2 => cmd_deploy(&pos[1], &flags),
-        Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
+        Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2], &flags),
         Some("fetch") if pos.len() == 2 => cmd_fetch(&pos[1], flags.get("update").is_some_and(|v| v == "yes")),
-        Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
+        Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2], &flags),
         Some("tools") if pos.len() == 4 && pos[1] == "add" => cmd_tools_add(&pos[2], &pos[3], &flags),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
         Some("webhook") if pos.len() == 3 => cmd_webhook(&pos[1], &pos[2], &flags),
         Some("tenants") if (2..=4).contains(&pos.len()) => cmd_tenants(&pos[1..], &flags),
+        Some("connect") if pos.len() == 3 => cmd_connect(&pos[1], &pos[2], &flags),
+        Some("accounts") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            leash::connect::command(&program, std::path::Path::new(dir), &pos[2..])
+        }),
         Some("once") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
             let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
@@ -1647,10 +1662,43 @@ fn cmd_fetch(path: &str, update: bool) -> Result<i32, String> {
 
 /// Writes `tools.lock`. A person runs this after reading what each tool's
 /// server says of it: the lock is their yes.
-fn cmd_tools_lock(program: &str) -> Result<i32, String> {
+/// Somebody signs in to a service, for the calls that act on their account.
+fn cmd_connect(path: &str, set: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let Some(whose) = flags.get("for") else {
+        return Err(format!(
+            "say whose account it is, as the program names them: `leash connect {path} {set} --for u-7`"
+        ));
+    };
+    let port = match flags.get("port") {
+        None => leash::connect::PORT,
+        Some(p) => p
+            .parse()
+            .map_err(|_| format!("--port takes a number, not `{p}`"))?,
+    };
+    let runs = std::path::Path::new(flags.get("runs").map_or("runs", String::as_str));
+    leash::connect::sign_in(&program, set, whose, runs, port, &|url| {
+        println!("To sign {whose} in to `{set}`, open this address in a browser of this machine:\n\n  {url}\n");
+    })?;
+    println!("{whose} is signed in to `{set}`");
+    Ok(0)
+}
+
+/// Who asks the servers for their tools: the program, and, of those whose
+/// calls act on people's own accounts, the person `--for` names.
+fn asks_for(program: &Program, flags: &HashMap<String, String>) -> leash::live::LiveHost {
+    let mut host = leash::live::LiveHost::new(&program.file);
+    if let Some(whose) = flags.get("for") {
+        let runs = flags.get("runs").map_or("runs", String::as_str);
+        host.for_person(whose, std::path::Path::new(runs));
+    }
+    host
+}
+
+fn cmd_tools_lock(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = Program::load_locking(program)
         .map_err(|errs| refused(program, &errs).replace("nothing was run", "nothing was locked"))?;
-    let seen = leash::tools_lock::lock(&program)?;
+    let seen = leash::tools_lock::lock_as(&program, &mut asks_for(&program, flags))?;
     if seen.is_empty() {
         println!("no tool of an MCP server to lock (an api's tools are the program's own words)");
         return Ok(0);
@@ -1771,16 +1819,13 @@ fn cmd_tools_add_openapi(
     Ok(0)
 }
 
-fn cmd_tools_check(program: &str) -> Result<i32, String> {
+fn cmd_tools_check(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(program)?;
     if program.file.lock.is_none() {
         println!("no tools.lock: nothing is locked (`leash tools lock` writes it)");
         return Ok(1);
     }
-    let seen = leash::tools_lock::look(
-        &program.file,
-        &mut leash::live::LiveHost::new(&program.file),
-    )?;
+    let seen = leash::tools_lock::look(&program.file, &mut asks_for(&program, flags))?;
     let mut bad = 0;
     for s in &seen {
         let state = match (&s.problem, &s.locked) {
@@ -5142,8 +5187,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             Some(fresh_journal(&dir, &wf.name)?)
         }
         // One that knows of other runs is kept beside them, where `leash
-        // emit` and `leash runs` have theirs.
-        None if flags.contains_key("runs") || leash::others::knows(&program.file, wf) => {
+        // emit` and `leash runs` have theirs; one that may wait for somebody
+        // to sign in, where `leash connect` keeps who did.
+        None if flags.contains_key("runs")
+            || leash::others::knows(&program.file, wf)
+            || leash::accounts::sets(&program.file).next().is_some() =>
+        {
             let dir = std::path::PathBuf::from(flags.get("runs").map_or("runs", String::as_str));
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             Some(fresh_journal(&dir, &wf.name)?)
@@ -5622,6 +5671,12 @@ fn waiting_until_said(w: &Value) -> String {
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|t| t.format(", at most until %Y-%m-%d %H:%M UTC").to_string())
         .unwrap_or_default();
+    if let Some(set) = w["connect"]["set"].as_str() {
+        let whose = w["connect"]["for"].as_str().unwrap_or("");
+        return format!(
+            "waiting for {whose} to sign in to `{set}`{until} (`leash connect <program> {set} --for {whose}`, or the link of its server)"
+        );
+    }
     format!("waiting until {}{until}", w["cond"].as_str().unwrap_or(""))
 }
 
@@ -5667,6 +5722,13 @@ fn timer_said(journal: Option<&str>) -> String {
         );
     }
     if let Some(w) = status["waits_until"].as_array().and_then(|w| w.first()) {
+        if w["connect"].is_object() {
+            return format!(
+                "{}; `leash serve` goes on with it as soon as they have, or play it again with `leash run <program> --journal {}`",
+                waiting_until_said(w),
+                journal.unwrap_or("RUN.jsonl")
+            );
+        }
         return format!(
             "{}; `leash serve` goes on with it as soon as it holds, or play it again with `leash run <program> --journal {}`",
             waiting_until_said(w),

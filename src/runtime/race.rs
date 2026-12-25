@@ -924,7 +924,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Of::Ways => self.steps(steps, at.addr, at.path, &idx),
         };
         let mut made = self.scopes.pop().unwrap_or_default();
-        made.retain(|name, _| !given.contains(name));
+        made.retain(|name, _| !given.contains(name) && !crate::accounts::is_key(name));
         (r, self.yields.pop().unwrap_or_default(), made)
     }
 

@@ -2438,7 +2438,14 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["why"], 160)
         ),
         "undo.failed" => short(&d["reason"], 160),
+        "until.waiting" if d["connect"].is_object() => format!(
+            "{} signs in to {}, at most {}",
+            s(&d["connect"]["for"]),
+            s(&d["connect"]["set"]),
+            s(&d["for"])
+        ),
         "until.waiting" => format!("until {}, at most {}", s(&d["cond"]), s(&d["for"])),
+        "account.asked" => format!("{} to sign in to {}", s(&d["for"]), s(&d["set"])),
         "until.timeout" => format!("it did not hold within {}", s(&d["after"])),
         "lock.timeout" if d["none"] == true => "there was none to choose from".to_string(),
         "lock.timeout" => format!("{}: not had within {}", locks(d), s(&d["within"])),

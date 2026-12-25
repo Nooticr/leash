@@ -82,6 +82,7 @@ every word below as taken.
 | `spawn` | begins a separate run and goes on | [Calling workflows](ch04-03-calling.md) |
 | `ask` | a question to a person | [Roles and `ask`](ch09-01-ask.md) |
 | `wait` | waits for a while, or for a signal | [Waiting](ch11-02-waiting.md) |
+| `connect` | acts on a person's own account at a service, once they have signed in there | [On a person's own account](ch08-06-accounts.md) |
 | `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
 | `try`, `try within` | several steps that are one piece of work, tried again together or gone on without; and how long they may take | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
@@ -212,6 +213,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `not` | in the brackets of an `ask`: these people may not answer it | [Work given to people](ch11-08-people.md) |
 | `claim`, `begin`, `pass`, `release`, `note`, `draft`, `share`, `suspend`, `resume` | what a person does with an open question, or with an item of a queue, besides ending it | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `release`, `pass … to`, `restart`, `fresh`, `anyway` | as steps: the program moves a question that is open, or an item somebody has in hand | [Work given to people](ch11-08-people.md#what-the-program-does-to-it) |
+| `connected` | in a test, `given calendar not connected`: who is not signed in to a service | [On a person's own account](ch08-06-accounts.md) |
 | `away`, `back`, `cover` | in a test: somebody is not there, and who stands in | [Work given to people](ch11-08-people.md#somebody-is-away) |
 | `edits` | in a test, `answer queued … with approve edits (…)`: the inputs an approver changed | [Approvals and gates](ch09-02-approvals.md) |
 | `else … after` | `else admin after 4h`: a backup role for a question nobody answered | [Approvals and gates](ch09-02-approvals.md) |

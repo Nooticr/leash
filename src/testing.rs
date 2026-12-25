@@ -2381,7 +2381,9 @@ fn is_for_these(lines: &[TestStep], journal: &Journal, before: &[Value]) -> bool
             TestStep::Answer(name, ..) | TestStep::Always(name, ..) => asks(name),
             TestStep::Signal(s) => hears(&s.signal),
             TestStep::Webhook(_) => !waits.is_empty(),
-            TestStep::ItemHand(_) | TestStep::Away(_) => !waits.is_empty() || !asked.is_empty(),
+            TestStep::ItemHand(_) | TestStep::Away(_) | TestStep::Signs(_) => {
+                !waits.is_empty() || !asked.is_empty()
+            }
             TestStep::Cancel(..) => !asked.is_empty(),
             _ => false,
         })
@@ -2715,6 +2717,7 @@ fn play_run<'f>(
         .unwrap_or_else(|_| wf.name.clone());
     // The team's board for this test: its own, begun from what the test gives.
     let board = world.board.clone();
+    board.for_test();
     let mut given_at = 0;
     for s in &test.steps {
         if let TestStep::GivenKept(name, key, value) = s {
@@ -2852,6 +2855,7 @@ fn play_run<'f>(
             | TestStep::Away(..)
             | TestStep::Webhook(..)
             | TestStep::Cancel(..) => break,
+            TestStep::Signs(s) if s.is => break,
             _ => {}
         }
     }
@@ -2934,6 +2938,11 @@ fn play_run<'f>(
                 if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, start)) {
                     fail(&mut report, format!("{} {}: {m}", h.what, h.queue));
                 }
+            }
+            // Who has not signed in where, as the run finds them.
+            TestStep::Signs(s) if !s.is => {
+                used[i] = true;
+                board.signs(&s.set, s.who.as_deref().unwrap_or(""), false);
             }
             TestStep::Away(a) if a.early => {
                 used[i] = true;
@@ -3535,6 +3544,16 @@ fn play_run<'f>(
                     }
                     break;
                 }
+                // Somebody signs in at a service.
+                TestStep::Signs(s) if s.is => {
+                    if moved {
+                        break;
+                    }
+                    used[i] = true;
+                    moved = true;
+                    board.signs(&s.set, s.who.as_deref().unwrap_or(""), true);
+                    break;
+                }
                 // A person works an item while the run waits.
                 TestStep::ItemHand(h) => {
                     if moved {
@@ -3992,6 +4011,17 @@ fn play_run<'f>(
                 "`signal {name}` was never sent: a test sends it while the run waits, and this one was {state} first"
             ));
         }
+        if let (TestStep::Signs(l), false) = (s, used[i]) {
+            fail(
+                &mut report,
+                format!(
+                    "`connect {} for \"{}\"` was never reached: a person signs in while the run waits for it (`given {} not connected` before the run has it wait), and this one is {state}",
+                    l.set,
+                    l.who.as_deref().unwrap_or(""),
+                    l.set
+                ),
+            );
+        }
         if let (TestStep::ItemHand(h), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`{} {}` was never reached: a person works an item while the run waits, or once it has ended, and this one is {state}",
@@ -4278,6 +4308,7 @@ fn play_run<'f>(
                     | TestStep::Signal(..)
                     | TestStep::ItemHand(..)
                     | TestStep::Away(..)
+                    | TestStep::Signs(..)
                     | TestStep::Webhook(..)
                     | TestStep::Cancel(..)
             );

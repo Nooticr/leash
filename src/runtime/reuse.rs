@@ -96,6 +96,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .filter(|n| self.offered_now(t, n).unwrap_or(false))
             .map(|short| {
                 let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
+                // What was read on one person's account is not another's.
+                if let Some(whose) = self.account_here(&full) {
+                    return json!([full, "on the account of", whose]);
+                }
                 match self.file.contract(&full) {
                     Some(c) => {
                         json!([

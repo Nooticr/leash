@@ -191,6 +191,10 @@ fn why(s: &Value) -> String {
                 return format!("for a lock, {}", crate::lock::who(&l["by"]));
             }
             if let Some(w) = first("waits_until") {
+                if let (Some(set), whose) = (w["connect"]["set"].as_str(), &w["connect"]["for"]) {
+                    let whose = whose.as_str().unwrap_or("");
+                    return format!("for {whose} to sign in to `{set}`");
+                }
                 return format!("until {}", w["cond"].as_str().unwrap_or(""));
             }
             if let Some(w) = first("waits_room") {

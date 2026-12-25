@@ -328,6 +328,8 @@ leash: a workflow language for agents
                                          an `api` with its tools and their types, in a file of the program.
                                          --only: a tag, a path (/pets), an operation's id, or `GET /pets`
   leash tools check <program>            has a locked tool changed on its server?
+                                         --for WHO, with either: a server that people sign in to
+                                         themselves is asked as this person
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR] [--transport URL]
@@ -381,6 +383,12 @@ leash: a workflow language for agents
   leash reuse  <program> [task] [--runs DIR]
                                          the results tasks keep to be used again (`reuse: 30d`), from which
                                          run, until when; `clear [TASK]`: the next run asks the agent
+  leash connect <program> <tools> --for WHO [--port 7700] [--runs DIR]
+                                         signs a person in to a service on their own account
+                                         (`account: per person`), in a browser of this machine
+  leash accounts <program> [drop <tools> WHO] [--runs DIR]
+                                         who is signed in to what, since when; `drop` forgets it
+                                         and tells the service
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
@@ -430,6 +438,8 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash check [program]` | what the compiler refuses: every error, as `path:line:column: message` with the line under it (with no program, the one in this directory; given a file of a program, the program it is part of). On a program it accepts, it also warns of each task that can be tried again and is offered a tool that acts and is not `once` ([Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)), and of each `isolated as` loop whose name nothing reads |
 | `leash reuse <program> [task]`, `leash reuse <program> clear [task]` | the results that tasks with `reuse:` keep for later runs: what, from which run, until when |
 | `leash once <program> [tool]`, `leash once <program> clear <tool> [value]` | what tools done `once by` an input have done (the value, the run, the state, the version, the answer); `clear` forgets one value, or every value of the tool, and the next run that asks does it again. The server: `GET /once[/{tool}]`, `DELETE /once/{tool}[/{value}]` |
+| `leash connect <program> <tools> --for WHO [--port 7700]` | signs a person in to a service [on their own account](ch08-06-accounts.md), in a browser of this machine; `http://localhost:7700/connected` is where the service sends them back |
+| `leash accounts <program> [drop <tools> WHO]` | who is signed in to what, since when, allowed what; `drop` forgets it and tells the service. The server: `GET /accounts`, `POST` and `DELETE /accounts/{tools}` |
 | `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash test [program] [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text (repeated, or `a,b`: any of them), and how many were left out. `--coverage`: what of the plan the tests played, workflow by workflow: the steps never played and the branches never taken (an `if` never true or never false, a `match` arm, a loop never entered, a `break` or `continue` never hit, an `on fail`, `on error` or `on cancel` never played, an approval never answered no, a timeout), each at its file and line, and a total percentage ([Which tests, and what they played](ch14-01-tests.md#which-tests-and-what-they-played)). `json`: the report alone on stdout, the tests on stderr; `--coverage-out FILE` writes it to a file; `--coverage-min N` exits 1 under N percent |
 | `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program ([A run that happened, as a test](ch14-01-tests.md#a-run-that-happened-as-a-test)) |
@@ -489,7 +499,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash models` | the models a program can name: `hub::text::qwen_0_5b`, … |
 | `leash prepare <program>` | builds the servers of its models and fetches the models, ahead of the first run |
 | `leash tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
-| `leash tools check <program>` | whether a locked tool has changed on its server |
+| `leash tools check <program>` | whether a locked tool has changed on its server; `--for u-7`, for this and `lock`: a server that people [sign in to themselves](ch08-06-accounts.md) is asked as this person |
 | `leash docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 | `leash deploy <dir> --target compose\|kubernetes` | writes a Dockerfile and compose or Kubernetes files from `deploy.toml`; `--check yes` holds it to the programs first |
 

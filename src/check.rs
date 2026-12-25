@@ -162,7 +162,8 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 184] = [
+pub const EVENT_KINDS: [&str; 185] = [
+    "account.asked",
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -1238,6 +1239,9 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Some(o) = &e.oauth {
+                if o.each {
+                    self.each_their_own(e, o.line);
+                }
                 if e.key.is_some() {
                     self.err(
                         o.line,
@@ -2790,7 +2794,8 @@ impl<'a> Checker<'a> {
     /// they are its own.
     fn its_door<'h>(&mut self, h: &'h crate::ast::Webhook, seen: &mut Vec<&'h str>) {
         let what = h.what();
-        if let Err(m) = crate::endpoint::path_ok(&h.path) {
+        let own = crate::accounts::path_ok(self.f, &h.path);
+        if let Err(m) = crate::endpoint::path_ok(&h.path).and(own) {
             self.err(h.line, format!("{what}: {m}"));
         }
         let door = crate::mcp::PATH;
@@ -3345,7 +3350,8 @@ impl<'a> Checker<'a> {
             }
             for e in &w.body.exposes {
                 let what = format!("expose \"{}\"", e.path);
-                if let Err(m) = crate::endpoint::path_ok(&e.path) {
+                let own = crate::accounts::path_ok(self.f, &e.path);
+                if let Err(m) = crate::endpoint::path_ok(&e.path).and(own) {
                     self.err(e.line, format!("{what}: {m}"));
                 }
                 if tools && (e.path == door || e.path.starts_with(&format!("{door}/"))) {
@@ -5381,6 +5387,13 @@ impl<'a> Checker<'a> {
                             self.err(*line, format!("test \"{}\": {m}", t.name));
                         }
                     }
+                    TestStep::Signs(s) => {
+                        let c = crate::ast::Connect {
+                            set: s.set.clone(),
+                            why: None,
+                        };
+                        self.connects(&c, s.line);
+                    }
                     TestStep::ItemHand(h) => {
                         match self.f.queue(&h.queue) {
                             None => {
@@ -6931,6 +6944,72 @@ impl<'a> Checker<'a> {
 
     /// `undo { ... }`: its steps are played once the workflow is over, with
     /// the values there were where it stands.
+    /// `account: per person`: what is asked with no person at hand is not
+    /// asked of such a set.
+    fn each_their_own(&mut self, e: &Endpoint, line: usize) {
+        let name = &e.name;
+        if e.all {
+            self.err(line, format!("`{name}`: `use: all` and `account: per person`: its server lists its tools to who is signed in, and nobody is before a run: name the tools in `use: [...]`"));
+        }
+        let of = |t: &Option<String>| {
+            let t = t.as_ref()?;
+            let full = self.f.full_tool(t).unwrap_or_else(|| t.clone());
+            (full.split_once('.')?.0 == name).then_some(full)
+        };
+        let knows = self
+            .f
+            .knowledge
+            .iter()
+            .map(|k| ("knowledge", &k.tool, k.line));
+        let served = (self.f.screens.iter()).map(|s| ("a screen or a search", &s.tool, s.line));
+        let tenant = self.f.tenant.iter().map(|t| ("`tenant`", &t.tool, t.line));
+        let asked: Vec<_> = (knows.chain(served).chain(tenant))
+            .filter_map(|(what, tool, line)| Some((what, of(tool)?, line)))
+            .collect();
+        for (what, full, line) in asked {
+            self.err(line, format!("{what} asks `{full}`, which acts on a person's own account (`account: per person`), and this is asked for nobody in particular: give it a tool set of its own, with an account of the program's"));
+        }
+    }
+
+    /// `connect calendar for user`: a set whose calls act on people's own
+    /// accounts, each signed in by itself.
+    fn connects(&mut self, c: &crate::ast::Connect, line: usize) {
+        if crate::accounts::set(self.f, &c.set).is_some() {
+            return;
+        }
+        let set = &c.set;
+        let m = match self.f.tools.iter().find(|e| &e.name == set) {
+            Some(e) if e.oauth.is_some() => format!("`connect {set} for ...`: the calls of `{set}` act on one account, the program's own: say `account: per person` in its `oauth` for each person to sign in on theirs"),
+            Some(_) => format!("`connect {set} for ...`: nobody signs in to `{set}`: people do where a set says `oauth {{ issuer: \"https://...\" client: MY_CLIENT_ID account: per person }}`"),
+            None => {
+                let sets = self.f.tools.iter().map(|e| e.name.as_str());
+                let hint = near(set, sets);
+                format!("`connect {set} for ...`: the program has no `api` or `tools` of that name{hint}")
+            }
+        };
+        self.err(line, m);
+    }
+
+    /// A tool that acts on a person's own account is called after a `connect`
+    /// that says whose, in the same block or one around it.
+    fn on_account(&mut self, tool: &str, shown: &str, scopes: &Scopes, line: usize) {
+        let full = match crate::ast::set_of_every(tool) {
+            Some(set) => Some(format!("{set}.")),
+            None => self.f.full_tool(tool),
+        };
+        let Some((set, _)) = full.as_deref().and_then(|f| f.split_once('.')) else {
+            return;
+        };
+        if crate::accounts::set(self.f, set).is_none() {
+            return;
+        }
+        let key = crate::accounts::key(set);
+        if scopes.iter().any(|s| s.contains(&key)) {
+            return;
+        }
+        self.err(line, format!("{shown}: `{set}` acts on a person's own account, and nothing before it in this block, or in one around it, says whose: `connect {set} for user \"What it is for.\" timeout 2d`"));
+    }
+
     fn undo(&mut self, u: &'a Undo, scopes: &mut Scopes, inh: &Inherited<'a>) {
         if let Some(what) = self.given_up {
             self.err(
@@ -7049,6 +7128,9 @@ impl<'a> Checker<'a> {
         all.sort();
         for name in all {
             if here.contains(&name) {
+                continue;
+            }
+            if crate::accounts::is_key(&name) {
                 continue;
             }
             if !scopes.last_mut().unwrap().insert(name.clone()) {
@@ -7592,6 +7674,20 @@ impl<'a> Checker<'a> {
                     for key in w.looks.iter().filter_map(|l| l.key.as_ref()) {
                         self.names(key, scopes, &mut vec![], w.line);
                     }
+                    if let Some(c) = &w.connect {
+                        self.connects(c, w.line);
+                        if let Some(why) = &c.why {
+                            self.parts(why, scopes, w.line);
+                        }
+                        // From here on in this block, and connecting again,
+                        // for somebody else, is what a loop does.
+                        let here = scopes.last_mut().unwrap();
+                        here.insert(crate::accounts::key(&c.set));
+                        if let Some(b) = &w.out_name {
+                            self.bind(scopes, b, w.line);
+                        }
+                        continue;
+                    }
                     let mut inner = w.looks.iter().map(|l| l.bind.clone()).collect();
                     self.names(&w.cond, scopes, &mut inner, w.line);
                     let mut reads = vec![];
@@ -7782,6 +7878,7 @@ impl<'a> Checker<'a> {
                         };
                         self.err(c.line, said);
                     }
+                    self.on_account(&c.tool, &format!("`call {}`", c.tool), scopes, c.line);
                     for e in c
                         .within
                         .iter()
@@ -8099,7 +8196,9 @@ impl<'a> Checker<'a> {
                         let mut alone = scopes.clone();
                         self.steps(std::slice::from_ref(step), &mut alone, inh, true);
                         for name in alone.last().unwrap() {
-                            if !scopes.last().unwrap().contains(name) {
+                            if !scopes.last().unwrap().contains(name)
+                                && !crate::accounts::is_key(name)
+                            {
                                 produced.push(name.clone());
                             }
                         }
@@ -8624,6 +8723,8 @@ impl<'a> Checker<'a> {
             );
         }
         for tool in &t.tools {
+            let of = format!("task `{}` offers `{tool}`", t.name);
+            self.on_account(tool, &of, scopes, t.line);
             // `notion.*`, of a set that is all its server lists.
             if let Some(set) = set_of_every(tool) {
                 if self.f.full_tool(tool).is_none() {
@@ -9938,6 +10039,7 @@ impl<'a> Checker<'a> {
                     let m = format!("`check {tool}`: tool is not imported{hint}");
                     self.err(line, m);
                 }
+                self.on_account(tool, &format!("`check {tool}`"), scopes, line);
                 // Held to the tool's contract, like a `call`.
                 if let Some(t) = self.f.contract(tool) {
                     for (name, _) in &t.inputs {

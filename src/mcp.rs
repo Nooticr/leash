@@ -568,6 +568,7 @@ pub fn outcome(view: &Value, whole: &[crate::sent::Whole]) -> Value {
     let next = match state {
         "running" => Some("It is still under way, and goes on by itself. Look at it again with `run_look` and its `id`."),
         "waiting" if open => Some("It waits for the answer to what it `asks`. Put the question to the person you work for, then give what they said with `run_answer`."),
+        "waiting" if crate::a2a::signs_in(view).next().is_some() => Some("It waits for the person you work for to sign in: give them the `url` in `connects`, to open in their browser. It goes on by itself once they have. Look at it again then with `run_look` and its `id`."),
         "waiting" => Some("It waits for someone on its own side. Look at it again later with `run_look` and its `id`."),
         _ => None,
     };

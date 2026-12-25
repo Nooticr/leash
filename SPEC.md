@@ -1688,12 +1688,63 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
   policy's `egress` holds the sign-in address as it does the service's.
 - **For an MCP server**, the token is asked for that server (`resource`, its
   `url` unless the block says another), so that no other can use it.
-- **What is not done**: the page where a person signs in. The refresh token
-  comes from there, by the service's own means. Where a service gives another in
+- **On each person's own account**: `account: per person`, below. With `refresh:` the token comes from a page elsewhere, by the service's
+  own means. Where a service gives another in
   its place at each use, the last one is what the next run signs in with: it is
   kept in `.signins.json`, for this user alone, in the program's `.leash` and in
   the folder of the runs (a tenant's in its own folder, and nowhere else).
   Runs side by side take turns at it. A new value in the variable begins anew.
+
+### On a person's own account: `account: per person`
+
+```
+api calendar {
+  url: "https://api.calendar.example.com/v1"
+  oauth {
+    account: per person
+    issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"
+    client: CALENDAR_ID  secret: CALENDAR_SECRET      // no secret: a public client; client: register: the service names it
+    scopes: ["events"]
+  }
+  tool book(title: Text) -> Text post "/events" once "Puts a meeting in the calendar."
+}
+
+main(user: Text) -> Text {
+  access { run: [member] }
+  connect calendar for user "To find an hour for you" timeout 2d
+  call book(title: "Yearly talk") -> made: Text       // in the calendar of `user`
+  return made
+}
+```
+
+The calls of the set, an `api` or an MCP server (`tools`), act on the account that a person has at the service. The person signs in there once, in
+their own browser.
+
+- **The step**: `connect SET for WHO ["why"] timeout 2d [-> name]`. `WHO` is a text or a number, as the program names its people: it is what their account is kept under,
+  and what is asked for again the next time. From the step on, to the end of its block, the run acts for them. Where they are signed in (and allowed all of `scopes`) it takes no time. If not, the run is parked, as for
+  a [`wait until`](#waiting-until-something-holds-wait-until), and goes on once they are. When the time is over it fails, `u-7 did not sign in to calendar within 2d`; with `-> came`, a `Bool`, it goes on, and a call of the set after it is
+  refused (kind `auth`) and never made on the account of whoever was connected before. `timeout` may be left out in a way of a `race`.
+- **Refused by `leash check`**: a call of the set with no `connect` before it in its block or in one around it (a workflow that is `run` says its own); a `connect` for a set that is
+  not `per person`; `per person` beside `refresh`, `user`, `subject`, `grant` or `per tenant`; `use: all`; and a `WHO` that is untrusted: an input of an `expose` that is `open`, or `signed_in` where no
+  `claims` names it, or an input that is `untrusted`. Whoever has the program's own `key` may name the person. `.vouch("…")` says why another is right.
+- **Whose it is stays whose it is.** Agents' tools, `ensure check`, `undo`, a call in a queue for a yes and one that is sent again after a crash are made on the account the run acted for as they were
+  begun. The question put to an approver names it. `once`, `once by` and `reuse` count for each person apart. `tool.called` says `account`.
+- **Where they sign in.** At the server that serves the run: `GET /connect/{ticket}` is a page that says the program, the person, the reason and the scopes, with a button; it sends the browser to
+  the service (OAuth's code flow, PKCE, a `state` tied to that browser), which sends it back to `<the server's address>/connected`: register that address there. They have fifteen minutes from the button on.
+  The link lasts as long as the wait. Whoever began the run is given it: `connects: [{to, for, why, url, until}]` in what an endpoint answers, a card on its page, the state `auth-required` over
+  A2A (`message` with the link), `connects` over MCP, a `CUSTOM` event `connect` over AG-UI. The operator reads it in `GET /runs/{id}`, and makes one for no run with
+  `POST /accounts/{set}` `{"for", "minutes"?}` (an hour when unsaid, a week at most, good for one sign-in). On a page where people sign in (`page: yes` with `signed_in`), it
+  opens for the person who began the run alone, and is given only where `for` is their `sub`, or a claim that the endpoint's `claims` reads.
+  A link that names no session is a key to that one place: send it to the person it is for, and over HTTPS.
+- **With no server**: `leash connect <program> calendar --for u-7` prints the address to open in a browser of this machine, and waits until they are back at `http://localhost:7700/connected` (`--port`).
+- **What is kept**: a file for each person and set in `accounts/`, in the folder of the runs (a tenant's in its own), for the server's user alone; under a key in `LEASH_ACCOUNTS_KEY` (32 bytes, in base64 or hexadecimal) it is sealed (AES-256-GCM).
+  A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out, once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
+  ends it: that call fails with kind `auth`, and the next `connect` asks again.
+- **Taken away**: `leash accounts <program> drop calendar u-7`, or `DELETE /accounts/calendar/u-7`, forgets it and tells the service, where it says how (`revocation_endpoint`).
+- **On record**: `until.waiting` with `account.asked` (the person, the set, why), then `until.held` or `until.timeout`. No token, code or secret is.
+- **The addresses** `/connect/…`, `/connected` and `/accounts` are the server's own in a program that has such a set: no `expose` or `webhook` is there.
+- **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
+- **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set. The `account` of a set is the person's alone: nothing acts for two at once.
 
 ### Proof that the buyer agreed: `mandate`
 
@@ -3706,6 +3757,7 @@ main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D)
 ```
 leash tools lock  <program>     # writes tools.lock beside the program
 leash tools check <program>     # has anything changed since?
+leash tools lock  <program> --for u-7   # a server that people sign in to themselves is asked as this person
 ```
 
 `tools.lock` holds, for each MCP tool the program lets in, a fingerprint of
@@ -7504,7 +7556,7 @@ The run is parked, as for a signal, until the condition holds.
 - **Several runs that wait for the same** all go on. Where one takes what the others wait for too, it does so in a
   `hold`, and looks again there.
 - **On record.** `until.waiting` (the condition, what it reads and how that stood, `until`), then `until.held` or `until.timeout`. A run played again does
-  not ask what has been answered. `leash status` and `GET /runs/{id}` give `waits_until` and `wakes_at`; the state is `waiting`.
+  not ask what has been answered. `leash status` and `GET /runs/{id}` give `waits_until` and `wakes_at`; the state is `waiting`. A [`connect`](#on-a-persons-own-account-account-per-person) is such a wait too.
 - **Tests**: a later `run` of the same test changes it, or another branch of the run; `later 7d` brings the timeout on.
 
 ### Events that do not flood: `gather`, `at most`, `skip`
@@ -13893,6 +13945,7 @@ values, not the program's workers, so such an input must have a default.
   "cancelled":  { "by", "reason" },  // when stopped
   "cancelling": true,                // told to stop, and not there yet
   "asks":   [{ "ask", "n", "message", "choices", "context", "schema" }],   // open questions put to the caller's role
+  "connects": [{ "to", "for", "why", "url", "until" }],     // somebody has to sign in to a service: `url` is for them (§3)
   "said":   ["Reading about the company", …],               // the workflow's own `say`
   "shown":  …,                       // what it says of itself now (`show`, §6)
   "files":  [{ "name", "href" }],                           // the files among these, and where each is fetched
@@ -14503,6 +14556,8 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart |
 | `leash reuse <program> [task] [clear [TASK]] [--runs DIR]` | the results tasks keep to be used again (`reuse: 30d`): what, from which run, until when; `clear` forgets them, and the next run asks the agent |
 | `leash once <program> [tool] [clear TOOL [VALUE]] [--runs DIR]` | what tools done `once by` an input have done, by which run, with what answer; `clear` forgets it, and the next run that asks does it again (§3) |
+| `leash connect <program> SET --for WHO [--port N] [--runs DIR]` | signs a person in to a service on their own account (`account: per person`, §3), in a browser of this machine; the runs of that folder then act for them |
+| `leash accounts <program> [drop SET WHO] [--runs DIR]` | who is signed in to what, since when, allowed what; `drop` forgets it and tells the service |
 | `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash lsp` | the analyzer as a language server, for an editor |
 | `leash webhook <program> <path> --body FILE [--event NAME] [--id ID] [--to URL]` | what a `webhook` makes of a call: the line that hears it, the signal and its value, what begins (exit code 2: no line hears it). With `--to`, signs the body and sends it to a server |
@@ -15269,8 +15324,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
   Shops are spoken to over MCP only, and requests are not signed (HTTP Message
   Signatures). A mandate is for a purchase a person has just agreed to: none is
   given ahead for an agent to use alone, and a buyer's own wallet cannot sign.
-  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers. `oauth` has no
-  page where a person signs in. No rate of exchange, tax, duty or sanctions list
+  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers.
+  People sign in to a service themselves (`account: per person`): tried against a stand-in and in a browser, with no real service. No rate of exchange, tax, duty or sanctions list
   is in the engine: they are a service's to give (`examples/cross-border`), and
   whether a payment is lawful is for whoever runs the program.
 

@@ -934,7 +934,11 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             }
             "until.waiting" => {
                 let parent = t.owner(addr);
-                let name = format!("wait until {}", d["cond"].as_str().unwrap_or(""));
+                let cond = d["cond"].as_str().unwrap_or("");
+                let name = match d["connect"].is_object() {
+                    true => format!("sign in to {}", d["connect"]["set"].as_str().unwrap_or("")),
+                    false => format!("wait until {cond}"),
+                };
                 let s = t.span(&["wait", addr], Some(parent), name, 1, ts);
                 t.waits.insert(addr.to_string(), s);
             }

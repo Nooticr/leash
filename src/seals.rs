@@ -30,6 +30,11 @@ pub struct Held {
 }
 
 /// The 32 bytes a text is sealed with.
+/// Whether it holds a key at all, said before anything is to be sealed.
+pub fn is_key(k: &Held) -> Result<(), String> {
+    bytes(k).map(|_| ())
+}
+
 fn bytes(k: &Held) -> Result<[u8; 32], String> {
     let said = k.text.trim();
     let hex = || {

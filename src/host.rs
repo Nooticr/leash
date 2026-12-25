@@ -489,6 +489,15 @@ pub fn end_line() {
     }
 }
 
+/// On whose account the next call is made (`src/accounts.rs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Acting {
+    pub set: String,
+    pub whose: String,
+    /// Where what they signed in with is kept. None in a test.
+    pub runs: Option<std::path::PathBuf>,
+}
+
 pub trait Host: Send {
     /// Whether what a model writes is heard while it writes it
     /// (`TurnRequest::begun`): a loop `as it comes` begins then.
@@ -528,6 +537,9 @@ pub trait Host: Send {
     /// before it: a tool server that bills or audits its calls reads which
     /// run made one (`_meta.leash` on an MCP `tools/call`).
     fn called_from(&mut self, _run: &str, _addr: &str, _agent: Option<&str>) {}
+    /// Whose account the next call acts on, said just before it, and taken
+    /// back once it is made: a call it is not said of is made on nobody's.
+    fn on_account(&mut self, _of: Option<&Acting>) {}
     /// A test says time instead of spending it: the engine's own waits
     /// between two tries of a busy service return at once.
     fn no_sleep(&mut self) {}

@@ -163,8 +163,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   Shops are spoken to over MCP only, and requests are not signed (HTTP Message
   Signatures). A mandate is for a purchase a person has just agreed to: none is
   given ahead for an agent to use alone, and a buyer's own wallet cannot sign.
-  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers. `oauth` has no
-  page where a person signs in. No rate of exchange, tax, duty or sanctions list
+  `x402` is version 2, the scheme `exact`, by EIP-3009 transfers.
+  People sign in to a service themselves (`account: per person`): tried against a stand-in and in a browser, with no real service. No rate of exchange, tax, duty or sanctions list
   is in the engine: they are a service's to give (`examples/cross-border`), and
   whether a payment is lawful is for whoever runs the program.
 

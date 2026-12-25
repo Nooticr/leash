@@ -72,6 +72,15 @@ pub trait Board: Send + Sync {
     fn vectors(&self) -> Option<PathBuf> {
         None
     }
+    /// What is known of somebody's account at the service of a set
+    /// (`accounts.rs`), without its tokens. None: nobody is signed in.
+    fn account(&self, _set: &str, _whose: &str) -> Option<Value> {
+        None
+    }
+    /// The folder of files it stands in, with the runs.
+    fn folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// What a transaction answers, and the change it makes.
@@ -115,7 +124,36 @@ fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<
 
 /// A board that lives as long as the engine that holds it.
 #[derive(Default)]
-pub struct MemoryBoard(Mutex<(Map<String, Value>, HashSet<String>)>, Mutex<Value>);
+pub struct MemoryBoard(
+    Mutex<(Map<String, Value>, HashSet<String>)>,
+    Mutex<Value>,
+    Mutex<Option<Signed>>,
+);
+
+/// In a test: who is signed in where (by set and person), and who is not.
+/// Whoever it says nothing of is.
+type Signed = HashMap<(String, String), bool>;
+
+impl MemoryBoard {
+    /// The board of a test: everybody is signed in wherever they are asked to,
+    /// but for those it says are not.
+    pub fn for_test(&self) {
+        unpoisoned(&self.2).get_or_insert_with(Default::default);
+    }
+
+    /// `connect calendar for "u-7"`, `given calendar for "u-7" not connected`;
+    /// `whose` is empty for `given calendar not connected`: nobody is.
+    pub fn signs(&self, set: &str, whose: &str, is: bool) {
+        let mut all = unpoisoned(&self.2);
+        let all = all.get_or_insert_with(Default::default);
+        let key = |whose: &str| (set.to_string(), whose.to_string());
+        // Nobody is: not those named before either.
+        if whose.is_empty() {
+            all.retain(|(of, _), _| of != set);
+        }
+        all.insert(key(whose), is);
+    }
+}
 
 impl Board for MemoryBoard {
     fn read(&self) -> Result<Map<String, Value>, String> {
@@ -142,6 +180,14 @@ impl Board for MemoryBoard {
         f: &mut dyn FnMut(&mut Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
         f(&mut self.1.lock().unwrap())
+    }
+    fn account(&self, set: &str, whose: &str) -> Option<Value> {
+        let all = unpoisoned(&self.2);
+        let said = all.as_ref()?;
+        let key = |whose: &str| (set.to_string(), whose.to_string());
+        let said = said.get(&key(whose)).or_else(|| said.get(&key("")));
+        let is = said.copied().unwrap_or(true);
+        is.then(|| json!({"for": whose, "played": true}))
     }
 }
 
@@ -273,6 +319,16 @@ fn unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Board for FileBoard {
+    fn account(&self, set: &str, whose: &str) -> Option<Value> {
+        crate::accounts::read(&self.folder()?, set, whose)
+    }
+    fn folder(&self) -> Option<PathBuf> {
+        let beside = self.0.parent()?;
+        Some(match beside.as_os_str().is_empty() {
+            true => PathBuf::from("."),
+            false => beside.to_path_buf(),
+        })
+    }
     fn read(&self) -> Result<Map<String, Value>, String> {
         // A board written whole is read as it stands, without a lock.
         if stamp(&self.0).map_or(0, |s| s.1) <= whole_most() {

@@ -503,30 +503,37 @@ function drawn(v) {
 }
 const again = (text) => el("p", { class: "row" }, el("a", { class: "button", href: "#" }, text));
 
+/// A link of this server's, at the name it is open under here: the browser is
+/// known there by that name alone.
+const there = (url) => { const at = new URL(url, location.href); return at.origin === location.origin ? at.href : new URL(at.pathname, location.origin).href; };
+
 /// A run by itself on the page, or in its `place` in a conversation, which is
 /// told when it is over (`ends`).
 function one(id, place, ends) {
   const path = `${here}/runs/${encodeURIComponent(id)}`;
   const how = el("p", { class: "state", role: "status" }), said = el("ul", { class: "said", "aria-live": "polite" });
-  const says = el("div"), writing = el("div", { class: "writing" }), questions = el("div"), ending = el("div"), stop = stopping();
+  const says = el("div"), writing = el("div", { class: "writing" }), questions = el("div"), signs = el("div"), ending = el("div"), stop = stopping();
   const wrong = el("p", { class: "wrong", role: "alert", hidden: true });
   const cards = new Map();
   let was = {}, over = false, timer, turns = 0;
   const heard = new AbortController(), written = new Map();
-  fill(place || $("main"), !place && head(), how, wrong, says, said, writing, questions, ending, stop);
+  fill(place || $("main"), !place && head(), how, wrong, says, said, writing, signs, questions, ending, stop);
   const changed = (what, v) => { const now = JSON.stringify(v); if (was[what] === now) return false; was[what] = now; return true; };
 
   function draw(run) {
     (run.files || []).forEach((f) => files.set(f.href, f));
     const live = run.state === "running" || run.state === "waiting";
-    const words = { running: "Working", waiting: run.asks.length ? "It asks you something" : "Waiting for somebody else", done: "Done", failed: "It could not be done", cancelled: "Stopped" };
+    const links = (run.connects || []).filter((c) => c.url);
+    const words = { running: "Working", waiting: run.asks.length ? "It asks you something" : links.length ? "It needs you to sign in" : "Waiting for somebody else", done: "Done", failed: "It could not be done", cancelled: "Stopped" };
     if (!place) document.title = `${words[run.state]}: ${name()}`;
     how.className = `state ${run.state}`;
-    if (changed("state", [run.state, run.asks.length, run.cancelling])) how.textContent = run.cancelling ? "Stopping" : words[run.state];
+    if (changed("state", [run.state, run.asks.length, links.length, run.cancelling])) how.textContent = run.cancelling ? "Stopping" : words[run.state];
     run.said.slice(said.childElementCount).forEach((t) => said.append(el("li", null, typeof t === "string" ? t : drawn(t))));
     // Where it stood is of no use beside what it gave.
     const stands = run.state === "done" ? undefined : run.shown;
     if (changed("shown", stands)) fill(says, stands !== undefined && el("div", { class: "result" }, drawn(run.shown)));
+    if (changed("links", links)) fill(signs, links.map((c) => el("div", { class: "ask" }, el("h2", { tabindex: "-1" }, `Sign in to ${c.to}`), c.why && el("p", null, c.why),
+      el("div", { class: "row" }, el("a", { class: "button main", href: there(c.url), target: "_blank", rel: "noopener noreferrer" }, "Sign in"), el("span", { class: "quiet" }, "This goes on by itself once you have.")))));
     const open = new Set(run.asks.map((q) => `${q.ask} ${q.n}`));
     for (const [k, c] of cards) if (!open.has(k)) { c.remove(); cards.delete(k); }
     for (const q of run.asks) {

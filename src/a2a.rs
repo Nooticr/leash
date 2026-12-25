@@ -942,6 +942,28 @@ pub fn status(view: &Value, context: &str, at: u64) -> Value {
                 Some(spoken(run, &n, context, Value::Array(list))),
             )
         }
+        // Somebody is to sign in to a service, by a link: the task goes on by
+        // itself once they have.
+        "waiting" if signs_in(view).next().is_some() => {
+            let say = |c: &Value| {
+                let why = c["why"]
+                    .as_str()
+                    .map(|w| format!(" ({w})"))
+                    .unwrap_or_default();
+                let (to, url) = (crate::expr::text(&c["to"]), crate::expr::text(&c["url"]));
+                json!({"text": format!("Sign in to {to}{why}: {url}"), "mediaType": "text/plain"})
+            };
+            let mut parts: Vec<Value> = signs_in(view).map(say).collect();
+            parts.extend(
+                signs_in(view)
+                    .map(|c| json!({"data": {"connect": c}, "mediaType": "application/json"})),
+            );
+            let n = format!("connect-{said}");
+            (
+                "TASK_STATE_AUTH_REQUIRED",
+                Some(spoken(run, &n, context, Value::Array(parts))),
+            )
+        }
         // It waits on a person of its own, or is under way: the caller has
         // nothing to do but wait.
         _ => (
@@ -978,9 +1000,18 @@ pub fn task(view: &Value, whole: &[Whole], name: &str, context: &str, at: u64) -
 pub fn at_rest(view: &Value) -> bool {
     match view["state"].as_str() {
         Some("done" | "failed" | "cancelled") => true,
-        Some("waiting") => view["asks"].as_array().is_some_and(|a| !a.is_empty()),
+        Some("waiting") => {
+            view["asks"].as_array().is_some_and(|a| !a.is_empty())
+                || signs_in(view).next().is_some()
+        }
         _ => false,
     }
+}
+
+/// The sign-ins a run waits for that its caller was given the link of.
+pub fn signs_in(view: &Value) -> impl Iterator<Item = &Value> {
+    let all = view["connects"].as_array().into_iter().flatten();
+    all.filter(|c| c["url"].is_string())
 }
 
 /// Whether a task in this state has ended.

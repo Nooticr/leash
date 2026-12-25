@@ -234,7 +234,8 @@ The engine asks for the token, keeps it while it is good, and asks again when it
 is not. Neither the secret nor the token is on a journal. Other ways of signing in (a signed statement, a name and a password, a token
 that is exchanged) are in [Declaring tools](ch08-01-declaring.md#a-service-that-wants-more-than-a-key).
 
-With `refresh: BANK_REFRESH` it acts for a person who signed in elsewhere. A client that was given no secret (a command line,
+For many people, each on an account of their own, see [the next section](ch08-06-accounts.md).
+With `refresh: BANK_REFRESH` it acts for one person who signed in elsewhere. A client that was given no secret (a command line,
 an application on a telephone) leaves `secret:` out then. Many
 services replace that token at each use: the new one is kept in `.signins.json`, which
 only the server's user can read, in the program's `.leash` folder and beside the runs. The next
@@ -260,8 +261,6 @@ is the whole of it, with a test for each way it must not pay.
 
 ## What is not done
 
-- *No sign-in in a browser.* `oauth` signs in as the program, or with a token or a
-  password you already have. No page asks a person to.
 - *No mandate given ahead of time.* An agent cannot yet carry one that lets it
   buy alone within bounds, and a buyer's own wallet cannot be the signer.
 - *Version 2 of x402 only*, its `exact` scheme, on networks and tokens that
@@ -280,5 +279,5 @@ paid for once, even when its answer is lost. A `mandate` is signed only on a
 person's yes to that very purchase. What the law asks of a payment is answered
 by services you choose, and the payment waits for them.
 
-The next section, [Agents that work together](ch08-05-together.md), is about a task
-that several agents do between them.
+The next section, [On a person's own account](ch08-06-accounts.md), is about people who sign in to a service
+themselves, and agents that act for them there.

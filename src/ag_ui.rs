@@ -522,6 +522,10 @@ impl Told {
                 None => vec![json!({"type": "CUSTOM", "name": "said", "value": ev["text"]})],
             },
             "shown" => vec![json!({"type": "STATE_SNAPSHOT", "snapshot": ev["value"]})],
+            // It goes on by itself once they have signed in there.
+            "waiting" if ev["connect"].is_object() => {
+                vec![json!({"type": "CUSTOM", "name": "connect", "value": ev["connect"]})]
+            }
             "step" => {
                 let step = ev["step"].as_str().unwrap_or("").to_string();
                 let open = self.steps.iter().position(|s| *s == step);

@@ -3,6 +3,8 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
+pub mod accounts;
+
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, Login, OAuth, Place, Repeats, Type};
 use crate::host::{
     open_spec, Call, EarlierCall, Host, Msg, ToolCall, ToolResult, ToolSpec, Turn, TurnRequest,
@@ -46,6 +48,15 @@ pub struct LiveHost {
     /// that takes a key per tenant finds it.
     tenant: String,
     tenant_folder: Option<std::path::PathBuf>,
+    /// Whose account the call being made acts on (`on_account`), and whose
+    /// each open session of a tool server was begun for.
+    acting: Option<crate::host::Acting>,
+    session_of: HashMap<String, String>,
+    /// The sets whose tools were held to `tools.lock` on somebody's account.
+    held_to: std::collections::HashSet<String>,
+    /// Who asks such a server for its tools, outside of a run, and where
+    /// their account is kept.
+    person: Option<(String, std::path::PathBuf)>,
     http: ureq::Agent,
     /// For what no proxy is asked for: this machine's own addresses, and the
     /// hosts that `NO_PROXY` names.
@@ -512,6 +523,10 @@ impl LiveHost {
             repeats: HashMap::new(),
             tenant: crate::tenant::DEFAULT.to_string(),
             tenant_folder: None,
+            acting: None,
+            session_of: HashMap::new(),
+            held_to: Default::default(),
+            person: None,
             // No redirect is followed: a key goes where the program
             // addressed it, and the service that answered does not get to
             // say where it goes next (`net.rs`).
@@ -3908,6 +3923,16 @@ impl LiveHost {
     /// service would answer for whoever that key is, not for this tenant. The
     /// default tenant, and every other set, carry the variable's.
     fn key_for(&self, ep: &Endpoint) -> Result<Option<String>, String> {
+        if let Some(o) = ep.oauth.as_ref().filter(|o| o.each) {
+            let (runs, whose) = self.account_of(ep)?;
+            let asks = self.sign_in(ep, o)?;
+            let at = asks.at.clone();
+            let token = crate::accounts::token(asks, runs, &ep.name, whose, |form, basic| {
+                self.post_form(&at, form, basic)
+            })?;
+            crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
+            return Ok(Some(token));
+        }
         if let Some(o) = &ep.oauth {
             let asks = self.sign_in(ep, o)?;
             // With the program, for whichever run comes next, and with the
@@ -4059,6 +4084,66 @@ impl LiveHost {
         }
     }
 
+    /// `leash tools lock . --for u-7`: the servers that are asked by a person
+    /// are asked as this one.
+    pub fn for_person(&mut self, whose: &str, runs: &std::path::Path) {
+        self.person = Some((whose.to_string(), runs.to_path_buf()));
+    }
+
+    pub(crate) fn asks_as_person(&mut self, set: &str) -> Result<(), String> {
+        let Some((whose, runs)) = self.person.clone() else {
+            return Err(format!(
+                "tools `{set}`: its server lists them to who is signed in: say as whom it is asked, `--for u-7`, once `leash connect . {set} --for u-7` has signed them in"
+            ));
+        };
+        self.on_account(Some(&crate::host::Acting {
+            set: set.to_string(),
+            whose,
+            runs: Some(runs),
+        }));
+        Ok(())
+    }
+
+    /// The tools of a server that only people may ask are held to
+    /// `tools.lock` as a run first uses them, since no run asks before.
+    fn held_to_lock(&mut self, set: &str) -> Result<(), String> {
+        let asked = |e: &Endpoint| {
+            crate::tools_lock::listed_by_server(e) && e.oauth.as_ref().is_some_and(|o| o.each)
+        };
+        if self.held_to.contains(set) || !self.tools.get(set).is_some_and(asked) {
+            return Ok(());
+        }
+        self.held_to.insert(set.to_string());
+        let lock = match self.file.pin_root() {
+            Some(root) => crate::tools_lock::read(root)?,
+            None => self.file.lock.clone(),
+        };
+        let Some(lock) = lock else {
+            return Ok(());
+        };
+        let file = self.file.clone();
+        let done = crate::tools_lock::drift_of(&file, &lock, set, self);
+        let why = match done {
+            Ok(drift) if drift.is_empty() => return Ok(()),
+            Ok(drift) => not_as_locked(&drift),
+            Err(why) => why,
+        };
+        self.held_to.remove(set);
+        Err(why)
+    }
+
+    /// Whose account this call to the set is made on, and where it is kept.
+    fn account_of(&self, ep: &Endpoint) -> Result<(&std::path::Path, &str), String> {
+        let its = self.acting.as_ref().filter(|a| a.set == ep.name);
+        let its = its.and_then(|a| Some((a.runs.as_deref()?, a.whose.as_str())));
+        its.ok_or_else(|| {
+            format!(
+                "`{}` acts on a person's own account, and this call is made for nobody: `connect {} for ...` says whose",
+                ep.name, ep.name
+            )
+        })
+    }
+
     /// What the engine signs in to a set with, for the tenant it works for.
     fn sign_in(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
         use crate::oauth::Behalf;
@@ -4083,7 +4168,11 @@ impl LiveHost {
                 Some(issuer) => self.sign_in_of(issuer)?,
                 None => o.token.clone(),
             },
-            client: held(&o.client)?,
+            // The name it was given there is kept with each account.
+            client: match o.registers {
+                true => String::new(),
+                false => held(&o.client)?,
+            },
             secret: o.secret.as_ref().map(held).transpose()?,
             secret_in: o.secret_in,
             signs: match &o.signs {
@@ -4158,6 +4247,11 @@ impl LiveHost {
     /// The service answered that it does not know the token it was sent.
     /// Whether there is another to be had.
     fn signed_out(&self, ep: &Endpoint, token: &str) -> bool {
+        if ep.oauth.as_ref().is_some_and(|o| o.each) {
+            let its = self.account_of(ep);
+            return its
+                .is_ok_and(|(runs, whose)| crate::accounts::refused(runs, &ep.name, whose, token));
+        }
         let Some(asks) = ep.oauth.as_ref().and_then(|o| self.sign_in(ep, o).ok()) else {
             return false;
         };
@@ -4243,6 +4337,14 @@ impl LiveHost {
 /// hash (`LiveHost::embed`).
 type Embedded = std::collections::HashMap<(String, String, String), Vec<f32>>;
 static EMBEDDED: std::sync::OnceLock<std::sync::Mutex<Embedded>> = std::sync::OnceLock::new();
+
+fn not_as_locked(drift: &[String]) -> String {
+    format!(
+        "{} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`leash tools check`), then `leash tools lock` to accept it.",
+        drift.len(),
+        drift.join("\n  ")
+    )
+}
 
 /// The answer of a shop, with the mandates it was given beside its own
 /// signature: the program keeps them, if its type for the answer has them.
@@ -4358,6 +4460,17 @@ impl Host for LiveHost {
             self.from["agent"] = json!(agent);
         }
     }
+    fn on_account(&mut self, of: Option<&crate::host::Acting>) {
+        if let Some(a) = of {
+            // A session is of whoever it was begun for.
+            let was = self.session_of.insert(a.set.clone(), a.whose.clone());
+            if was.is_some_and(|w| w != a.whose) {
+                self.sessions.remove(&a.set);
+                self.talks.remove(&a.set);
+            }
+        }
+        self.acting = of.cloned();
+    }
     fn act_for(&mut self, tenant: &str, folder: Option<&std::path::Path>) {
         if tenant != self.tenant {
             // A session greeted with another tenant's key is not this one's.
@@ -4386,11 +4499,7 @@ impl Host for LiveHost {
         if drift.is_empty() {
             return Ok(());
         }
-        Err(format!(
-            "{} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`leash tools check`), then `leash tools lock` to accept it.",
-            drift.len(),
-            drift.join("\n  ")
-        ))
+        Err(not_as_locked(&drift))
     }
 
     fn prepare(&mut self, agent: &AgentDecl) -> Result<(), String> {
@@ -4576,8 +4685,12 @@ impl Host for LiveHost {
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
         if !self.specs.contains_key(set) {
-            let listed = self.listed(set).unwrap_or_default();
-            self.keep(set, &listed);
+            let listed = self.held_to_lock(set).and_then(|()| self.listed(set));
+            // Where nobody is signed in, the next to ask may be.
+            if listed.is_err() && self.tools.get(set).is_some_and(|e| e.oauth.is_some()) {
+                return open_spec(full);
+            }
+            self.keep(set, &listed.unwrap_or_default());
         }
         self.specs[set]
             .iter()
@@ -4593,6 +4706,7 @@ impl Host for LiveHost {
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
         let _quiet = Quiet::of(self.tools.get(set).and_then(|e| e.quiet.as_deref()));
+        self.held_to_lock(set)?;
         // The engine's screens answer through the backend the program names.
         if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
             return self.screen(name, args);

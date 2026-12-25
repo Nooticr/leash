@@ -4571,7 +4571,7 @@ impl<'s> Parser<'s> {
                     "line {at}: `{key}` is an address on `https://`: a secret goes there"
                 ))
             };
-            const HOLDS: [&str; 16] = [
+            const HOLDS: [&str; 18] = [
                 "token",
                 "issuer",
                 "client",
@@ -4588,10 +4588,12 @@ impl<'s> Parser<'s> {
                 "scopes",
                 "audience",
                 "resource",
+                "account",
+                "authorize",
             ];
             if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, `secret_in`, `grant`, `scopes: [\"...\"]`, `audience` and `resource`"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, `secret_in`, `grant`, `scopes: [\"...\"]`, `audience` and `resource`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it"
                 ));
             }
             self.bump();
@@ -4603,6 +4605,21 @@ impl<'s> Parser<'s> {
                 "token" => o.token = address(self)?,
                 "issuer" => o.issuer = Some(address(self)?),
                 "resource" => o.resource = Some(address(self)?),
+                "authorize" => o.authorize = Some(address(self)?),
+                "account" => {
+                    let said = (self.ident()?, self.ident()?);
+                    if (said.0.as_str(), said.1.as_str()) != ("per", "person") {
+                        return Err(format!(
+                            "line {at}: `account: {} {}`: the calls act on one account, the program's own, or on that of the person they are made for: `account: per person`",
+                            said.0, said.1
+                        ));
+                    }
+                    o.each = true;
+                }
+                "client" if self.is_kw("register") => {
+                    self.bump();
+                    o.registers = true;
+                }
                 "audience" => o.audience = Some(self.string()?),
                 "kid" => o.kid = Some(self.string()?),
                 "secret_in" => {
@@ -4700,11 +4717,42 @@ impl<'s> Parser<'s> {
                 !o.token.is_empty() && o.issuer.is_some(),
                 "has both `token` and `issuer`: the one is where it signs in, the other says where that is",
             ),
-            (o.client.var.is_empty(), "has no `client: MY_CLIENT_ID`"),
+            (
+                o.client.var.is_empty() && !o.registers,
+                "has no `client: MY_CLIENT_ID`",
+            ),
+            (
+                !o.client.var.is_empty() && o.registers,
+                "has two `client`: a name it was given, or `register` to ask for one",
+            ),
+            (
+                o.registers && !o.each,
+                "has a `client: register` and no `account: per person`: a sign-in that gives a name to whoever asks gives nothing to a program alone",
+            ),
+            (
+                o.registers && o.issuer.is_none(),
+                "has a `client: register` and no `issuer`: that is what says where a name is asked for",
+            ),
+            (
+                o.registers && (o.secret.is_some() || o.signs.is_some()),
+                "has a `client: register` and a `secret` or `signs`: the sign-in gives both with the name",
+            ),
+            (
+                o.authorize.is_some() && !o.each,
+                "has an `authorize` address and no `account: per person`: only people sign in there",
+            ),
+            (
+                o.each && o.issuer.is_none() && o.authorize.is_none(),
+                "has an `account: per person` and does not say where people sign in: `authorize: \"https://...\"` beside `token`, or an `issuer` that says both",
+            ),
+            (
+                o.each && (!on_behalf.is_empty() || o.user.is_some() || o.actor.is_some()),
+                "has an `account: per person` and an account of its own (`refresh`, `password`, `subject`, `grant`): it acts for each person, or in one name",
+            ),
             // A client that keeps no secret may hold a token it was given;
             // one that asks in its own name is known by its secret.
             (
-                o.secret.is_none() && o.signs.is_none() && matches!(on_behalf.as_slice(), [] | ["grant: assertion"]),
+                o.secret.is_none() && o.signs.is_none() && !o.each && matches!(on_behalf.as_slice(), [] | ["grant: assertion"]),
                 "has no `secret: MY_CLIENT_SECRET` (or `signs: MY_PRIVATE_KEY`, for a service that knows it by its key)",
             ),
             (
@@ -6193,6 +6241,29 @@ impl<'s> Parser<'s> {
                 if self.given_held(&mut t.steps)? || self.given_run(&mut t.steps)? {
                     continue;
                 }
+                // `given calendar for "u-7" not connected`: who has not
+                // signed in yet; everybody has, where a test says nothing.
+                let not = |n: usize| {
+                    matches!(self.peek_n(n), Tok::Ident(w) if w == "not")
+                        && matches!(self.peek_n(n + 1), Tok::Ident(w) if w == "connected")
+                };
+                let of_one = matches!(self.peek_n(1), Tok::Ident(w) if w == "for") && not(3);
+                if matches!(self.peek(), Tok::Ident(_)) && (not(1) || of_one) {
+                    let set = self.ident()?;
+                    let who = match self.eat_kw("for") {
+                        true => Some(self.person()?),
+                        false => None,
+                    };
+                    self.bump();
+                    self.bump();
+                    t.steps.push(TestStep::Signs(Box::new(SignsLine {
+                        set,
+                        who,
+                        is: false,
+                        line: l,
+                    })));
+                    continue;
+                }
                 let mut n = self.ident()?;
                 // `given care.last_run = "..."`: a shared note.
                 if self.is_sym(".") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -6572,6 +6643,19 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_))
             {
                 t.steps.push(self.away_line(l)?);
+            } else if self.is_kw("connect")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "for")
+            {
+                self.bump();
+                let set = self.ident()?;
+                self.bump();
+                t.steps.push(TestStep::Signs(Box::new(SignsLine {
+                    set,
+                    who: Some(self.person()?),
+                    is: true,
+                    line: l,
+                })));
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
                 self.bump();
                 self.bump();
@@ -6704,7 +6788,7 @@ impl<'s> Parser<'s> {
                 );
             } else {
                 return self.err(
-                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `away`, `back`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
+                    "a test takes `run`, `fork`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `webhook`, `cancel as`, `away`, `back`, `connect`, `rule` and `expect`, and what a person does with an item of a queue: `take`, `begin`, `pass`, `share`, `draft`, `suspend`, `resume`, `release`, `note` and `close`",
                 );
             }
         }
@@ -11844,6 +11928,11 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
             self.step_follow(n, line)
+        } else if self.is_kw("connect")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for")
+        {
+            self.step_connect(n, line)
         } else if self.is_kw("wait") && self.waits() {
             self.step_nap(n, line)
         } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
@@ -13269,6 +13358,55 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `connect calendar for user "To put the meeting in your calendar."
+    /// timeout 2d -> connected`: until that person is signed in there.
+    #[inline(never)]
+    fn step_connect(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let set = self.ident()?;
+        self.bump();
+        let (who, src) = self.expr_src()?;
+        let said = format!("connect {set} for {src}");
+        let why = match matches!(self.peek(), Tok::Str(_)) {
+            true => {
+                let raw = self.raw_string()?;
+                Some(self.parts(&raw, line)?)
+            }
+            false => None,
+        };
+        let Some((long, timeout, open)) = self.waits_at_most(line)? else {
+            return Err(format!(
+                "line {line}: a person signs in when they get to it, or never: `{said}` says how long the run waits for them, `{said} \"What it is for.\" timeout 2d -> connected`"
+            ));
+        };
+        let out_name = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        let bind = format!("{set}\u{b7}0");
+        Ok(Step::WaitHeld(Box::new(WaitHeld {
+            cond: Expr::Var(bind.clone()),
+            cond_src: said,
+            connect: Some(Connect {
+                set: set.clone(),
+                why,
+            }),
+            looks: vec![QueueRead {
+                queue: set,
+                key: Some(who),
+                bind,
+            }],
+            timeout,
+            long,
+            open,
+            out_name,
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        })))
+    }
+
     /// `wait until desk.free > 0 timeout 3d -> held`, its condition read.
     #[inline(never)]
     fn step_wait_held(
@@ -13293,6 +13431,7 @@ impl<'s> Parser<'s> {
         Ok(Step::WaitHeld(Box::new(WaitHeld {
             cond,
             cond_src,
+            connect: None,
             looks,
             timeout,
             long,

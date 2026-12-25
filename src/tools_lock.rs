@@ -140,15 +140,42 @@ pub struct Seen {
 /// keeps each listing: what it goes on to tell an agent of a tool is what
 /// was looked at here.
 pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
-    look_by(file, file.lock.as_ref(), host)
+    look_by(file, file.lock.as_ref(), host, Which::Every)
+}
+
+/// Whose servers are asked. One whose calls act on people's own accounts
+/// lists its tools to who is signed in there.
+#[derive(Clone, Copy)]
+enum Which<'s> {
+    /// All, as the person the host was told of (`leash tools lock . --for`).
+    Every,
+    /// Those that need no person, as a run begins.
+    Ours,
+    /// This one, on the account the run is about to use.
+    One(&'s str),
+}
+
+/// Whether the engine asks an MCP server for the tools of this set.
+pub fn listed_by_server(e: &crate::ast::Endpoint) -> bool {
+    e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
 }
 
 /// The same, held to a lock other than the one the program was read with.
-fn look_by(file: &File, lock: Option<&Lock>, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
+fn look_by(
+    file: &File,
+    lock: Option<&Lock>,
+    host: &mut LiveHost,
+    which: Which,
+) -> Result<Vec<Seen>, String> {
     let mut seen = vec![];
-    for e in file.tools.iter().filter(|e| {
-        e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
-    }) {
+    for e in file.tools.iter().filter(|e| listed_by_server(e)) {
+        let each = e.oauth.as_ref().is_some_and(|o| o.each);
+        match which {
+            Which::Ours if each => continue,
+            Which::One(set) if e.name != set => continue,
+            Which::Every if each => host.asks_as_person(&e.name)?,
+            _ => {}
+        }
         // `use: all`: whatever its server lists, and whatever was locked.
         let spelled = match e.all {
             false => None,
@@ -217,7 +244,12 @@ fn look_by(file: &File, lock: Option<&Lock>, host: &mut LiveHost) -> Result<Vec<
 /// Nothing is written if one of them is missing or disagrees with its
 /// contract.
 pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
-    let seen = look(&program.file, &mut LiveHost::new(&program.file))?;
+    lock_as(program, &mut LiveHost::new(&program.file))
+}
+
+/// The same, the servers asked by this host: it may ask as a person.
+pub fn lock_as(program: &Program, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
+    let seen = look(&program.file, host)?;
     let wrong: Vec<String> = seen
         .iter()
         .filter_map(|s| s.problem.as_ref().map(|p| format!("`{}`: {p}", s.full)))
@@ -251,7 +283,26 @@ pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
 /// program has a lock, a tool it lets in that the lock does not hold is one
 /// nobody read: it counts.
 pub fn drift(file: &File, lock: &Lock, host: &mut LiveHost) -> Result<Vec<String>, String> {
-    let seen = look_by(file, Some(lock), host)?;
+    drifted(file, lock, host, Which::Ours)
+}
+
+/// The same of one set, on the account a run is about to use.
+pub fn drift_of(
+    file: &File,
+    lock: &Lock,
+    set: &str,
+    host: &mut LiveHost,
+) -> Result<Vec<String>, String> {
+    drifted(file, lock, host, Which::One(set))
+}
+
+fn drifted(
+    file: &File,
+    lock: &Lock,
+    host: &mut LiveHost,
+    which: Which,
+) -> Result<Vec<String>, String> {
+    let seen = look_by(file, Some(lock), host, which)?;
     Ok(seen
         .iter()
         .filter(|s| !is_new(file, s))

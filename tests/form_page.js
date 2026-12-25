@@ -129,6 +129,18 @@ workflow leave(days: Int, person: Text) -> Text {
   ask client -> sure: Approval { label: "Shall we book them?"  show: { days: days, for: person } }
   return "{person} has {days} days"
 }
+api diary {
+  url: "http://127.0.0.1:LOGIN"
+  oauth { account: per person  issuer: "http://127.0.0.1:LOGIN"  client: DIARY_CLIENT }
+  tool today() -> Text reads get "/today" "What is in the diary today."
+}
+workflow today(person: Text) -> Text {
+  expose "/hr/today" as client { signed_in: "http://127.0.0.1:LOGIN" for "hr"  claims: { person: "email" }  page: yes }
+  access { run: [owner, client]  decide: [owner, client] }
+  connect diary for person "To read what you do today" timeout 1h
+  call today() -> all: Text
+  return "{person}: {all}"
+}
 workflow desk(question: Text, person: Text, thread: Text) -> Text {
   expose "/hr/desk" as client { signed_in: "http://127.0.0.1:LOGIN" for "hr"  claims: { person: "email" }  page: chat }
   access { run: [owner, client]  decide: [owner, client] }
@@ -150,6 +162,7 @@ const login = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html" });
     return res.end(`<title>Who are you?</title>${["ana", "ben"].map((w) => `<a href="${back(w).replace(/&/g, "&amp;")}">${w}</a> `).join("")}<a href="${at.searchParams.get("redirect_uri")}?error=access_denied&amp;state=${at.searchParams.get("state")}">nobody</a>`);
   }
+  if (at.pathname === "/today") return req.headers.authorization === "Bearer a" ? json("a walk") : json({}, 401);
   let body = "";
   req.on("data", (d) => { body += d; }).on("end", () => {
     const said = new URLSearchParams(body), given = codes.get(said.get("code"));
@@ -190,7 +203,7 @@ async function main() {
   fs.writeFileSync(path.join(folder, "main.leash"), PROGRAM.replace("MODEL", model.address().port).replaceAll("LOGIN", login.address().port));
   const port = await freePort();
   const base = `http://localhost:${port}`;
-  const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs")], { env: { ...process.env, HELLO_KEY: KEY, LEASH_TOKEN: "", LEASH_PUBLIC_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
+  const server = spawn(leash, ["serve", folder, "--port", String(port), "--runs", path.join(folder, "runs")], { env: { ...process.env, HELLO_KEY: KEY, DIARY_CLIENT: "diary", LEASH_TOKEN: "", LEASH_PUBLIC_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
   for (let i = 0; ; i++) {
     try { await fetch(`${base}/health`); break; } catch (e) { assert(i < 200, "the server never listened"); await new Promise((ok) => setTimeout(ok, 50)); }
   }
@@ -522,6 +535,28 @@ async function main() {
     await hr.reload();
     await hr.getByLabel("Question", { exact: true }).waitFor();
     assert.equal(await hr.getByText("says ben").count(), 0, "what was said is not for who comes next");
+
+    // A run that needs their diary: a card with a button, which opens the
+    // service in a window of its own, and the page goes on by itself.
+    const day = await open({ viewport: { width: 900, height: 700 } });
+    await day.goto(`${base}/hr/today`);
+    await day.getByRole("link", { name: "Sign in" }).click();
+    await day.getByRole("link", { name: "ana", exact: true }).click();
+    await day.getByRole("button", { name: "Start" }).click();
+    await day.getByRole("heading", { name: "Sign in to diary" }).waitFor();
+    await day.getByText("To read what you do today").waitFor();
+    await day.getByText("It needs you to sign in").waitFor();
+    await shot(day, "needs-a-sign-in");
+    const [there] = await Promise.all([day.waitForEvent("popup"), day.getByRole("link", { name: "Sign in", exact: true }).click()]);
+    await there.getByText("ana@example.com").waitFor();
+    await shot(there, "sign-in-to-a-service");
+    await there.getByRole("button", { name: /^Go to/ }).click();
+    await there.getByRole("link", { name: "ana", exact: true }).click();
+    await there.getByRole("heading", { name: "You are signed in to diary" }).waitFor();
+    await shot(there, "signed-in-to-a-service");
+    await there.close();
+    await day.getByText("ana@example.com: a walk").waitFor();
+    assert.equal(await day.getByRole("heading", { name: "Sign in to diary" }).count(), 0);
 
     const next = await locked.context().newPage();
     await next.goto(`${base}/hello`);

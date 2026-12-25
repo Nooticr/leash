@@ -28,10 +28,10 @@ pub(super) fn nobody_answered(word: &str, after: &str) -> String {
 }
 
 /// The first words of the steps, for one that is a letter or two away.
-pub(super) const STEPS: [&str; 29] = [
+pub(super) const STEPS: [&str; 30] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post", "hold", "race", "undo", "stop", "together",
+    "fail", "workflow", "post", "hold", "race", "undo", "stop", "together", "connect",
 ];
 
 /// The first words of what a file declares, for the same.

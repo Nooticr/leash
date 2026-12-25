@@ -418,6 +418,16 @@ the workflow it ran had an `approved` of its own, and a `notify` told of the wro
 - `run follow from events shop "parcels/7" "com.carrier.parcel" { … }` tries it in a test, with no broker.
 - Tried against the brokers themselves on one machine, Kafka 2.8 to 4.2 among them; not against a cluster, or one in the cloud.
 
+**People sign in to a service themselves, and agents act there on their account.** ([On a person's own account](docs/src/ch08-06-accounts.md)) `oauth { account: per person  issuer: "…"  client: CALENDAR_ID }` in an `api` or
+a `tools` block, and the step `connect calendar for user "To find an hour for you" timeout 2d`: the run waits until they have, and goes on by itself. Only one account could be used before, the program's, or that of somebody whose token
+you had by other means.
+- The link to sign in is in what an endpoint answers (`connects`), on the page of a workflow as a card, and over A2A, MCP and AG-UI. `POST /accounts/calendar` makes one for somebody you invite, and `leash connect . calendar --for u-7` signs in from the command line.
+- A call with no `connect` before it is refused by `leash check`, and so is a person whom a stranger names. Whoever did not sign in is never replaced by the person before them. Agents' tools, checks, `undo`, queued calls and calls sent again keep to
+  the account they were begun on, `once` and `reuse` count for each person, and `tool.called` says whose account it was.
+- `leash accounts` and `GET /accounts` say who is signed in to what; `drop` and `DELETE` forget it and tell the service. `LEASH_ACCOUNTS_KEY` seals what is kept.
+- `given calendar for "u-7" not connected` and `connect calendar for "u-7"` play it in a test.
+- Tried with a stand-in for the service and a real browser; not with a real service.
+
 **Work handed in from outside says as much as a step does.** `leash carried . fixes add JSON due 2027-01-04 expires 2027-01-08T09:00:00Z priority high`, and the same names beside `item` in `POST /carried/fixes`. It expires as the queue says
 where it says nothing: it never did. A field that is not known is refused. Who has work that was passed on has it in the role that `people` gives them there.
 

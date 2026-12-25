@@ -110,6 +110,9 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
             if d["for"] == crate::inbox::NO_END {
                 said["open"] = true.into();
             }
+            if d["connect"].is_object() {
+                said["connect"] = d["connect"].clone();
+            }
             said
         })
         .collect()
@@ -350,6 +353,13 @@ pub fn stands<'v>(
     let short = |v: Result<Value, String>| json!(crate::events::hash_of(&v.unwrap_or_default()));
     for q in named("queues") {
         out.insert(format!("queue {q}"), short(self::figures(q, board, now)));
+    }
+    let accounts = |r: &'v Value| r["accounts"].as_array();
+    for one in all.clone().into_iter().filter_map(accounts).flatten() {
+        let (set, whose) = (one[0].as_str(), one[1].as_str());
+        let (set, whose) = (set.unwrap_or(""), whose.unwrap_or(""));
+        let is = board.account(set, whose).unwrap_or(Value::Null);
+        out.insert(format!("account {set} {whose}"), is);
     }
     let pairs = |of: &str| {
         let all = all.clone().into_iter().filter_map(|r| r[of].as_array());

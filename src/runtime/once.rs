@@ -179,7 +179,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         by: &str,
         args: &Value,
     ) -> Ahead {
-        let Some(value) = crate::once::value_by(args, by) else {
+        let Some(value) = self.once_value(full, args, by) else {
             return Ahead::Refused(format!(
                 "`{name}` is done once by `{by}`, and this call gives no `{by}`: it is not sent"
             ));

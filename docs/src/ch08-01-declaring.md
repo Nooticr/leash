@@ -382,6 +382,7 @@ test "what is left is collected" {
 | a name and a password with every request | `basic { user: STOCK_USER  password: STOCK_PASSWORD }` |
 | the same, never sent as they are | `digest { user: …  password: … }` |
 | a token, for the program itself | `oauth { token: "https://…/token"  client: ID  secret: SECRET }` |
+| each person to sign in, and be acted for on their own account | `oauth { account: per person  … }`, and the step `connect`: [a section of its own](ch08-06-accounts.md) |
 | a token, for somebody who signed in elsewhere | the same with `refresh: REFRESH_TOKEN` |
 | a token, for a name and a password | the same with `user: NAME  password: PASSWORD` |
 | its own token in place of another you hold | the same with `subject: THEIR_TOKEN as jwt` |

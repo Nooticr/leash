@@ -131,6 +131,13 @@ fn digest(parts: &[&str]) -> String {
         .collect()
 }
 
+/// What names this very call: the tool, its inputs, and on whose account.
+fn call_named(full: &str, args: &Value, account: Option<&str>) -> String {
+    let words = canonical(args);
+    let parts = [full, &words].into_iter().chain(account);
+    digest(&parts.collect::<Vec<_>>())
+}
+
 /// What the child decided, as the run that asked for it reads it.
 pub struct Queued {
     pub child: String,
@@ -300,7 +307,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Ok(args) = &now {
             // An input no contract speaks of is one the tool itself lists.
             if self.file.contract(full).is_none() {
-                let takes = self.host.tool_spec(full).schema;
+                let takes = self.described_by_host(full).schema;
                 let unknown = takes["properties"]
                     .as_object()
                     .filter(|p| !p.is_empty() && takes["additionalProperties"] != true)
@@ -375,7 +382,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         roles.dedup();
         let roles = roles.join(", ");
-        let call = digest(&[full, &canonical(args)]);
+        // On another's account it is another call.
+        let account = self.account_here(full);
+        let call = call_named(full, args, account.as_deref());
         // Queued already by this run: the same child, and nothing begun.
         if let Some(d) = self.queued_before(&call) {
             return Ok(Queued {
@@ -386,7 +395,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             });
         }
         let child = format!("{}-q-{call}", self.run_id);
-        let bkey = board_key(self.file, full, args);
+        let mut bkey = board_key(self.file, full, args);
+        if let Some(whose) = &account {
+            bkey.push_str(&format!(" for {whose}"));
+        }
         let now = self.clock();
         // The very call a person refused lately (same tool, same inputs):
         // not asked again. A model told "no" proposes the same thing the
@@ -482,6 +494,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut spec = json!({"tool": full, "args": args, "key": key, "needs": needs.iter().map(need_json).collect::<Vec<_>>(),
             "rule": rule.cloned().unwrap_or(Value::Null), "asked": asked, "agent": agent, "task": task,
             "board": bkey, "child": child, "parent": self.run_id, "untrusted": rule.is_some_and(|d| d["untrusted"] == true)});
+        if let Some(whose) = account {
+            spec["account"] = whose.into();
+        }
         if !self.listed.is_null() {
             spec["listed"] = self.listed.clone();
         }
@@ -535,6 +550,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut context = json!({"queued": spec["parent"], "task": spec["task"]});
         if spec["untrusted"] == true {
             context["untrusted"] = json!(true);
+        }
+        if let Some(whose) = spec["account"].as_str() {
+            self.acts_for(full.split('.').next().unwrap_or(""), whose);
         }
         if let Some(src) = crate::made::shown(&full, &args) {
             context["show"] = json!(src);
@@ -739,7 +757,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.emit(a, p, "approval.decided", 0, data.clone());
         if decision == "refused" {
             if let Some(board) = self.board.clone() {
-                let call = digest(&[full, &canonical(&spec["args"])]);
+                let call = call_named(full, &spec["args"], spec["account"].as_str());
                 let now = self.clock();
                 let child = spec["child"].clone();
                 let of = |_: &Value| Some(vec![part(&[REFUSED])]);

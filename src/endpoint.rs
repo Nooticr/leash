@@ -26,6 +26,7 @@
 use crate::ast::*;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const CONTRACT: &str = "leash.endpoint/1";
@@ -1052,11 +1053,59 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
     doc
 }
 
+/// Whether a name is one that a signed-in person goes by here: who their
+/// sign-in says they are, or what the program reads of it (`claims`). What it
+/// says besides is not looked at: a nickname is whatever they made it.
+fn goes_by(e: &Expose, who: &crate::signed::Person, name: &str) -> bool {
+    let read = e.signed_in.iter().flat_map(|s| &s.claims);
+    let mut read = read.map(|(_, at)| crate::signed::claim(&who.claims, at));
+    who.subject == name
+        || read.any(|v| match v {
+            Value::String(s) => s == name,
+            Value::Number(n) => n.to_string() == name,
+            _ => false,
+        })
+}
+
+/// What a caller is told of a sign-in that a run waits for (`connect`): where,
+/// and what for; and the link, if it is for them to open. An application that
+/// holds the endpoint's key shows it to whom it is for. A person who signed
+/// in gets the one for their own account. Whoever else calls is told that it
+/// waits: with the link they would have the agent act on an account of theirs
+/// in another's name.
+fn connect_told(e: &Expose, runs: &Path, id: &str, wait: &Value) -> Value {
+    let c = &wait["connect"];
+    let mut told = json!({"to": c["set"]});
+    if !c["why"].is_null() {
+        told["why"] = c["why"].clone();
+    }
+    let whose = c["for"].as_str().unwrap_or("");
+    let theirs = match (&e.signed_in, &e.who) {
+        _ if anybody(e) => false,
+        (None, _) => true,
+        (Some(_), who) => who.as_ref().is_some_and(|who| goes_by(e, who, whose)),
+    };
+    if theirs {
+        told["for"] = json!(whose);
+        // On a page, the browser says that it is them.
+        let own = e.page && e.signed_in.is_some();
+        if let Some(url) = crate::accounts::link_of(runs, id, wait, own) {
+            told["url"] = json!(url);
+        }
+    }
+    told
+}
+
+/// Where the runs of a journal are kept.
+fn beside(journal: &str) -> &Path {
+    Path::new(journal).parent().unwrap_or(Path::new("."))
+}
+
 /// One event of a run's journal as its caller is shown it, if it is.
 pub fn caller_event(
     file: &File,
     workflow: &str,
-    e: &Expose,
+    (e, runs): (&Expose, &Path),
     id: &str,
     ev: &Value,
 ) -> Option<Value> {
@@ -1101,6 +1150,10 @@ pub fn caller_event(
             } else {
                 json!({"type": "waiting"})
             }
+        }
+        "until.waiting" if d["connect"].is_object() => {
+            let wait = json!({"addr": ev["addr"], "connect": d["connect"], "until": d["until"]});
+            json!({"type": "waiting", "connect": connect_told(e, runs, id, &wait)})
         }
         "ask.answered" => json!({"type": "answered", "ask": d["id"]}),
         // What the run took unread goes with its result: "done" alone
@@ -1298,6 +1351,15 @@ fn as_it_stands(
             "output_tokens": s["cost"]["output_tokens"],
         },
     });
+    // Somebody is to sign in to a service for it to go on.
+    let waits = s["waits_until"].as_array().into_iter().flatten();
+    let connects: Vec<Value> = waits
+        .filter(|w| w["connect"].is_object())
+        .map(|w| connect_told(e, beside(journal), id, w))
+        .collect();
+    if !connects.is_empty() {
+        v["connects"] = connects.into();
+    }
     if state == "done" {
         v["result"] = s["output"].clone();
         // With the result, what "done" does not cover.

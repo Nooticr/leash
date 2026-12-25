@@ -171,7 +171,9 @@ async fn a_signal_begins_runs_and_wakes_those_that_wait_for_it() {
         "{again:?}"
     );
 
-    // A run that waits for the signal goes on when it comes.
+    // A run that waits for the signal goes on when it comes. (One said in the
+    // very millisecond in which the run begins is its own too.)
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let id = leash.start_run("waits", json!({})).await.unwrap();
     let st = leash.wait_until_done_or_waiting(&id, WAIT).await.unwrap();
     assert_eq!(st.state, RunState::Waiting, "{st:?}");

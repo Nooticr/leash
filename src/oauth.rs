@@ -57,6 +57,14 @@ pub enum Behalf {
     },
     /// With what it signs: in its own name, or in that of a user it may act for.
     Signed(Option<String>),
+    /// With the code that somebody came back from signing in with, where they
+    /// came back to, and the proof that it is the same who sent them
+    /// (`accounts.rs`).
+    Code {
+        code: String,
+        back: String,
+        proof: String,
+    },
 }
 
 impl Asks {
@@ -100,9 +108,17 @@ impl Asks {
                 let stated = self.stated(user.as_deref(), Some(&scopes))?;
                 say("assertion", &stated);
             }
+            Behalf::Code { code, back, proof } => {
+                say("grant_type", "authorization_code");
+                say("code", code);
+                say("redirect_uri", back);
+                say("code_verifier", proof);
+            }
         }
-        // A signed statement says itself what it is asked for.
-        if !matches!(self.behalf, Behalf::Signed(_)) && !self.scopes.is_empty() {
+        // A signed statement says itself what it is asked for, and a code was
+        // given for it.
+        let said = matches!(self.behalf, Behalf::Signed(_) | Behalf::Code { .. });
+        if !said && !self.scopes.is_empty() {
             say("scope", &self.scopes.join(" "));
         }
         if let Some(r) = &self.resource {
@@ -141,6 +157,28 @@ struct Held {
     refresh: Option<String>,
 }
 
+/// What a sign-in gave.
+pub struct Given {
+    pub token: String,
+    /// How long it is good for, in seconds, where it says so.
+    pub lasts: Option<u64>,
+    pub refresh: Option<String>,
+}
+
+/// Why it gave nothing.
+#[derive(Debug)]
+pub struct No {
+    pub why: String,
+    /// What the sign-in calls it (`invalid_grant`), if it answered.
+    pub code: Option<String>,
+}
+
+impl From<String> for No {
+    fn from(why: String) -> No {
+        No { why, code: None }
+    }
+}
+
 type Slot = Arc<Mutex<Option<Held>>>;
 
 impl Asks {
@@ -150,7 +188,7 @@ impl Asks {
         out.extend(self.signs.iter().map(|(k, _)| k.as_str()));
         out.extend(self.audience.as_deref());
         match &self.behalf {
-            Behalf::Own | Behalf::Refresh(_) => {}
+            Behalf::Own | Behalf::Refresh(_) | Behalf::Code { .. } => {}
             Behalf::Person { user, password } => out.extend(["person", user, password]),
             Behalf::Exchange { subject, actor } => {
                 out.extend(["exchange", &subject.0, &subject.1]);
@@ -257,7 +295,48 @@ pub fn token(
             .or_else(|| held.as_ref().and_then(|h| h.refresh.clone()))
             .unwrap_or_else(|| first.clone())
     });
-    let mut form = a.grant(refresh.as_deref())?;
+    let new = ask(a, refresh.as_deref(), post).map_err(|n| n.why)?;
+    // Without a time, it is used for half an hour, or until it is refused.
+    let lasts = new.lasts.unwrap_or(1800).min(86_400);
+    let new = Held {
+        token: new.token,
+        until: Instant::now() + Duration::from_secs(lasts - early(lasts)),
+        refresh: new.refresh,
+    };
+    let token = new.token.clone();
+    let next = new.refresh.filter(|_| a.refresh().is_some());
+    if let Some(r) = next.as_ref().filter(|r| Some(*r) != refresh.as_ref()) {
+        crate::redact::register_tenant_key("refresh token", r);
+        let done: Vec<_> = folders.iter().map(|f| keep(&name, r, f)).collect();
+        if !done.iter().any(Result::is_ok) {
+            let why = done.into_iter().find_map(Result::err);
+            let why = why.unwrap_or_else(|| "it has no folder".into());
+            eprintln!(
+                "leash: the sign-in at {} gave a new refresh token in place of the one it was sent, and it cannot be kept ({why}): once this process ends, somebody has to sign in again",
+                crate::net::hide(&a.at)
+            );
+        }
+    }
+    *held = Some(Held {
+        refresh: next.or(refresh),
+        ..new
+    });
+    Ok(token)
+}
+
+/// How long before its end a token is asked for again: a call that begins now
+/// ends with it.
+pub fn early(lasts: u64) -> u64 {
+    60.min(lasts / 2)
+}
+
+/// Asks the sign-in address once, whoever keeps what it gives.
+pub fn ask(
+    a: &Asks,
+    refresh: Option<&str>,
+    post: impl Fn(&str, Option<&str>) -> Answer,
+) -> Result<Given, No> {
+    let mut form = a.grant(refresh)?;
     // The client's name and secret go in a header, as every server must take
     // them (RFC 6749, 2.3.1); some only read them in the form.
     use base64::Engine as _;
@@ -295,26 +374,7 @@ pub fn token(
             said = again;
         }
     }
-    let new = read(said, &a.at)?;
-    let token = new.token.clone();
-    let next = new.refresh.filter(|_| a.refresh().is_some());
-    if let Some(r) = next.as_ref().filter(|r| Some(*r) != refresh.as_ref()) {
-        crate::redact::register_tenant_key("refresh token", r);
-        let done: Vec<_> = folders.iter().map(|f| keep(&name, r, f)).collect();
-        if !done.iter().any(Result::is_ok) {
-            let why = done.into_iter().find_map(Result::err);
-            let why = why.unwrap_or_else(|| "it has no folder".into());
-            eprintln!(
-                "leash: the sign-in at {} gave a new refresh token in place of the one it was sent, and it cannot be kept ({why}): once this process ends, somebody has to sign in again",
-                crate::net::hide(&a.at)
-            );
-        }
-    }
-    *held = Some(Held {
-        refresh: next.or(refresh),
-        ..new
-    });
-    Ok(token)
+    read(said, &a.at)
 }
 
 /// The service did not take this token: the next call asks for another.
@@ -326,7 +386,7 @@ pub fn forget(a: &Asks, token: &str) {
     }
 }
 
-fn read((status, body): (u16, String), at: &str) -> Result<Held, String> {
+fn read((status, body): (u16, String), at: &str) -> Result<Given, No> {
     let at = crate::net::hide(at);
     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     if status >= 300 {
@@ -335,7 +395,10 @@ fn read((status, body): (u16, String), at: &str) -> Result<Held, String> {
             (Some(e), None) => e.to_string(),
             _ => "it did not say why".into(),
         };
-        return Err(format!("HTTP {status} from the sign-in at {at}: {why}"));
+        return Err(No {
+            why: format!("HTTP {status} from the sign-in at {at}: {why}"),
+            code: v["error"].as_str().map(str::to_string),
+        });
     }
     let token = v["access_token"]
         .as_str()
@@ -345,20 +408,14 @@ fn read((status, body): (u16, String), at: &str) -> Result<Held, String> {
         if !kind.eq_ignore_ascii_case("bearer") {
             return Err(format!(
                 "the sign-in at {at} gave a token of the kind `{kind}`: only `Bearer` is sent"
-            ));
+            )
+            .into());
         }
     }
-    // Without a time, it is used for half an hour, or until it is refused.
-    let lasts = v["expires_in"]
-        .as_u64()
-        .or_else(|| v["expires_in"].as_str().and_then(|s| s.parse().ok()))
-        .unwrap_or(1800)
-        .min(86_400);
-    // Asked for again a minute early: a call that begins now ends with it.
-    let early = 60.min(lasts / 2);
-    Ok(Held {
+    let lasts = &v["expires_in"];
+    Ok(Given {
         token: token.to_string(),
-        until: Instant::now() + Duration::from_secs(lasts - early),
+        lasts: (lasts.as_u64()).or_else(|| lasts.as_str().and_then(|s| s.parse().ok())),
         refresh: v["refresh_token"].as_str().map(str::to_string),
     })
 }

@@ -658,7 +658,10 @@ impl<'a> Lister<'a, '_> {
                 Step::Keep(x) => self.push(key(x, STEP), false, x.label(), x.line),
                 Step::Stop(x) => self.push(key(x, STEP), false, format!("`{}`", x.said()), x.line),
                 Step::WaitHeld(w) => {
-                    let of = format!("wait until `{}`", w.cond_src);
+                    let of = match w.connect {
+                        Some(_) => format!("`{}`", w.cond_src),
+                        None => format!("wait until `{}`", w.cond_src),
+                    };
                     self.push(key(&**w, STEP), false, of.clone(), w.line);
                     let held = format!("{of}: it never held");
                     self.push(key(&**w, RECEIVED), true, held, w.line);

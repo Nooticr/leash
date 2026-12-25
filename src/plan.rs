@@ -634,8 +634,8 @@ fn steps(
                     "wait",
                     "wait    ",
                     match w.open {
-                        true => format!("until {}", w.cond_src),
-                        false => format!("until {}, at most {}", w.cond_src, w.timeout),
+                        true => w.awaited(),
+                        false => format!("{}, at most {}", w.awaited(), w.timeout),
                     },
                     depth,
                     w.line,

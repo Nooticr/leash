@@ -421,6 +421,7 @@ pub struct Feed<'a> {
     file: &'a File,
     wf: &'a Workflow,
     e: &'a Expose,
+    runs: std::path::PathBuf,
     journal: Tail,
     pieces: Option<Tail>,
     /// The events read, and those the reader had already.
@@ -448,6 +449,9 @@ impl<'a> Feed<'a> {
             file,
             wf,
             e,
+            runs: std::path::Path::new(path)
+                .parent()
+                .map_or_else(Default::default, |p| p.to_path_buf()),
             journal: Tail::new(path),
             pieces: (!e.streams.is_empty()).then(|| Tail::new(&format!("{path}.stream"))),
             n: 0,
@@ -492,9 +496,13 @@ impl<'a> Feed<'a> {
             let path = ev["path"].as_str().unwrap_or("");
             let mut shown = match had {
                 true => None,
-                false => {
-                    crate::endpoint::caller_event(self.file, &self.wf.name, self.e, &self.id, &ev)
-                }
+                false => crate::endpoint::caller_event(
+                    self.file,
+                    &self.wf.name,
+                    (self.e, &self.runs),
+                    &self.id,
+                    &ev,
+                ),
             };
             if let (true, Some(turn)) = (self.pieces.is_some(), Turn::over(&ev)) {
                 // All it wrote was kept before the turn was put on record: it

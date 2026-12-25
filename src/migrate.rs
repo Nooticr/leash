@@ -580,7 +580,7 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                 out.insert(format!("{addr}.{}{idx}", t.num), (t.name.clone(), t.def));
                 for w in &t.needs {
                     if let Step::WaitHeld(w) = w {
-                        let said = format!("wait until {}", w.cond_src);
+                        let said = w.shown();
                         out.insert(format!("{addr}.{}{idx}", w.num), (said, w.def));
                     }
                 }
@@ -628,10 +628,7 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
                 );
             }
             Step::WaitHeld(w) => {
-                out.insert(
-                    format!("{addr}.{}{idx}", w.num),
-                    (format!("wait until {}", w.cond_src), w.def),
-                );
+                out.insert(format!("{addr}.{}{idx}", w.num), (w.shown(), w.def));
             }
             Step::WaitSignal(w) => {
                 out.insert(

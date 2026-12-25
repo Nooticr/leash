@@ -947,6 +947,9 @@ impl Step {
                 out.extend(w.long.value_mut());
                 out.push(&mut w.cond);
                 out.extend(w.looks.iter_mut().filter_map(|l| l.key.as_mut()));
+                if let Some(why) = w.connect.as_mut().and_then(|c| c.why.as_mut()) {
+                    parts_mut(why, &mut out);
+                }
             }
             Step::Follow(f) => {
                 out.push(&mut f.until);
@@ -2051,6 +2054,10 @@ pub struct QueueRead {
 pub struct WaitHeld {
     pub cond: Expr,
     pub cond_src: String,
+    /// `connect calendar for user "To put it in your calendar." timeout 2d ->
+    /// done` waits so too: until that person is signed in at the service. What
+    /// it `looks` at is one connection, by the set and whose it is.
+    pub connect: Option<Connect>,
     /// What the condition reads of a queue or of a memory: each stands in
     /// `cond` as a name.
     pub looks: Vec<QueueRead>,
@@ -2064,6 +2071,33 @@ pub struct WaitHeld {
     pub line: usize,
     pub num: usize,
     pub def: u32,
+}
+
+impl WaitHeld {
+    /// As a message names it.
+    pub fn shown(&self) -> String {
+        match self.connect {
+            Some(_) => self.cond_src.clone(),
+            None => format!("wait until {}", self.cond_src),
+        }
+    }
+
+    /// The same beside the word `wait`, as a plan has it.
+    pub fn awaited(&self) -> String {
+        match self.connect {
+            Some(_) => format!("to {}", self.cond_src),
+            None => format!("until {}", self.cond_src),
+        }
+    }
+}
+
+/// What a `connect` says beside whom it asks.
+#[derive(Debug, Clone)]
+pub struct Connect {
+    /// The tool set whose calls act on the account.
+    pub set: String,
+    /// What it is for, as the person reads it.
+    pub why: Option<Vec<Part>>,
 }
 
 /// `follow get_pr(id: pr.id) -> now: Pr every 30m for 2d until now.checks ==
@@ -4138,6 +4172,18 @@ impl ItemHand {
     }
 }
 
+/// `given calendar for "u-7" not connected` and `connect calendar for "u-7"`,
+/// in a test.
+#[derive(Debug, Clone)]
+pub struct SignsLine {
+    pub set: String,
+    /// None: whoever is not named by another line.
+    pub who: Option<String>,
+    /// Whether they are signed in from now on.
+    pub is: bool,
+    pub line: usize,
+}
+
 /// `away "ana" until "2027-01-05" cover "ben"`, `away "ana" for 3d`, `back
 /// "ana"`, in a test.
 #[derive(Debug, Clone)]
@@ -4915,9 +4961,7 @@ impl Step {
                 w.line,
                 format!("wait for signal {} timeout 3d -> {}", w.signal, w.out_name),
             )),
-            Step::WaitHeld(w) if w.open => {
-                Some((w.line, format!("wait until {} timeout 3d", w.cond_src)))
-            }
+            Step::WaitHeld(w) if w.open => Some((w.line, format!("{} timeout 3d", w.shown()))),
             Step::Race(_) => None,
             // Nor does a branch wait for ever that another may stop.
             Step::Branches(b) => (b.list.iter().filter(|b| !b.stopped))
@@ -5044,7 +5088,7 @@ impl Step {
             Step::Wait(w) => format!("wait {}", w.time),
             Step::Emit(e) => format!("emit {}", e.signal),
             Step::WaitSignal(w) => format!("wait for signal {}", w.signal),
-            Step::WaitHeld(w) => format!("wait until {}", w.cond_src),
+            Step::WaitHeld(w) => w.shown(),
             Step::Follow(_) => "follow".into(),
             Step::Watch(w) => format!("watch {}", w.signal),
             Step::Post(p) => format!("post {}", p.metric),
@@ -5762,6 +5806,13 @@ pub struct OAuth {
     pub scopes: Vec<String>,
     pub audience: Option<String>,
     pub resource: Option<String>,
+    /// `account: per person`: each call acts on the account of the person it
+    /// is made for, who signs in once (`accounts.rs`).
+    pub each: bool,
+    /// Where people sign in, where no `issuer` says it.
+    pub authorize: Option<String>,
+    /// `client: register`: the program asks the sign-in for a name (RFC 7591).
+    pub registers: bool,
     pub line: usize,
 }
 
@@ -6524,6 +6575,9 @@ pub enum TestStep {
     /// `away "ana" cover "ben"`: while the run waits, or before it, somebody
     /// is away from now on.
     Away(Box<AwayLine>),
+    /// `given calendar for "u-7" not connected`, how things stand before the
+    /// run, and `connect calendar for "u-7"`, a person signing in meanwhile.
+    Signs(Box<SignsLine>),
     /// `webhook "/stripe" "invoice.paid" { ... }`: while the run waits, this
     /// call of another service arrives.
     Webhook(HookCall),
@@ -6662,24 +6716,25 @@ impl TestStep {
                 | TestStep::GivenQueue(..)
                 | TestStep::GivenHeld(..)
                 | TestStep::GivenRun(..)
-        )
+        ) || matches!(self, TestStep::Signs(s) if !s.is)
     }
 
     /// Whether it is something that happens as the test goes on, in the order
     /// written.
     pub fn is_moment(&self) -> bool {
-        matches!(
-            self,
-            TestStep::Answer(..)
-                | TestStep::AnswerQueued(..)
-                | TestStep::Always(..)
-                | TestStep::Later(..)
-                | TestStep::Signal(..)
-                | TestStep::ItemHand(..)
-                | TestStep::Away(..)
-                | TestStep::Webhook(..)
-                | TestStep::Cancel(..)
-        )
+        matches!(self, TestStep::Signs(s) if s.is)
+            || matches!(
+                self,
+                TestStep::Answer(..)
+                    | TestStep::AnswerQueued(..)
+                    | TestStep::Always(..)
+                    | TestStep::Later(..)
+                    | TestStep::Signal(..)
+                    | TestStep::ItemHand(..)
+                    | TestStep::Away(..)
+                    | TestStep::Webhook(..)
+                    | TestStep::Cancel(..)
+            )
     }
 
     /// The task, tool or judge it answers for, and whether it always does.

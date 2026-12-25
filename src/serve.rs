@@ -18,6 +18,8 @@
 //! A workflow that says `expose "/sdr" as visitor { ... }` is also reached
 //! at that path, by anyone the endpoint lets in: see `endpoint.rs`.
 
+pub(crate) mod accounts;
+
 use crate::a2a;
 use crate::ast::{Expose, Reply, Workflow};
 use crate::endpoint::{self, Incoming};
@@ -976,6 +978,11 @@ fn handle_front(front: &Arc<Front>, stream: Conn) -> std::io::Result<()> {
 
 fn front_request(front: &Arc<Front>, stream: Conn, mut req: Request) -> std::io::Result<()> {
     let first = front.members[0].1.clone();
+    let all: Vec<Arc<Server>> = front.members.iter().map(|(_, s)| s.clone()).collect();
+    let member = |name: &str| front.member(name).cloned();
+    if let Some(done) = accounts::door(&all, &member, &stream, &req) {
+        return done;
+    }
     if let Some(done) = operations(&stream, &req, &|r| own_ok(&first, r)) {
         return done;
     }
@@ -1212,6 +1219,9 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
         return Err("`LEASH_TOKEN_PREVIOUS` is the token being replaced, and there is no `LEASH_TOKEN` replacing it: set `LEASH_TOKEN` to the new one".into());
     }
     *lock(&PREVIOUS_TOKEN) = previous;
+    if programs.iter().any(|p| accounts::has(&p.file)) {
+        crate::accounts::can_keep()?;
+    }
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
         let host = host.trim_matches(['[', ']']);
@@ -1515,6 +1525,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             let board = std::path::Path::new(&server.runs).join("board.json");
             crate::serve_ops::show_figures(&server.me, board, team);
         }
+    }
+    if !addr.is_empty() {
+        accounts::known(server, addr);
     }
     // With no address, it is spoken to by the one who started it.
     let heard = is_default && !addr.is_empty();
@@ -3414,6 +3427,8 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
     if crate::until::waited_for(file) {
         let data = root.clone();
         std::thread::spawn(move || {
+            // Somebody signs in with `leash connect`, or at another server.
+            let people = accounts::has(&data.program.file);
             let mut seen: std::collections::HashMap<String, _> = Default::default();
             loop {
                 std::thread::sleep(Duration::from_secs(1));
@@ -3423,6 +3438,9 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
                 for server in all.iter().filter(some) {
                     let board = std::path::Path::new(&server.runs).join("board.json");
                     let moved = crate::board::moved_at(&board);
+                    let runs = std::path::Path::new(&server.runs);
+                    let who = people.then(|| crate::accounts::moved_at(runs)).flatten();
+                    let moved = (moved, who);
                     if seen.get(&server.tenant) != Some(&moved) {
                         look_at_data(server);
                     }
@@ -4152,6 +4170,11 @@ fn handle(server: &Arc<Server>, stream: Conn) -> std::io::Result<()> {
             if let Some(done) = operations(&stream, &req, &|r| own_ok(server, r)) {
                 return done;
             }
+            let member = |_: &str| Some(server.clone());
+            if let Some(done) = accounts::door(std::slice::from_ref(server), &member, &stream, &req)
+            {
+                return done;
+            }
             handle_request(server, stream, req)
         },
     )
@@ -4756,6 +4779,10 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             respond(&stream, status, &body)
         }
+        (_, ["accounts", rest @ ..]) if accounts::has(&server.program.file) => {
+            let (status, body) = accounts::route(server, &req, rest);
+            respond(&stream, status, &body)
+        }
         (_, ["once", ..]) => {
             let board =
                 crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
@@ -5143,6 +5170,7 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     // it finishes on unless a person moves it.
                     s["newest"] = json!(s["plan"] == server.program.plan);
                     s["newest_plan"] = json!(server.program.plan);
+                    accounts::links(server, &mut s);
                     respond(&stream, 200, &s)
                 }
                 Err(m) => respond(&stream, 404, &json!({"error": m})),
@@ -8888,6 +8916,7 @@ fn view_after(file: &crate::ast::File, path: &str, id: &str, e: &Expose, wait: D
         let v = endpoint::view(file, path, id, e)
             .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
         let asks = v["asks"].as_array().is_some_and(|a| !a.is_empty());
+        let asks = asks || a2a::signs_in(&v).next().is_some();
         let goes_on = v["state"] == "running" || v["state"] == "waiting" && !asks;
         if !goes_on || std::time::Instant::now() >= until {
             return v;
@@ -9635,16 +9664,20 @@ fn cancel_exposed(
     }
 }
 
+/// The address this server is told it is reached at, `LEASH_PUBLIC_URL`.
+fn public_url() -> Option<String> {
+    let url = std::env::var("LEASH_PUBLIC_URL").ok()?;
+    let url = url.trim().trim_end_matches('/');
+    (url.starts_with("https://") || url.starts_with("http://")).then(|| url.to_string())
+}
+
 /// The address this server is reached at, as its caller wrote it:
 /// `LEASH_PUBLIC_URL` where the server is told it, or the host the request
 /// names, over HTTPS when it came so, or when a proxy on this machine says
 /// it did.
 fn public_base(req: &Request) -> String {
-    if let Ok(url) = std::env::var("LEASH_PUBLIC_URL") {
-        let url = url.trim().trim_end_matches('/');
-        if url.starts_with("https://") || url.starts_with("http://") {
-            return url.to_string();
-        }
+    if let Some(url) = public_url() {
+        return url;
     }
     let by_proxy = req.peer.is_some_and(|ip| ip.is_loopback())
         && req

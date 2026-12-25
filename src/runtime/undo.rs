@@ -52,6 +52,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 with.insert(w.clone(), v.clone());
             }
         }
+        // What puts a call right is done on the account it was made on.
+        for (set, _) in crate::accounts::sets(self.file) {
+            if let Some(whose) = self.account_here(&format!("{}.", set.name)) {
+                with.insert(crate::accounts::key(&set.name), whose.into());
+            }
+        }
         self.emit(
             &a,
             &format!("{path}/undo{idx}"),

@@ -196,7 +196,7 @@ impl Place {
             );
         }
         let mut all = json!({"iss": self.url, "aud": asked["client_id"], "exp": now() + 300,
-            "nonce": asked["nonce"]});
+            "nonce": asked.get("nonce")});
         for (k, v) in claims.as_object().unwrap() {
             all[k] = v.clone();
         }
@@ -222,6 +222,24 @@ workflow desk(note: Text, person: Text, groups: List<Text> = []) -> Text {
   access { decide: [owner] }
   if note == "ask" { ask customer -> sure: Approval { label: "Sure?" } }
   return "{person} of {groups.join(",")}: {note}"
+}
+
+api diary {
+  url: "PLACE"
+  oauth { account: per person  issuer: "PLACE"  client: DIARY_CLIENT }
+  tool me() -> Text reads get "/me" "Whose diary it is."
+}
+
+workflow diary_of(person: Text) -> Text {
+  access { run: [customer] }
+  expose "/diary" as customer {
+    signed_in: LOGIN_URL for "desk-api"
+    claims: { person: "sub" }
+    page: yes { client: PAGE_CLIENT  secret: PAGE_SECRET  lasts: 2h }
+  }
+  connect diary for person timeout 1d
+  call me() -> whose: Text
+  return "{person} has {whose}"
 }
 
 workflow talk(message: Text, person: Text, thread: Text) -> Text {
@@ -259,7 +277,12 @@ fn started(name: &str, login: &str, env: &[(&str, &str)]) -> Served {
     let dir = std::env::temp_dir().join(format!("leash-pagesign-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.leash"), PROGRAM).unwrap();
+    // Where people sign in to their diary is written out in a program.
+    let at = match login.starts_with("http://") {
+        true => login,
+        false => "http://127.0.0.1:9",
+    };
+    std::fs::write(dir.join("main.leash"), PROGRAM.replace("PLACE", at)).unwrap();
     let port = support_port::free_port();
     let file = |n: &str| Stdio::from(std::fs::File::create(dir.join(n)).unwrap());
     let child = Command::new(env!("CARGO_BIN_EXE_leash"))
@@ -268,6 +291,7 @@ fn started(name: &str, login: &str, env: &[(&str, &str)]) -> Served {
         .env("LOGIN_URL", login)
         .env("PAGE_CLIENT", "desk-page")
         .env("PAGE_SECRET", "s&cret")
+        .env("DIARY_CLIENT", "diary")
         .env("LEASH_TOKEN", "the-owner")
         .env_remove("LEASH_PUBLIC_URL")
         .envs(env.iter().copied())
@@ -583,6 +607,7 @@ fn a_person_signs_in_on_the_page_and_out() {
             ("LOGIN_URL", place.url.as_str()),
             ("PAGE_CLIENT", "desk-page"),
             ("PAGE_SECRET", "s&cret"),
+            ("DIARY_CLIENT", "diary"),
         ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -950,4 +975,58 @@ fn a_place_that_came_back_is_believed_at_once() {
     let home = ana.signs_in(&place, &desk, json!({"sub": "u-1"}));
     assert_eq!(home.status, 303, "{}", s.log());
     assert_eq!(ana.calls("GET", &desk, None).status, 200);
+}
+
+/// A run begun on a page by somebody who is signed in there: the link to sign
+/// in to their diary is theirs, whoever else has it.
+#[test]
+fn a_link_to_sign_in_is_of_who_began_the_run() {
+    let place = place();
+    place.held.lock().unwrap().more = json!("the diary of ana");
+    let s = serve("own-link", &place.url, &[]);
+    let diary = format!("{}/diary", s.url);
+    let (mut ana, mut eve) = (Browser::default(), Browser::default());
+    ana.signs_in(&place, &diary, json!({"sub": "u-ana"}));
+    eve.signs_in(&place, &diary, json!({"sub": "u-eve"}));
+    let run = ana.calls("POST", &diary, Some(json!({"inputs": {}})));
+    let run = run.json();
+    let id = run["id"].as_str().unwrap_or_else(|| panic!("{run}"));
+    let its = format!("{diary}/runs/{id}");
+    let mut link = Value::Null;
+    for _ in 0..200 {
+        link = ana.calls("GET", &its, None).json()["connects"][0]["url"].clone();
+        if link.is_string() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let told = ana.calls("GET", &its, None).json();
+    let link = link
+        .as_str()
+        .unwrap_or_else(|| panic!("{told}"))
+        .to_string();
+    assert_eq!(eve.calls("GET", &its, None).status, 404);
+    // With the link in hand: neither somebody else, nor nobody in particular.
+    assert_eq!(eve.goes(&link).status, 403);
+    assert_eq!(Browser::default().goes(&link).status, 403);
+    let page = ana.goes(&link);
+    assert_eq!(page.status, 200, "{}", page.text);
+    let (_, on) = page.text.split_once("action=\"").unwrap();
+    let on = on.split('"').next().unwrap().replace("&amp;", "&");
+    let to = url::Url::parse(&link).unwrap().join(&on).unwrap();
+    let sent = ana.does("POST", to.as_str(), &[], None);
+    assert_eq!(sent.status, 303, "{}", sent.text);
+    let back = place.signs_in(&sent.to, json!({}));
+    // The way back is hers as well.
+    assert_eq!(eve.goes(&back).status, 400);
+    assert_eq!(ana.goes(&back).status, 200);
+    let mut said = Value::Null;
+    for _ in 0..500 {
+        said = ana.calls("GET", &its, None).json();
+        if said["state"] == "done" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(said["result"], r#"u-ana has "the diary of ana""#, "{said}");
 }

@@ -7287,6 +7287,11 @@ impl<'a> Typer<'a> {
                 let mut inner = scopes.clone();
                 inner.push(HashMap::new());
                 for l in &w.looks {
+                    if let (Some(key), Some(_)) = (&l.key, &w.connect) {
+                        self.subject(key, &format!("connect {} for ...", l.queue), scopes, w.line);
+                        bind(&mut inner, &l.bind, Some(Type::Bool), None);
+                        continue;
+                    }
                     if let (Some(key), Some(m)) = (&l.key, self.f.memory(&l.queue)) {
                         self.subject(key, &format!("{}(...)", l.queue), scopes, w.line);
                         let ty = Type::Optional(Box::new(m.ty.clone()));
@@ -7303,7 +7308,10 @@ impl<'a> Typer<'a> {
                     bind(&mut inner, &l.bind, Some(Type::Named(of.into())), None);
                 }
                 let cond = self.expr(&w.cond, &inner, &mut vec![], w.line);
-                self.boolean(&cond, w.line, &format!("`wait until {}`", w.cond_src));
+                self.boolean(&cond, w.line, &format!("`{}`", w.shown()));
+                if let Some(why) = w.connect.as_ref().and_then(|c| c.why.as_ref()) {
+                    self.parts(why, scopes, w.line);
+                }
                 if let Some(b) = &w.out_name {
                     bind(scopes, b, Some(Type::Bool), None);
                 }

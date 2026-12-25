@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod accounts;
 mod again;
 mod branches;
 mod call;
@@ -427,6 +428,8 @@ struct Guard<'g> {
     /// What the policy holds a call to: where it goes, what it is given.
     file: &'g File,
     fence: crate::data_policy::Fence,
+    /// Whose account each set acts on here, or why it cannot.
+    acting: HashMap<String, Result<Option<crate::host::Acting>, String>>,
 }
 
 impl Host for Guard<'_> {
@@ -483,7 +486,16 @@ impl Host for Guard<'_> {
         };
         let r = match own {
             Some(own) => own,
-            None => self.inner.tool(full, args),
+            None => match self.acting.get(full.split('.').next().unwrap_or("")) {
+                Some(Err(why)) => Err(why.clone()),
+                Some(Ok(of)) => {
+                    self.inner.on_account(of.as_ref());
+                    let r = self.inner.tool(full, args);
+                    self.inner.on_account(None);
+                    r
+                }
+                None => self.inner.tool(full, args),
+            },
         };
         *self.ms += began.elapsed().as_millis() as i64;
         *self.said = Some(r.clone());
@@ -3011,9 +3023,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"tool": full, "ok": false, "key": key, "result": why, "doubt": true})
                 }
                 Some(_pin) => {
+                    if let Some(whose) = call["account"].as_str() {
+                        self.acts_for(full.split('.').next().unwrap_or(""), whose);
+                    }
                     let said = self.tool_from(a, agent, full, args, key);
                     if let Some(Some(by)) = self.file.once_of(full) {
-                        if let Some(value) = crate::once::value_by(args, by) {
+                        if let Some(value) = self.once_value(full, args, by) {
                             let text = said.as_ref().map(expr::text);
                             let of = match &text {
                                 Ok(t) => Ok((t.as_str(), true)),
@@ -3272,6 +3287,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let mut ms = 0i64;
         let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+        let sets = crate::accounts::sets(self.file).map(|(e, _)| e.name.clone());
+        let acting = sets
+            .map(|set| (set.clone(), self.acting(&format!("{set}."))))
+            .collect();
         let mut guard = Guard {
             inner: &mut *self.host,
             root: self.file.root.as_deref(),
@@ -3283,6 +3302,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             keep,
             file: self.file,
             fence,
+            acting,
         };
         let out = expr::eval(e, &env, &[], &mut guard);
         // The time a check takes is the workflow's time too.
@@ -4319,6 +4339,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn bind(&mut self, name: &str, v: Value) {
+        // Whose account a block acted on ends with it.
+        if crate::accounts::is_key(name) {
+            return;
+        }
         self.scopes.last_mut().unwrap().insert(name.to_string(), v);
     }
 
@@ -4628,7 +4652,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// Returns whether the event is new to this run. A resumed run walks past
     /// events it already holds: observers, hooks and handlers see each once.
-    fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+    fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, mut data: Value) -> bool {
+        if let ("tool.called", Some(full)) = (kind, data["tool"].as_str()) {
+            if let Some(whose) = self.account_here(full) {
+                data["account"] = whose.into();
+            }
+        }
         let data = match self.unrecorded {
             true => crate::unrecorded::stripped(kind, data),
             false => data,
@@ -7923,6 +7952,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Result<Value, String> {
         let run = self.run_id.clone();
         self.host.called_from(&run, a, agent);
+        let acting = self.acting(full)?;
         if crate::ap2::covers(self.file, full) {
             let yes = self.yes_to(a, full, args);
             self.host.agreed(yes);
@@ -7935,7 +7965,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What was sent again before is of another call.
         self.host.resent();
         self.service_tried(a, full, key)?;
+        self.host.on_account(acting.as_ref());
         let answer = self.host.tool_keyed(full, args, key);
+        self.host.on_account(None);
         drop((race, whole));
         let failed = answer.as_ref().err().map(String::as_str);
         self.service_answered(a, full, key, failed);
@@ -9774,7 +9806,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     schema: expr::contract_schema(c, self.file),
                 },
                 _ => {
-                    let mut spec = self.host.tool_spec(&full);
+                    let mut spec = self.described_by_host(&full);
                     spec.name = short.clone();
                     spec
                 }

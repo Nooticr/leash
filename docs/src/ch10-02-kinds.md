@@ -133,8 +133,8 @@ main(name: Text = "Ana") {
 Each section is the cure for its kind:
 
 - **`transient`**: try again soon, a little later each time.
-- **`auth`**: no retry would help; ask the owner to reconnect, and let them
-  say `retry` once they have.
+- **`auth`**: no retry would help; ask the owner to reconnect (or the person, where it is
+  [an account of theirs](ch08-06-accounts.md)), and let them say `retry` once they have.
 - **`quota`**: wait an hour, then try once more.
 - everything else (`validation`, `capability`, `unavailable`, `output`,
   `other`): the plain `on fail`.

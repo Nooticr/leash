@@ -913,6 +913,8 @@ the collector asks for.
 | `GET /notes/{workflow}`, `PUT /notes/{workflow}/{name}` `{"value": …}`, `DELETE /notes/{workflow}[/{name}]` | the [notes](ch12-03-notes.md) of a workflow |
 | `GET /memory`, `GET`, `DELETE /memory/{name}/{subject}` | what a [memory](ch12-01-memory.md) holds of somebody |
 | `GET /once`, `DELETE /once/{tool}[/{value}]` | what is done [once by](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) an input |
+| `GET /accounts`, `POST /accounts/{tools}` `{"for", "minutes"}`, `DELETE /accounts/{tools}/{person}` | who signed in to which service [on their own account](ch08-06-accounts.md); a link for one to do so; and taken away, here and at the service |
+| `/connect/{ticket}`, `/connected` | where a person signs in to a service, and where they come back to |
 | `GET /follows` | the [watches](ch11-03-watchers.md) under way |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |

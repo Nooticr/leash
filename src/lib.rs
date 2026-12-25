@@ -8,6 +8,7 @@
 pub mod a2a;
 mod about;
 pub mod access;
+pub mod accounts;
 mod ag_ui;
 mod aim;
 pub mod aloud;
@@ -32,6 +33,7 @@ pub mod check;
 pub mod choice;
 mod cloudevents;
 pub mod code;
+pub mod connect;
 pub mod container;
 pub mod costs;
 pub mod coverage;

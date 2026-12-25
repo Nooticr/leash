@@ -130,6 +130,11 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
                     d["by"].as_str().unwrap_or("nobody named"),
                     short(&d["value"], 60)
                 ),
+                "until.waiting" if d["connect"].is_object() => format!(
+                    "waits for {} to sign in to {}",
+                    d["connect"]["for"].as_str().unwrap_or(""),
+                    d["connect"]["set"].as_str().unwrap_or("")
+                ),
                 "until.waiting" => {
                     format!("waits until {}", d["cond"].as_str().unwrap_or(""))
                 }

@@ -110,6 +110,7 @@ What to notice:
 | `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
 | `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
+| `connect` | act on a person's own account at a service from here on, once they have signed in there | [connect](#connect) |
 | `continue` | end the item of the loop under way and go on with the next | [break and continue](#break-and-continue) |
 | `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
@@ -2453,7 +2454,9 @@ api <name> {
              client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"]]
              [refresh: <VARIABLE> | user: <VARIABLE> password: <VARIABLE> | subject: <VARIABLE> [as <kind>] [actor: <VARIABLE> [as <kind>]]
               | grant: assertion [user: <VARIABLE>]]
-             [scopes: ["<scope>", ...]] [audience: "<service>"] [resource: "<address>"] }]
+             [scopes: ["<scope>", ...]] [audience: "<service>"] [resource: "<address>"] }
+   | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>"
+             client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
@@ -5010,6 +5013,37 @@ main(f: Fix) {
 ```
 
 [SPEC §6, Waiting until something holds](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-until-something-holds-wait-until)
+
+### connect
+
+```leash,fragment
+connect <set> for <person> ["<why>"] timeout <duration> [-> <name>]
+```
+
+**Meaning.** From here to the end of the block, the calls of `<set>` (an `api` or `tools` block whose `oauth` says `account: per person`) act on this
+person's own account at the service. The run waits until they have signed in, or until the timeout. `<name>` is `true`, or `false` when the time ran out; with
+no name, the step fails then. `<person>` is a text or a number, and not one that a stranger wrote. A call of the set with no `connect` before it is refused.
+
+**Example.**
+
+```leash
+use roles { member }
+
+api drive {
+  url: "https://api.drive.example.com"
+  oauth { account: per person  issuer: "https://login.drive.example.com"  client: DRIVE_ID  secret: DRIVE_SECRET }
+  tool files() -> List<Text> reads get "/files" "The names of their files."
+}
+
+main(user: Text) -> Int {
+  access { run: [member] }
+  connect drive for user "To count your files" timeout 1d
+  call files() -> all: List<Text>
+  return all.len
+}
+```
+
+[SPEC §3, On a person's own account](https://github.com/nooticr/leash/blob/main/SPEC.md#on-a-persons-own-account-account-per-person)
 
 ### wait for signal
 
@@ -8243,6 +8277,7 @@ never asked for.
 | `given name = value` | a context value, a team metric or a note, as the run begins |
 | `given id = "t-1"` | what `let id = uuid()` gives, or a `random`, a `run_id()` or a `run_version()`; a list for the ones made one after the other. One that no step made fails the test |
 | `given tool("value") = answer` | a tool done `once by` an input was done for that value before the run, with that answer |
+| `given <set> [for "<person>"] not connected`, `connect <set> for "<person>"` | nobody, or this person, is signed in to a service of [their own account](#connect) (unsaid, everybody is); and they sign in, from this line on |
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |

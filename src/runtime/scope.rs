@@ -798,8 +798,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ctx["duty"] = json!({"group": base, "seat": seat, "of": need.people,
                     "not_starter": need.not_starter, "starter": starter});
             }
+            let whose = match self.account_here(full) {
+                Some(whose) => {
+                    ctx["account"] = json!(whose);
+                    format!(" on the account of {whose}")
+                }
+                None => String::new(),
+            };
             let mut message = format!(
-                "Allow this call to {full}? {}{note}",
+                "Allow this call to {full}{whose}? {}{note}",
                 expr::short(args, 300)
             );
             if need.people > 1 {

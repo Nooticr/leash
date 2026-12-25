@@ -201,6 +201,9 @@ const DEEP: usize = 12;
 
 struct Taint<'f> {
     f: &'f File,
+    /// A value that says nothing (one of a few names) is followed as well:
+    /// it still chooses.
+    chooses: bool,
     /// The workflows' inputs: what comes in from outside, and from `run`.
     params: HashMap<(String, String), T>,
     /// What each signal has been said with, by an `emit` or a `watch`: what a
@@ -305,7 +308,10 @@ pub fn acts(c: &ApiTool) -> bool {
 }
 
 pub fn analyze(f: &File) -> Vec<String> {
-    let mut errs = if used(f) { run(f, false).0 } else { vec![] };
+    let mut errs = if signs_in(f) { whose(f) } else { vec![] };
+    if used(f) {
+        errs.extend(run(f, false).0);
+    }
     if private_used(f) || crate::data_policy::said(f) {
         errs.extend(leaks(f));
     }
@@ -319,22 +325,65 @@ pub fn analyze(f: &File) -> Vec<String> {
     errs
 }
 
+/// What the refusal of a `connect` for somebody an outsider named says.
+const ON_WHOSE: &str = "whose account the run acts on";
+
+/// Whether a run of the program acts on people's own accounts.
+fn signs_in(f: &File) -> bool {
+    f.tools
+        .iter()
+        .any(|e| e.oauth.as_ref().is_some_and(|o| o.each))
+}
+
+/// The program with every input a stranger fills marked untrusted: all of a
+/// workflow whose door is `open`, and of one people sign in to, those that
+/// are not read from who they are (`claims`), where `signed`.
+fn by_strangers(f: &File, signed: bool) -> Option<File> {
+    let mut g = f.clone();
+    let mut any = false;
+    for w in &mut g.workflows {
+        let doors = (w.body.exposes.iter()).chain(w.body.routes.iter().map(|r| &r.door));
+        let doors: Vec<_> = doors.cloned().collect();
+        let fills = |input: &str| {
+            let its = |d: &crate::ast::Expose| {
+                d.open || (signed && d.signed_in.is_some() && !d.knows(input))
+            };
+            doors.iter().any(its)
+        };
+        for p in w.params.iter_mut().filter(|p| !p.untrusted) {
+            if fills(&p.name) {
+                (p.untrusted, any) = (true, true);
+            }
+        }
+    }
+    any.then_some(g)
+}
+
+/// Every `connect` for somebody whom a stranger names: the run would act on
+/// the account of whomever they like. Whatever the type: a number, or one of
+/// a few names, chooses as well as a text does.
+fn whose(f: &File) -> Vec<String> {
+    let Some(g) = by_strangers(f, true) else {
+        return vec![];
+    };
+    let mut errs = run_as(&g, false, true).0;
+    errs.retain(|e| e.contains(ON_WHOSE));
+    for e in &mut errs {
+        *e = e.replace(
+            "marked untrusted",
+            "which whoever calls it writes as they like",
+        );
+    }
+    errs
+}
+
 /// Where what anyone may write reaches a tool that acts: the text a workflow
 /// is given at an address that is `open`, and that the program does not mark.
 /// Each with its line, for a program the compiler accepts.
 pub fn from_anyone(f: &File) -> Vec<(usize, String)> {
-    let mut g = f.clone();
-    let mut any = false;
-    for w in &mut g.workflows {
-        let open =
-            (w.body.exposes.iter().any(|e| e.open)) || w.body.routes.iter().any(|r| r.door.open);
-        for p in w.params.iter_mut().filter(|p| open && !p.untrusted) {
-            (p.untrusted, any) = (true, true);
-        }
-    }
-    if !any {
+    let Some(g) = by_strangers(f, false) else {
         return vec![];
-    }
+    };
     let parts = |e: String| {
         let (n, said) = e.strip_prefix("line ")?.split_once(": ")?;
         let said = said.split(". ").next()?;
@@ -359,8 +408,13 @@ pub fn from_anyone(f: &File) -> Vec<(usize, String)> {
 /// The pass over the program, following untrusted text (`private` false) or
 /// private data (`private` true): what it refuses, and what each task read.
 fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
+    run_as(f, private, false)
+}
+
+fn run_as(f: &File, private: bool, chooses: bool) -> (Vec<String>, Vec<Fact>) {
     let mut t = Taint {
         f,
+        chooses,
         params: HashMap::new(),
         signals: HashMap::new(),
         rets: HashMap::new(),
@@ -793,6 +847,7 @@ impl<'f> Taint<'f> {
             Type::Map(_) => false,
             Type::Tuple(parts) => parts.iter().all(|p| self.closed(p, depth + 1)),
             Type::Named(n) => match self.f.type_decl(n) {
+                Some(_) if self.chooses => false,
                 Some(d) if !d.choices.is_empty() => true,
                 Some(d) if !d.variants.is_empty() => d
                     .variants
@@ -2088,6 +2143,15 @@ impl<'f> Taint<'f> {
                 Step::Keep(k) => self.keep_step(k),
                 Step::WaitHeld(w) => {
                     self.line = w.line;
+                    if let (Some(_), Some(l)) = (&w.connect, w.looks.first()) {
+                        let v = l.key.as_ref().map(|k| self.ev(k, &mut vec![]));
+                        if let Some(o) = v.and_then(|v| self.whole(&v).origin()) {
+                            self.err(w.line, format!(
+                                "`{}`: {ON_WHOSE} is named by untrusted text ({o}), and text someone outside the program wrote must not choose it: name the person by who they signed in as (`signed_in ... claims: {{ user: \"sub\" }}`), or by the program's own values, or say why it is safe with `.vouch(\"...\")`",
+                                w.cond_src
+                            ));
+                        }
+                    }
                     if let Some(b) = &w.out_name {
                         let ty = Some(Type::Bool);
                         self.bind(b, V { ty, ..V::default() });

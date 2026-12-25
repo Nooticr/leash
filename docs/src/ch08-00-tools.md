@@ -44,6 +44,8 @@ This chapter has four sections:
   hosts the engine may speak to.
 - [Agents that buy](ch08-04-buying.md): shops, proof that a person agreed, services
   paid by the call, sign-ins, and payments abroad that wait for outside checks.
+- [On a person's own account](ch08-06-accounts.md): people who sign in to a service
+  once, and agents that act for each of them there.
 - [Agents that work together](ch08-05-together.md): what an agent brings to every
   task it does, a task that goes from one agent to another, and agents that talk
   with one of them leading.
