@@ -487,7 +487,11 @@ pub fn at_once(file: &File, workflow: &Workflow) -> bool {
                 | Step::Fail(..)
                 | Step::Say(_)
                 | Step::If(_)
-                | Step::For(For { more: None, .. })
+                | Step::For(For {
+                    more: None,
+                    again: None,
+                    ..
+                })
                 | Step::Repeat(_)
                 | Step::Parallel(..)
                 | Step::Branches(_)

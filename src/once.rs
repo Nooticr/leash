@@ -542,6 +542,115 @@ fn said(e: &Exposed, tools: &[(String, String)]) -> String {
     )
 }
 
+/// The calls that each try of a piece of work does anew (`try { ... } on
+/// fail { retry 2 }`, a `run` with one): they act, are not `once`, no `undo`
+/// right after them puts them right, and a step after them may fail.
+fn anew(f: &File) -> Vec<(usize, String)> {
+    struct Met<'f> {
+        call: &'f crate::ast::CallStep,
+        full: String,
+        undone: bool,
+        looped: bool,
+        /// How many steps that may fail were met before it.
+        nth: usize,
+    }
+    struct Walk<'f> {
+        f: &'f File,
+        met: Vec<Met<'f>>,
+        steps: usize,
+        within: Vec<&'f str>,
+    }
+    impl<'f> Walk<'f> {
+        fn steps(&mut self, list: &'f [Step], looped: bool) {
+            for (i, s) in list.iter().enumerate() {
+                match s {
+                    Step::Task(_) | Step::Ask(_) | Step::Ensure(..) | Step::Fail(_) => {
+                        self.steps += 1
+                    }
+                    Step::Call(c) => {
+                        self.steps += 1;
+                        let Some(full) = self.f.full_tool(&c.tool) else {
+                            continue;
+                        };
+                        let acts = match self.f.contract(&full) {
+                            Some(c) => crate::taint::acts(c),
+                            None => self.f.short_contract(&full).is_some_and(|(acts, _)| acts),
+                        };
+                        if acts && !self.f.is_once(&full) {
+                            self.met.push(Met {
+                                call: c,
+                                full,
+                                undone: matches!(list.get(i + 1), Some(Step::Undo(_))),
+                                looped,
+                                nth: self.steps,
+                            });
+                        }
+                    }
+                    Step::Run(r) if !r.background => {
+                        let of = self.f.workflow(&r.target);
+                        let of = of.filter(|w| !self.within.contains(&w.name.as_str()));
+                        if let Some(w) = of {
+                            self.within.push(&w.name);
+                            self.steps(&w.body.steps, looped);
+                            self.within.pop();
+                        }
+                    }
+                    Step::Undo(_) | Step::Workflow(_) => {}
+                    s => {
+                        let again = matches!(s, Step::Repeat(_))
+                            || matches!(s, Step::For(f) if f.again.is_none());
+                        for b in s.blocks() {
+                            self.steps(b, looped || again);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn look<'f>(f: &'f File, list: &'f [Step], out: &mut Vec<(usize, String)>) {
+        for s in list {
+            if let Step::For(p) = s {
+                let tries = |a: &Action| matches!(a, Action::Retry(n) if *n > 0);
+                let again = p.again.as_ref().filter(|a| {
+                    let of = |acts: &[Action]| acts.iter().any(tries);
+                    of(&a.acts) || crate::failure::sections(&a.acts).iter().any(|s| of(s.acts))
+                });
+                if again.is_some() {
+                    let mut w = Walk {
+                        f,
+                        met: vec![],
+                        steps: 0,
+                        within: vec![],
+                    };
+                    w.steps(&p.steps, false);
+                    let steps = w.steps;
+                    for m in w.met {
+                        if m.undone || !(m.looped || m.nth < steps) {
+                            continue;
+                        }
+                        let (what, line) = match p.held_run() {
+                            Some(r) => (format!("`run {}`", r.target), p.line),
+                            None => ("this `try`".to_string(), m.call.line),
+                        };
+                        out.push((line, format!(
+                            "{what} is played again when it fails (`retry`), and each try that comes to `call {}` does it anew: `{}` acts. What puts it right stands right after it, `undo {{ ... }}`; or write `once` in its contract, and a later try is given what it answered",
+                            m.call.tool, m.full
+                        )));
+                    }
+                }
+            }
+            s.blocks().into_iter().for_each(|b| look(f, b, out));
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        look(f, &w.body.steps, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// `retries idempotent only`: what the compiler refuses.
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let Some(at) = f.policy.iter().find_map(|p| match p {
@@ -551,6 +660,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
         return vec![];
     };
     let mut out = vec![];
+    for (line, why) in anew(f) {
+        out.push((
+            line,
+            format!("{why} (the policy says `retries idempotent only`, line {at})"),
+        ));
+    }
     for e in exposed(f) {
         if !e.tools.is_empty() {
             out.push((
@@ -589,5 +704,6 @@ pub fn warnings(f: &File) -> Vec<(usize, String)> {
         .into_iter()
         .filter(|e| !e.tools.is_empty())
         .map(|e| (e.line, said(&e, &e.tools)))
+        .chain(anew(f))
         .collect()
 }

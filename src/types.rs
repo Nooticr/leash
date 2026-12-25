@@ -2757,13 +2757,19 @@ impl<'a> Typer<'a> {
     }
 
     /// Whether these steps never reach what follows them: they end on a
-    /// `return`, a `fail`, a `break` or a `continue`, or on an `if` whose
-    /// two branches do.
+    /// `return`, a `fail`, a `break` or a `continue`, or on an `if` or a
+    /// `match` whose every branch does.
     fn leaves(steps: &[Step]) -> bool {
         match steps.last() {
             Some(Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_)) => true,
             Some(Step::Run(r)) => r.again,
             Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
+            // A `match`: what it looks at, and the `if`s it stands for.
+            Some(Step::Seq(list)) => Self::leaves(list),
+            // A `try` that is not gone on without.
+            Some(Step::For(f)) => {
+                f.again.as_ref().is_some_and(|a| !a.skips()) && Self::leaves(&f.steps)
+            }
             Some(s @ (Step::Hold(_) | Step::Race(_))) => s.blocks().into_iter().all(Self::leaves),
             Some(Step::Branches(b)) => {
                 let mut played = b.list.iter().filter(|b| !b.maybe);
@@ -5795,6 +5801,66 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// A piece of work that is played again when it fails, or gone on
+    /// without: what it gives, and what is known of how it went.
+    fn again(
+        &mut self,
+        f: &crate::ast::For,
+        a: &crate::ast::Again,
+        (made, mix): (Ty, Option<String>),
+        scopes: &mut Scopes,
+    ) {
+        self.actions(&a.acts, scopes, f.line);
+        match &f.bind {
+            Some(b) => {
+                let made = match a.skips() {
+                    true => made.map(|t| match t {
+                        Type::Optional(_) => t,
+                        t => Type::Optional(Box::new(t)),
+                    }),
+                    false => made,
+                };
+                bind(scopes, b, made, mix);
+            }
+            None if crate::ast::yields(&f.steps, false) => self.handed_on(vec![made], mix),
+            None => {}
+        }
+        if let (Some(w), true) = (&a.work, self.f.asked.contains(crate::work::WORK)) {
+            bind(scopes, w, Some(crate::work::ty()), None);
+        }
+    }
+
+    /// `fail "..."`, `fail <a failure>`.
+    fn fails(&mut self, x: &crate::ast::Fail, scopes: &Scopes) {
+        use crate::ast::Why;
+        match &x.why {
+            Why::Words(words, _, code) => {
+                self.parts(words, scopes, x.line);
+                if let Some(code) = code {
+                    self.parts(code, scopes, x.line);
+                }
+            }
+            Why::Failure(e) => {
+                let got = self.expr(e, scopes, &mut vec![], x.line);
+                let is = |t: &Type| matches!(t, Type::Named(n) if n == crate::failure::FAILURE);
+                let ok = match &got {
+                    Some(Type::Optional(t)) => is(t) || t.is_hole(),
+                    Some(t) => is(t),
+                    None => true,
+                };
+                if ok {
+                    return;
+                }
+                let got = got.as_ref().map(crate::expr::type_name).unwrap_or_default();
+                let hint = match got.as_str() {
+                    "Text" => "; a text stands between quotes: `fail \"{why}\"`",
+                    _ => "",
+                };
+                self.err(x.line, format!("`fail` takes why it fails, as words (`fail \"no stock of {{sku}}\"`) or as a `Failure` (`fail work(paid).failure`, `fail Failure {{ kind: \"quota\", reason: \"...\" }}`), and this is a {got}{hint}"));
+            }
+        }
+    }
+
     /// How long something lasts: a number of times a duration, or up to a
     /// moment. `what`: `it waits`, `the call may take`.
     fn lasts(&mut self, how: &Lasts, scopes: &Scopes, line: usize, what: &str) {
@@ -6918,13 +6984,17 @@ impl<'a> Typer<'a> {
                         bind(scopes, &f.var, item.clone(), over_mix.clone());
                         own.steps(&f.steps, scopes, out, wf);
                     });
+                if let Some(a) = &f.again {
+                    self.again(f, a, (made, yielded_mix), scopes);
+                    return;
+                }
                 let made = made.map(|t| Type::List(Box::new(t)));
                 if let Some(b) = &f.bind {
                     bind(scopes, b, made, yielded_mix);
                 }
                 // The items set aside: where each was, and why.
                 if let Some(b) = &f.isolated {
-                    bind(scopes, b, Some(set_aside(f.isolated_kind)), None);
+                    bind(scopes, b, Some(set_aside(f.isolated_with)), None);
                 }
             }
             Step::Race(r) => {
@@ -6943,7 +7013,7 @@ impl<'a> Typer<'a> {
                     None => self.handed_on(types, mix),
                 }
                 if let Some(b) = &r.isolated {
-                    bind(scopes, b, Some(set_aside(r.isolated_kind)), None);
+                    bind(scopes, b, Some(set_aside(r.isolated_with)), None);
                 }
             }
             Step::If(i) => {
@@ -7265,7 +7335,7 @@ impl<'a> Typer<'a> {
             }
             Step::Say(say) => self.parts(&say.text, scopes, say.line),
             Step::Wait(w) => self.lasts(&w.how, scopes, w.line, "it waits"),
-            Step::Fail(text, line) => self.parts(text, scopes, *line),
+            Step::Fail(x) => self.fails(x, scopes),
             Step::Call(c) => {
                 if let Some(acts) = &c.on_fail {
                     self.actions(acts, scopes, c.line);
@@ -7809,13 +7879,15 @@ fn handed_at_its_end(steps: &[Step]) -> Option<&str> {
 }
 
 /// What `isolated as lost` names: where each was in the list, why it failed
-/// and, `with kind`, how.
-fn set_aside(kind: bool) -> Type {
-    let mut parts = vec![Type::Int, Type::Text];
-    if kind {
-        parts.push(Type::Text);
-    }
-    Type::List(Box::new(Type::Tuple(parts)))
+/// and, `with kind`, how; or, `with failure`, all that is known of it.
+fn set_aside(with: crate::ast::Lost) -> Type {
+    use crate::ast::Lost;
+    let failure = || Type::Named(crate::failure::FAILURE.into());
+    Type::List(Box::new(Type::Tuple(match with {
+        Lost::Why => vec![Type::Int, Type::Text],
+        Lost::Kind => vec![Type::Int, Type::Text, Type::Text],
+        Lost::Failure => vec![Type::Int, failure()],
+    })))
 }
 
 /// Two different types that are each one of a few texts.

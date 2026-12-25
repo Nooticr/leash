@@ -212,6 +212,9 @@ impl Failure {
         if let Some(s) = self.status {
             d["status"] = s.into();
         }
+        if let Some(c) = code_of(&self.reason) {
+            d["code"] = c.into();
+        }
         if let Some(w) = self.wait_ms {
             d["wait_ms"] = w.into();
         }
@@ -220,6 +223,155 @@ impl Failure {
         }
         d
     }
+}
+
+/// The type of a failure as a value, and of its kind. The program has them
+/// where it names one, and where `work(...)` gives one.
+pub const FAILURE: &str = "Failure";
+pub const KIND: &str = "FailureKind";
+
+/// Among what a program reads (`File::asked`): `isolated as x with failure`.
+pub const ASKED: &str = "\u{b7}failure";
+
+/// The two types, where the program reads a failure.
+pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
+    use crate::ast::{Type, TypeDecl};
+    // (`work(x)` holds one.)
+    let theirs = |t: &&String| **t != crate::staff::WORKED;
+    if file.asked.iter().filter(theirs).next().is_none() {
+        return vec![];
+    }
+    if let Some(own) = (file.types.iter()).find(|t| [FAILURE, KIND].contains(&&*t.name)) {
+        return match own.line > 0 && file.asked.contains(ASKED) {
+            true => vec![format!(
+                "line {}: `{}` is the type of what `isolated ... with failure` gives, and this program has a type of that name: choose another",
+                own.line, own.name
+            )],
+            false => vec![],
+        };
+    }
+    let bare = |name: &str| TypeDecl {
+        name: name.to_string(),
+        params: vec![],
+        labels: vec![],
+        origin: None,
+        fields: vec![],
+        docs: vec![],
+        choices: vec![],
+        untrusted: vec![],
+        variants: vec![],
+        line: 0,
+    };
+    let maybe = |t: Type| Type::Optional(Box::new(t));
+    let all = [
+        (
+            "kind",
+            Type::Named(KIND.into()),
+            "which of the nine kinds it is",
+        ),
+        ("reason", Type::Text, "why, in words"),
+        (
+            "status",
+            maybe(Type::Int),
+            "the HTTP status the service gave; none without one",
+        ),
+        (
+            "code",
+            maybe(Type::Text),
+            "the name the service, or a `fail ... code \"...\"`, gave it; none without one",
+        ),
+        (
+            "tool",
+            maybe(Type::Text),
+            "the tool that failed: `shop.pay`; none for anything else",
+        ),
+        (
+            "step",
+            maybe(Type::Text),
+            "the step that failed, by its name; none for a `fail`",
+        ),
+    ];
+    file.types.push(TypeDecl {
+        choices: FailKind::ALL.iter().map(|k| k.name().into()).collect(),
+        ..bare(KIND)
+    });
+    file.types.push(TypeDecl {
+        docs: (all.iter())
+            .map(|(n, _, d)| (n.to_string(), d.to_string()))
+            .collect(),
+        fields: (all.into_iter())
+            .map(|(n, t, _)| (n.to_string(), t))
+            .collect(),
+        ..bare(FAILURE)
+    });
+    vec![]
+}
+
+/// That of a step, from the event that says it failed. `was`: what is known
+/// of its last attempt, where the event itself says no more than why.
+pub fn of_a_step(
+    d: &serde_json::Value,
+    e: &serde_json::Value,
+    was: &serde_json::Value,
+) -> serde_json::Value {
+    let mut f = d.clone();
+    for k in ["tool", "status", "code", "kind"] {
+        if f[k].is_null() && was.is_object() {
+            f[k] = was[k].clone();
+        }
+    }
+    let last = e["path"].as_str().unwrap_or("").rsplit('/').next();
+    f["step"] = last.unwrap_or("").split('[').next().into();
+    as_value(&f)
+}
+
+/// The name a service gives an error, in the answer that says it failed:
+/// `{"error": {"code": "card_declined"}}`, `{"code": "over_limit"}`,
+/// `{"error": "invalid_grant"}`, `{"type": "https://.../out-of-stock"}`.
+pub fn code_of(msg: &str) -> Option<String> {
+    use serde_json::Value;
+    status_of(msg)?;
+    let body = &msg[msg.find('{')?..];
+    let name = |v: &Value| match v {
+        Value::String(s) if !s.is_empty() && s.len() <= 200 && !s.contains(char::is_whitespace) => {
+            Some(s.clone())
+        }
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let whole = serde_json::Deserializer::from_str(body).into_iter::<Value>();
+    if let Some(Ok(v)) = whole.into_iter().next() {
+        let first = &v["errors"][0];
+        let at = [
+            &v["error"]["code"],
+            &v["code"],
+            &first["code"],
+            &v["error"],
+            &v["type"],
+        ];
+        return at.into_iter().find_map(name);
+    }
+    // Cut short: the first `"code": "..."` of what there is.
+    let rest = &body[body.find("\"code\"")? + 6..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    name(&Value::from(&rest[..rest.find('"')?]))
+}
+
+/// A failure as the program reads it, from the data a run holds it as.
+pub fn as_value(f: &serde_json::Value) -> serde_json::Value {
+    let text = |k: &str| match f[k].as_str() {
+        Some(s) if !s.is_empty() => serde_json::json!(s),
+        _ => serde_json::Value::Null,
+    };
+    serde_json::json!({
+        "kind": f["kind"].as_str().unwrap_or("other"),
+        "reason": f["reason"].as_str().unwrap_or(""),
+        "status": f["status"],
+        "code": text("code"),
+        "tool": text("tool"),
+        "step": text("step"),
+    })
 }
 
 /// Why something failed, or was stopped, as an `on fail` and an `undo` read it.
@@ -231,7 +383,14 @@ pub const STOPPED: &str = "stopped";
 
 /// The names an `on fail` message can read, besides the program's own. They
 /// give way to a program's own name of the same spelling.
-pub const NAMES: [&str; 5] = ["failure", "source", "failed_tool", "failure_status", REASON];
+pub const NAMES: [&str; 6] = [
+    "failure",
+    "source",
+    "failed_tool",
+    "failure_status",
+    "failure_code",
+    REASON,
+];
 
 /// What a hook's message reads of what happened: why the workflow failed or
 /// was stopped, once it has. Nothing has failed where the others are played.
@@ -517,6 +676,15 @@ pub fn sections(acts: &[Action]) -> Vec<Section<'_>> {
     out
 }
 
+/// A word that is no kind of failure.
+pub fn no_kind(name: &str, line: usize) -> String {
+    let hint = crate::check::near(name, FailKind::ALL.iter().map(|k| k.name()));
+    format!(
+        "line {line}: `{name}` is not a kind of failure{hint} (the kinds: {})",
+        FailKind::names()
+    )
+}
+
 /// What stands between `on fail` and its block: the kinds it is for, the
 /// condition, and the line.
 pub type Head = (Vec<FailKind>, usize, Option<Only>);
@@ -758,6 +926,7 @@ pub fn program_handles(file: &crate::ast::File, kind: FailKind) -> bool {
             let own = match s {
                 Step::Task(t) => t.on_fail.as_deref().is_some_and(|a| handles(a, kind)),
                 Step::Call(c) => c.on_fail.as_deref().is_some_and(|a| handles(a, kind)),
+                Step::For(f) => f.again.as_ref().is_some_and(|a| handles(&a.acts, kind)),
                 Step::Workflow(w) => workflow(&w.body, kind),
                 _ => false,
             };

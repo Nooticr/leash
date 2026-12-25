@@ -134,7 +134,12 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
             "`elif` is written `else if`",
         ),
         ("switch", "§switch§ n { }", "`match kind"),
-        ("try", "§try§ { say \"x\" }", "`on fail { ... }`"),
+        ("try", "§try§ { say \"x\" }", "on fail { skip }`"),
+        (
+            "catch",
+            "try { say \"x\" } §catch§ { say \"y\" }",
+            "`work(paid).failure` is what failed",
+        ),
         ("throw", "§throw§ \"x\"", "`fail \"why\"` ends the run"),
         ("assert", "§assert§ n > 0", "`ensure n > 0 else"),
         (
@@ -163,12 +168,12 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         (
             "and",
             "if n > 0 §and§ late { say \"x\" }",
-            "`and` is written `&&`",
+            "joined by `&&`, not `and`",
         ),
         (
             "or",
             "if n > 0 §or§ late { say \"x\" }",
-            "`or` is written `||`",
+            "joined by `||`, not `or`",
         ),
         (
             "and-in-a-list",
@@ -190,7 +195,7 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         (
             "and-in-a-task",
             "agent: helper\n  task t -> r: Text { goal: \"g\"  ensure r.words > 3 §and§ r.words < 9 }",
-            "`and` is written `&&`",
+            "joined by `&&`, not `and`",
         ),
         ("is", "if n §is§ 3 { say \"x\" }", "compared with `==`"),
         ("equal", "if n §=§ 3 { say \"x\" }", "compared with `==`"),
@@ -270,7 +275,7 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         (
             "one-and",
             "if late §&§ late { say \"x\" }",
-            "and is written `&&`",
+            "`&&`",
         ),
         ("caret", "let y = n §^§ 2", "a power is `n.pow(2)`"),
         ("dollar", "say §$§n", "read by its name alone"),

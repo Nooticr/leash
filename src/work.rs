@@ -124,6 +124,12 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
             }
         })
     }
+    fn a_run(steps: &[Step], name: &str) -> bool {
+        steps.iter().any(|s| match s {
+            Step::Run(r) => r.out_name == name,
+            s => s.blocks().into_iter().any(|b| a_run(b, name)),
+        })
+    }
     let said =
         format!("`work({name})` is what was done for `{name}`, a task, a call or a question");
     let here = called(file, workflow);
@@ -133,6 +139,9 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
         ),
         Some(false) => format!(
             "{said}: it is read in the steps after that one, and not before, beside or inside it"
+        ),
+        None if here.is_some_and(|w| a_run(&w.body.steps, name)) => format!(
+            "`work({name})` says how a `run` went where the `run` says what is done when it fails: `run ...(...) -> {name} {{ on fail {{ skip }} }}`. Without one, a workflow that fails ends this one too, and nothing below it is played"
         ),
         None => {
             let mut names = vec![];
@@ -162,7 +171,14 @@ pub fn refused(file: &File, workflow: &str, name: &str) -> String {
 pub fn derive_types(file: &mut File) -> Vec<String> {
     // Named by the program (`calls: List<TaskCall>`), and read of no task:
     // they may be types of its own.
-    let ours = [WORK, CALL, ANSWER];
+    let ours = [
+        WORK,
+        CALL,
+        ANSWER,
+        crate::failure::FAILURE,
+        crate::failure::KIND,
+        crate::failure::ASKED,
+    ];
     let own = |t: &TypeDecl| ours.contains(&t.name.as_str()) && t.line > 0;
     let theirs = |t: &&String| **t != crate::staff::WORKED;
     let mut asked = file.asked.iter().filter(theirs).peekable();
@@ -174,7 +190,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     let mut wrong = vec![];
     let field = |n: &str, t: Type| (n.to_string(), t);
     let doc = |n: &str, d: &str| (n.to_string(), d.to_string());
-    let made = [
+    let mut made = [
         (
             WORK,
             vec![
@@ -252,6 +268,16 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             ],
         ),
     ];
+    // A program with a `Failure` of its own reads why in words.
+    let known = |t: &TypeDecl| t.name == crate::failure::FAILURE && t.line == 0;
+    if file.types.iter().any(known) {
+        let its = Type::Optional(Box::new(Type::Named(crate::failure::FAILURE.into())));
+        made[0].1.push(field("failure", its));
+        made[0].2.push(doc(
+            "failure",
+            "the same failure in its parts: its kind, its words, the status and the code the service gave; none when it gave its result",
+        ));
+    }
     wrong.extend(declare(file, made.into(), "work(...)"));
     wrong
 }
@@ -460,6 +486,8 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let mut turns = 0;
     let (mut tokens_in, mut tokens_out) = (0, 0);
     let mut failed = Value::Null;
+    // The same in its parts.
+    let mut failure = Value::Null;
     let mut by = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
@@ -579,6 +607,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             }
             "task.attempt_failed" | "task.failed" | "call.failed" => {
                 failed = json!(words(&d["reason"]));
+                failure = crate::failure::of_a_step(d, e, &failure);
                 if e["kind"] == "call.failed" {
                     tried = tried.max(d["attempt"].as_u64().unwrap_or(1));
                 }
@@ -586,9 +615,11 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
             // Gone on without: it ended, and gave nothing.
             "task.done" | "call.done" if d["skipped"].is_string() => {
                 failed = d["skipped"].clone();
+                failure["reason"] = failed.clone();
             }
             "task.done" | "task.reused" | "call.done" => {
                 failed = Value::Null;
+                failure = Value::Null;
                 // Made by an agent in an earlier run; or a person gave it in
                 // the agent's place.
                 if e["kind"] == "task.reused" {
@@ -608,8 +639,20 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     }
     let called = called_as_kept(&calls);
     json!({"so_far": so_far, "calls": calls, "called": called, "log": log.join("\n"),
-        "failed": failed, "attempts": tried.saturating_sub(handed_on), "turns": turns,
+        "failed": failed, "failure": failure, "attempts": tried.saturating_sub(handed_on), "turns": turns,
         "tokens_in": tokens_in, "tokens_out": tokens_out, "by": by})
+}
+
+/// The same of a piece of work of several steps (a `run`, a `try`) that was
+/// tried so often: `failed`, what the last try failed on, if it did.
+pub fn of_a_piece(tries: u32, failed: Option<&Value>) -> Value {
+    let mut work = read_whole([]);
+    work["attempts"] = json!(tries);
+    if let Some(f) = failed {
+        work["failed"] = f["reason"].clone();
+        work["failure"] = crate::failure::as_value(f);
+    }
+    work
 }
 
 /// The agent an event names, as a value: with what it was given, if anything.

@@ -84,7 +84,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The steps of an item of a loop: one that fails in an `isolated` loop is
     /// undone alone, before it is set aside.
     pub(super) fn item_steps(&mut self, f: &'a For, addr: &str, path: &str, idx: &str) -> R<Flow> {
-        if f.isolated.is_none() {
+        if !f.apart() {
             return self.steps(&f.steps, addr, path, idx);
         }
         // The loop ended without it: what it did is read back, for the notes

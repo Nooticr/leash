@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 177] = [
+pub const EVENT_KINDS: [&str; 178] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -323,6 +323,7 @@ pub const EVENT_KINDS: [&str; 177] = [
     "race.failed",
     "race.settled",
     "way.failed",
+    "tries.spent",
     "turn.dropped",
     "context.trimmed",
     "item.ended",
@@ -4017,6 +4018,7 @@ impl<'a> Checker<'a> {
                 Step::For(f) => {
                     out.extend(f.bind.clone());
                     out.extend(f.isolated.clone());
+                    out.extend(f.again.as_ref().and_then(|a| a.work.clone()));
                     out.insert(f.var.clone());
                 }
                 Step::If(i) => out.extend(i.bind.clone()),
@@ -6049,6 +6051,32 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What is done when a piece of work of several steps fails (`run x() ->
+    /// r { on fail { ... } }`, `try { ... } on fail { ... }`).
+    fn piece_policy(&mut self, f: &crate::ast::For, all: &[Action]) {
+        let what = match f.held_run() {
+            Some(r) => format!("`run {}`", r.target),
+            None => "this `try`".to_string(),
+        };
+        for a in all {
+            let word = match a {
+                Action::Escalate(_) => "`escalate to` hands one task to another agent, and is of that task's `on fail`",
+                Action::Ask(..) => "`ask` is of a task's `on fail`: write `skip`, and ask in an `if` after it",
+                Action::InPlace => "`in place` is of a task's `on fail`: all of this is played again from its first step",
+                _ => continue,
+            };
+            self.err(f.line, format!("the `on fail` of {what}: {word}"));
+            return;
+        }
+        let plain = crate::failure::plain(all);
+        if !plain.is_empty() || all.is_empty() {
+            self.kind_policy(None, plain, f.line);
+        }
+        for s in crate::failure::sections(all) {
+            self.kind_policy(Some(&s), s.acts, s.line);
+        }
+    }
+
     /// What a `call` does when its tool fails: tried again, who is told, and
     /// whether the workflow goes on without it. The sections for a kind are
     /// those of a task; the plain part holds back its retries too, since no
@@ -6085,6 +6113,40 @@ impl<'a> Checker<'a> {
         if crate::failure::skips(all) && !c.unread() && !matches!(c.out_type, Type::Optional(_)) {
             let ty = crate::expr::type_name(&c.out_type);
             self.err(c.line, format!("{what} is gone on without where it says `skip`, and its value is `none` then: make its type `{ty}?`"));
+        }
+    }
+
+    fn piece(
+        &mut self,
+        f: &'a crate::ast::For,
+        a: &'a crate::ast::Again,
+        scopes: &mut Scopes,
+        inh: &Inherited<'a>,
+    ) {
+        self.piece_policy(f, &a.acts);
+        self.words(
+            &a.acts,
+            scopes,
+            f.line,
+            "an `on fail` reads what the steps before it made, and not what is made inside: that is gone when it fails",
+            &crate::failure::NAMES,
+        );
+        scopes.push(HashSet::from([f.var.clone()]));
+        self.leave.push(Some("a `try`: its steps are one piece of work, which is done or fails: leave the loop after it, by what it gave"));
+        self.steps(&f.steps, scopes, inh, true);
+        self.leave.pop();
+        scopes.pop();
+        if f.bind.is_some() && !crate::ast::yields(&f.steps, false) {
+            self.err(
+                f.line,
+                "this `try` is assigned to a name but never yields: `yield` what it gives, or `yield true`, to know by its name whether it was done".into(),
+            );
+        }
+        if let Some(b) = &f.bind {
+            self.bind(scopes, b, f.line);
+        }
+        if let Some(w) = &a.work {
+            self.bind(scopes, w, f.line);
         }
     }
 
@@ -7163,7 +7225,15 @@ impl<'a> Checker<'a> {
                     self.names(&w.value, &inner, &mut vec![], w.line);
                     self.bind(scopes, "sent", w.line);
                 }
-                Step::Fail(text, line) => self.parts(text, scopes, *line),
+                Step::Fail(x) => match &x.why {
+                    crate::ast::Why::Words(words, _, code) => {
+                        self.parts(words, scopes, x.line);
+                        if let Some(code) = code {
+                            self.parts(code, scopes, x.line);
+                        }
+                    }
+                    crate::ast::Why::Failure(e) => self.names(e, scopes, &mut vec![], x.line),
+                },
                 Step::Call(c) => {
                     if crate::made::NAMES.contains(&c.tool.as_str())
                         && self
@@ -7681,6 +7751,10 @@ impl<'a> Checker<'a> {
                         }
                         Some(Width::Of(e, _)) => self.names(e, scopes, &mut vec![], f.line),
                         _ => {}
+                    }
+                    if let Some(a) = &f.again {
+                        self.piece(f, a, scopes, inh);
+                        continue;
                     }
                     self.not_a_global(&f.var, f.line);
                     if let Some(m) = &f.more {

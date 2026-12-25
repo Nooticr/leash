@@ -1882,6 +1882,42 @@ impl<'f> Taint<'f> {
         self.met.join(&before);
     }
 
+    /// A piece of work with an `on fail` of its own: what it gives, and why
+    /// it failed, for `work(...)`.
+    fn again(
+        &mut self,
+        f: &crate::ast::For,
+        a: &crate::ast::Again,
+        ret: &mut T,
+        yields: &mut Option<V>,
+    ) {
+        let before = std::mem::take(&mut self.met);
+        let mut acc = f.bind.as_ref().map(|_| V::default());
+        match acc.is_some() {
+            true => self.steps(&f.steps, ret, &mut acc),
+            false => self.steps(&f.steps, ret, yields),
+        }
+        if let Some(w) = &a.work {
+            let t = Self::why_failed("why it failed", &self.met);
+            let ty = Some(crate::work::ty());
+            self.bind(w, V { t, ty });
+        }
+        self.met.join(&before);
+        if let (Some(name), Some(v)) = (&f.bind, acc) {
+            let maybe = |t: Type| match (t, a.skips()) {
+                (t @ Type::Optional(_), _) | (t, false) => t,
+                (t, true) => Type::Optional(Box::new(t)),
+            };
+            self.bind(
+                name,
+                V {
+                    t: v.t,
+                    ty: v.ty.map(maybe),
+                },
+            );
+        }
+    }
+
     fn body(&mut self, b: &Body, ret: &mut T, yields: &mut Option<V>) {
         let mark = self.ambient.len();
         let performer = match b.agents.first() {
@@ -2058,6 +2094,10 @@ impl<'f> Taint<'f> {
                         one.t.join(&t);
                     }
                     self.bind(&f.var, one);
+                    if let Some(a) = &f.again {
+                        self.again(f, a, ret, yields);
+                        continue;
+                    }
                     let mut acc = f.bind.as_ref().map(|_| V::default());
                     self.set_aside(&f.isolated, |t| t.steps(&f.steps, ret, &mut acc));
                     if let (Some(name), Some(acc)) = (&f.bind, acc) {
@@ -2189,9 +2229,18 @@ impl<'f> Taint<'f> {
                     };
                     self.bind(&u.name, v)
                 }
-                Step::Fail(parts, _) => {
+                Step::Fail(x) => {
+                    self.line = x.line;
                     let mut t = T::default();
-                    self.reads(parts, &mut t);
+                    match &x.why {
+                        crate::ast::Why::Words(words, _, code) => {
+                            self.reads(words, &mut t);
+                            if let Some(code) = code {
+                                self.reads(code, &mut t);
+                            }
+                        }
+                        crate::ast::Why::Failure(e) => t = self.ev(e, &mut vec![]).t,
+                    }
                     self.may_fail_with(&t);
                 }
                 // What it says when it does not hold is why the run failed.

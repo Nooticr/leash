@@ -379,7 +379,7 @@ test "t" { run main()  expect result == "café 😀 \{x\}"  expect result.len ==
 fn a_habit_is_met_with_the_form_that_is_written_here() {
     refused(
         "main(n: Int) -> Int { require n > 0 and n < 9 else \"no\"  return n }",
-        "`and` is written `&&`",
+        "joined by `&&`, not `and`",
     );
     let tool = "use roles { owner }\napi a { url: \"https://a.example\"  @ tool t() -> Text once post \"/\" \"T.\" }\n";
     let call = |c: &str| {

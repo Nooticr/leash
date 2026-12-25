@@ -720,6 +720,7 @@ fn read(path: &str) -> Report {
     );
     // The type of a turn of each session, before anything reads a type.
     let mut linked = crate::memory::derive_types(&mut file);
+    linked.extend(crate::failure::derive_types(&mut file));
     linked.extend(crate::work::derive_types(&mut file));
     linked.extend(crate::endpoint::derive_types(&mut file));
     linked.extend(crate::others::derive_types(&mut file));

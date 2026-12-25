@@ -116,12 +116,15 @@ fn steps<'a>(
                 flush(depth, notes, out);
                 workflow(file, w, policy, agent, depth, out);
             }
-            Step::For(f) if f.run_or_none().is_some() => {
-                let (r, name) = f.run_or_none().expect("just looked at");
+            Step::For(f) if f.again.is_some() => {
                 flush(depth, notes, out);
-                out.push(format!("{pad}run {}", r.target));
-                out.push(format!("{pad}    when it fails, what it did is undone as it says, its own `on fail` is played, and the"));
-                out.push(format!("{pad}    run goes on without it: `{name}` is none, and `work({name}).failed` says why"));
+                out.push(format!("{pad}{}", f.called()));
+                out.extend(piece(f).into_iter().map(|l| format!("{pad}    {l}")));
+                if f.held_run().is_none() {
+                    let mut inner = vec![];
+                    steps(file, &f.steps, agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
             }
             Step::For(f) => {
                 flush(depth, notes, out);
@@ -674,6 +677,30 @@ fn when_it_fails(file: &File, by: Option<&str>, around: &[Level]) -> String {
         }
     }
     text
+}
+
+/// What plays when a piece of work of several steps fails.
+fn piece(f: &crate::ast::For) -> Vec<String> {
+    let Some(a) = &f.again else {
+        return vec![];
+    };
+    let mut out =
+        vec!["when it fails, what it did is undone as its `undo`s say, and then:".to_string()];
+    let plain = crate::failure::plain(&a.acts);
+    let mut said: Vec<String> = vec![];
+    if !plain.is_empty() {
+        said.push(said_plain(plain));
+    }
+    for s in crate::failure::sections(&a.acts) {
+        said.push(format!("`{}`: {}", s.head(), said_kind(s.acts)));
+    }
+    out.push(said.join("; "));
+    if let (true, Some(name)) = (a.skips(), f.bind.as_ref().filter(|_| a.work.is_some())) {
+        out.push(format!(
+            "gone on without, `{name}` is none, and `work({name}).failure` says why"
+        ));
+    }
+    out
 }
 
 fn said_kind(sect: &[Action]) -> String {

@@ -10281,7 +10281,7 @@ workflow main(free: Text = "bug") -> Text {{
     );
     refused(
         &src("  let k: Kind = free\n  call route(kind: k, all: [k] + [free]) -> r: Text"),
-        "is a text, where a Kind is expected",
+        "holds a text, where a Kind is expected",
     );
 }
 

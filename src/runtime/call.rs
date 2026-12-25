@@ -221,9 +221,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let value = crate::once::value_by(&args, by)?;
             Some(json!({ by: value }))
         });
+        // Sent by an earlier try of the steps it is part of.
+        let before = self.before(a, &full, &args);
+        let own = match &before {
+            Some(tries::Before::Unsure(key)) if !key.is_empty() => key.clone(),
+            _ => call_key(self.asks_as(a), a, &full, &args, 0),
+        };
         let its = match once {
             Some(of) => call_key(&self.run_id, "once", &full, &of, 0),
-            None => call_key(self.asks_as(a), a, &full, &args, 0),
+            None => own.clone(),
         };
         let out = self.on_its_way(None, &full, &args, &its);
         if lost && out.as_ref().is_none_or(|c| c["acts"] != true) {
@@ -290,6 +296,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         "answer": expr::short(&Value::from(answer.clone()), 400)}),
                 );
                 found = Some(answer);
+            } else if let Some(tries::Before::Done { key, answer }) = &before {
+                self.emit(
+                    a,
+                    p,
+                    "once.found",
+                    n,
+                    json!({"tool": full, "args": args, "key": key, "attempt": n,
+                        "answer": expr::short(answer, 400)}),
+                );
+                let d = json!({"output": answer, "def": c.def, "once": true});
+                self.emit(a, p, "call.done", 0, d);
+                return Ok(Ok(answer.clone()));
             }
         }
         if let Some(answer) = found {
@@ -317,7 +335,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // who calls them.
         let moment = match &once_key {
             Some((k, _, _)) if !k.is_empty() => k.clone(),
-            _ => call_key(self.asks_as(a), a, &full, &args, 0),
+            _ => own,
         };
         self.stamp(a, p, &moment, &full, None);
         if let Some(src) = self.gate(&full, None) {
@@ -596,7 +614,7 @@ fn no_way(full: &str, why: &str) -> Failure {
     f
 }
 
-const NO_WAY: &str = "blocked by egress: ";
+pub(super) const NO_WAY: &str = "blocked by egress: ";
 
 /// What a `call` step says when it was not let through: that nobody answered,
 /// or that a person refused it, and why.

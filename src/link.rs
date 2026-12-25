@@ -236,6 +236,8 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             Step::For(f) => {
                 out.extend(f.bind.clone().map(|n| (n, None)));
                 out.extend(f.isolated.clone().map(|n| (n, None)));
+                let work = f.again.as_ref().and_then(|a| a.work.clone());
+                out.extend(work.map(|n| (n, None)));
             }
             Step::If(i) => out.extend(i.bind.clone().map(|n| (n, None))),
             Step::Race(r) => {
@@ -303,6 +305,7 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
                 out.insert(f.var.clone());
                 out.extend(f.bind.clone());
                 out.extend(f.isolated.clone());
+                out.extend(f.again.as_ref().and_then(|a| a.work.clone()));
             }
             Step::If(i) => out.extend(i.bind.clone()),
             Step::Branches(b) => {

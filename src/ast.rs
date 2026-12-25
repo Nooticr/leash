@@ -869,6 +869,9 @@ impl Step {
                         out.push(e);
                     }
                 }
+                if let Some(a) = &mut f.again {
+                    actions_mut(&mut a.acts, &mut out);
+                }
             }
             Step::If(i) => out.push(&mut i.cond),
             Step::Repeat(r) => {
@@ -888,7 +891,15 @@ impl Step {
                 }
             }
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
-            Step::Fail(parts, _) => parts_mut(parts, &mut out),
+            Step::Fail(f) => match &mut f.why {
+                Why::Words(parts, _, code) => {
+                    parts_mut(parts, &mut out);
+                    if let Some(code) = code {
+                        parts_mut(code, &mut out);
+                    }
+                }
+                Why::Failure(e) => out.push(e),
+            },
             Step::Emit(e) => out.push(&mut e.value),
             Step::WaitSignal(w) => {
                 out.extend(w.long.value_mut());
@@ -3946,9 +3957,11 @@ pub struct For {
     /// `isolated as name`: an item that fails is set aside instead of
     /// failing the loop; `name` is given the list of (position, reason).
     pub isolated: Option<String>,
-    /// `isolated as lost with kind`: each item set aside carries the kind of
-    /// its failure as a third value, (position, reason, kind).
-    pub isolated_kind: bool,
+    /// What each item set aside carries.
+    pub isolated_with: Lost,
+    /// It is no loop: its steps are one piece of work, played again as this
+    /// says when they fail.
+    pub again: Option<Again>,
     /// When an `isolated` loop stops setting failures aside and fails
     /// itself (`trip 5`, `trip 50%`, `trip never`).
     pub trip: Trip,
@@ -3972,18 +3985,62 @@ pub struct For {
     pub def: u32,
 }
 
+/// What `isolated as lost` tells of each item it set aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// (position, reason)
+    Why,
+    /// `with kind`: (position, reason, kind)
+    Kind,
+    /// `with failure`: (position, failure), a `Failure`.
+    Failure,
+}
+
+/// `run review(x) -> r { on fail { ... } }`, `r = try { ... } on fail { ... }`:
+/// what is done when a piece of work of several steps fails. What it had
+/// done is put right by its own `undo`s, then all of it is played again, or
+/// the run goes on without it, or ends. It is a `For` that counts its tries.
+#[derive(Debug, Clone)]
+pub struct Again {
+    pub acts: Vec<Action>,
+    /// What stands for `work(r)`: a name no program can write.
+    pub work: Option<String>,
+}
+
+/// The name `work(r)` is kept under, for the result `r` of such a piece.
+pub fn work_name(out: &str) -> String {
+    format!("_{out}_work")
+}
+
+impl Again {
+    /// Whether the run may go on without it, its value `none`.
+    pub fn skips(&self) -> bool {
+        crate::failure::skips(&self.acts)
+    }
+}
+
 impl For {
-    /// The workflow and the name of its result, where this loop stands for
-    /// `run review(x) -> r { on fail { skip } }`.
-    pub fn run_or_none(&self) -> Option<(&Run, &str)> {
-        let out = self.isolated.as_deref()?.strip_prefix('_')?;
-        let out = out.strip_suffix("_lost")?;
-        let given = self.bind.as_deref()?.strip_prefix('_')?;
-        match self.steps.first() {
-            Some(Step::Run(r)) if self.var == "_" && given.strip_suffix("_given") == Some(out) => {
-                Some((r, out))
-            }
+    /// The workflow it runs, where it stands for `run review(x) -> r { on
+    /// fail { ... } }`; none for a `try`.
+    pub fn held_run(&self) -> Option<&Run> {
+        match (self.steps.first(), &self.again) {
+            (Some(Step::Run(r)), Some(_)) if r.out_name.starts_with('_') => Some(r),
             _ => None,
+        }
+    }
+
+    /// Whether a failure of its steps is dealt with here, and does not end
+    /// the workflow by itself.
+    pub fn apart(&self) -> bool {
+        self.isolated.is_some() || self.again.is_some()
+    }
+
+    /// How a message names it: `run review`, `try`, `for lead`.
+    pub fn called(&self) -> String {
+        match (&self.again, self.held_run()) {
+            (_, Some(r)) => format!("run {}", r.target),
+            (Some(_), None) => "try".into(),
+            (None, _) => format!("for {}", self.var),
         }
     }
 }
@@ -4159,7 +4216,7 @@ pub struct Race {
     /// `isolated as lost`: a way that fails is set aside, as an item of a
     /// loop is, and the race goes on with the others.
     pub isolated: Option<String>,
-    pub isolated_kind: bool,
+    pub isolated_with: Lost,
     pub line: usize,
     /// Which block of its workflow this is, as for an `if`.
     pub seq: usize,
@@ -4515,7 +4572,7 @@ pub enum Step {
     /// `wait 30s`: nothing happens for that long.
     Wait(Wait),
     /// `fail "..."`: the workflow stops here, failed, for this reason.
-    Fail(Vec<Part>, usize),
+    Fail(Fail),
     /// `emit signal(value)`: tells whoever listens that something happened.
     Emit(Emit),
     /// `wait for signal name where ... timeout 3d -> reply`
@@ -4653,8 +4710,8 @@ impl Step {
             | Step::Yield(_, l)
             | Step::Break(l)
             | Step::Continue(l)
-            | Step::Let(_, _, l, _)
-            | Step::Fail(_, l) => *l,
+            | Step::Let(_, _, l, _) => *l,
+            Step::Fail(f) => f.line,
             Step::Call(c) => c.line,
             Step::Say(s) => s.line,
             Step::Wait(w) => w.line,
@@ -4683,10 +4740,7 @@ impl Step {
             Step::Run(r) if r.background => format!("spawn {}", r.target),
             Step::Run(r) => format!("run {}", r.target),
             Step::Ask(a) => format!("ask {} -> {}", a.roles(), a.out_name),
-            Step::For(f) => match f.run_or_none() {
-                Some((r, _)) => format!("run {}", r.target),
-                None => format!("for {}", f.var),
-            },
+            Step::For(f) => f.called(),
             Step::If(i) if i.arm => format!("match arm {}", i.src),
             Step::If(i) => format!("if {}", i.src),
             Step::Repeat(r) => format!("repeat until {}", r.src),
@@ -4727,9 +4781,31 @@ impl Step {
             Step::If(i) => i.bind.is_none(),
             Step::Race(r) => r.bind.is_none(),
             Step::Hold(h) => h.bind.is_none(),
+            Step::For(f) => f.again.is_some() && f.bind.is_none(),
             _ => false,
         }
     }
+}
+
+/// `fail ...`: why the workflow stops where it stands.
+#[derive(Debug, Clone)]
+pub struct Fail {
+    pub why: Why,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum Why {
+    /// `fail "no stock of {sku}" as validation code "out-of-stock"`: the
+    /// words, the kind of failure it is, and the program's own name for it.
+    Words(
+        Vec<Part>,
+        Option<crate::failure::FailKind>,
+        Option<Vec<Part>>,
+    ),
+    /// `fail work(paid).failure`, `fail out_of_stock(sku)`: a `Failure`, as
+    /// it was caught or made.
+    Failure(Expr),
 }
 
 /// Whether steps hand a value out of the block they stand in: a `yield` of
@@ -4743,6 +4819,8 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
         Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
         Step::Run(r) if r.again => always,
         s if !s.hands_on() => false,
+        // One that is gone on without gave nothing.
+        Step::For(f) if always && f.again.as_ref().is_some_and(Again::skips) => false,
         s if always => s.blocks().into_iter().all(|b| yields(b, true)),
         s => s.blocks().into_iter().any(|b| yields(b, false)),
     })
@@ -4761,6 +4839,7 @@ pub fn ends(steps: &[Step]) -> bool {
         // Whoever wins a race leaves; of branches, one that is always played.
         Some(Step::Race(r)) => r.ways.iter().all(|w| ends(w)),
         Some(Step::Branches(b)) => b.list.iter().any(|b| !b.maybe && ends(&b.steps)),
+        Some(Step::For(f)) => f.again.as_ref().is_some_and(|a| !a.skips()) && ends(&f.steps),
         _ => false,
     }
 }

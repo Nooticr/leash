@@ -1180,7 +1180,7 @@ pub fn prove(
             // The run's own workflow is still open: it is the one changing.
             "workflow.done" if addr != "1" => (open_loops(addr), "def", "played"),
             "loop.expanded" | "repeat.round" | "loop.broke" | "item.skipped" | "race.won"
-            | "loop.enough" | "race.failed" | "block.left" => {
+            | "loop.enough" | "race.failed" | "block.left" | "tries.spent" => {
                 (format!("{}#{seq}", open_loops(addr)), "def", "begun")
             }
             "branch.stopped" if d["while"].is_array() => (

@@ -5716,6 +5716,9 @@ impl<'s> Parser<'s> {
                     } else if self.eat_kw("returns") {
                         ToolSays::Returns(self.expr()?)
                     } else {
+                        if matches!(self.peek(), Tok::Sym("(")) {
+                            return self.stop("which call it answers is said with `when`: `tool pay when sku == \"a\" returns \"ok\"`");
+                        }
                         return self.err("expected `returns` or `fails`");
                     };
                     says.push(match takes {
@@ -8151,7 +8154,11 @@ impl<'s> Parser<'s> {
                 apply(&name, args, &mut self.applied)
             }
             // What `work(...)` gives, for a value that holds it.
-            crate::work::CALL | crate::work::WORK | crate::work::ANSWER => {
+            crate::work::CALL
+            | crate::work::WORK
+            | crate::work::ANSWER
+            | crate::failure::FAILURE
+            | crate::failure::KIND => {
                 self.asked.borrow_mut().insert(name.clone());
                 Type::Named(name)
             }
@@ -10508,16 +10515,7 @@ impl<'s> Parser<'s> {
                         crate::failure::FailKind::names()
                     ));
                 }
-                None => {
-                    let hint = crate::check::near(
-                        &name,
-                        crate::failure::FailKind::ALL.iter().map(|k| k.name()),
-                    );
-                    return Err(format!(
-                        "line {line}: `{name}` is not a kind of failure{hint} (the kinds: {})",
-                        crate::failure::FailKind::names()
-                    ));
-                }
+                None => return Err(crate::failure::no_kind(&name, line)),
             }
             if !self.eat_sym(",") {
                 break;
@@ -10851,7 +10849,7 @@ impl<'s> Parser<'s> {
             self.step_follow(n, line)
         } else if self.is_kw("wait") && self.waits() {
             self.step_nap(n, line)
-        } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_)) {
+        } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
             self.step_fail(line)
         } else if self.is_kw("emit") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_emit(n, line)
@@ -10928,13 +10926,16 @@ impl<'s> Parser<'s> {
             self.step_repeat(None, n)
         } else if self.races(self.pos) {
             self.race(None, n)
+        } else if self.tries(self.pos) {
+            self.step_try(None, n)
         } else if self.is_kw("parallel") && self.a_branch_follows() {
             self.step_parallel(n, line)
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
             && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
                 || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
-                || self.races(self.pos + 2))
+                || self.races(self.pos + 2)
+                || self.tries(self.pos + 2))
         {
             self.step_bound(n, line)
         } else if self.is_kw("ensure") {
@@ -10963,8 +10964,37 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_fail(&mut self, line: usize) -> PResult<Step> {
         self.bump();
+        if !matches!(self.peek(), Tok::Str(_)) {
+            if matches!(self.peek(), Tok::Eof | Tok::Sym("}")) {
+                return self.stop("`fail` says why: `fail \"no stock of {sku}\"`");
+            }
+            let why = Why::Failure(self.expr()?);
+            return Ok(Step::Fail(Fail { why, line }));
+        }
         let raw = self.raw_string()?;
-        Ok(Step::Fail(self.parts(&raw, line)?, line))
+        let words = self.parts(&raw, line)?;
+        // `as validation`: the kind of failure it is, for whoever deals
+        // with it; `code "out-of-stock"`: which one, in a word of its own.
+        let kind = match self.eat_kw("as") {
+            false => None,
+            true => {
+                let name = self.ident()?;
+                match crate::failure::FailKind::parse(&name) {
+                    Some(k) => Some(k),
+                    None => return Err(crate::failure::no_kind(&name, line)),
+                }
+            }
+        };
+        let code = match self.is_kw("code") && matches!(self.peek_n(1), Tok::Str(_)) {
+            false => None,
+            true => {
+                self.bump();
+                let raw = self.raw_string()?;
+                Some(self.parts(&raw, line)?)
+            }
+        };
+        let why = Why::Words(words, kind, code);
+        Ok(Step::Fail(Fail { why, line }))
     }
 
     #[inline(never)]
@@ -11023,6 +11053,9 @@ impl<'s> Parser<'s> {
         if self.is_kw("race") {
             return self.race(Some(bind), n);
         }
+        if self.is_kw("try") {
+            return self.step_try(Some(bind), n);
+        }
         if self.is_kw("hold") {
             return self.step_hold(Some(bind), n, line);
         }
@@ -11076,17 +11109,15 @@ impl<'s> Parser<'s> {
             whom: self.whom(),
         };
         match self.is_sym("{") && !background {
-            true => self.run_or_none(run),
+            true => self.run_held(run),
             false => Ok(Step::Run(run)),
         }
     }
 
-    /// `run review(x) -> r { on fail { skip } }`: where the workflow it runs
-    /// fails, this one goes on, and `r` is none. It is built from what the
-    /// language already has, a loop over one item that sets a failure aside:
-    /// what the workflow did is undone alone, its own `on fail` is said, and
-    /// a limit of the whole run ends the whole run.
-    fn run_or_none(&mut self, mut run: Run) -> PResult<Step> {
+    /// `run review(x) -> r { on fail { ... } }`: what is done here when the
+    /// workflow it runs fails. All of it is played again, or this one goes on
+    /// with `r` none, or ends as it would have.
+    fn run_held(&mut self, mut run: Run) -> PResult<Step> {
         let (line, start) = (run.line, self.pos);
         let what = format!("run {}", run.target);
         self.bump();
@@ -11094,7 +11125,7 @@ impl<'s> Parser<'s> {
         while !self.eat_sym("}") {
             if !(self.is_kw("on") && self.is_kw_at(1, "fail")) {
                 return self.err(&format!(
-                    "between the braces of `{what}` stands what is done when it fails: `{what}(...){} {{ on fail {{ skip }} }}`",
+                    "between the braces of `{what}` stands what is done when it fails: `{what}(...){} {{ on fail {{ retry 2  skip }} }}`",
                     match run.out_name.starts_with('\u{b7}') {
                         true => String::new(),
                         false => format!(" -> {}", run.out_name),
@@ -11105,95 +11136,87 @@ impl<'s> Parser<'s> {
             self.bump();
             self.fail_into(&mut acts, &format!("`{what}`"), line)?;
         }
-        if !matches!(acts.as_deref(), Some([Action::Skip])) {
-            // One that gives nothing has a name that no program can write.
-            let none = match run.out_name.starts_with('\u{b7}') {
-                true => String::new(),
-                false => format!(", and `{}` is none", run.out_name),
-            };
+        let Some(acts) = acts else {
             return Err(format!(
-                "line {line}: `{what}`: what is done here when it fails is `skip`, to go on without it{none}: what an agent in it tries again and whom it tells is said in `{0}` itself, by its `on fail`. To play all of it again: `repeat up to 3 until r != none {{ run {0}(...) -> part {{ on fail {{ skip }} }}  yield part }}`, named `r`",
-                run.target
+                "line {line}: `{what}`: nothing stands between its braces: leave them out, or say what is done when it fails (`on fail {{ retry 2  skip }}`)"
             ));
-        }
+        };
         let out = run.out_name.clone();
-        let (list, lost, one) = (
-            format!("_{out}_given"),
-            format!("_{out}_lost"),
-            format!("_{out}_here"),
-        );
+        let one = format!("_{out}_here");
         run.out_name = one.clone();
-        self.gone.insert(out.clone());
+        let steps = vec![Step::Run(run), Step::Yield(Expr::Var(one), line)];
         let def = self.fingerprint(start);
-        let alone = Step::For(For {
-            bind: Some(list.clone()),
+        Ok(self.piece(steps, acts, Some(out), line, def))
+    }
+
+    /// `try { ... } on fail transient { retry 3 } on fail { skip }`: steps
+    /// that are one piece of work, and what is done when it fails.
+    #[inline(never)]
+    fn step_try(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.bump();
+        let steps = self.block(n)?;
+        let mut acts = None;
+        while self.is_kw("on") && self.is_kw_at(1, "fail") {
+            self.bump();
+            self.bump();
+            self.fail_into(&mut acts, "this `try`", line)?;
+        }
+        let Some(acts) = acts else {
+            for w in ["catch", "except", "rescue", "finally"] {
+                if self.is_kw(w) {
+                    return self.stop(&format!("there is no `{w}`: a `try` is followed by `on fail {{ skip }}`, and the steps after it look at how it went: `paid = try {{ ... yield receipt }} on fail {{ skip }}`, then `if paid == none {{ ... }}`, where `work(paid).failure` is what failed. What is done whether it fails or not is a step after it"));
+                }
+            }
+            return Err(format!(
+                "line {line}: a `try` is followed by what is done when one of its steps fails: `try {{ ... }} on fail transient {{ retry 3 backoff 2s }} on fail {{ skip }}`"
+            ));
+        };
+        let def = self.fingerprint(start);
+        Ok(self.piece(steps, acts, bind, line, def))
+    }
+
+    fn piece(
+        &mut self,
+        steps: Vec<Step>,
+        acts: Vec<Action>,
+        bind: Option<String>,
+        line: usize,
+        def: u32,
+    ) -> Step {
+        let named = bind.clone().filter(|b| !b.starts_with('\u{b7}'));
+        if let Some(b) = &named {
+            self.gone.insert(b.clone());
+        }
+        Step::For(For {
+            bind,
             var: "_".to_string(),
             iter: Expr::List(vec![Expr::Lit(Value::from(1))]),
             parallel: None,
-            isolated: Some(lost),
-            isolated_kind: false,
+            isolated: None,
+            isolated_with: Lost::Why,
+            again: Some(Again {
+                acts,
+                work: named.as_deref().map(crate::ast::work_name),
+            }),
             trip: Trip::Never,
             first: None,
             first_src: String::new(),
             coming: false,
             more: None,
             counted: false,
-            steps: vec![Step::Run(run), Step::Yield(Expr::Var(one), line)],
+            steps,
             line,
             seq: self.next_block(),
             def,
-        });
-        let first = Expr::Field(Box::new(Expr::Var(list)), "first".to_string());
-        Ok(Step::Seq(vec![alone, Step::Let(out, first, line, None)]))
+        })
     }
 
-    /// `work(r)` of a `run` that may be skipped: what is known of it is why.
-    fn work_of_run(&self, out: &str) -> Expr {
-        let lost = Expr::Var(format!("_{out}_lost"));
-        let why = Expr::Match(
-            Box::new(Expr::Field(Box::new(lost), "first".to_string())),
-            vec![
-                Arm {
-                    pats: vec![Pattern::Lit(Value::Null)],
-                    guard: None,
-                    body: Block {
-                        lets: vec![],
-                        value: Expr::Lit(Value::Null),
-                    },
-                    line: self.line(),
-                    head: 0,
-                },
-                Arm {
-                    pats: vec![Pattern::Tuple(vec![
-                        Pattern::Wild,
-                        Pattern::Bind("why".to_string()),
-                    ])],
-                    guard: None,
-                    body: Block {
-                        lets: vec![],
-                        value: Expr::Var("why".to_string()),
-                    },
-                    line: self.line(),
-                    head: 0,
-                },
-            ],
-            None,
-        );
-        let text = |t: &str| Expr::Lit(Value::String(t.to_string()));
-        let field = |n: &str, e: Expr| StructItem::Field(n.to_string(), e);
-        Expr::Struct(
-            crate::work::WORK.to_string(),
-            vec![
-                field("so_far", text("")),
-                field("calls", Expr::List(vec![])),
-                field("log", text("")),
-                field("failed", why),
-                field("attempts", Expr::Lit(Value::from(1))),
-                field("turns", Expr::Lit(Value::from(0))),
-                field("tokens_in", Expr::Lit(Value::from(0))),
-                field("tokens_out", Expr::Lit(Value::from(0))),
-            ],
-        )
+    /// Whether a `try { ... }` begins here.
+    fn tries(&self, at: usize) -> bool {
+        matches!((self.toks.get(at), self.toks.get(at + 1)), (Some(t), Some(b))
+            if matches!(&t.tok, Tok::Ident(k) if k == "try") && matches!(b.tok, Tok::Sym("{")))
     }
 
     /// A branch of `step`, out of line: each arm inlined there made the
@@ -13245,7 +13268,7 @@ impl<'s> Parser<'s> {
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("race")?;
-        let (isolated, isolated_kind) = self.isolated(line, "the ways that fail")?;
+        let (isolated, isolated_with) = self.isolated(line, "the ways that fail")?;
         let (mut ways, mut lines) = (vec![], vec![]);
         loop {
             lines.push(self.line());
@@ -13283,7 +13306,7 @@ impl<'s> Parser<'s> {
             ways,
             lines,
             isolated,
-            isolated_kind,
+            isolated_with,
             line,
             seq,
             // The whole of it: once a way has won, the race is history.
@@ -13293,9 +13316,9 @@ impl<'s> Parser<'s> {
 
     /// `isolated as lost`, `isolated as lost with kind`: what fails is set
     /// aside, under the name written here.
-    fn isolated(&mut self, line: usize, what: &str) -> PResult<(Option<String>, bool)> {
+    fn isolated(&mut self, line: usize, what: &str) -> PResult<(Option<String>, Lost)> {
         if !self.eat_kw("isolated") {
-            return Ok((None, false));
+            return Ok((None, Lost::Why));
         }
         if !self.eat_kw("as") {
             return Err(format!(
@@ -13303,12 +13326,22 @@ impl<'s> Parser<'s> {
             ));
         }
         let name = self.ident()?;
-        // `with kind`: and the kind of each failure.
-        let kind = self.eat_kw("with");
-        if kind {
-            self.expect_kw("kind")?;
-        }
-        Ok((Some(name), kind))
+        // `with kind`: and the kind of each failure; `with failure`: all
+        // that is known of it.
+        let with = match self.eat_kw("with") {
+            false => Lost::Why,
+            true if self.eat_kw("failure") => {
+                self.asked
+                    .borrow_mut()
+                    .insert(crate::failure::ASKED.to_string());
+                Lost::Failure
+            }
+            true => {
+                self.expect_kw("kind")?;
+                Lost::Kind
+            }
+        };
+        Ok((Some(name), with))
     }
 
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
@@ -13389,7 +13422,7 @@ impl<'s> Parser<'s> {
         } else {
             (None, String::new())
         };
-        let (isolated, isolated_kind) = self.isolated(line, "the failed items")?;
+        let (isolated, isolated_with) = self.isolated(line, "the failed items")?;
         // `trip 5`, `trip 50%`, `trip never`: when the failures are taken for
         // the loop's and not an item's.
         let trip = if isolated.is_some() && self.eat_kw("trip") {
@@ -13439,7 +13472,8 @@ impl<'s> Parser<'s> {
             iter,
             parallel,
             isolated,
-            isolated_kind,
+            isolated_with,
+            again: None,
             trip,
             first,
             first_src,
@@ -14065,7 +14099,8 @@ impl<'s> Parser<'s> {
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
             parallel: Some(Width::Fixed(count)),
             isolated: None,
-            isolated_kind: false,
+            isolated_with: Lost::Why,
+            again: None,
             trip: TRIP_DEFAULT,
             first: None,
             first_src: String::new(),
@@ -15681,7 +15716,9 @@ impl<'s> Parser<'s> {
                 if let [Expr::Var(task)] = args.as_slice() {
                     self.asked.borrow_mut().insert(task.clone());
                     if self.gone.contains(task) {
-                        return Ok(self.work_of_run(task));
+                        let its = crate::work::WORK.to_string();
+                        self.asked.borrow_mut().insert(its);
+                        return Ok(Expr::Var(crate::ast::work_name(task)));
                     }
                 }
                 return Ok(Expr::Rule(crate::expr::WORK.to_string(), args));
@@ -15730,6 +15767,9 @@ impl<'s> Parser<'s> {
             return self.map_written();
         }
         if upper && self.is_sym("{") && !(self.heads && self.a_block_follows()) {
+            if name == crate::failure::FAILURE {
+                self.asked.borrow_mut().insert(name.clone());
+            }
             return Ok(Expr::Struct(name, self.fields_written()?));
         }
         Ok(Expr::Var(name))

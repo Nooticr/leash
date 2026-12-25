@@ -69,6 +69,7 @@ const IDLE: &[&str] = &[
     "race.failed",
     "race.settled",
     "way.failed",
+    "tries.spent",
     "lock.waiting",
     "lock.taken",
     "lock.timeout",
@@ -170,7 +171,7 @@ pub(super) struct Came {
     /// What each lane that counts yielded, in the order of the lanes.
     pub yields: Vec<Vec<Value>>,
     /// Those that failed and were set aside.
-    pub aside: Vec<(usize, String, &'static str)>,
+    pub aside: Vec<(usize, String, Value)>,
     /// Fewer came in than were asked for: every lane has ended.
     pub short: bool,
     /// What each branch made, of those that were played.
@@ -215,7 +216,7 @@ pub(super) struct Board {
     /// At their end, and by a signal: when it came. See `in_turn`.
     arrived: HashMap<usize, Moment>,
     heard: Heard,
-    aside: Vec<(usize, String, &'static str)>,
+    aside: Vec<(usize, String, Value)>,
     pub end: Option<End>,
     words: Vec<Word>,
     peeked: Peeked,
@@ -383,7 +384,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(Flow::Return(v));
         }
         if let Some(name) = &r.isolated {
-            let list = set_aside_list(&came.aside, r.isolated_kind);
+            let list = set_aside_list(&came.aside, r.isolated_with);
             self.bind(name, list);
         }
         let out: Vec<Value> = came.yields.into_iter().flatten().collect();
@@ -1422,15 +1423,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 Err(Stop::Failed(why)) if c.isolated && !spent => {
-                    let kind = w.kind_of_failure(&why);
+                    let failure = w.failure_of(&why);
                     // What it had asked a person is asked no more.
-                    let mut d = json!({"seq": c.seq, "reason": why, "of": c.count(), "kind": kind,
+                    let mut d = json!({"seq": c.seq, "reason": why, "of": c.count(), "kind": failure["kind"],
                         "left": {"at": at.steps.shown(), "only": [lane]}});
                     let said = if c.items() { "item" } else { "way" };
                     d[said] = json!(lane);
                     let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
                     w.emit(&at.own(), at.path, &format!("{said}.failed"), key, d);
-                    b.aside.push((lane, why, kind));
+                    b.aside.push((lane, why, failure));
                 }
                 Err(Stop::Failed(why)) => {
                     let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
@@ -1454,15 +1455,16 @@ fn list(v: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// The lanes that had failed and were set aside when it was decided.
-fn aside_then(event: &Value) -> Vec<(usize, String, &'static str)> {
+fn aside_then(event: &Value) -> Vec<(usize, String, Value)> {
     let all = event["data"]["aside"].as_array().into_iter().flatten();
     all.filter_map(|a| {
-        let kind = a[2].as_str().and_then(FailKind::parse);
-        Some((
-            a[0].as_u64()? as usize,
-            a[1].as_str().unwrap_or("").to_string(),
-            kind.unwrap_or(FailKind::Other).name(),
-        ))
+        let why = a[1].as_str().unwrap_or("").to_string();
+        // One written before all of it was kept says the kind alone.
+        let failure = match a[2].is_object() {
+            true => a[2].clone(),
+            false => json!({"kind": a[2], "reason": why}),
+        };
+        Some((a[0].as_u64()? as usize, why, failure))
     })
     .collect()
 }
@@ -1480,17 +1482,16 @@ pub(super) fn nobody<'h>() -> &'h mut (dyn Host + 'h) {
 }
 
 /// `lost`, as a program reads it: numbered from 1, as `.at(n)` takes it.
-pub(super) fn set_aside_list(aside: &[(usize, String, &'static str)], kind: bool) -> Value {
+pub(super) fn set_aside_list(aside: &[(usize, String, Value)], with: crate::ast::Lost) -> Value {
+    use crate::ast::Lost;
     let mut aside = aside.to_vec();
     aside.sort_by_key(|(i, ..)| *i);
     aside
         .iter()
-        .map(|(i, why, k)| {
-            if kind {
-                json!([i + 1, why, k])
-            } else {
-                json!([i + 1, why])
-            }
+        .map(|(i, why, f)| match with {
+            Lost::Why => json!([i + 1, why]),
+            Lost::Kind => json!([i + 1, why, f["kind"]]),
+            Lost::Failure => json!([i + 1, failure::as_value(f)]),
         })
         .collect()
 }

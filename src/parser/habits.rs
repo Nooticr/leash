@@ -548,14 +548,15 @@ impl Parser<'_> {
                 "there is no `{w}`: `match kind {{ \"a\" => {{ ... }}, _ => {{ ... }} }}` chooses by a value"
             ),
             "elif" | "elsif" | "elseif" => format!("`{w}` is written `else if`"),
-            "try" | "catch" | "except" | "finally" => format!(
-                "there is no `{w}`: what a failure leads to is written in an `on fail {{ ... }}`, of the workflow, of a task, or of a call (`call pay(...) -> r: Text {{ on fail {{ retry 2  skip }} }}`), and what puts a step right in the `undo {{ ... }}` after it"
+            "try" => "`try` is followed by its steps and by what is done when they fail: `paid = try { ... } on fail { retry 2 backoff 5s  skip }`".into(),
+            "catch" | "except" | "rescue" | "finally" => format!(
+                "there is no `{w}`: what a failure leads to is written in the `on fail {{ ... }}` of a task, a call, a `run`, a whole workflow, or several steps at once (`paid = try {{ ... }} on fail {{ retry 2  skip }}`, and then `if paid == none {{ ... work(paid).failure ... }}`), and what puts a step right in the `undo {{ ... }}` after it"
             ),
             "rollback" | "compensate" | "revert" => format!(
                 "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"
             ),
             "throw" | "raise" | "panic" => {
-                format!("there is no `{w}`: `fail \"why\"` ends the run, and says why")
+                format!("there is no `{w}`: `fail \"why\"` ends the run, or the `try` it stands in, and says why; `fail \"why\" as validation code \"no_stock\"` says which failure it is, for whoever deals with it")
             }
             "assert" | "require" => {
                 format!("`{w}` is no step: `ensure n > 0 else \"n is over zero\"` holds a run to a condition")
@@ -658,7 +659,7 @@ impl Parser<'_> {
             }
             "recall" => "`recall` says what it looks for, and names it: `recall cases where cases.open top 20 -> found`, `recall cases(id) -> one`, or `recall cases top 100 -> last`".into(),
             "agent" | "by" if matches!((next, self.peek_n(2)), (Tok::Sym(":"), Tok::Ident(k)) if matches!(k.as_str(), "match" | "if")) => AN_AGENT_CHOSEN.into(),
-            "fail" => "`fail` says why, in quotes: `fail \"nothing to send\"`, or `fail \"{why}\"` for a value".into(),
+            "fail" => "`fail` says why: `fail \"no stock of {sku}\"`, `fail \"no stock\" as validation code \"out_of_stock\"`, or hands on a failure, `fail work(paid).failure`".into(),
             "wait" => "`wait` is given a time, `wait 5m` or `wait n * 30s`, a moment, `wait until day`, or a signal, `wait for signal answered timeout 3d -> answer`".into(),
             "emit" => "`emit` is written `emit signal(value)`".into(),
             "spawn" => "`spawn` is written `spawn workflow(value) -> name`".into(),

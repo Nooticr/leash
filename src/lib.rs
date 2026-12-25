@@ -298,6 +298,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     }
     // The type of a turn of each session, before anything reads a type.
     let mut errs = memory::derive_types(file);
+    errs.extend(failure::derive_types(file));
     errs.extend(work::derive_types(file));
     errs.extend(staff::derive_types(file));
     errs.extend(endpoint::derive_types(file));

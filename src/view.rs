@@ -230,8 +230,8 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                     def: l.def,
                     letter: c,
                     parallel: l.parallel.as_ref().and_then(crate::ast::Width::fixed),
-                    what: match l.run_or_none() {
-                        Some((r, name)) => format!("run {} -> {name}, or none", r.target),
+                    what: match l.again {
+                        Some(_) => l.called(),
                         None => format!("for each {}", l.var),
                     },
                     repeat: false,

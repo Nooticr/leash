@@ -122,7 +122,21 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
         .map(|e| (addr(e), &e["data"]["seq"]))
         .collect();
     let gave_up = |e: &Value| gave_up.contains(&(addr(e), &e["data"]["seq"]));
-    let aside: Vec<Places> = (evs.iter())
+    // Several steps that were one piece of work, and failed: the last try is
+    // what is begun again, the ones before it stay as they were.
+    let mut last_try: HashSet<usize> = HashSet::new();
+    for e in evs
+        .iter()
+        .filter(|e| kind(e) == "tries.spent" && e["data"]["skipped"] == false)
+    {
+        let its = |f: &Value| {
+            kind(f) == "item.failed" && addr(f) == addr(e) && f["data"]["seq"] == e["data"]["seq"]
+        };
+        last_try.extend(evs.iter().rposition(its));
+    }
+    let aside: Vec<Places> = (evs.iter().enumerate())
+        .filter(|(i, _)| !last_try.contains(i))
+        .map(|(_, e)| e)
         .filter(|e| {
             matches!(
                 kind(e),
@@ -210,6 +224,8 @@ pub fn events(file: &File, evs: &[Value], from: &str) -> Result<Again, String> {
             "workflow.failed" | "race.failed" | "way.failed" | "loop.tripped" if open(a) => {
                 continue
             }
+            "tries.spent" if e["data"]["skipped"] == false && open(a) => continue,
+            "item.failed" if last_try.contains(&i) => continue,
             // The items of a loop that gave up are begun again.
             "item.failed" if gave_up(&e) => continue,
             "item.ended" if gave_up(&e) => {

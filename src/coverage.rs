@@ -796,7 +796,9 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&i.els, policy, in_loop);
                 }
                 Step::For(f) => {
-                    if f.run_or_none().is_none() {
+                    let mut policy = policy.clone();
+                    policy.on_fail |= f.again.is_some();
+                    if f.again.is_none() {
                         self.push(
                             key(f, BODY),
                             true,
@@ -804,7 +806,7 @@ impl<'a> Lister<'a, '_> {
                             f.line,
                         );
                     }
-                    self.steps(&f.steps, policy, true);
+                    self.steps(&f.steps, &policy, true);
                 }
                 Step::Repeat(r) => self.steps(&r.steps, policy, true),
                 Step::Ensure(en, line, _, _) => {

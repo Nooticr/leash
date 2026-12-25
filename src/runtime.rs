@@ -40,6 +40,7 @@ mod room;
 mod rubric;
 mod stops;
 mod together;
+mod tries;
 mod turnstile;
 use turnstile::Pass;
 mod undo;
@@ -793,6 +794,7 @@ fn failure_values(last: &Value, reason: &str) -> Vec<(&'static str, Value)> {
                 .unwrap_or_default()
                 .into(),
         ),
+        ("failure_code", last["code"].as_str().unwrap_or("").into()),
         ("failure_reason", reason.into()),
     ]
 }
@@ -1352,6 +1354,8 @@ pub struct Runtime<'a, 'h> {
     /// played: those of the workflows that go on without the item. None
     /// outside such a loop.
     apart: Option<usize>,
+    /// The tries under way around what is played, the outermost first.
+    trying: Vec<tries::Try>,
     /// Why the item being played was set aside, when an earlier play of the
     /// run did so: what it did is read back, and nothing new is done in it.
     aside_for: Option<String>,
@@ -1511,6 +1515,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
             apart: None,
+            trying: vec![],
             aside_for: None,
             words: vec![],
             hands: Arc::default(),
@@ -1952,6 +1957,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judged: 0,
             told: self.told.clone(),
             apart: self.apart,
+            trying: self.trying.clone(),
             aside_for: self.aside_for.clone(),
             words: vec![],
             hands: self.hands.clone(),
@@ -5140,19 +5146,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(name, v);
                 }
                 Step::Call(c) => self.call_step(c, addr, path, idx)?,
-                Step::Fail(text, _) => {
-                    let why = self
-                        .text_of(text, "the reason of this `fail`")
-                        .map_err(Stop::Failed)?;
-                    // Its words are the program's own, and may be told to
-                    // whoever asked: they are kept apart from the reasons the
-                    // engine gives.
-                    if self.journal.recorded(addr, "fail.given", 0).is_none() {
-                        let d = json!({ "reason": why });
-                        self.emit(addr, path, "fail.given", 0, d);
-                    }
-                    return Err(Stop::Failed(why));
-                }
+                Step::Fail(x) => return Err(self.step_fails(x, addr, path, idx)),
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);
                     // Said once: a run played again does not repeat itself.
@@ -5905,6 +5899,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.bind(b, last);
                     }
                 }
+                Step::For(f) if f.again.is_some() => {
+                    let again = f.again.as_ref().expect("just looked at");
+                    match self.tried(f, again, addr, path, idx)? {
+                        Flow::Next => {}
+                        flow => return Ok(flow),
+                    }
+                }
                 Step::For(f) => {
                     // A map is gone through by its keys, each with its value.
                     let items = match self.ev(&f.iter)? {
@@ -5967,7 +5968,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.yields.push(vec![]);
                     let mut waiting = false;
                     // `isolated`: the items that failed and were set aside.
-                    let mut aside: Vec<(usize, String, &'static str)> = vec![];
+                    let mut aside: Vec<(usize, String, Value)> = vec![];
                     let isolated = f.isolated.is_some();
                     let around = self.apart;
                     if isolated {
@@ -6270,8 +6271,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 Some((Err(Stop::Failed(why)), _))
                                     if isolated && !run_wide.load(Ordering::SeqCst) =>
                                 {
-                                    let kind = self.kind_of_failure(&why);
-                                    aside.push((i, why, kind))
+                                    let failure = self.failure_of(&why);
+                                    aside.push((i, why, failure))
                                 }
                                 Some((Err(Stop::Waiting), _)) => waiting = true,
                                 Some((other, _)) => {
@@ -6351,10 +6352,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // goes on with the next: its own yields are gone,
                                 // and the item after it reads nothing of it.
                                 Err(Stop::Failed(why)) if isolated && !self.spent_out() => {
-                                    let kind = self.kind_of_failure(&why);
-                                    self.item_failed(f, i, count, &why, (addr, path, idx));
+                                    let failure =
+                                        self.item_failed(f, i, count, &why, (addr, path, idx));
                                     let tripped = breaker.lock().unwrap().failed(&why);
-                                    aside.push((i, why, kind));
+                                    aside.push((i, why, failure));
                                     self.yields.last_mut().unwrap().truncate(had);
                                     if tripped {
                                         break;
@@ -6491,44 +6492,65 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether what the whole run may spend is spent (its policy's limits, a
     /// workflow's credits or time): a failure that comes of it is the run's,
     /// not an item's, and an isolated loop does not set it aside.
-    /// The kind of the failure that ended an item, read from what the
-    /// journal says of the task that failed with this reason.
-    fn kind_of_failure(&self, why: &str) -> &'static str {
-        let kind = self.journal.with(|j| {
-            j.of_kind("task.failed")
-                .rev()
-                .find(|e| {
-                    e["data"]["reason"]
-                        .as_str()
-                        .is_some_and(|r| !r.is_empty() && why.ends_with(r))
-                })
-                .and_then(|e| e["data"]["kind"].as_str().map(String::from))
-        });
-        // A `call` step that failed has no task: its tool says.
-        let kind = kind.or_else(|| {
-            self.journal.with(|j| {
-                j.of_kind("tool.returned")
-                    .rev()
-                    .filter(|e| e["data"]["ok"] == false)
-                    .find(|e| {
-                        e["data"]["result"]
-                            .as_str()
-                            .is_some_and(|r| !r.is_empty() && why.ends_with(r))
-                    })
-                    .and_then(|e| e["data"]["kind"].as_str().map(String::from))
-            })
-        });
-        kind.and_then(|k| FailKind::parse(&k))
-            .unwrap_or(FailKind::Other)
-            .name()
-    }
-
     fn spent_out(&self) -> bool {
         self.over_limit().is_some()
             || self.budgets.iter().any(|b| {
                 let b = b.lock().unwrap();
                 b.credits.is_some_and(|c| b.used >= c) || b.ms.is_some_and(|m| b.used_ms >= m)
             })
+    }
+
+    /// Its kind alone.
+    fn kind_of_failure(&self, why: &str) -> &'static str {
+        let kind = self.failure_of(why)["kind"]
+            .as_str()
+            .and_then(FailKind::parse);
+        kind.unwrap_or(FailKind::Other).name()
+    }
+
+    /// `fail ...`: why the workflow stops here, on record.
+    #[inline(never)]
+    fn step_fails(&mut self, x: &'a crate::ast::Fail, addr: &str, path: &str, idx: &str) -> Stop {
+        use crate::ast::Why;
+        let mut d = match &x.why {
+            Why::Words(words, kind, code) => {
+                let why = match self.text_of(words, "the reason of this `fail`") {
+                    Ok(why) => why,
+                    Err(e) => return Stop::Failed(e),
+                };
+                let mut d = json!({ "reason": why });
+                if let Some(k) = kind {
+                    d["kind"] = json!(k.name());
+                }
+                if let Some(code) = code {
+                    match self.text_of(code, "the `code` of this `fail`") {
+                        Ok(code) => d["code"] = json!(code),
+                        Err(e) => return Stop::Failed(e),
+                    }
+                    d["kind"] = json!(kind.unwrap_or(FailKind::Other).name());
+                }
+                d
+            }
+            Why::Failure(e) => match self.ev(e) {
+                Ok(v @ Value::Object(_)) => v,
+                Ok(_) => json!({"reason": "nothing had failed that this `fail` could hand on"}),
+                Err(stop) => return stop,
+            },
+        };
+        let why = d["reason"].as_str().unwrap_or("").to_string();
+        // Its words are the program's own, and may be told to whoever asked:
+        // they are kept apart from the reasons the engine gives.
+        let n = match idx {
+            "" => 0,
+            idx => key_of(&[idx, &x.line.to_string()]),
+        };
+        if self.journal.recorded(addr, "fail.given", n).is_none() {
+            if let Some(d) = d.as_object_mut() {
+                d.retain(|_, v| !v.is_null());
+            }
+            self.emit(addr, path, "fail.given", n, d);
+        }
+        Stop::Failed(why)
     }
 
     /// An item of an `isolated` loop failed, and the loop goes on without it:
@@ -6541,16 +6563,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         count: usize,
         why: &str,
         (addr, path, idx): (&str, &str, &str),
-    ) {
+    ) -> Value {
         let places = crate::race::Places::of([f.steps.as_slice()], addr, idx);
+        let failure = self.failure_of(why);
         self.emit(
             &format!("{addr}{idx}"),
             path,
             "item.failed",
             key_of(&[&f.seq.to_string(), &i.to_string()]),
             json!({"seq": f.seq, "item": i, "reason": why, "of": count,
-                "kind": self.kind_of_failure(why), "left": {"at": places.shown(), "only": [i]}}),
+                "kind": failure["kind"], "failure": failure,
+                "left": {"at": places.shown(), "only": [i]}}),
         );
+        failure
     }
 
     /// An `isolated` loop's end: what failed is given to the program by the name the loop was written with,
@@ -6565,7 +6590,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         name: &str,
         (loop_addr, path): (&str, &str),
         count: usize,
-        aside: &[(usize, String, &'static str)],
+        aside: &[(usize, String, Value)],
     ) {
         let silent = || {
             let unread = self.file.worked.unread.get_or_init(|| {
@@ -6590,7 +6615,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         // `items.at(position)` is the item.
-        self.bind(name, race::set_aside_list(aside, f.isolated_kind));
+        self.bind(name, race::set_aside_list(aside, f.isolated_with));
     }
 
     /// Writes down the tool calls an `ensure` made through `check`.
