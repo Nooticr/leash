@@ -239,6 +239,161 @@ name. Read what was written before you run it:
   not tell.
 - Say `reads` of a `post` that changes nothing (a search).
 
+### A service that speaks gRPC
+
+Inside a company, services often talk to each other over gRPC, not JSON over HTTP.
+Such a service says which calls it has in a file, its `.proto`. An `api` that names the
+file has tools that are those calls. This is the `orders.proto` of a shop:
+
+```proto
+syntax = "proto3";
+package shop.v1;
+
+// What a shop knows of its orders.
+service Orders {
+  // One order, by its number.
+  rpc GetOrder(GetOrderRequest) returns (Order) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Every order of a customer, as they are found.
+  rpc ListOrders(ListOrdersRequest) returns (stream Order) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Stops an order that has not left.
+  rpc CancelOrder(CancelOrderRequest) returns (Order);
+}
+
+message GetOrderRequest { string id = 1; }
+message ListOrdersRequest { string customer = 1; int32 most = 2; }
+message CancelOrderRequest { string id = 1; optional string why = 2; }
+
+enum State { STATE_UNSPECIFIED = 0; STATE_OPEN = 1; STATE_SENT = 2; STATE_CANCELLED = 3; }
+
+message Order {
+  string id = 1;
+  State state = 2;
+  int64 price_cents = 3;
+}
+```
+
+*Listing 8-26d: tools of a gRPC service (main.leash)*
+
+```leash,with=orders.proto
+use roles { owner, support }
+
+type Order from "orders.proto#Order"
+
+api orders {
+  url: "https://orders.example.com:443"
+  key: ORDERS_KEY
+  proto: "orders.proto"
+  tool order(id: Text) -> Order?
+    reads rpc "shop.v1.Orders/GetOrder" "One order, by its number; none if there is no such order."
+  tool orders_of(customer: Text, most: Int = 50) -> List<Order>
+    reads rpc "shop.v1.Orders/ListOrders" "The orders of a customer."
+  tool cancel(id: Text, why: Text? = none) -> Order
+    once rpc "shop.v1.Orders/CancelOrder" "Stops an order that has not left."
+    fails "ALREADY_SENT" as validation
+}
+
+workflow stop(id: Text) -> Text {
+  access { run: [support] decide: [owner] }
+  call order(id: id) -> found: Order?
+  match found {
+    none => { return "There is no order {id}." }
+    o => {
+      if o.state != "STATE_OPEN" { return "Order {id} has left." }
+      call cancel(id: id, why: "the customer asked") -> now: Order
+      return "Order {id} is stopped, and {now.price_cents.to_money} goes back."
+    }
+  }
+}
+
+test "an open order is stopped" {
+  tool order returns Order { id: "A-1", state: "STATE_OPEN", price_cents: 1850 }
+  tool cancel returns Order { id: "A-1", state: "STATE_CANCELLED", price_cents: 1850 }
+  run stop(id: "A-1") as support
+  expect result == "Order A-1 is stopped, and 18.50 goes back."
+}
+
+test "one that left is let be" {
+  tool order returns Order { id: "A-1", state: "STATE_SENT", price_cents: 1850 }
+  run stop(id: "A-1") as support
+  expect result == "Order A-1 has left."
+  expect called cancel 0 times
+}
+```
+
+Three things differ from the `api` of the first listing:
+
+- `url` is the host of the service and its port, with no path. `http://` is for a service
+  without TLS, on this machine or its network.
+- `proto` names the file, which lies in the program's folder with those it imports.
+- A tool says `rpc "shop.v1.Orders/GetOrder"` where another says `get "/orders/{id}"`: the
+  package, the service and the call.
+
+The rest is as for any tool. The key goes with each call, `once` keeps a call that acts from
+being made twice, and a tool that may give none answers none where the service says
+`NOT_FOUND`. `ListOrders` answers a stream; the tool gives the whole of it as a list.
+`ALREADY_SENT` is the service's own word for what went wrong, and `fails` reads it.
+
+The compiler reads the file each time, so a tool that asks for what the service does not
+have is refused before anything runs:
+
+*Listing 8-26e: a field the call does not have (main.leash)*
+
+```leash,fails,with=orders.proto
+type Order from "orders.proto#Order"
+
+api orders {
+  url: ORDERS_URL
+  proto: "orders.proto"
+  tool orders_of(customer: Text, limit: Int = 50) -> List<Order>
+    reads rpc "shop.v1.Orders/ListOrders" "The orders of a customer."
+}
+```
+
+```text
+main.leash:6:8: tool `orders_of`: `limit`: `shop.v1.ListOrdersRequest` has no field `limit`. It has customer, most
+       6 |   tool orders_of(customer: Text, limit: Int = 50) -> List<Order>
+         |        ^^^^^^^^^
+two.leash:3:1: type `OrderState` is declared twice
+       3 | type Order from "orders.proto#Order"
+         | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+two.leash:3:6: type `Order` is declared twice
+       3 | type Order from "orders.proto#Order"
+         |      ^^^^^
+two.leash:11:8: tool `orders_of` is declared twice: a tool's name is the whole program's, whichever file or set holds it, so give one of them another name (`use: [orders_of as orders_orders_of]` keeps the name its server knows it by)
+      11 |   tool orders_of(customer: Text, most: Int = 50) -> List<Order>
+         |        ^^^^^^^^^
+two.leash:24:10: "OPEN" is not a OrderState: it is one of "STATE_UNSPECIFIED", "STATE_OPEN", "STATE_SENT", "STATE_CANCELLED"
+      24 |       if o.state != "OPEN" { return "Order {id} has left." }
+         |          ^^^^^^^^^^^^^^^^^
+not checked until these are fixed: where each agent's failure goes, where text from outside goes
+5 error(s): nothing was run
+```
+
+`limit` is what the program would call it; `most` is what the service does. Either name the
+input `most`, or keep the name and say where it goes: `limit: Int as "most" = 50`.
+
+`type Order from "orders.proto#Order"` reads the type out of the file too, so that it is
+written once. You may as well have both written for you:
+
+```bash
+leash tools add . orders.proto
+```
+
+```text
+wrote ./orders.leash: `api orders` with 3 tool(s)
+  get_order, list_orders, cancel_order
+It needs ORDERS_URL: in the environment, or in a `.env` file beside the program.
+Read it, keep the tools the program needs, and `call` them or offer them to a task.
+```
+
+A call acts unless its tool says `reads`: read what was written, for a `.proto` seldom says
+which of its calls change nothing. How each type of a `.proto` is written, and what each
+status of gRPC becomes, is in the [Reference](appendix-01-reference.md#proto-and-rpc).
+
 ### An address that comes with the call
 
 Whoever asks for a job may say where to tell them that it is done. Such an address is

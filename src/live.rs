@@ -4,6 +4,7 @@
 //! (any agent behind a URL that answers one turn at a time).
 
 pub mod accounts;
+mod rpc;
 
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, Login, OAuth, Place, Repeats, Type};
 use crate::host::{
@@ -330,7 +331,11 @@ pub(crate) fn unreachable(url: &str, e: &ureq::Error) -> String {
     let said = e.to_string();
     let said = said.strip_prefix(&format!("{url}: ")).unwrap_or(&said);
     let shown = crate::net::hide(url);
-    let said = &said.replace(url, &shown);
+    could_not(&shown, &said.replace(url, &shown))
+}
+
+/// The same of what the transport said by itself.
+fn could_not(shown: &str, said: &str) -> String {
     let lower = said.to_lowercase();
     let cause = if lower.contains("connection refused") {
         ": nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)"
@@ -338,6 +343,8 @@ pub(crate) fn unreachable(url: &str, e: &ureq::Error) -> String {
         ": the host name is not found. Check the address and the network"
     } else if lower.contains("timed out") {
         ": no answer in time. Is the server up, and is the address right?"
+    } else if lower.contains("invalidcontenttype") {
+        ": what answers there speaks no TLS. Is its address `http://`, or its port another?"
     } else if lower.contains("unknownissuer") {
         ": its certificate is signed by an authority this machine does not know. A company's proxy or a service of your own has one of its own: name its certificate, a PEM file, in the variable `SSL_CERT_FILE` (it takes the place of the machine's list: a file with both keeps the web's)"
     } else {
@@ -579,6 +586,9 @@ impl LiveHost {
         key: &str,
         purse: Option<&crate::x402::Purse>,
     ) -> Result<Value, String> {
+        if tool.method == "rpc" {
+            return self.by_grpc(ep, tool, args, key);
+        }
         // An address may end in a query of its own (`...?api_key=K`): the
         // path goes before it, and what the call adds after.
         let (base, own) = match ep.url.as_deref().unwrap_or("").split_once('?') {

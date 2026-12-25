@@ -71,6 +71,9 @@ const ITEMS: [&str; 30] = [
 /// How the rounds of a loop are played side by side.
 pub(super) const PARALLEL: &str = "the rounds of a loop go side by side with `parallel` after what it goes over: `let notes = for x in xs parallel 4 { ... yield ... }`; `parallel { ... }` holds a few tasks";
 
+/// A call of a gRPC service, which a tool names as another names its request.
+pub(super) const RPC: &str = "a call of a gRPC service is written `rpc \"shop.v1.Orders/GetOrder\"`, where another tool has `get \"/path\"`: ";
+
 /// The numbers from one to another, which others write with two dots.
 pub(super) const A_RANGE: &str = "there is no `1..5`: `range(1, 5)` is the whole numbers from 1 to 5, both included, as in `for i in range(1, 5) { ... }`";
 
@@ -1055,6 +1058,9 @@ impl Parser<'_> {
                 "there is no `{w}`: agents that do a task together are named in it, `handoffs: [billing, tech]` where whoever has it goes on with it, `speakers: [critic, writer]` where the task's own agent leads a talk"
             ),
             "team" if matches!(self.peek_n(1), Tok::Ident(_)) => "a program has one `team`, and it has no name: `team { goal: \"...\"  metric begun: Int = 0 }`".into(),
+            "grpc" | "service" | "client" | "rest" | "http" => format!(
+                "`{w}` is written `api`: a service that is asked over HTTP or gRPC, and the tools it gives: `api shop {{ url: SHOP_URL  key: SHOP_KEY  tool stock(id: Text) -> Int get \"/stock/{{id}}\" \"What is left\" }}` (`leash tools add` writes one from its `.proto` or its OpenAPI document)"
+            ),
             "mutex" | "rwlock" | "semaphore" => format!(
                 "`{w}` is written `lock`: `lock account(id: Text)`, or `lock gpu at most 2`, held in a workflow by `hold account(id) {{ ... }}`"
             ),

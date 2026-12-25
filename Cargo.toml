@@ -52,6 +52,14 @@ k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 sha3 = { version = "0.12", default-features = false }
 # Messages of a Kafka topic that others pressed with zstd (`src/broker`).
 ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"] }
+# A service that speaks gRPC: its `.proto` (`src/proto.rs`), and HTTP/2 (`src/grpc.rs`).
+protox = { version = "0.10", default-features = false }
+prost-reflect = { version = "0.16", features = ["serde"] }
+miette = { version = "7", default-features = false }
+h2 = "0.4"
+http = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false }
 # An OpenAPI document written in YAML (`leash tools add ... --from openapi`).
 yaml-rust2 = { version = "0.13.2", default-features = false }
 

@@ -1651,13 +1651,107 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What an `api` that speaks gRPC (`proto`) says of its service.
+    fn grpc(&mut self, e: &'a Endpoint) {
+        let mut no = |why: &str| {
+            self.err(
+                e.line,
+                format!("api `{}` speaks gRPC (`proto`): {why}", e.name),
+            )
+        };
+        if let Some(u) = &e.url {
+            let rest = u.split_once("://").map_or("", |(_, r)| r);
+            if rest.trim_end_matches('/').contains(['/', '?', '#']) {
+                no("its `url` is a host and its port alone, `\"https://shop.example.com:443\"`: each tool says which call it is");
+            }
+        }
+        if e.query.is_some() {
+            no("a call has no address of its own for a key to go in: `key` alone sends `authorization: Bearer`, and `header` names another place");
+        }
+        if e.login.as_ref().is_some_and(|l| l.digest) {
+            no("`digest` is worked out from a request of HTTP: `basic { ... }`, `key` or `oauth { ... }` say who asks");
+        }
+        if e.x402.is_some() {
+            no("`x402` pays for a request of HTTP");
+        }
+        for h in &e.headers {
+            if h.name.to_ascii_lowercase().starts_with("grpc-") {
+                no(&format!(
+                    "the engine says `{}` itself, as every name that begins with `grpc-`",
+                    h.name
+                ));
+            }
+        }
+    }
+
+    /// A tool that is one call of a gRPC service: there is such a call, and
+    /// what the tool takes and answers is what the call does.
+    fn rpc(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let mut seen = HashSet::new();
+        for (name, ty) in &t.inputs {
+            if !seen.insert(name) {
+                self.err(
+                    t.line,
+                    format!("tool `{}` has two inputs named `{name}`", t.name),
+                );
+            }
+            self.ty(ty, t.line);
+        }
+        let Some(p) = &e.proto else {
+            self.err(
+                t.line,
+                format!(
+                    "tool `{}`: `rpc` is a call of a service that speaks gRPC, which its `.proto` describes: api `{}` names that file, `proto: \"orders.proto\"`",
+                    t.name, e.name
+                ),
+            );
+            return;
+        };
+        let mut why = vec![];
+        if t.method != "rpc" {
+            why.push(format!(
+                "api `{}` speaks gRPC (`proto`), and so each of its tools is a call, `rpc \"shop.v1.Orders/GetOrder\"`, not `{}`: what is asked by plain HTTP goes in an api of its own",
+                e.name, t.method
+            ));
+        } else if let Some(read) = &p.read {
+            if t.form.is_some() || t.parts {
+                why.push("`as form` and `as parts` are ways to write the body of a request of HTTP: here it is a message".into());
+            }
+            if crate::endpoint::gives_reply(t.output.as_ref()) {
+                why.push("a call answers a message, and no `HttpReply`".into());
+            } else {
+                why.extend(read.fits(self.f, t));
+            }
+            if let Some(b) = t.whole.as_ref().filter(|b| !seen.contains(b)) {
+                let near = near(b, t.inputs.iter().map(|(n, _)| n.as_str()));
+                why.push(format!("`body {b}`: it has no input `{b}`{near}"));
+            }
+            for (n, _) in &t.inputs {
+                if t.whole.is_some() && t.whole.as_ref() != Some(n) && t.sent(n).is_none() {
+                    why.push(format!("`{n}`: the message is `{}` whole, and there is no other place for it (`as header \"x-name\"` is one)", t.whole.as_deref().unwrap_or("")));
+                }
+            }
+            if t.sent_as.iter().any(|(_, place, _)| *place == Place::Query) {
+                why.push("`as query`: a call has no address with a query".into());
+            }
+        } else {
+            why.push(format!(
+                "`proto: {:?}` is read from the program's folder, and this program was not read from one",
+                p.path
+            ));
+        }
+        for why in why {
+            self.err(t.line, format!("tool `{}`: {why}", t.name));
+        }
+        self.sent_as(e, t);
+    }
+
     /// An `api` says, for each of its tools, a request that can be made.
     fn apis(&mut self) {
-        for e in self
-            .f
-            .tools
-            .iter()
-            .filter(|e| (!e.apis.is_empty() || e.header.is_some()) && !e.db)
+        for e in
+            self.f.tools.iter().filter(|e| {
+                (!e.apis.is_empty() || e.header.is_some() || e.proto.is_some()) && !e.db
+            })
         {
             let given = e.apis.iter().any(|t| t.addressed_by().is_some());
             let has_url = e.url.is_some() || e.url_var.is_some();
@@ -1712,6 +1806,9 @@ impl<'a> Checker<'a> {
                     format!("api `{}`: a key goes to the one service it is for, and here the address comes with each call: whoever gives it would be sent the key", e.name),
                 );
             }
+            if e.proto.is_some() {
+                self.grpc(e);
+            }
             let mut names = HashSet::new();
             for t in &e.apis {
                 if !names.insert(&t.name) {
@@ -1719,6 +1816,10 @@ impl<'a> Checker<'a> {
                         t.line,
                         format!("api `{}` has two tools named `{}`", e.name, t.name),
                     );
+                }
+                if e.proto.is_some() || t.method == "rpc" {
+                    self.rpc(e, t);
+                    continue;
                 }
                 if !matches!(
                     t.method.as_str(),
@@ -4274,7 +4375,9 @@ impl<'a> Checker<'a> {
                     "failure_message",
                 ];
                 let told = of.contains(&crate::failure::REASON);
+                let kind = ["failure_kind", "failure_type", "kind"].contains(&name.as_str());
                 let hint = match of_it.contains(&name.as_str()) && told {
+                    _ if kind && of.contains(&"failure") => " (what kind of failure it is, `auth` say, is `failure`)".into(),
                     true if !of.contains(&"failure") => " (what it failed or was stopped for is `failure_reason`)".into(),
                     true => " (why it failed is `failure_reason`, and what kind of failure it is, `failure`)".into(),
                     false => near(&name, known.iter().flatten().map(String::as_str)),

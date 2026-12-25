@@ -327,6 +327,9 @@ leash: a workflow language for agents
                                          a service as its OpenAPI document (a file or an address) describes it:
                                          an `api` with its tools and their types, in a file of the program.
                                          --only: a tag, a path (/pets), an operation's id, or `GET /pets`
+  leash tools add   <program> <file>.proto [--as NAME] [--only WHAT,WHAT]
+                                         the same for a service that speaks gRPC, from its `.proto`, a file in
+                                         the program's folder
   leash tools check <program>            has a locked tool changed on its server?
                                          --for WHO, with either: a server that people sign in to
                                          themselves is asked as this person

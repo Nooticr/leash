@@ -481,6 +481,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             ));
         } else if kind == "tools" {
             it.facts.push(("served by".into(), "an MCP server".into()));
+        } else if let Some(p) = &e.proto {
+            it.facts.push((
+                "served by".into(),
+                format!("a gRPC service, as `{}` says", p.path),
+            ));
         }
         let mut tools: Vec<Part> = vec![];
         for t in e.apis.iter().chain(e.contracts.iter()) {

@@ -5916,6 +5916,16 @@ pub fn set_of_every(name: &str) -> Option<&str> {
     name.strip_suffix(EVERY)?.strip_suffix('.')
 }
 
+/// The file in which a service that speaks gRPC says what it does.
+#[derive(Debug, Clone, Default)]
+pub struct Proto {
+    /// As the program writes it: from the folder of the file it stands in.
+    pub path: String,
+    /// What it says, for a program that was read from its folder.
+    pub read: Option<crate::proto::Read>,
+    pub line: usize,
+}
+
 /// A named set of tools or handlers and where they live.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
@@ -5938,6 +5948,9 @@ pub struct Endpoint {
     pub x402: Option<X402>,
     /// `mandate { ... }`: in a shop (`ucp`), what is bought is signed for.
     pub mandate: Option<Mandate>,
+    /// `proto: "protos/orders.proto"`: it speaks gRPC, and that file says
+    /// which calls it has. Each of its tools is one of them.
+    pub proto: Option<Proto>,
     pub names: Vec<String>,
     /// `use: all`: whatever its server lists when a run begins. Until then
     /// they are one tool of the set that nothing describes, `EVERY`.
@@ -6167,7 +6180,9 @@ pub enum Place {
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
     pub name: String,
-    /// `get`, `post`, `put`, `patch` or `delete`; `sql` in a `db`; in the
+    /// `get`, `post`, `put`, `patch` or `delete`; `rpc` for a call of a
+    /// service that speaks gRPC, whose path is the call's
+    /// (`shop.v1.Orders/GetOrder`); `sql` in a `db`; in the
     /// set of an MCP server, `resource` for what is read there by its
     /// address, or nothing for a tool, whose request is the server's.
     pub method: String,

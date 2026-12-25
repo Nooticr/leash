@@ -16,6 +16,7 @@
 | A `gate` of a workflow that `run`s another is asked with the other's names: a shut gate (`require approved`) opens where the workflow it runs has an input or a step called `approved` that says yes | give what a gate reads a name that no workflow under it has |
 | `not starter` and `quorum` are passed by giving no name (very likely) | give each person's name (`who`) |
 | `DELETE /memory/<name>/<subject>` answers 200 and erases nothing where the subject is written as an address writes it (`ana%40shop.com`, `Jos%C3%A9`) | see that the answer says `"existed": true`; erase with `leash memory . erase <name> <subject> --runs runs`, and again what was asked to be erased this way |
+| A service asked over `https://` that hangs up while a large request is being sent to it ends the whole of `leash`, with every run it is playing | have what starts the server start it again: its runs go on |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
@@ -427,6 +428,17 @@ you had by other means.
 - `leash accounts` and `GET /accounts` say who is signed in to what; `drop` and `DELETE` forget it and tell the service. `LEASH_ACCOUNTS_KEY` seals what is kept.
 - `given calendar for "u-7" not connected` and `connect calendar for "u-7"` play it in a test.
 - Tried with a stand-in for the service and a real browser; not with a real service.
+
+**A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
+rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
+- `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.
+- All four kinds of call: a stream that is answered is a `List`, one that is sent is an input that is a list. `key`, `oauth`, `headers`, `once`, `tries`, `fails`, limits and approvals hold as for any tool, and so do a test's `returns` and `fails`.
+- `leash tools add . orders.proto` writes the `api`, its tools and their types; `type Order from "orders.proto#Order"` reads one type.
+- A failure is read as the HTTP status that says the same, with the service's own name for it (`failure_code`). A call that nobody waits for any more is called off at the service.
+- Tried against the official Go library; not against a service of a company or a cloud.
+
+**A service that hung up could end the whole server.** Where a service asked over `https://` closed the connection while a request was still being sent to it (a large body, and a gateway that refuses it at once), `leash` was ended by the system,
+with every run it was playing. **2.8.0 has this.** The call fails now, as `transient`, and is tried again as its rules say. Runs that were cut short go on when the server is begun again.
 
 **Work handed in from outside says as much as a step does.** `leash carried . fixes add JSON due 2027-01-04 expires 2027-01-08T09:00:00Z priority high`, and the same names beside `item` in `POST /carried/fixes`. It expires as the queue says
 where it says nothing: it never did. A field that is not known is refused. Who has work that was passed on has it in the role that `people` gives them there.

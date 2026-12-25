@@ -325,7 +325,7 @@ impl Watch {
     }
 
     /// Why to stop waiting, when the last sign of life was so long ago.
-    fn over(&self, silent: Duration) -> Option<String> {
+    pub(crate) fn over(&self, silent: Duration) -> Option<String> {
         self.ended()
             .or_else(|| self.quiet.filter(|q| silent >= *q).map(said))
     }
@@ -350,7 +350,7 @@ impl Watch {
     }
 
     /// The next look: soon, for a race; no later than the silence allows.
-    fn glance(&self, silent: Duration) -> Duration {
+    pub(crate) fn glance(&self, silent: Duration) -> Duration {
         let soon = match (&self.race, &self.stop) {
             (Some(_), _) => GLANCE,
             (None, Some(_)) => ASKED_EVERY,

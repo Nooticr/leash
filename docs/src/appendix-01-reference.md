@@ -1155,6 +1155,7 @@ type <Name><<T>> { <field>: <type>, ... }
 type <Name> { <field>: <type> ...  require <condition> else "<why>" }
 type <Name> from "<schema>.json"
 type <Name> from "<schema>.yaml#/<place>"
+type <Name> from "<file>.proto#<Message>"
 ```
 
 **Meaning.** A record type. Each field has a type; a field whose type ends
@@ -2498,6 +2499,8 @@ text (a picture, a zip) fails a tool that gives `Text`: say `-> File` or `-> Ima
 An input that is a file (`Image`, `File`…) is sent itself: alone with `body photo`, else as a part of a form
 (`multipart/form-data`).
 
+With `proto: "<file>.proto"` the service speaks gRPC, and its tools are its calls ([proto and rpc](#proto-and-rpc)).
+
 An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
 Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
 only, and never to this machine or its network but at a host an `egress allow` names. A `get` of such a set follows up to five
@@ -2526,6 +2529,87 @@ main(email: Text = "ana@nord.example") {
 ```
 
 [SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)
+
+### proto and rpc
+
+```leash,fragment
+api <name> {
+  url: "https://<host>:<port>" | <VARIABLE>
+  proto: "<file>.proto"
+  tool <name>(<field>: <type> [as "<field>" | as header "<name>"] [= <default>], ...) -> <type>
+    [reads] [once [by <input>]] rpc "<package>.<Service>/<Method>" [body <input>] "<description>"
+}
+```
+
+**Meaning.** Tools that are the calls of a service that speaks gRPC. The `.proto` is in the program's folder with those it imports,
+is read each time the program is checked, and is part of its plan. The compiler holds each tool to its call: the inputs are fields of the message
+that is sent, the type has fields of the one that comes back. Everything else an `api` has goes with it.
+
+| In the `.proto` | In the program |
+|---|---|
+| `string`, `bool` | `Text`, `Bool` |
+| `int32`, `sint64`, `fixed32` and the others that count | `Int` |
+| `float`, `double` | `Number` |
+| `bytes` | `Text`, in base64; or an input that is a file |
+| `enum State` | `Text`, or `type State = "STATE_OPEN" \| "STATE_PAID"` |
+| `message Line` | a record of its fields, or of some; `Json` |
+| `repeated Line`, `map<string, int32>` | `List<Line>`, `Map<Text, Int>` |
+| `optional string`, a message, one of a `oneof` | `T?`: none where it was not sent |
+| `Timestamp`, `Duration`, `FieldMask` | `Text`: `"2026-05-01T09:00:00Z"`, `"1.5s"`, `"name,address"` |
+| `StringValue`, `Int64Value`… | `Text?`, `Int?` |
+| `Struct`, `Value`, `Any` | `Json` |
+| `Empty` | no input, no type |
+| `returns (stream Order)` | `-> List<Order>`, once the stream has ended |
+| `(stream Reading)` | an input that is a `List<Reading>`, sent with `body readings` |
+
+A call acts unless it is marked `reads`. A failure is read as the HTTP status that says the same, and `failure_code` is the service's own name for
+it, or the status's:
+
+| gRPC says | `failure_status` | Its kind |
+|---|---|---|
+| `NOT_FOUND` | 404 (none, for a tool `-> T?`) | `capability` |
+| `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `OUT_OF_RANGE` | 400 | `validation` |
+| `UNAUTHENTICATED`, `PERMISSION_DENIED` | 401, 403 | `auth` |
+| `ALREADY_EXISTS`, `ABORTED` | 409 | `validation` |
+| `RESOURCE_EXHAUSTED` | 429, asked again first | `quota` |
+| `UNAVAILABLE` | 503, asked again first | `transient` |
+| `DEADLINE_EXCEEDED` | 504 | `transient` |
+| `INTERNAL`, `UNKNOWN`, `DATA_LOSS` | 500 | `transient` |
+| `UNIMPLEMENTED` | 501 | `capability` |
+
+**Example.**
+
+```proto
+syntax = "proto3";
+package shop.v1;
+service Orders {
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  rpc CancelOrder(CancelOrderRequest) returns (Order);
+}
+message GetOrderRequest { string id = 1; }
+message CancelOrderRequest { string id = 1; optional string why = 2; }
+enum State { STATE_UNSPECIFIED = 0; STATE_OPEN = 1; }
+message Order { string id = 1; State state = 2; int64 price_cents = 3; }
+```
+
+```leash,with=orders.proto
+type Order from "orders.proto#Order"
+
+api orders {
+  url: ORDERS_URL
+  key: ORDERS_KEY
+  proto: "orders.proto"
+  tool order(id: Text) -> Order?  reads rpc "shop.v1.Orders/GetOrder" "One order."
+  tool say_why(id: Text, reason: Text as "why") -> Order  once rpc "shop.v1.Orders/CancelOrder" "Cancels an order."
+}
+
+main(id: Text = "A-1") {
+  call order(id: id) -> found: Order?
+  return match found { none => "there is none", o => "{o.state}" }
+}
+```
+
+[SPEC §3, A service that speaks gRPC](https://github.com/nooticr/leash/blob/main/SPEC.md#a-service-that-speaks-grpc-proto)
 
 ### require
 
@@ -9240,6 +9324,7 @@ no program, `leash run` uses the current directory.
 | `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag, branch and range looked up again |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash tools add <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]` | writes an `api` with its tools and types from a service's OpenAPI document, a file or an address, into a file of the program |
+| `leash tools add <program> <file>.proto [--from proto] [--as NAME] [--only WHAT,WHAT]` | the same from the `.proto` of a service that speaks gRPC, a file in the program's folder |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
 | `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |
 | `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |

@@ -334,12 +334,12 @@ enum Out {
 }
 
 /// The proxy between this machine and the network, if there is one.
-struct Upstream {
+pub(crate) struct Upstream {
     at: String,
     auth: String,
 }
 
-fn proxy_of(plain: bool) -> Result<Option<Upstream>, String> {
+pub(crate) fn proxy_of(plain: bool) -> Result<Option<Upstream>, String> {
     let names: [&str; 4] = match plain {
         true => ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"],
         false => ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"],
@@ -390,6 +390,19 @@ fn unescaped(s: &str) -> Vec<u8> {
 }
 
 impl Upstream {
+    /// Where the proxy is, and what asks it for a way to a host.
+    pub(crate) fn asks(&self, host: &str, port: u16) -> (String, String) {
+        let host = match host.contains(':') {
+            true => format!("[{host}]"),
+            false => host.to_string(),
+        };
+        let ask = format!(
+            "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{}\r\n",
+            self.auth
+        );
+        (self.at.clone(), ask)
+    }
+
     fn to(self, host: &str, port: u16, plain: bool) -> Result<Out, String> {
         let no = |e: String| format!("this machine's proxy does not lead to `{host}`: {e}");
         let addrs = self.at.to_socket_addrs().map_err(|e| no(e.to_string()))?;
@@ -408,14 +421,7 @@ impl Upstream {
         if plain {
             return Ok(Out::Proxy(to, self.auth));
         }
-        let host = match host.contains(':') {
-            true => format!("[{host}]"),
-            false => host.to_string(),
-        };
-        let ask = format!(
-            "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{}\r\n",
-            self.auth
-        );
+        let (_, ask) = self.asks(host, port);
         to.write_all(ask.as_bytes())
             .map_err(|e| no(e.to_string()))?;
         let _ = to.set_read_timeout(Some(Duration::from_secs(60)));

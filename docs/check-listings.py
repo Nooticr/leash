@@ -8,7 +8,8 @@ A fenced block in docs/src/**/*.md is checked by its info string:
                         that follows it, ```text, holds the refusal as printed
     ```leash,fragment   part of a program, shown for its shape: not checked
     ```leash,with=a.json  a whole program that reads a file beside it, which
-                        the block before it holds
+                        the nearest block above it that is no program and
+                        no output holds
 
     python3 docs/check-listings.py [LEASH] [FILE.md ...]
 """
@@ -45,7 +46,9 @@ for f in files:
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "main.leash").write_text(body + "\n")
             for beside in (x[5:] for x in kind if x.startswith("with=")):
-                (Path(d) / beside).write_text(bs[k - 1][2] + "\n")
+                # The nearest block above that is no program and no output.
+                held = next(b for b in reversed(bs[:k]) if b[0].split(",")[0] not in ("leash", "text", "bash"))
+                (Path(d) / beside).write_text(held[2] + "\n")
             r = subprocess.run([leash, "check", d], capture_output=True, text=True)
         said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
         where = f"{f.relative_to(ROOT)}:{line}"

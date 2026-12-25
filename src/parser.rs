@@ -3036,6 +3036,11 @@ impl<'s> Parser<'s> {
             t.optional.push(name.clone());
             t.defaults.push((name.clone(), self.expr()?));
         }
+        if self.is_kw("as") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
+            return self.stop(&format!(
+                "where `{name}` goes is said before what it is when nothing is given: `{name}: Text as header \"X-Lang\" = \"en\"`"
+            ));
+        }
         self.eat_sym(",");
         said.extend(self.doc_after());
         if !said.is_empty() {
@@ -3181,7 +3186,11 @@ impl<'s> Parser<'s> {
             }
             if !matches!(scheme.as_str(), "" | "http" | "https") {
                 return Err(format!(
-                    "line {line}: {what}: \"{said}\": a service is asked over https (`url: \"https://...\"`), not `{scheme}`"
+                    "line {line}: {what}: \"{said}\": a service is asked over https (`url: \"https://...\"`), not `{scheme}`{}",
+                    match scheme.starts_with("grpc") {
+                        true => ". One that speaks gRPC is too: its `proto: \"orders.proto\"` says that it does",
+                        false => "",
+                    }
                 ));
             }
         }
@@ -4209,6 +4218,15 @@ impl<'s> Parser<'s> {
                 e.header = Some(name);
             } else if self.setting("query")? {
                 e.query = Some(self.string()?);
+            } else if self.setting("proto")? {
+                if e.proto.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `proto`", e.name));
+                }
+                e.proto = Some(Proto {
+                    path: self.string()?,
+                    line,
+                    ..Default::default()
+                });
             } else if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{" | ":")) {
                 self.headers(&mut e.headers)?;
             } else if self.is_kw("oauth") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -4249,12 +4267,18 @@ impl<'s> Parser<'s> {
                 e.apis.push(t);
             } else {
                 // Written under its tool, and not within its braces.
-                let of_tool = match self.is_kw("fails") {
-                    true => "what `fails` says of an answer goes in the braces of its tool (`tool find(id: Text) -> Json? get \"/{id}\" { fails 404 as none }`): ",
-                    false => "",
+                let word = match self.peek() {
+                    Tok::Ident(w) => w.as_str(),
+                    _ => "",
+                };
+                let of_tool = match word {
+                    "fails" => "what `fails` says of an answer goes in the braces of its tool, where it has any (`tool find { get \"/find\"  describe: \"...\"  fails 409 as ok }`), and right after one that is written on a line: ",
+                    "grpc" if matches!(self.peek_n(1), Tok::Str(_)) => habits::RPC,
+                    "grpc" | "protobuf" | "protos" => "the file that says which calls a gRPC service has is its `proto: \"orders.proto\"`: ",
+                    _ => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
+                    "{of_tool}an api holds `url`, `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
@@ -5052,7 +5076,7 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     self.request_of(&mut t)?;
@@ -5067,6 +5091,12 @@ impl<'s> Parser<'s> {
                 } else {
                     break;
                 }
+            }
+            if self.is_sym("{") && matches!(self.peek_n(1), Tok::Ident(w) if w == "fails") {
+                return self.stop(&format!(
+                    "what `fails` says stands right after the tool, with no braces: `tool {}(...) ... \"What it does.\" fails 409 as ok`",
+                    t.name
+                ));
             }
             if self.is_sym("{") {
                 return Err(format!(
@@ -5165,7 +5195,7 @@ impl<'s> Parser<'s> {
         if !api
             && matches!(
                 word.as_str(),
-                "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+                "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "rpc"
             )
         {
             return Err(format!(
@@ -5554,6 +5584,12 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 },
+                "proto" => {
+                    return Err(format!(
+                        "line {key_line}: a service that speaks gRPC is an `api`, not a set of `tools`: `api {} {{ url: ...  proto: \"orders.proto\"  tool get_order(id: Text) -> Order reads rpc \"shop.v1.Orders/GetOrder\" \"One order.\" }}`",
+                        e.name
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths` or a `tool`, not `{key}`",

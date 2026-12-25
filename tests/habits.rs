@@ -1421,3 +1421,54 @@ fn a_step_by_another_name_is_told_its_own() {
         in_main(name, step, why);
     }
 }
+
+/// What is said of a tool of an `api`, in the wrong place.
+#[test]
+fn the_marks_of_a_tool_have_their_places() {
+    let api =
+        |tool: &str| format!("api shop {{\n  url: SHOP_URL\n  {tool}\n}}\nmain {{ say \"a\" }}\n");
+    points(
+        "place-after-default",
+        &api("tool find(id: Text, lang: Text = \"en\" §as§ header \"X-Lang\") -> Json get \"/{id}\" \"Finds.\""),
+        "`lang: Text as header \"X-Lang\" = \"en\"`",
+    );
+    points(
+        "fails-in-braces",
+        &api("tool find(id: Text) -> Json get \"/{id}\" \"Finds.\" §{§ fails 409 as ok }"),
+        "right after the tool, with no braces",
+    );
+}
+
+/// The parts of a failure, by what another would call them.
+#[test]
+fn the_kind_of_a_failure_is_failure_itself() {
+    for name in ["failure_kind", "failure_type"] {
+        let program = format!(
+            "use roles {{ owner }}\nworkflow go() -> Text {{\n  on fail {{ notify owner \"{{{name}}}\"  abort }}\n  return \"a\"\n}}\n"
+        );
+        let said = leash::Program::parse(&program).err().unwrap().join("\n");
+        assert!(
+            said.contains("what kind of failure it is, `auth` say, is `failure`"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn an_input_given_by_its_name_after_the_flag_is_told_how() {
+    let dir = std::env::temp_dir().join(format!("leash-habit-input-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.join("main.leash");
+    std::fs::write(&at, "main(name: Text) {\n  say \"hello {name}\"\n}\n").unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["run", at.to_str().unwrap(), "--input", "name=Ana"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        said.contains("one by its name is written without it, `name=Ana`"),
+        "{said}"
+    );
+}

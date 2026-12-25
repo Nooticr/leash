@@ -11,7 +11,7 @@
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -278,7 +278,8 @@ impl Server {
     fn send(&mut self, v: &Value) -> Result<(), String> {
         let mut line = v.to_string();
         line.push('\n');
-        crate::pipe::write(&mut self.stdin, line.as_bytes())
+        (self.stdin.write_all(line.as_bytes()))
+            .and_then(|_| self.stdin.flush())
             .map_err(|e| self.failed(&format!("could not write to it ({e})")))
     }
 

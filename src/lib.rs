@@ -62,6 +62,7 @@ mod footprint;
 mod form;
 pub mod format;
 pub mod generic;
+mod grpc;
 pub mod guards;
 pub mod hardening;
 pub mod history;
@@ -124,11 +125,11 @@ pub mod parts;
 mod pass;
 pub mod pause;
 pub mod people;
-mod pipe;
 pub mod plan;
 pub mod policy_scope;
 pub mod private;
 pub mod process;
+pub mod proto;
 mod quiet;
 pub mod race;
 pub mod recorded;
@@ -817,6 +818,8 @@ fn merge_read(
     let mut order: Vec<(PathBuf, String, String, String, Option<usize>)> = vec![];
     // What the types each file reads from schemas were written out as.
     let mut held: std::collections::HashMap<PathBuf, openapi::held::Read> = Default::default();
+    // What each gRPC service it names says of itself.
+    let mut protos: std::collections::HashMap<(PathBuf, String), proto::Read> = Default::default();
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
     let mut given_texts: Vec<String> = vec![];
     let mut seen: Vec<PathBuf> = vec![];
@@ -885,6 +888,7 @@ fn merge_read(
         }
         seen.push(canon.clone());
         let shown = shown_of(&p);
+        let p_dir = p.parent().unwrap_or(Path::new("."));
         let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
         let (module, pkg) = module_at(&canon);
         // A package's files reach no further than its own folder.
@@ -912,6 +916,18 @@ fn merge_read(
                 continue;
             }
         };
+        // What a service that speaks gRPC says of itself is part of it.
+        for of in f.tools.iter().filter_map(|e| e.proto.as_ref()) {
+            let read = proto::read(&of.path, p_dir, &file_root).map_err(|why| {
+                vec![format!(
+                    "{shown}:{}: `proto: {:?}`: {why}",
+                    of.line % FILE_SPAN,
+                    of.path
+                )]
+            })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            protos.insert((p.clone(), of.path.clone()), read);
+        }
         let full = |name: &str| {
             if module.is_empty() {
                 name.to_string()
@@ -1210,6 +1226,9 @@ fn merge_read(
             SYNTAX.with(|s| s.set(true));
             vec![locate(&e, &files)]
         })?;
+        for of in f.tools.iter_mut().filter_map(|e| e.proto.as_mut()) {
+            of.read = protos.get(&(p.clone(), of.path.clone())).cloned();
+        }
         // What was written out of a schema is where the program names it.
         if let Some(read) = held.get(&p).filter(|r| !r.types.is_empty()) {
             let line = |name: &str| read.line_of(name).map(|n| idx * FILE_SPAN + n);

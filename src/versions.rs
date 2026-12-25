@@ -142,6 +142,18 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
         }
         for w in toks.windows(3) {
             use crate::lexer::Tok;
+            // What a gRPC service says of itself, with what that imports.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "proto" && p.ends_with(".proto") && dir.join(&p).is_file() {
+                    let read = crate::proto::read(&p, dir, root)
+                        .map_err(|why| format!("{shown}:{}: {why}", w[0].line))?;
+                    for (file, _) in &read.files {
+                        let rel = relative(root, file).filter(|r| !all.contains(r));
+                        all.extend(rel);
+                    }
+                }
+            }
             if let (Tok::Ident(i), Tok::Str(p), Tok::Ident(a)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 if i != "import" || a != "as" {
                     continue;

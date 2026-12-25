@@ -345,6 +345,9 @@ const USAGE: &str = "leash: a workflow language for agents
                                          a service as its OpenAPI document (a file or an address) describes it:
                                          an `api` with its tools and their types, in a file of the program.
                                          --only: a tag, a path (/pets), an operation's id, or `GET /pets`
+  leash tools add   <program> <file>.proto [--as NAME] [--only WHAT,WHAT]
+                                         the same for a service that speaks gRPC, from its `.proto`, a file in
+                                         the program's folder
   leash tools check <program>            has a locked tool changed on its server?
                                          --for WHO, with either: a server that people sign in to
                                          themselves is asked as this person
@@ -449,6 +452,28 @@ extern "C" {
     fn _exit(code: i32) -> !;
 }
 
+/// `leash plan | head` closes the pipe early: the command ends quietly at the
+/// next line it prints, as any command-line tool does, and says nothing of it.
+///
+/// The system's own signal for that (SIGPIPE) stays ignored, as Rust leaves
+/// it. It does not say what was written to: a service that hangs up in the
+/// middle of a request sends the same one, and would end the process with
+/// every run it is playing.
+fn end_when_unread() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>();
+        let gone = |s: &&String| {
+            let ends = ["os error 32)", "os error 109)", "os error 232)"];
+            s.starts_with("failed printing to std") && ends.iter().any(|e| s.ends_with(e))
+        };
+        if said.filter(gone).is_some() {
+            std::process::exit(128 + 13);
+        }
+        before(info)
+    }));
+}
+
 /// Ends the engine at once, as the signal meant it to. Nothing is lost: a
 /// run is on record line by line and is picked up where it stood.
 #[cfg(unix)]
@@ -458,14 +483,7 @@ extern "C" fn leave(sig: i32) {
 }
 
 fn main() {
-    // `leash plan | head` closes the pipe early: end quietly, as any
-    // command-line tool does, instead of panicking on the next line printed.
-    #[cfg(unix)]
-    // SAFETY: SIGPIPE (13) is set back to its default action (0) before any
-    // thread exists or anything is written.
-    unsafe {
-        signal(13, 0);
-    }
+    end_when_unread();
     // As the first process of a container, a signal with no handler is not
     // delivered at all: `docker stop` would wait its ten seconds, then kill.
     // SAFETY: set before any thread exists; the handler only calls `_exit`.
@@ -1736,17 +1754,27 @@ fn cmd_tools_add(
         .or_else(|| {
             let doc = ["http://", "https://"].iter().any(|s| package.starts_with(s))
                 || [".json", ".yaml", ".yml"].iter().any(|s| package.ends_with(s));
-            doc.then(|| "openapi".to_string())
+            match package.ends_with(".proto") {
+                true => Some("proto".to_string()),
+                false => doc.then(|| "openapi".to_string()),
+            }
         })
-        .ok_or("say where it is from: --from npm, --from pypi or --from crates for a packaged MCP server, --from openapi for a service that has an OpenAPI document")?;
-    if from == "openapi" {
+        .ok_or("say where it is from: --from npm, --from pypi or --from crates for a packaged MCP server, --from openapi for a service that has an OpenAPI document, --from proto for one that speaks gRPC and has a `.proto`")?;
+    let is_proto = package.ends_with(".proto");
+    if is_proto != (from == "proto") && matches!(from.as_str(), "openapi" | "proto") {
+        return Err(match is_proto {
+            true => format!("{package} says what a gRPC service does: --from proto"),
+            false => format!("--from proto reads a `.proto`, and {package} is none"),
+        });
+    }
+    if from == "openapi" || from == "proto" {
         return cmd_tools_add_openapi(program, package, flags);
     }
     if flags.contains_key("only") {
-        return Err("--only goes with --from openapi: the tools of an MCP server are chosen in the `use` that is written".into());
+        return Err("--only goes with --from openapi and --from proto: the tools of an MCP server are chosen in the `use` that is written".into());
     }
     let registry = leash::tools_add::Registry::named(&from)
-        .ok_or_else(|| format!("--from {from}: npm, pypi, crates or openapi"))?;
+        .ok_or_else(|| format!("--from {from}: npm, pypi, crates, openapi or proto"))?;
     let a = leash::tools_add::add(
         std::path::Path::new(program),
         registry,
@@ -4632,7 +4660,15 @@ fn cmd_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
 
 fn json_flag(flags: &HashMap<String, String>, name: &str) -> Result<Value, String> {
     match flags.get(name) {
-        Some(s) => serde_json::from_str(s).map_err(|e| format!("--{name}: {e}")),
+        Some(s) => serde_json::from_str(s).map_err(|e| match s.split_once('=') {
+            // `--input name=Ana`: an input by its name has no dashes.
+            Some((k, v))
+                if name == "input" && k.chars().all(|c| c.is_alphanumeric() || c == '_') =>
+            {
+                format!("--input takes every input at once, as JSON (`--input '{{\"{k}\": ...}}'`); one by its name is written without it, `{k}={v}`")
+            }
+            _ => format!("--{name} takes JSON: {e}"),
+        }),
         None => Ok(json!({})),
     }
 }

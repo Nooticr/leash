@@ -118,7 +118,14 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
     let mut refs = vec![];
     for a in &asked {
         let (file, at) = a.from.split_once('#').unwrap_or((&a.from, ""));
-        let key = kept.read(&dir.join(file)).map_err(|why| said(a, why))?;
+        let (key, at) = match file.ends_with(".proto") {
+            true => kept.proto(file, dir, at).map_err(|why| said(a, why))?,
+            false => (
+                kept.read(&dir.join(file)).map_err(|why| said(a, why))?,
+                at.to_string(),
+            ),
+        };
+        let at = at.as_str();
         refs.push(format!("#/files/{key}{}", percent(at)));
     }
     let doc = json!({ "files": kept.docs });
@@ -195,6 +202,29 @@ struct Kept<'a> {
 }
 
 impl Kept<'_> {
+    /// Reads a `.proto`, with what it imports; gives the name it has, and
+    /// where in it the message is that `at` names.
+    fn proto(&mut self, file: &str, dir: &Path, at: &str) -> Result<(String, String), String> {
+        let read = crate::proto::read(file, dir, self.root)?;
+        let mut doc = read.document();
+        let place = read.place(&doc, at)?;
+        let real = dir.join(file).canonicalize();
+        let real = real.map_err(|e| format!("{file}: {e}"))?;
+        if let Some(key) = self.keys.get(&real) {
+            return Ok((key.clone(), place));
+        }
+        let key = format!("proto{}", self.keys.len());
+        self.keys.insert(real, key.clone());
+        self.point(&mut doc, &key, dir, 0)?;
+        self.docs.insert(key.clone(), doc);
+        for f in &read.files {
+            if !self.files.iter().any(|(p, _)| p == &f.0) {
+                self.files.push(f.clone());
+            }
+        }
+        Ok((key, place))
+    }
+
     /// Reads a file, and those it names; gives the name it has.
     fn read(&mut self, path: &Path) -> Result<String, String> {
         let shown = path.display().to_string();

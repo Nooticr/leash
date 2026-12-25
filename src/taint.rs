@@ -298,13 +298,14 @@ pub fn private_used(f: &File) -> bool {
 }
 
 /// Whether a tool changes something outside the program, by what its
-/// contract says: `acts`; `once`; an api tool that is not a `get`, unless
-/// it `reads`.
+/// contract says: `acts`; `once`; an api tool that is not a `get` (the call
+/// of a gRPC service, too), unless it `reads`.
 pub fn acts(c: &ApiTool) -> bool {
     if c.reads {
         return false;
     }
-    c.acts || c.once || matches!(c.method.as_str(), "post" | "put" | "patch" | "delete")
+    let acting = ["post", "put", "patch", "delete", "rpc"];
+    c.acts || c.once || acting.contains(&c.method.as_str())
 }
 
 pub fn analyze(f: &File) -> Vec<String> {

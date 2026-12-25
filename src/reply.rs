@@ -172,7 +172,8 @@ pub(crate) fn feed(child: &mut std::process::Child, args: &Value) {
     };
     if let Some(mut to) = child.stdin.take() {
         std::thread::spawn(move || {
-            let _ = crate::pipe::write(&mut to, text.as_bytes());
+            use std::io::Write;
+            let _ = to.write_all(text.as_bytes()).and_then(|_| to.flush());
         });
     }
 }

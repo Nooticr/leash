@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::proto::document::RPC;
+
 pub mod held;
 
 /// So many tools are written without being chosen: more than an agent is
@@ -935,7 +937,7 @@ fn operations(doc: &Value) -> Vec<Op<'_>> {
     let mut all = vec![];
     for (path, item) in doc["paths"].as_object().into_iter().flatten() {
         let item = follow(doc, item).map_or(item, |(v, _)| v);
-        for method in ["get", "post", "put", "patch", "delete"] {
+        for method in ["get", "post", "put", "patch", "delete", RPC] {
             let op = &item[method];
             if !op.is_object() {
                 continue;
@@ -1115,7 +1117,15 @@ impl Writer<'_> {
                 }
             }
         }
-        let gives = self.answer(o);
+        let gives = match self.answer(o) {
+            // A call that has nothing to answer.
+            _ if o.method == "RPC" && o.op["responses"]["204"].is_object() => String::new(),
+            gives => format!(" -> {gives}"),
+        };
+        let reads = match o.op["x-reads"] == json!(true) {
+            true => "reads ",
+            false => "",
+        };
         // What must be said comes first, and what its address names before all.
         let there = |i: &Input| path.contains(&format!("{{{}}}", i.name));
         inputs.sort_by_key(|i| (i.may_miss, !there(i)));
@@ -1123,6 +1133,15 @@ impl Writer<'_> {
             let of = |k: &str| words(o.op[k].as_str().unwrap_or(""), 240);
             let (short, long) = (of("summary"), of("description"));
             let mut says = match (short.is_empty(), long.is_empty()) {
+                (true, true) if o.method == "RPC" => {
+                    let said = o.name.replace('_', " ");
+                    let first = said.chars().next().map(|c| c.to_uppercase().to_string());
+                    format!(
+                        "{}{}.",
+                        first.unwrap_or_default(),
+                        said.get(1..).unwrap_or("")
+                    )
+                }
                 (true, true) => format!("{} {}", o.method, o.path.replace(['{', '}'], "")),
                 (true, false) => long,
                 (false, _) if long.len() > short.len() && long.starts_with(&short) => long,
@@ -1151,7 +1170,7 @@ impl Writer<'_> {
         let flat = plain.join(", ");
         let quiet = inputs.iter().all(|i| i.says.is_empty());
         let mut lines = match quiet && flat.len() + name.len() < 70 {
-            true => format!("  tool {name}({flat}) -> {gives}\n"),
+            true => format!("  tool {name}({flat}){gives}\n"),
             false => {
                 let mut l = format!("  tool {name}(\n");
                 for (i, said) in inputs.iter().zip(&plain) {
@@ -1160,11 +1179,11 @@ impl Writer<'_> {
                     }
                     l.push_str(&format!("    {said},\n"));
                 }
-                l.push_str(&format!("  ) -> {gives}\n"));
+                l.push_str(&format!("  ){gives}\n"));
                 l
             }
         };
-        lines.push_str(&format!("    {request} {}\n", quoted(&says)));
+        lines.push_str(&format!("    {reads}{request} {}\n", quoted(&says)));
         Ok(Tool {
             name: name.clone(),
             lines,
@@ -1640,6 +1659,36 @@ fn address(doc: &Value, from: &str) -> Option<String> {
     url::Url::parse(&url).ok()?.has_host().then_some(url)
 }
 
+/// The same, of a service that speaks gRPC, by its `.proto`: `dir` is the
+/// program's folder, and the file is in it, for a program reads it each time.
+fn add_proto(
+    dir: &Path,
+    from: &str,
+    set: Option<&str>,
+    only: &[String],
+    taken: &HashSet<String>,
+) -> Result<Written, String> {
+    let at = Path::new(from).canonicalize();
+    let own = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let Some(path) = (at.as_ref().ok()).and_then(|p| p.strip_prefix(&own).ok()) else {
+        // As the program would name it.
+        let there = own.join(from);
+        if !from.contains("://") && Path::new(from).is_relative() && there.is_file() {
+            return add_proto(dir, &there.to_string_lossy(), set, only, taken);
+        }
+        return Err(match at {
+            Err(e) if !from.contains("://") => format!("{from}: {e}"),
+            _ => format!(
+                "{from} is not in the program's folder, and the program reads it each time it is checked: put it there with the files it imports (`{}`), and name it there",
+                dir.join("protos").display()
+            ),
+        });
+    };
+    let path = path.to_string_lossy().replace('\\', "/");
+    let doc = crate::proto::read(&path, &own, &own)?.document();
+    write(&doc, &path, set, only, taken)
+}
+
 /// The document as a file of a program. `taken` are the names of the types
 /// the program has; `only` says which operations are wanted, all when empty.
 pub fn write(
@@ -1655,7 +1704,12 @@ pub fn write(
     }
     let all = operations(doc);
     if all.is_empty() {
-        return Err("the document describes no request (`paths` is empty)".into());
+        return Err(match doc[RPC] == json!(true) {
+            true => {
+                "it has no `service`: that is where a `.proto` says which calls there are".into()
+            }
+            false => "the document describes no request (`paths` is empty)".into(),
+        });
     }
     let mut hit = HashSet::new();
     let mut ops: Vec<&Op> = vec![];
@@ -1709,10 +1763,11 @@ pub fn write(
     }
     let info = |k: &str| words(doc["info"][k].as_str().unwrap_or(""), 80);
     let mut text = format!(
-        "// {} {}, written by `leash tools add` from\n// {}\n// It is the program's from here on. Keep the tools it needs. Say `untrusted` of one that\n// answers with what others wrote, and `reads` of a `post` that changes nothing.\n",
+        "// {} {}, written by `leash tools add` from\n// {}\n// It is the program's from here on. Keep the tools it needs. Say `untrusted` of one that\n// answers with what others wrote, and `reads` of a {} that changes nothing.\n",
         info("title"),
         info("version"),
-        shown(from)
+        shown(from),
+        if doc[RPC] == json!(true) { "call" } else { "`post`" }
     )
     .replace("  ", " ");
     if !w.left_out.is_empty() {
@@ -1734,6 +1789,9 @@ pub fn write(
         }
     };
     text.push_str(&format!("\napi {set} {{\n  url: {url}\n"));
+    if doc[RPC] == json!(true) {
+        text.push_str(&format!("  proto: {}\n", quoted(from)));
+    }
     for l in &door.lines {
         text.push_str(&format!("  {l}\n"));
     }
@@ -1833,9 +1891,11 @@ pub fn add(dir: &Path, from: &str, set: Option<&str>, only: &[String]) -> Result
     if !dir.join("main.leash").is_file() {
         return Err(format!("{}: no main.leash here", dir.display()));
     }
-    let doc = read(from)?;
     let (types, sets) = declared(dir);
-    let w = write(&doc, from, set, only, &types)?;
+    let w = match from.ends_with(".proto") {
+        true => add_proto(dir, from, set, only, &types)?,
+        false => write(&read(from)?, from, set, only, &types)?,
+    };
     let to = dir.join(format!("{}.leash", w.set));
     if sets.contains(&w.set) || to.exists() {
         return Err(format!(

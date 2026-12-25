@@ -1746,6 +1746,48 @@ their own browser.
 - **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
 - **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set. The `account` of a set is the person's alone: nothing acts for two at once.
 
+### A service that speaks gRPC: `proto`
+
+```
+api orders {
+  url: "https://orders.example.com:443"
+  key: ORDERS_KEY
+  proto: "protos/shop/v1/orders.proto"
+  tool order(id: Text) -> Order?                 reads rpc "shop.v1.Orders/GetOrder"  "One order."
+  tool orders_of(customer: Text) -> List<Order>  reads rpc "shop.v1.Orders/ListOrders" "The orders of a customer."
+  tool place(customer: Text, lines: List<Line>, note: Text? = none) -> Order  once rpc "shop.v1.Orders/PlaceOrder" "Places an order."
+  tool weigh(readings: List<Reading>) -> Total   reads rpc "shop.v1.Orders/Weigh" body readings "The sum of what a scale read."
+}
+```
+
+`proto:` names the file in which the service says which calls it has. Every tool of the `api` is then one of them, `rpc "package.Service/Method"` in
+the place of `get "/path"`, and all that a tool of an `api` has goes with it: `key` and `header`, `basic`, `oauth` (a person's own account too), `headers`,
+`timeout`, `quiet`, `tries`, `rest`, `once`, `require`, `fails`, `untrusted`, limits, approvals and a test's `tool order returns …`.
+
+- **The file is the program's.** It is read each time the program is, with those it imports, from the program's own folder: an `import` is looked
+  for beside the file that `proto:` names, then in each folder above it, up to the program's own. Those of `google/protobuf` are the engine's. They are part of the plan, as a schema
+  is ([§6](#a-type-kept-in-a-schema-type-order-from-schemasorderjson)). proto2, proto3 and the editions up to 2023 are read. An address is refused.
+- **A tool is held to its call** by `leash check`: each input is a field of the message the call is given, under the name the file gives it (or the one `as` says),
+  and of its type; what the tool answers has fields of the message that comes back, not all of them if it needs fewer. `type Order from "protos/shop/v1/orders.proto#Order"` reads a type out of the file, and
+  `leash tools add . protos/shop/v1/orders.proto` writes the whole `api` with its types.
+- **Types.** `string` is `Text`; `bytes` a `Text` in base64, or an input that is a file, sent itself; `bool` `Bool`; every whole number `Int`; `float` and `double` `Number`; an `enum` its
+  words, a `Text` or a type of them; a message a record; `repeated` a `List`; `map` a `Map<Text, …>`. `google.protobuf`'s `Timestamp`, `Duration` and `FieldMask` are the `Text` JSON has for them (`"2026-05-01T09:00:00Z"`,
+  `"1.5s"`, `"name,address"`), its wrappers (`Int64Value`) the value or none, `Struct`, `Value` and `Any` are `Json`, and `Empty` is nothing: `tool reset() rpc "…"`. `Json` fits anything.
+- **What was not sent** comes as its usual value, as every reader of gRPC has it: `0`, `""`, `false`, an empty list, the first word of an `enum`. A field that says it may be missing (`optional`, a message, one of a `oneof`)
+  is none, and is `T?`. An input that is none is not sent.
+- **Several, one after another.** A call that answers a `stream` gives a `List` of them, once it has ended. One that is given a `stream` takes an input that is a list, sent whole with `body NAME`; without a stream, `body order` sends an
+  input as the message. A stream that does not end is over at the tool's `timeout`, and fails; `quiet: 30s` ends one that went still.
+- **It acts**, as a `post` does, unless it is marked `reads`: the file cannot be relied on to say. `tools add` marks one that says `idempotency_level = NO_SIDE_EFFECTS`, or that a gateway asks by a `get` (`google.api.http`).
+- **The address** is `https://` with a host and its port, and no path; `http://` for a service without TLS, which is given no key unless it is on this machine or its network. A proxy
+  the machine names is gone through (`CONNECT`). The certificates are the system's, or those of `SSL_CERT_FILE`.
+- **Beside the message** goes what a header is elsewhere: the key (`authorization: Bearer …`), `headers`, an input `as header "x-region"`, and the key of a call that is `once` as `idempotency-key`. The time a call may take is told to
+  the service (`grpc-timeout`), and one that nobody waits for any more (the other way of a `race` won, the run was cancelled) is called off there.
+- **A call that failed** is read as the HTTP status that says the same: `NOT_FOUND` 404 (none, for a tool that may give none), `INVALID_ARGUMENT`, `FAILED_PRECONDITION` and `OUT_OF_RANGE` 400, `UNAUTHENTICATED` 401, `PERMISSION_DENIED` 403,
+  `ALREADY_EXISTS` and `ABORTED` 409, `RESOURCE_EXHAUSTED` 429, `UNIMPLEMENTED` 501, `UNAVAILABLE` 503, `DEADLINE_EXCEEDED` 504, the others 500: `on fail quota`, `failure_status` and `fails 409 as ok` hold for it. `failure_code` is the
+  service's own name for what happened where it gives one (`google.rpc.ErrorInfo`), else the status's; `fails "OUT_OF_STOCK" as ok` reads either, and the message. It is asked again after `UNAVAILABLE` and `RESOURCE_EXHAUSTED`, after as long as it says (`google.rpc.RetryInfo`), and once
+  the connection was lost, as any tool is.
+- **What is not there**: a program is no gRPC server (its workflows are asked over HTTP, MCP and A2A); a client's own certificate; the service's own list of its calls (`grpc.reflection`) in place of the file; an answer read as it comes.
+
 ### Proof that the buyer agreed: `mandate`
 
 ```
@@ -3309,6 +3351,9 @@ description; how a caller is let in is the `key`, `header`, `query`, `headers` o
 `Json`. A request no tool makes (an XML body, a cookie) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
 the document again: the file is the program's.
+
+`leash tools add . protos/orders.proto` does the same for a [service that speaks gRPC](#a-service-that-speaks-grpc-proto): each call is a tool, each message a type, and the comments of the file
+their descriptions. The `.proto` stays in the program's folder, with those it imports, for the `api` names it. `--only` takes a service, a call or its whole name.
 
 Its tools are the tools of any MCP server: named in `use`, held to a
 contract, described by `reads`, `untrusted` and `once`, locked in
@@ -5711,6 +5756,9 @@ other, as if it had been written out:
 - **What cannot be a type is refused by `leash check`**, with what to write
   instead: a schema of a list (`List<T>`), one with several forms (`Json`), a
   field that must be there and has a name with `-` in it.
+
+**From a `.proto`**, `type Order from "protos/orders.proto#shop.v1.Order"` reads a message of a [gRPC service](#a-service-that-speaks-grpc-proto), by its whole name or as much of its end as tells
+it apart (`#Order`, `#Order.Line`).
 
 A `$ref` names a place in the same file or a file beside it, inside the
 program's directory. One at an address (`https://…`) is refused: what a program
@@ -14610,6 +14658,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
 | `leash tools add <program> <package> --from npm\|pypi\|crates [--as NAME] [--version V]` | adds a packaged MCP server as a set of tools: reads its latest version from its registry and pins it (`npx -y pkg@1.2.0`, `uvx pkg==1.2.0`, a crate's program by name), starts it once to list its tools, and writes the set at the end of `main.leash` with every tool in `use` (a name the program cannot say renamed with `as`). A person keeps the tools the program needs, then locks them |
 | `leash tools add <program> <document> [--from openapi] [--as NAME] [--only WHAT,WHAT]` | writes a service as its OpenAPI document (a file or an address) describes it: an `api` with its tools and types, in `NAME.leash` beside `main.leash`; nothing that is there is changed. Says what is left out and which variables it needs |
+| `leash tools add <program> <file>.proto [--from proto] [--as NAME] [--only WHAT,WHAT]` | the same for a service that speaks gRPC, from its `.proto`, which is in the program's folder |
 | `leash docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They
@@ -15473,8 +15522,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Kafka, AMQP, MQTT and gRPC are not
-  spoken: a bridge stands between, or an address that speaks JSON over HTTP. Data that is no JSON is heard as a text.
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
+  went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+- **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without
+  TLS, through a proxy, and against no service of a company or a cloud. A program is no gRPC server.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. Files go over and

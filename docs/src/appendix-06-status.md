@@ -312,8 +312,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Kafka, AMQP, MQTT and gRPC are not
-  spoken: a bridge stands between, or an address that speaks JSON over HTTP. Data that is no JSON is heard as a text.
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
+  went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+- **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without
+  TLS, through a proxy, and against no service of a company or a cloud. A program is no gRPC server.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. Files go over and

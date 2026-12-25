@@ -285,10 +285,12 @@ fn declarations(file: &File) -> u32 {
                             })
                             .collect();
                         let query = e.query.as_ref().map(|q| format!(" query {q:?}"));
+                        let proto = e.proto.as_ref().map(|p| format!(" proto {:?}", p.path));
                         format!(
-                            " api {:?}{} [{}]",
+                            " api {:?}{}{} [{}]",
                             e.header,
                             query.unwrap_or_default(),
+                            proto.unwrap_or_default(),
                             tools.join(", ")
                         )
                     }
