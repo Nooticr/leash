@@ -6222,13 +6222,31 @@ pub enum Place {
     Query,
     /// `as header "If-Match"`: a header of this request.
     Header,
+    /// `as query`: a map (or a JSON object) of them, each under its key.
+    Queries,
+    /// `as headers`: a map of headers, each under its key.
+    Headers,
+}
+
+impl Place {
+    /// As it is written after `as`, with what the service calls the input.
+    pub fn said(self, called: &str) -> String {
+        match self {
+            Place::Own => format!("{called:?}"),
+            Place::Query => format!("query {called:?}"),
+            Place::Header => format!("header {called:?}"),
+            Place::Queries => "query".into(),
+            Place::Headers => "headers".into(),
+        }
+    }
 }
 
 /// One tool of an `api`: a request to make, and what it takes.
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
     pub name: String,
-    /// `get`, `post`, `put`, `patch` or `delete`; `rpc` for a call of a
+    /// `get`, `post`, `put`, `patch` or `delete`, or any other
+    /// (`method "PROPFIND"` is `propfind`); `rpc` for a call of a
     /// service that speaks gRPC, whose path is the call's
     /// (`shop.v1.Orders/GetOrder`); `sql` in a `db`; in the
     /// set of an MCP server, `resource` for what is read there by its
@@ -6247,6 +6265,9 @@ pub struct ApiTool {
     /// `post "/upload" as parts`: its body is a form in parts
     /// (`multipart/form-data`) even when no file is among them.
     pub parts: bool,
+    /// `delete "/files/{path}" as json`: its inputs are the fields of a JSON
+    /// it sends, as those of a `post` are.
+    pub json: bool,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -6304,7 +6325,35 @@ pub struct ApiTool {
 impl ApiTool {
     /// Whether its request has no body: what it is given goes in the address.
     pub fn bodiless(&self) -> bool {
-        matches!(self.method.as_str(), "get" | "delete" | "head" | "options")
+        let said = self.whole.is_some() || self.form.is_some() || self.parts || self.json;
+        match self.method.as_str() {
+            "get" | "head" | "options" => true,
+            "delete" => !said,
+            "post" | "put" | "patch" | "rpc" | "sql" | "" => false,
+            // Of any other, only when something is left to put in one.
+            _ => {
+                let in_path = self.holes().unwrap_or_default();
+                let left = |n: &str| {
+                    !in_path.iter().any(|(p, _)| *p == n)
+                        && matches!(self.sent(n), None | Some((Place::Own, _)))
+                };
+                !said && !self.inputs.iter().any(|(n, _)| left(n))
+            }
+        }
+    }
+
+    /// Whether its request changes nothing, by its method alone.
+    pub fn only_asks(&self) -> bool {
+        matches!(self.method.as_str(), "get" | "head" | "options")
+    }
+
+    /// Its method as the program writes it: `get`, or `method "PROPFIND"`.
+    pub fn verb(&self) -> String {
+        match self.method.as_str() {
+            "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "rpc" | "sql"
+            | "resource" | "prompt" | "list" | "operation" => self.method.clone(),
+            other => format!("method {:?}", other.to_uppercase()),
+        }
     }
 
     /// Whether it reads a resource of its MCP server, by its address.

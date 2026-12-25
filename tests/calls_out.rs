@@ -1139,3 +1139,137 @@ test "not here" {{
     );
     assert_eq!(asked.lock().unwrap().len(), 3);
 }
+
+/// Any method, a `delete` with a body, and names that come with the call.
+#[test]
+fn a_request_has_any_method_and_names_from_a_map() {
+    let (port, asked) = service();
+    let program = |tools: &str, body: &str| {
+        format!(
+            "use roles {{ owner }}\napi files {{ url: \"http://127.0.0.1:{port}\" headers {{ \"X-Team\": \"a\" }}\n{tools}\n}}\nmain() -> Text {{\n{body}\n}}\n"
+        )
+    };
+    let out = play(
+        &program(
+            r#"  tool look(path: Text, depth: Int as header "Depth") -> Text reads method "PROPFIND" "/files/{+path}" "Lists a folder."
+  tool ask(q: Text) -> Text reads method "query" "/rows" "Asks for rows."
+  tool purge(id: Text) -> Text method "PURGE" "/cache/{id}" "Forgets a page."
+  tool drop(path: Text, sha: Text, dry: Bool as query "dry_run") -> Text delete "/repos/{path}" as json "Deletes a file."
+  tool drops(ids: List<Int>) -> Text delete "/rows" body ids "Deletes rows."
+  tool plain(id: Int, force: Bool) -> Text delete "/rows/{id}" "Deletes a row."
+  tool find(page: Int, more: Map<Text, Text> as query, tags: Map<Text, List<Text>>? as query = none, extra: Map<Text, Text> as headers) -> Text get "/said" "Finds."
+  tool add(name: Text, more: Json as query) -> Text post "/rows" "Adds a row.""#,
+            r#"  call look(path: "a b/c", depth: 1) -> a: Text
+  call ask(q: "x") -> b: Text
+  call purge(id: "p1") -> c: Text
+  call drop(path: "x", sha: "s1", dry: true) -> d: Text
+  call drops(ids: [1, 2]) -> e: Text
+  call plain(id: 3, force: true) -> f: Text
+  call find(page: 2, more: Map { "sort by": "name", "lang": "fr" }, tags: Map { "tag": ["a", "b"] }, extra: Map { "X-Trace": "t 1" }) -> g: Text
+  call add(name: "n", more: { dry: true }) -> h: Text
+  return g"#,
+        ),
+        json!({}),
+    );
+    let Outcome::Done(said) = out else {
+        panic!("{out:?}")
+    };
+    let said = said.as_str().unwrap().to_ascii_lowercase();
+    assert!(said.contains("x-trace: t 1\r\n"), "{said}");
+    let all = asked.lock().unwrap().clone();
+    let all: Vec<(&str, &str)> = all.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        all,
+        [
+            ("PROPFIND /files/a%20b/c", ""),
+            ("QUERY /rows", r#"{"q":"x"}"#),
+            ("PURGE /cache/p1", ""),
+            ("DELETE /repos/x?dry_run=true", r#"{"sha":"s1"}"#),
+            ("DELETE /rows", "[1,2]"),
+            ("DELETE /rows/3?force=true", ""),
+            ("GET /said?sort%20by=name&lang=fr&tag=a&tag=b&page=2", ""),
+            ("POST /rows?dry=true", r#"{"name":"n"}"#),
+        ]
+    );
+    // What the program or the engine says itself is not for a map to say.
+    for (tool, call, why) in [
+        (
+            "more: Map<Text, Text> as headers",
+            r#"more: Map { "Authorization": "x" }"#,
+            "`more` holds \"Authorization\", which is not its to say as a header",
+        ),
+        (
+            "more: Map<Text, Text> as headers",
+            r#"more: Map { "x-team": "b" }"#,
+            "\"x-team\", which is not its to say",
+        ),
+        (
+            "more: Map<Text, Text> as headers",
+            r#"more: Map { "a: b": "b" }"#,
+            "\"a: b\", which is not its to say",
+        ),
+        (
+            "more: Map<Text, Text> as headers",
+            r#"more: Map { "a": "b\nc: d" }"#,
+            "one line of plain letters",
+        ),
+        (
+            "page: Int, more: Map<Text, Text> as query",
+            r#"page: 1, more: Map { "page": "2" }"#,
+            "`more` holds \"page\", which is not its to say in the query",
+        ),
+    ] {
+        let tool = format!("  tool find({tool}) -> Text get \"/said\" \"Finds.\"");
+        let call = format!("  call find({call}) -> g: Text\n  return g");
+        let out = play(&program(&tool, &call), json!({}));
+        assert!(
+            matches!(&out, Outcome::Failed(w) if w.contains(why)),
+            "{call}: {out:?}"
+        );
+    }
+    for (tool, why) in [
+        (
+            r#"tool a(n: Text as query) -> Text get "/x" "A.""#,
+            "is one value and has no name there: `as query \"page\"`",
+        ),
+        (
+            r#"tool a(n: Map<Text, List<Text>> as headers) -> Text get "/x" "A.""#,
+            "is one value and has no name there",
+        ),
+        (
+            r#"tool a(n: Text) -> Text method "CONNECT" "/x" "A.""#,
+            "a word between a client and a proxy",
+        ),
+        (
+            r#"tool a(n: Text) -> Text purge "/x" "A.""#,
+            "is named: `method \"PROPFIND\" \"/path\"`",
+        ),
+        (
+            r#"tool a(n: Text) -> Text method "A B" "/x" "A.""#,
+            "is no method of a request",
+        ),
+        (
+            r#"tool a(n: Text) -> Text method "PURGE" "A.""#,
+            "the path starts with `/`",
+        ),
+        (
+            r#"tool a(n: Text) -> Text post "/x" as json "A.""#,
+            "leave `as json` out",
+        ),
+        (
+            r#"tool a(n: Text) -> Text get "/x" as json "A.""#,
+            "`as json`: a `get` has no body",
+        ),
+    ] {
+        refused(&program(tool, "  return \"a\""), why);
+    }
+    // A method nobody knows changes something, unless the program says not.
+    let twice = |mark: &str| {
+        program(
+            &format!("  tool a(n: Text) -> Text {mark} method \"PURGE\" \"/x\" \"A.\"\n  tool w() -> Text untrusted get \"/x\" \"W.\""),
+            "  call w() -> t: Text\n  call a(n: t) -> u: Text\n  return u",
+        )
+    };
+    refused(&twice(""), "untrusted");
+    Program::parse(&twice("reads")).unwrap();
+}

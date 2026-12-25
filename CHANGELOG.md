@@ -447,6 +447,10 @@ server fill in its prompt, and `tool offered() -> List<Has> list "tools" "…"` 
 - What such a variable holds is hidden in what a run keeps, as `[secret:SHOP_TOKEN]`, for an MCP server too, where its name ends in `KEY`, `TOKEN`, `SECRET` or `PASSWORD`.
 - Tried against the protocol's own example server, 2.5.
 
+**A request has any method, and names that come with the call.** ([How a call becomes a request](docs/src/ch08-01-declaring.md)) `method "PROPFIND" "/files/{+path}"` where only seven methods could be written; `delete "/contents/{+path}" as json`
+and `delete "/rows" body ids`, for services that want a body there; `more: Map<Text, Text> as query` and `extra: Map<Text, Text> as headers` put each entry of a map in the query or in a header.
+- `leash tools add` and `operation` drop no body that an OpenAPI document gives a `DELETE`: it was left out, with nothing said. They read the `query` and `additionalOperations` of version 3.2.
+
 **A service that speaks gRPC is called by its `.proto`.** ([A service that speaks gRPC](docs/src/ch08-01-declaring.md#a-service-that-speaks-grpc)) `proto: "orders.proto"` in an `api`, and its tools are its calls: `tool order(id: Text) -> Order? reads
 rpc "shop.v1.Orders/GetOrder" "One order."`. Another program or a gateway had to stand between.
 - `leash check` reads the file, and refuses a call that the service does not have, a field it does not know and a type that is not the field's. The file and those it imports are part of the plan.

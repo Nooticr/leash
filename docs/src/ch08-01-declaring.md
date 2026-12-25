@@ -104,6 +104,10 @@ How a call becomes a request:
   `none` is left out, and in a JSON body for `post`, `put` and `patch`, where one
   that has `none` as its default and is not given is left out. A picture or
   another file is sent itself: [A file that is sent](#a-file-that-is-sent).
+- A `delete` that must have a body says so: `delete "/files/{path}" as json` sends
+  its other inputs as JSON. Any other method is named:
+  `method "PROPFIND" "/files/{+path}"`. It acts unless you mark it `reads`, and it
+  sends what is not in the path as JSON.
 - A list in a query is sent once for each value (`status=open&status=held`). A
   record is sent as its JSON.
 - An input the service calls something else, or reads somewhere else, says so:
@@ -188,11 +192,18 @@ api shop {
 | `as "page[size]"` | where it would go anyway, under that name |
 | `as query "dry_run"` | in the query of the address, also of a `post` |
 | `as header "If-Match"` | in a header of the request; with `none`, no header is sent |
+| `as query`, of a map | each entry in the query, under its key: `more: Map<Text, Text> as query` |
+| `as headers`, of a map | each entry in a header, under its key |
 
 An agent and a `call` use the input's own name. A header is one line of plain
 text: a value with a line break in it fails the call before anything is sent. The
 headers the engine writes itself (`Authorization`, `Content-Type`,
 `Idempotency-Key` and a few more) cannot be inputs.
+
+A map is for names you do not know when you write the program: filters a customer
+defined, trace headers of the caller. It says nothing that the tool, the `api` or
+the engine says already: a map that holds `Authorization`, or the name of another
+input, fails the call.
 
 ### Written from the service's own document
 

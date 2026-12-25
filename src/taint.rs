@@ -306,8 +306,10 @@ pub fn acts(c: &ApiTool) -> bool {
     if c.reads {
         return false;
     }
-    let acting = ["post", "put", "patch", "delete", "rpc"];
-    c.acts || c.once || acting.contains(&c.method.as_str())
+    // Any method but those that only ask is one that acts: `method "PURGE"`.
+    let asks = c.only_asks() || c.is_asked();
+    let no_request = matches!(c.method.as_str(), "" | "sql" | "operation");
+    c.acts || c.once || !(asks || no_request)
 }
 
 pub fn analyze(f: &File) -> Vec<String> {

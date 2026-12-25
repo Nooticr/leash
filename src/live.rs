@@ -623,6 +623,7 @@ impl LiveHost {
         let ty_of = |name: &str| tool.inputs.iter().find(|(n, _)| n == name).map(|(_, t)| t);
         let mut lined = vec![];
         let mut asked = vec![];
+        let mut maps = vec![];
         let mut inputs = tool.inputs.clone();
         if !tool.sent_as.is_empty() {
             for (k, v) in std::mem::take(&mut left) {
@@ -638,18 +639,51 @@ impl LiveHost {
                     Some((Place::Query, name)) => {
                         asked.extend(in_an_address(name, &v, ty_of(&k)));
                     }
-                    Some((Place::Header, _)) if v.is_null() => {}
+                    Some((Place::Header | Place::Headers | Place::Queries, _)) if v.is_null() => {}
                     Some((Place::Header, name)) => {
-                        let text = crate::expr::text(&v);
-                        if !text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
-                            return Err(format!(
-                                "`{}`: `{k}` goes in the header \"{name}\", which is one line of plain letters, digits and signs: {}",
-                                tool.name,
-                                crate::expr::short(&v, 80)
-                            ));
-                        }
-                        lined.push((name.to_string(), text));
+                        lined.push((name.to_string(), in_a_header(tool, &k, name, &v)?));
                     }
+                    Some((place, _)) => maps.push((place, k, v)),
+                }
+            }
+        }
+        // `more: Map<Text, Text> as query`: whatever it holds, but what the
+        // program or the engine says itself.
+        for (place, k, v) in maps {
+            let Value::Object(all) = v else {
+                return Err(format!("`{}`: `{k}` is no map of names", tool.name));
+            };
+            for (name, v) in all.into_iter().filter(|(_, v)| !v.is_null()) {
+                let its = |n: &String| tool.sent(n).map_or(n.as_str(), |(_, c)| c).to_string();
+                if place == Place::Queries {
+                    let said = ep.query.as_deref() == Some(&name)
+                        || tool.inputs.iter().any(|(n, _)| {
+                            its(n) == name && !matches!(tool.sent(n), Some((Place::Header, _)))
+                        });
+                    if said || name.trim().is_empty() {
+                        return Err(format!(
+                            "`{}`: `{k}` holds \"{name}\", which is not its to say in the query",
+                            tool.name
+                        ));
+                    }
+                    let list = Type::List(Box::new(Type::Text));
+                    let ty = v.is_array().then_some(&list);
+                    asked.extend(in_an_address(&name, &v, ty));
+                } else {
+                    let same = |h: &str| h.eq_ignore_ascii_case(&name);
+                    let said = crate::parser::a_header_of_ours(&name)
+                        || crate::endpoint::holds_a_key(&name)
+                        || ep.header.as_deref().is_some_and(same)
+                        || ep.headers.iter().any(|h| same(&h.name))
+                        || lined.iter().any(|(n, _)| same(n));
+                    if said || !crate::endpoint::header_name(&name) {
+                        return Err(format!(
+                            "`{}`: `{k}` holds \"{name}\", which is not its to say as a header",
+                            tool.name
+                        ));
+                    }
+                    let text = in_a_header(tool, &k, &name, &v)?;
+                    lined.push((name, text));
                 }
             }
         }
@@ -5451,6 +5485,19 @@ fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<S
     }
     path.push_str(rest);
     Ok(path)
+}
+
+/// An input as a header says it.
+fn in_a_header(tool: &ApiTool, input: &str, name: &str, v: &Value) -> Result<String, String> {
+    let text = crate::expr::text(v);
+    match text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+        true => Ok(text),
+        false => Err(format!(
+            "`{}`: `{input}` goes in the header \"{name}\", which is one line of plain letters, digits and signs: {}",
+            tool.name,
+            crate::expr::short(v, 80)
+        )),
+    }
 }
 
 /// An input as the query says it: a list of plain values once for each of

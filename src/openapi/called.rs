@@ -138,8 +138,8 @@ fn goes(t: &ApiTool, name: &str) -> Goes {
     let in_path = t.holes().unwrap_or_default();
     match t.sent(name) {
         _ if in_path.iter().any(|(n, _)| *n == name) => Goes::Path,
-        Some((Place::Header, _)) => Goes::Header,
-        Some((Place::Query, _)) => Goes::Query,
+        Some((Place::Header | Place::Headers, _)) => Goes::Header,
+        Some((Place::Query | Place::Queries, _)) => Goes::Query,
         _ if t.whole.as_deref() == Some(name) => Goes::Body,
         _ if t.whole.is_some() || t.bodiless() => Goes::Query,
         _ => Goes::Field,
@@ -195,6 +195,8 @@ impl Read {
                 Place::Own => true,
                 Place::Query => goes(its, m) == Goes::Query,
                 Place::Header => goes(its, m) == Goes::Header,
+                // More than the document says.
+                Place::Queries | Place::Headers => false,
             };
             there
                 && match way {
@@ -293,6 +295,7 @@ impl Read {
         }
         t.form = its.form;
         t.parts = its.parts;
+        t.json = its.json;
         t.sent_as = (op.pairs.iter())
             .filter_map(|(n, m)| {
                 let name = called(its, m);

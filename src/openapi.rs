@@ -944,12 +944,27 @@ struct Op<'a> {
     op: &'a Value,
 }
 
+impl Op<'_> {
+    /// Whether it is sent a body: a `DELETE` where its document says so.
+    fn bodied(&self) -> bool {
+        match self.method.as_str() {
+            "GET" => false,
+            "DELETE" => self.op["requestBody"].is_object(),
+            _ => true,
+        }
+    }
+}
+
 fn operations(doc: &Value) -> Vec<Op<'_>> {
     let mut all = vec![];
     for (path, item) in doc["paths"].as_object().into_iter().flatten() {
         let item = follow(doc, item).map_or(item, |(v, _)| v);
-        for method in ["get", "post", "put", "patch", "delete", RPC] {
-            let op = &item[method];
+        const KNOWN: [&str; 6] = ["get", "post", "put", "patch", "delete", RPC];
+        // Those of a document of 3.2, by their methods' own names.
+        let more = item["additionalOperations"].as_object();
+        let more = more.into_iter().flatten().map(|(m, op)| (m.as_str(), op));
+        let known = KNOWN.iter().map(|m| (*m, &item[*m]));
+        for (method, op) in known.chain([("query", &item["query"])]).chain(more) {
             if !op.is_object() {
                 continue;
             }
@@ -1112,10 +1127,14 @@ impl Writer<'_> {
                 says: String::new(),
             });
         }
-        let bodied = !matches!(o.method.as_str(), "GET" | "DELETE");
+        let bodied = o.bodied();
         let mut after = String::new();
         if o.op["requestBody"].is_object() && bodied {
+            let before = inputs.len();
             after = self.body(o, &mut inputs)?;
+            if after.is_empty() && o.method == "DELETE" && inputs.len() > before {
+                after = " as json".into();
+            }
             if after.starts_with(" body ") {
                 // The others go in the address by themselves then.
                 for i in inputs.iter_mut() {
@@ -1172,7 +1191,11 @@ impl Writer<'_> {
             says
         };
         let name = &o.name;
-        let request = format!("{} {}{after}", o.method.to_ascii_lowercase(), quoted(&path));
+        let verb = match o.method.as_str() {
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "RPC" => o.method.to_ascii_lowercase(),
+            other => format!("method {}", quoted(other)),
+        };
+        let request = format!("{verb} {}{after}", quoted(&path));
         let one = |i: &Input| {
             let usual = if i.may_miss { " = none" } else { "" };
             format!("{}: {}{}{usual}", i.name, i.ty, i.sent)
@@ -1211,7 +1234,7 @@ impl Writer<'_> {
         says: String,
         inputs: &mut Vec<Input>,
     ) {
-        let bodied = !matches!(o.method.as_str(), "GET" | "DELETE");
+        let bodied = o.bodied();
         let sent = |its: &str, called: &str| match (bodied, its == called) {
             (true, _) => format!(" as query {}", quoted(called)),
             (false, true) => String::new(),

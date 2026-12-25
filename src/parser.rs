@@ -3057,18 +3057,23 @@ impl<'s> Parser<'s> {
         self.bump();
         let place = match self.peek() {
             Tok::Str(_) => Place::Own,
-            Tok::Ident(w) if w == "query" => Place::Query,
+            Tok::Ident(w) if w == "query" && matches!(self.peek_n(1), Tok::Str(_)) => Place::Query,
+            Tok::Ident(w) if w == "query" => Place::Queries,
             Tok::Ident(w) if w == "header" => Place::Header,
+            Tok::Ident(w) if w == "headers" => Place::Headers,
             _ => {
                 return Err(format!(
-                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, or `as header \"If-Match\"`"
+                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, or `as header \"If-Match\"`; of a map, `as query` or `as headers`"
                 ))
             }
         };
         if place != Place::Own {
             self.bump();
         }
-        let name = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+        let name = match place {
+            Place::Queries | Place::Headers => String::new(),
+            _ => self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}"),
+        };
         // Of an MCP server only a prompt takes one, which is said after its
         // inputs: see `endpoint`.
         if !api && place != Place::Own {
@@ -4963,7 +4968,34 @@ impl<'s> Parser<'s> {
     /// `post "/notes/{id}"`, and `post "/hook" body payload`: a request whose
     /// whole body is one input, as it is.
     fn request_of(&mut self, t: &mut ApiTool) -> PResult<()> {
+        let line = self.line();
         t.method = self.ident()?;
+        if t.method == "method" {
+            // Any other: `method "PROPFIND" "/files/{+path}"`.
+            let said = self.string()?;
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+            let why = match said.to_ascii_uppercase().as_str() {
+                "CONNECT" | "TRACE" => {
+                    "is a word between a client and a proxy, and no request to a service"
+                }
+                m if m.is_empty() || !m.chars().all(plain) => {
+                    "is no method of a request: one word, as in \"PROPFIND\""
+                }
+                _ => "",
+            };
+            if !why.is_empty() {
+                return Err(format!(
+                    "line {line}: tool `{}`: `method {said:?}` {why}",
+                    t.name
+                ));
+            }
+            t.method = said.to_ascii_lowercase();
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(&format!(
+                    "after its method comes the path of the request: `method {said:?} \"/files/{{id}}\"`"
+                ));
+            }
+        }
         t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
         if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.bump();
@@ -4979,6 +5011,16 @@ impl<'s> Parser<'s> {
             self.bump();
             if self.eat_kw("parts") {
                 t.parts = true;
+                return Ok(());
+            }
+            if self.eat_kw("json") {
+                if matches!(t.method.as_str(), "post" | "put" | "patch") {
+                    return Err(format!(
+                        "line {line}: tool `{}`: the inputs of a `{}` go as JSON by themselves: leave `as json` out",
+                        t.name, t.method
+                    ));
+                }
+                t.json = true;
                 return Ok(());
             }
             if !self.eat_kw("form") {
@@ -5142,7 +5184,7 @@ impl<'s> Parser<'s> {
                     t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
-                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc" | "operation"))
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "sql" | "rpc" | "operation" | "method"))
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     self.request_of(&mut t)?;
@@ -5152,6 +5194,12 @@ impl<'s> Parser<'s> {
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     return self.stop("a request is `get \"/path\"`, or `operation \"getOrder\"` in an `api` with the document of its service (`openapi: \"service.yaml\"`)");
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.to_ascii_lowercase().as_str(), "propfind" | "proppatch" | "report" | "query" | "search" | "purge" | "copy" | "move" | "link" | "unlink" | "mkcol" | "lock" | "unlock" | "subscribe" | "notify" | "request" | "http"))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    return self.stop("a method beside `get`, `post`, `put`, `patch`, `delete`, `head` and `options` is named: `method \"PROPFIND\" \"/path\"`");
                 } else if self.resource(&mut t, api)? {
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;

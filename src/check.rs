@@ -1516,8 +1516,21 @@ impl<'a> Checker<'a> {
             let (place, called) = said.unwrap_or((Place::Own, name));
             let is_a_query = place == Place::Query || (place == Place::Own && !bodied);
             let low = called.to_ascii_lowercase();
+            // A map of them: `Map<Text, Text>`, or a JSON that is one.
+            let a_map = matches!(place, Place::Queries | Place::Headers);
+            let of_words = match ty.solid() {
+                Type::Map(v) => match v.solid() {
+                    Type::Json => true,
+                    Type::List(of) if place == Place::Queries => {
+                        crate::endpoint::in_an_address(of.solid(), self.f)
+                    }
+                    v => crate::endpoint::in_an_address(v, self.f),
+                },
+                Type::Json => true,
+                _ => false,
+            };
             let again = match place {
-                _ if own => false,
+                _ if own || a_map => false,
                 Place::Header => !there.insert((0, low)),
                 _ if is_a_query => !there.insert((1, called.to_string())),
                 _ => !there.insert((2, called.to_string())),
@@ -1527,6 +1540,14 @@ impl<'a> Checker<'a> {
                 _ if said.is_some() && own => {
                     "is in the path, or is the whole body: that is where it goes".to_string()
                 }
+                Place::Queries | Place::Headers if !of_words => {
+                    let one = match place {
+                        Place::Queries => "as query \"page\"",
+                        _ => "as header \"X-Lang\"",
+                    };
+                    format!("is one value and has no name there: `{one}`; a map (`Map<Text, Text>`) brings the names with it")
+                }
+                Place::Queries | Place::Headers => continue,
                 _ if called.trim().is_empty() => "has no name there".to_string(),
                 _ if again => format!("is another of its inputs called \"{called}\" there"),
                 Place::Own => continue,
@@ -1552,17 +1573,13 @@ impl<'a> Checker<'a> {
                 }
                 Place::Header => continue,
             };
-            let place = match place {
-                Place::Own => "",
-                Place::Query => "query ",
-                Place::Header => "header ",
-            };
             self.err(
                 t.line,
                 format!(
-                    "tool `{}`: `{name}: {} as {place}\"{called}\"` {why}",
+                    "tool `{}`: `{name}: {} as {}` {why}",
                     t.name,
-                    crate::expr::type_name(ty)
+                    crate::expr::type_name(ty),
+                    place.said(called)
                 ),
             );
         }
@@ -1778,7 +1795,7 @@ impl<'a> Checker<'a> {
                     why.push(format!("`{n}`: the message is `{}` whole, and there is no other place for it (`as header \"x-name\"` is one)", t.whole.as_deref().unwrap_or("")));
                 }
             }
-            if t.sent_as.iter().any(|(_, place, _)| *place == Place::Query) {
+            if (t.sent_as.iter()).any(|(_, p, _)| matches!(p, Place::Query | Place::Queries)) {
                 why.push("`as query`: a call has no address with a query".into());
             }
         } else {
@@ -1901,14 +1918,11 @@ impl<'a> Checker<'a> {
                     self.err(t.line, format!("tool `{}`: {why}", t.name));
                     continue;
                 }
-                if !matches!(
-                    t.method.as_str(),
-                    "get" | "head" | "options" | "post" | "put" | "patch" | "delete"
-                ) {
+                if t.method.is_empty() || t.method == "sql" {
                     self.err(
                         t.line,
                         format!(
-                            "tool `{}`: its request is `get`, `post`, `put`, `patch`, `delete`, `head` or `options` and a path, like `get \"/contacts/{{id}}\"`",
+                            "tool `{}`: its request is `get`, `post`, `put`, `patch`, `delete`, `head` or `options` (or another, `method \"PROPFIND\"`) and a path, like `get \"/contacts/{{id}}\"`",
                             t.name
                         ),
                     );
@@ -1936,7 +1950,7 @@ impl<'a> Checker<'a> {
                     let of = t.inputs.iter().find(|(n, _)| n == body);
                     let in_path = t.holes().unwrap_or_default();
                     let why = match of {
-                        _ if t.bodiless() => {
+                        _ if t.only_asks() => {
                             format!("a `{}` has no body", t.method)
                         }
                         None => {
@@ -1962,6 +1976,13 @@ impl<'a> Checker<'a> {
                             format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
                         );
                     }
+                }
+                if t.json && (t.whole.is_some() || t.only_asks()) {
+                    let why = match &t.whole {
+                        Some(b) => format!("the body is `{b}` alone, a JSON if it is no text"),
+                        None => format!("a `{}` has no body", t.method),
+                    };
+                    self.err(t.line, format!("tool `{}`: `as json`: {why}", t.name));
                 }
                 if t.parts && (t.whole.is_some() || t.bodiless()) {
                     let why = match &t.whole {

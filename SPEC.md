@@ -1586,8 +1586,17 @@ api callbacks {
 ```
 
 A `Text` goes as `text/plain`, a file as itself (below), and any other value as the JSON it is. The other inputs go in the
-query (`?kind=done`). It is refused for a `get` or a `delete`, which have no body, and of an input
+query (`?kind=done`). It is refused for a `get`, which has no body, and of an input
 that may be none, or that is in the path.
+
+**Any other method, and a `delete` with a body.** `method "PROPFIND" "/files/{+path}"` makes a request whose method is that word, of letters, digits and `-`
+(`CONNECT` and `TRACE` are refused). Its inputs that are not in the path go in a JSON, as a `post`'s do, and with none left it has no body. It acts, unless marked `reads`.
+A `delete` puts its other inputs in the query; `delete "/files/{path}" as json` sends them as a JSON, and `body ids` one of them as the whole body:
+
+```
+tool look(path: Text, depth: Int as header "Depth") -> Text reads method "PROPFIND" "/files/{+path}" "Lists a folder."
+tool remove(path: Text, sha: Text, message: Text) -> Json once by sha delete "/contents/{+path}" as json "Deletes a file."
+```
 
 **Under the service's own name, and where it reads it.** An input may say, after its type, what the service calls it, and that it goes
 in the query or in a header:
@@ -1603,6 +1612,10 @@ tool change(order: Text, note: Text, dry: Bool as query "dry_run" = false, etag:
 own name. Refused: two inputs under one name in one place, one that is in the path or is the whole body, a file in an address or a
 header, a header the engine writes (`Authorization`, `Content-Type`, `Idempotency-Key`…) or that `headers` says already, and `as` in an
 MCP tool. A header is one line of printable ASCII: a value that is not fails the call, and nothing is sent.
+
+*Names that come with the call.* `more: Map<Text, Text> as query` puts each entry of a map in the query under its key, and `extra: Map<Text, Text> as headers` each in a header.
+A value is a text, a number, a yes or no or one of a few words, and in the query a list of those; a `Json` that is an object does as well. One that is `none` is left out. A map says
+neither what another input of the tool says, nor what `headers`, the key or the engine do, nor a `Cookie`: the call fails, and nothing is sent.
 
 In a query a list of plain values is its name once for each (`status=open&status=held`), and a record, or a list of records, is its
 JSON. In a JSON body, an input whose default is `none` and that is none is left out; an input without that default that is `none` is
@@ -2531,8 +2544,8 @@ speak of read something that is. A
 program that marks nothing, and has no `webhook`, is read as it always was.
 
 **What acts** is said by the tool's contract: `acts`, or `once` (a tool that
-does a thing), or an `api` tool whose request is a `post`, `put`, `patch` or
-`delete`; `reads` says that one of the last is a query all the same (a
+does a thing), or an `api` tool whose request is a `post`, `put`, `patch`,
+`delete` or a `method "…"`; `reads` says that one of the last is a query all the same (a
 search by `post`). A tool the engine brings acts if it writes a file
 (`write_file`). A tool of a set with a short contract acts unless the set
 names it in `reads:`, and answers untrusted text if it names it in

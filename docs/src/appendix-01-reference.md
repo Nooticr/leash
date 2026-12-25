@@ -2472,7 +2472,7 @@ api <name> {
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [as [query | header] "<name>"] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options> "<path with {input}>" [body <input>] [as form | as form[] | as parts] "<description>"
+  tool <name>(<input>: <type> [as [query | header] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json] "<description>"
   tool <name> {
     <get|post|put|patch|delete|head|options> "<path>"
     describe: "<description>"
@@ -2485,11 +2485,12 @@ api <name> {
 **Meaning.** Tools that are plain HTTP requests, for a service with no MCP
 server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path); other inputs go in the query for
-`get` and `delete`, and in a JSON body for `post`, `put` and `patch`. `body payload` sends that
+`get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`). `body payload` sends that
 one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
 its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`. An input goes under its own name, or the
-one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as header "If-Match"` in a header, whatever the method. A list in a query
+one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as header "If-Match"` in a header, whatever the method; of a `Map<Text, Text>`, `as query` and
+`as headers` do so with each entry, under its key. A list in a query
 is its name once for each value. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
@@ -2497,8 +2498,8 @@ request beside it. With `basic` a name and a password are sent with every reques
 the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
-JSON answer is read as the value it is. A `post`, `put`, `patch` or
-`delete` acts, unless marked `reads`. A tool whose type is optional
+JSON answer is read as the value it is. A `post`, `put`, `patch`,
+`delete` or `method "…"` acts, unless marked `reads`. A tool whose type is optional
 (`-> Company?`) reads a 404 as none. `tries` is how many times one call is sent at
 most while the service is busy or briefly down (6 if unset), and `rest: 10m after 5 failures` leaves the service alone for so long once that many
 calls in a row failed, over all the runs ([The service of a tool](ch10-02-kinds.md#the-service-of-a-tool)). An input with a default may be left out of a call. An answer that is no

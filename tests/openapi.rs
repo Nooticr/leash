@@ -559,3 +559,47 @@ fn the_command_writes_a_file_of_the_program() {
     has(&run(&["--as", "a b"]).1, &["is not a name"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_delete_keeps_the_body_its_document_gives_it() {
+    let w = written(
+        r##"
+openapi: 3.2.0
+info: { title: Files, version: "1" }
+servers: [{ url: "https://files.example" }]
+paths:
+  /contents/{path}:
+    parameters: [{ name: path, in: path, required: true, schema: { type: string } }]
+    delete:
+      operationId: drop
+      parameters: [{ name: dry, in: query, schema: { type: boolean } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [sha], properties: { sha: { type: string } } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+  /rows:
+    delete:
+      operationId: dropRows
+      requestBody: { required: true, content: { application/json: { schema: { type: array, items: { type: integer } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+    query:
+      operationId: askRows
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [q], properties: { q: { type: string } } } } } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+    additionalOperations:
+      PURGE:
+        operationId: purgeRows
+        responses: { "200": { description: ok, content: { application/json: { schema: { type: object } } } } }
+"##,
+        &[],
+    );
+    passes(&w.text);
+    has(
+        &w.text,
+        &[
+            "tool drop(path: Text, sha: Text, dry: Bool? as query \"dry\" = none)",
+            "delete \"/contents/{path}\" as json",
+            "tool drop_rows(payload: List<Int>) -> Json\n  delete \"/rows\" body payload",
+            "tool ask_rows(q: Text) -> Json\n  method \"QUERY\" \"/rows\"",
+            "tool purge_rows() -> Json\n  method \"PURGE\" \"/rows\"",
+        ],
+    );
+}
