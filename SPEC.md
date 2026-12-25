@@ -9880,6 +9880,24 @@ last run failed and when the next begins, and `GET /listeners` lists each
 `on ready` workflow with its queue, whether work is ready, how many runs
 failed in a row and until when it is held.
 
+**All of it, or none.** `together { close orders o done  note shop.left -= o.count  add parcels p  emit packed(o) }` keeps what its
+steps write in one transaction of the board, and says its signals after it:
+
+- *What stands in it.* `add`, `defer`, `close`, `mark`, `hand`, `refuse`, `note` (of shared notes, or of the workflow's own; not of a case,
+  `per run`) and `emit`; `let` (with `uuid()` and `now()` too), `if`, and `for` one item after the other. Anything else is refused by the
+  compiler, and said at its place: what a tool, an agent or a person did cannot be left undone. So is a second `together` in it, and a step that reads a
+  note which the block writes: nothing of it is written before all of it is. A name it makes is read after it.
+- *Refused.* Where one of the steps cannot be kept (the item is another run's now, another run wrote the note since this one read
+  it), or fails before that, nothing is kept and nothing is said: the step fails, with which one it was. It has no `on fail` of its own: a `try` around it
+  says what is done then (§6).
+- *How it is played.* The steps are gone through twice. First nothing is written: each write is taken down, each signal is worked out and held to its
+  type. All the writes are then one transaction, under the key of the block in this run, and a line `together.kept`
+  (`changes`, `signals`, and what each step was answered). Then each step writes its own line, as it would by itself, and
+  the signals go out. A run that stops in between goes on from there: its transaction is found under its key and not made
+  again, and a signal that had not gone out goes out, also where the run was cancelled or paused meanwhile.
+- *Who listens* (`on ready`, `on change`, `when`, `on signal`) is looked for after the transaction, as after any write. One moment is the time of
+  all of it. Branches that run side by side do their blocks one after the other.
+
 **Showing, editing, clearing.** Whoever may reach the server's own routes (the
 `LEASH_TOKEN`, or the machine itself) may use them; on the command line the
 board is `--runs DIR`'s `board.json`.

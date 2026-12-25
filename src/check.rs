@@ -162,7 +162,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 178] = [
+pub const EVENT_KINDS: [&str; 179] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -228,6 +228,7 @@ pub const EVENT_KINDS: [&str; 178] = [
     "lock.taken",
     "lock.timeout",
     "lock.released",
+    "together.kept",
     "notes.read",
     "undo.ready",
     "undo.begun",
@@ -6846,7 +6847,87 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What may stand in a `together`: steps that keep something, or say it.
+    /// `inner`: under a `for` or an `if` of the block itself.
+    fn whole(
+        &mut self,
+        steps: &[Step],
+        inner: (bool, bool),
+        wrote: &mut Vec<(Option<String>, String)>,
+    ) {
+        for s in steps {
+            let (looped, named) = inner;
+            let why = match s {
+                Step::Let(..) | Step::Made(_) | Step::Emit(_) => continue,
+                Step::Break(_) | Step::Continue(_) if looped => continue,
+                Step::Yield(..) if named => continue,
+                Step::If(i) => {
+                    let inner = (looped, named || i.bind.is_some());
+                    self.whole(&i.then, inner, wrote);
+                    self.whole(&i.els, inner, wrote);
+                    continue;
+                }
+                Step::Seq(l) => {
+                    self.whole(l, inner, wrote);
+                    continue;
+                }
+                Step::For(f) => {
+                    let plain = f.parallel.is_none() && !f.apart() && !f.coming && f.more.is_none() && f.first.is_none();
+                    if !plain {
+                        self.err(f.line, format!("`{}` in a `together`: one item after the other, with no `parallel`, `isolated` or `first`: all of it is kept at once", f.called()));
+                    }
+                    self.whole(&f.steps, (true, f.bind.is_some()), wrote);
+                    continue;
+                }
+                Step::Hold(h) if h.whole => "one `together` is enough: what stands in it is all kept at once".to_string(),
+                Step::Keep(k) => match &k.op {
+                    KeepOp::Put { .. } | KeepOp::Close { .. } | KeepOp::Mark { .. } | KeepOp::Refuse { .. } | KeepOp::Hand { .. } => continue,
+                    KeepOp::Note { set: Some(set), .. } if self.f.per_run(set) => format!("`{}`: the notes of the case are seen by this run alone: write it after the block", k.label()),
+                    KeepOp::Note { set, name, .. } => {
+                        wrote.push((set.clone(), name.clone()));
+                        continue;
+                    }
+                    KeepOp::Take { queue, .. } => format!("`{queue}.ready`: take the items first, `for x in {queue}.ready {{ ... together {{ close {queue} x done  ... }} }}`: they are this run's until it closes them"),
+                    KeepOp::Look { queue, .. } => format!("`{queue}.status(...)`: read it before the block"),
+                    KeepOp::Count { queue, .. } => format!("`{queue}.figures()`: read it before the block"),
+                    KeepOp::Recall { .. } => format!("`{}`: read it before the block", k.label()),
+                    _ => format!("`{}` is not kept with what the block keeps: write it before or after", k.label()),
+                },
+                other => format!("`{}`: write it before the block, or after", other.label()),
+            };
+            self.err(s.line(), format!("{why}. In a `together` stand the steps that are kept or said as one: `add`, `defer`, `close`, `mark`, `hand`, `refuse`, `note` and `emit`, and `let`, `if` and `for` around them"));
+        }
+    }
+
+    /// A step of the block that reads what the block writes: it would read
+    /// what was there before.
+    fn whole_reads(&mut self, steps: &[Step], wrote: &[(Option<String>, String)]) {
+        for s in steps {
+            let mut own = s.clone();
+            for e in own.exprs_mut() {
+                for (set, name) in wrote {
+                    let read = match set {
+                        Some(set) => crate::when::reads_note(e, set, name),
+                        None => crate::when::reads_name(e, name),
+                    };
+                    if read {
+                        let of = set.iter().map(|s| format!("{s}.")).collect::<String>();
+                        self.err(s.line(), format!("`{}` reads `{of}{name}`, which this `together` writes: nothing is written before all of it is. Work out what it is to be with a `let` first", s.label()));
+                    }
+                }
+            }
+            for b in s.blocks() {
+                self.whole_reads(b, wrote);
+            }
+        }
+    }
+
     fn hold(&mut self, h: &'a Hold, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        if h.whole {
+            let mut wrote = vec![];
+            self.whole(&h.steps, (false, false), &mut wrote);
+            self.whole_reads(&h.steps, &wrote);
+        }
         for a in h.on.iter().flat_map(|o| &o.args) {
             self.names(a, scopes, &mut vec![], h.line);
         }
@@ -6932,6 +7013,7 @@ impl<'a> Checker<'a> {
                 |s: &&Step| !matches!(s, Step::Yield(Expr::Var(n), _) if n.contains("\u{b7}else"));
             if let Some(next) = steps.get(i + 1).filter(written) {
                 let what = match &steps[i] {
+                    Step::Hold(h) if h.whole => "the `together` ahead of it",
                     Step::Hold(_) => "the `hold` ahead of it",
                     Step::Seq(_) => "each arm of the `match` ahead of it",
                     Step::Race(_) => "each way of the `race` ahead of it",

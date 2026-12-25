@@ -2511,6 +2511,17 @@ pub fn fmt_event(ev: &Value) -> String {
                 _ => String::new(),
             }
         ),
+        "together.kept" => {
+            let many = |n: &Value, one: &str| match n.as_u64().unwrap_or(0) {
+                1 => format!("1 {one}"),
+                n => format!("{n} {one}s"),
+            };
+            format!(
+                "{} kept as one, {} to say",
+                many(&d["changes"], "change"),
+                many(&d["signals"], "signal")
+            )
+        }
         "queue.closed" => format!(
             "{} {}: {}{}",
             s(&d["queue"]),

@@ -411,6 +411,10 @@ impl Walk<'_> {
                     }
                     .into(),
                 ),
+                Step::Hold(h) if h.whole => self.err(
+                    h.line,
+                    "a workflow written by an agent keeps nothing beyond the run: no `together`".into(),
+                ),
                 Step::Hold(h) => self.err(
                     h.line,
                     "a workflow written by an agent holds no lock: it would keep the runs of the program waiting".into(),

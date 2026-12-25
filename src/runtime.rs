@@ -46,6 +46,7 @@ use turnstile::Pass;
 mod undo;
 mod until;
 mod when;
+mod whole;
 
 pub enum Stop {
     /// A human has to answer before this branch can go on.
@@ -1309,6 +1310,8 @@ pub struct Runtime<'a, 'h> {
     /// In a test: the moment the clock stands at when the run begins, in
     /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
     pub frozen: Option<u64>,
+    /// The `together` whose steps are played.
+    whole: Option<whole::Whole>,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
     /// How many waits of a test were slept through.
@@ -1493,6 +1496,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: 0,
             nth: None,
             frozen: None,
+            whole: None,
             no_sleep: false,
             naps: 0,
             timed: false,
@@ -1935,6 +1939,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             skew_ms: self.skew_ms,
             nth: self.nth,
             frozen: self.frozen,
+            whole: None,
             no_sleep: self.no_sleep,
             naps: 0,
             timed: self.timed,
@@ -2741,6 +2746,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// on record is read back as ever, so the walk still gets to every
     /// workflow that was under way, and each plays its `on cancel`.
     fn stop_here(&self) -> R<()> {
+        // Kept already, the rest of it is played to its end.
+        if self.whole.is_some() {
+            return Ok(());
+        }
         if let Some(why) = &self.aside_for {
             return Err(Stop::Failed(why.clone()));
         }
@@ -3194,7 +3203,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let a = format!("{addr}.{}{idx}", k.num);
         let before = self.journal.recorded(&a, k.event(), 0).is_some();
         self.keep_step_alone(k, addr, path, idx)?;
-        if before {
+        if before || self.gathers() {
             return Ok(());
         }
         let what = match &k.op {
@@ -3307,15 +3316,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // after the other there as it is on the board, and neither
                 // takes the other for another run.
                 let turn = self.noting.clone();
-                let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+                // (A `together` has its turn for all its steps.)
+                let alone = self.whole.is_none();
+                let turn = alone.then(|| turn.lock().unwrap_or_else(|e| e.into_inner()));
+                let of = set.clone().unwrap_or_else(|| self.holder.clone());
                 let expect = if *anyway {
                     None
                 } else {
                     let seen = self.note_versions.lock().unwrap();
-                    Some(seen.get(&full).copied().unwrap_or(0))
+                    let seen = seen.get(&full).copied().unwrap_or(0);
+                    Some(seen + self.gathered_writes(&of, name))
                 };
                 let op = Op::Write {
-                    workflow: set.clone().unwrap_or_else(|| self.holder.clone()),
+                    workflow: of,
                     name: name.clone(),
                     value: v.clone(),
                     add: *add,
@@ -3323,7 +3336,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     start,
                     run: self.run_id.clone(),
                 };
-                let res = self.kept_where(set.as_deref(), &key, &op).map_err(&fail)?;
+                let res = match alone {
+                    true => self.kept_where(set.as_deref(), &key, &op).map_err(&fail)?,
+                    false => match self.keep_here(&key, &k.label(), op)? {
+                        Some(res) => res,
+                        None => return Ok(()),
+                    },
+                };
                 // What the note holds is held to its type once added to.
                 conform(&res["value"], &decl.ty, self.file).map_err(&fail)?;
                 self.emit(
@@ -3423,7 +3442,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     work: work_v.clone(),
                     replacing: *replacing,
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                let Some(res) = self.keep_here(&key, &k.label(), op)? else {
+                    return Ok(());
+                };
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
                     "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def});
                 // What it took the place of, or will once its run lets go.
@@ -3459,7 +3480,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     work: work_v.clone(),
                     anyway: *anyway,
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                let Some(res) = self.keep_here(&key, &k.label(), op)? else {
+                    return Ok(());
+                };
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def});
                 if !work.is_empty() {
                     data["work"] = work_v;
@@ -3481,7 +3504,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                let Some(res) = self.keep_here(&key, &k.label(), op)? else {
+                    return Ok(());
+                };
                 self.emit(
                     &a,
                     &p,
@@ -3505,7 +3530,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
+                let Some(res) = self.keep_here(&key, &k.label(), op)? else {
+                    return Ok(());
+                };
                 self.emit(
                     &a,
                     &p,
@@ -3568,7 +3595,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     terms: terms.clone(),
                     work: work_v.clone(),
                 };
-                let res = crate::board::kept(&*board, &key, &op, now).map_err(&fail)?;
+                let Some(res) = self.keep_here(&key, &k.label(), op)? else {
+                    return Ok(());
+                };
                 self.emit(
                     &a,
                     &p,
@@ -3937,6 +3966,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// wrote): a note of its own by its name, a shared one in its set's
     /// record; and the version this run last saw.
     fn noted(&mut self, set: Option<&str>, name: &str, value: Value, version: u64) {
+        // The steps of a `together` read what was there before it.
+        if let Some(w) = &mut self.whole {
+            let set = set.map(String::from);
+            return w.noted.push((set, name.to_string(), value, version));
+        }
         self.hold_note(set, name, value);
         let full = match set {
             Some(s) => format!("{s}.{name}"),
@@ -5150,6 +5184,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
                 Step::Made(u) => self.made_step(u, addr, path, idx)?,
                 Step::Undo(u) => self.undo_step(u, addr, path, idx),
+                Step::Hold(h) if h.whole => match self.whole_step(h, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
                 Step::Hold(h) => match self.hold_named(h, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),
@@ -5303,6 +5341,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.stop_here()?;
                     let said = self.spoken(em)?;
+                    if self.gathers() {
+                        self.would_say(&em.signal, &said)?;
+                        continue;
+                    }
                     self.send_signal(&a, &p, &em.signal, said, Some(em.def))?;
                 }
                 Step::WaitSignal(w) => {
@@ -15558,9 +15600,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.journal.recorded(a, "signal.emitted", 0).is_some() {
             return Ok(());
         }
-        let signal = self.file.signal(name).expect("checked at compile time");
-        conform(&v, &signal.ty, self.file)
-            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        self.sayable(name, &v)?;
         let place: String = a
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -15700,6 +15740,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             data["refused"] = Value::Array(refused);
         }
         self.emit(a, p, "signal.emitted", 0, data);
+        Ok(())
+    }
+
+    /// Holds what is said to the type of the signal.
+    fn sayable(&self, name: &str, v: &Value) -> R<()> {
+        let signal = self.file.signal(name).expect("checked at compile time");
+        conform(v, &signal.ty, self.file).map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))
+    }
+
+    /// The same in a `together` that is only gathered: it is said once all
+    /// of the block is kept.
+    fn would_say(&mut self, name: &str, (v, _, _): &Spoken) -> R<()> {
+        self.sayable(name, v)?;
+        if let Some(w) = &mut self.whole {
+            w.says += 1;
+        }
         Ok(())
     }
 

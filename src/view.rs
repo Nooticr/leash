@@ -196,8 +196,12 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 out.extend(steps(f, list, addr, idx, depth))
             }
             Step::Hold(h) => {
-                let mut n = Node::new(format!("{addr}.{}{idx}", h.num), "hold", Kind::Wait);
-                n.note = h.names();
+                let word = if h.whole { "together" } else { "hold" };
+                let mut n = Node::new(format!("{addr}.{}{idx}", h.num), word, Kind::Wait);
+                n.note = match h.whole {
+                    true => "all of it, or none".into(),
+                    false => h.names(),
+                };
                 out.push(n);
                 for b in s.blocks() {
                     out.extend(steps(f, b, addr, idx, depth));
@@ -490,7 +494,7 @@ impl View {
                 st.started.get_or_insert(ts);
             }
             "workflow.done" | "undo.ready" | "call.done" | "wait.done" | "lock.taken"
-            | "lock.timeout" | "until.held" | "until.timeout" => {
+            | "together.kept" | "lock.timeout" | "until.held" | "until.timeout" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Done;
                 st.ended = Some(ts);

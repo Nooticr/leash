@@ -340,7 +340,7 @@ fn writes(step: &Step) -> Vec<Writes<'_>> {
 }
 
 /// Whether an expression reads the note of a set, or the whole of the set.
-fn reads_note(e: &Expr, set: &str, note: &str) -> bool {
+pub fn reads_note(e: &Expr, set: &str, note: &str) -> bool {
     fn go(e: &mut Expr, set: &str, note: &str, found: &mut bool) {
         if let Expr::Field(of, name) = e {
             if matches!(&**of, Expr::Var(s) if s == set) {
@@ -356,6 +356,15 @@ fn reads_note(e: &Expr, set: &str, note: &str) -> bool {
     let mut found = false;
     go(&mut e.clone(), set, note, &mut found);
     found
+}
+
+/// Whether a value of this name is read, under no `x => ...` of that name.
+pub fn reads_name(e: &Expr, name: &str) -> bool {
+    let inner = e.inner();
+    matches!(e, Expr::Var(n) if n == name)
+        || inner
+            .iter()
+            .any(|(x, items)| !items.iter().any(|i| i == name) && reads_name(x, name))
 }
 
 /// The workflows begun because this step changes what they are told of. A

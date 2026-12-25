@@ -34,6 +34,7 @@ function draw(model) {
     parallel: '<path d="M4 2v12M8 2v12M12 2v12"/>',
     start: '<path d="M4 2v12M12 2v12M4 8h8"/>',
     race: '<path d="M4 14V2.5M4 3h8.5l-2 3 2 3H4"/>',
+    together: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 8.2l1.8 1.8 3.4-3.8"/>',
     hold: '<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>',
     now: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/>',
     say: '<path d="M2 3h12v7H6l-3 3v-3H2z"/>',
@@ -216,6 +217,7 @@ function draw(model) {
       case "for":
       case "repeat":
       case "hold":
+      case "together":
       case "follow":
       case "workflow":
       case "run": {

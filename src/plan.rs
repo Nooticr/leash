@@ -321,9 +321,22 @@ fn headed(
 /// are held, and what is instead when they cannot be had in time.
 fn hold(f: &File, h: &Hold, addr: &str, depth: usize, idx: &str, agent: Option<&str>) -> Node {
     let within = h.patience();
+    if h.whole {
+        let mut n = Node::new(
+            format!("{addr}.{}{idx}", h.num),
+            "together",
+            "together",
+            "together",
+            "all of it is kept and said, or none".into(),
+            depth,
+            h.line,
+        );
+        n.children = steps(f, &h.steps, addr, depth + 1, idx, agent);
+        return n;
+    }
     let mut n = Node::new(
         format!("{addr}.{}{idx}", h.num),
-        &format!("hold {}", h.names()),
+        &h.called(),
         "hold",
         "hold    ",
         match &h.who {

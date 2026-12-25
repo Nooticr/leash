@@ -545,6 +545,22 @@ pub enum Op {
     Away(crate::away::Aop),
     /// The agents that are left alone for a while (`rest.rs`).
     Rest(crate::rest::Rop),
+    /// `together { ... }`: all of them, or none. Answers what each did, by
+    /// its key.
+    Whole(Vec<One>),
+    /// What was answered to the operation of this key; null if none was.
+    Did {
+        key: String,
+    },
+}
+
+/// One of several operations that are carried out together.
+#[derive(Debug, Clone)]
+pub struct One {
+    pub key: String,
+    /// The step, as a message names it.
+    pub label: String,
+    pub op: Op,
 }
 
 /// How many of those a step gave in turn are remembered, at least.
@@ -563,6 +579,7 @@ impl Op {
             | Op::Items { .. }
             | Op::Terms
             | Op::Unsaid
+            | Op::Did { .. }
             | Op::Status { .. }
             | Op::Figures { .. } => false,
             _ => true,
@@ -700,6 +717,14 @@ impl Op {
                 all
             }
             Op::Unsaid => such(&|_, it| it["unsaid"].is_array()),
+            Op::Whole(all) => {
+                let mut every = vec![];
+                for one in all {
+                    every.extend(one.op.parts("", doc)?);
+                }
+                every
+            }
+            Op::Did { key } => vec![part(&["results", key])],
             Op::Said { queue, id, .. } => item(queue, id),
             Op::Failed { run, .. } => held(run),
             Op::Release { run, .. } => {
@@ -1391,6 +1416,25 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             }
             out["handed"] = json!(handed);
             Ok(out)
+        }
+        Op::Whole(all) => {
+            let before = m.clone();
+            let mut out = Map::new();
+            for one in all {
+                match self::run(m, &one.op, now) {
+                    Ok(said) => out.insert(one.key.clone(), said),
+                    Err(why) => {
+                        *m = before;
+                        return Err(format!("`{}`: {why}", one.label));
+                    }
+                };
+            }
+            Ok(Value::Object(out))
+        }
+        Op::Did { key } => {
+            let all = m["results"].as_array().into_iter().flatten();
+            let said = all.filter(|p| p[0] == *key).map(|p| p[1].clone()).next();
+            Ok(said.unwrap_or(Value::Null))
         }
         Op::Refuse {
             queue,

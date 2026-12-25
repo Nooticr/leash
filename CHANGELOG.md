@@ -151,6 +151,10 @@ places](docs/src/ch10-01-on-fail.md#the-same-policy-in-several-places-failures))
 brokers speak. They are heard whole, by their headers, or several at once. What runs say is sent from their journals, at least once and in order, and waits while the other side is down. Seven of the seventeenth round's readers' lines
 came down to an envelope written by hand.
 
+**All of it, or none: `together { close orders o done  note shop.left -= o.count  add parcels p  emit packed(o) }`.** ([together](docs/src/ch12-03-notes.md#all-of-it-or-none-together)) What
+the steps of the block write is one change: no other run sees half of it, and where one step is refused nothing is kept and no signal goes out. A run that stops right after the change says the signals when it goes on.
+A tool, an agent or a person cannot stand in it: the compiler says so. `together` is a word of the language now where `{` follows it.
+
 **A signal says more than its value: `emit order_placed(o) { id: o.id  subject: "orders/{o.id}"  attributes: Map { "region": "eu" }  expires: 30m }`.** ([What a signal says of
 itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)) Two runs that say one `id` say one event. After it expires nobody hears it. Whoever hears it reads the rest with `received(o)`, in the `where` of a wait
 and in `skip o when` too. `leash emit` takes `--subject`, `--source`, `--time` and `--expires`, and so does the body of `POST /signals`. A test says what a signal that begins a run holds: `run ship from

@@ -1330,6 +1330,79 @@ step: the run plays again with the figures it read. `leash carried <program>
 how long approvals waited (by agent and by role, how many went to a backup,
 how many were not answered in time), read from the journals.
 
+## All of it, or none: `together`
+
+Each `add`, `close` and `note` above is kept by itself. That is enough where a run that stops goes on later: it does the rest
+then. It is not enough where another run must never see half of it, or where the second change may be refused after the first is
+kept. `together` keeps what its steps write as one change, and says its signals only then:
+
+*Listing 12-37: an order packed, whole (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+type Order { id: Text, sku: Text, count: Int }
+type Parcel { id: Text, order: Text }
+queue orders: Order by id
+queue parcels: Parcel by id
+notes shop { left: Int = 10 }
+signal packed: Order
+
+workflow pack() -> Int {
+  done = for o in orders.ready {
+    ensure o.count <= shop.left else "only {shop.left} left"
+    let parcel = uuid()
+    together {
+      close orders o done
+      note shop.left -= o.count
+      add parcels Parcel { id: parcel, order: o.id }
+      emit packed(Order { ...o })
+    }
+    yield parcel
+  }
+  return done.len
+}
+
+workflow label(o: Order) -> Text {
+  on signal packed as clerk
+  return "To {o.id}: {o.count} x {o.sku}"
+}
+
+test "one order" {
+  given queue orders has [{ id: "A7", sku: "lamp", count: 2 }]
+  run pack() as owner
+  expect result == 1
+  expect shop.left == 8
+  expect orders.first.state == "done"
+  expect parcels.first.order == "A7"
+  expect begun label 1 times
+}
+```
+
+Another run finds the order open and ten lamps left, or the order closed, eight left and a parcel to send; it finds nothing in
+between. If one step is refused, because the item is no longer this run's or another run has written the note since, none of
+it is kept, no signal goes out, and the block fails and names the step. Put a [`try`](ch10-01-on-fail.md) around it to begin
+again:
+
+```leash,fragment
+try {
+  let left = shop.left - o.count
+  together {
+    close orders o done
+    note shop.left = left
+  }
+} on fail { retry 3 backoff 1s }
+```
+
+In the block stand the steps that write to the board or say something: `add`, `defer`, `close`, `mark`, `hand`, `refuse`, `note`
+of shared notes and of a workflow's own, and `emit`; and `let`, `if` and `for` around them. A tool, an agent or a person cannot
+be taken back in this way, so a `call`, a `task` or an `ask` in the block is refused: do it before, and write what came of it in
+the block. For what a tool did, there is [`undo`](ch10-01-on-fail.md).
+
+A run that stops right after the change goes on, finds that it was kept, and says the signals that were still to be said. They
+are said once, also where the run was cancelled in that moment. The journal has the line `together.kept`, then a line for each
+step.
+
 ## A result used again: `reuse`
 
 Some work is the same from one run to the next: the same product page read

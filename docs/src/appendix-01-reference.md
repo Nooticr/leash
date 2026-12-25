@@ -223,6 +223,7 @@ What to notice:
 | `team` | goal, metrics and targets shared by the workflows | [team](#team) |
 | `tenant` | the typed profile of each client business a program serves, read as `tenant.field`; in a test, which tenant the run is for | [tenant](#tenant) |
 | `test` | play a run with scripted agents and people | [test](#test) |
+| `together` | keep and say what several steps write, all of it or none | [together](#together) |
 | `tool` | a tool contract inside `tools` or `api` | [Tool contracts](#tool-contracts) |
 | `tools` | a tool server, or programs of the machine; a task's allowlist | [tools](#tools), [Programs of the machine](#programs-of-the-machine) |
 | `trait` | what several types can do | [trait](#trait) |
@@ -4834,6 +4835,48 @@ main(order: Text = "A-17") {
 ```
 
 [SPEC §6, Whichever comes first](https://github.com/nooticr/leash/blob/main/SPEC.md#whichever-comes-first-race-and-first-n)
+
+### together
+
+```leash,fragment
+together {
+  <add | defer | close | mark | hand | refuse | note | emit> ...
+}
+```
+
+**Meaning.** What the steps of the block write is one change, and its signals are said after it: all of it, or none. Where one
+of them is refused or fails, the block fails, and names it.
+
+- `let` (with `uuid()` and `now()`), `if` and a plain `for` may stand around them. A `call`, `task`, `ask`, `say`, `wait`, `remember` or
+  `return` may not, nor a note `per run`.
+- No step of the block reads a note that the block writes: work the value out with a `let` before it.
+- `try { together { ... } } on fail { retry 3 backoff 1s }` says what is done when it fails.
+- A run that stops between the change and the signals says them when it goes on.
+- Journal: `together.kept`, with how many changes and signals, then a line for each step.
+
+**Example.**
+
+```leash
+use roles { owner }
+type Order { id: Text, count: Int }
+queue orders: Order by id
+notes shop { left: Int = 10 }
+signal packed: Order
+
+workflow pack() -> Text {
+  for o in orders.ready {
+    together {
+      close orders o done
+      note shop.left -= o.count
+      emit packed(Order { ...o })
+    }
+  }
+  return "packed"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried),
+[All of it, or none](ch12-03-notes.md#all-of-it-or-none-together)
 
 ### try
 

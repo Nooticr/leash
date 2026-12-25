@@ -221,7 +221,7 @@
     "reads" "redact" "reject" "remembers" "replacing" "require" "retries" "returns" "reuse" "roles" "rubric" "rule" "rules" "run"
     "runs" "sample" "say" "schedule" "score" "secret" "session" "set" "shared" "shift" "should" "show" "sign" "signal"
     "since" "skill" "skills" "skip" "snapshot" "spawn" "spotlight" "start" "starter" "steps" "system" "takes" "target"
-    "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "tokens" "tool" "tool_call" "tools"
+    "task" "teaches" "team" "tenant" "test" "then" "timeout" "to" "together" "tokens" "tool" "tool_call" "tools"
     "total" "trial" "trusted" "turns" "type" "unlimited" "unsure" "untrusted" "urgent" "verified" "wait" "wake" "watch" "webhook"
     "where" "with" "within" "without" "workflow" "workspace" "zone"
     "mark" "hand" "refuse" "helped" "seen" "suspend" "priority" "due" "assign" "stage" "next" "evidence" "comment" "taken" "attempts" "received"

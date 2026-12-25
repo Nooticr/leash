@@ -28,10 +28,10 @@ pub(super) fn nobody_answered(word: &str, after: &str) -> String {
 }
 
 /// The first words of the steps, for one that is a letter or two away.
-pub(super) const STEPS: [&str; 28] = [
+pub(super) const STEPS: [&str; 29] = [
     "task", "call", "let", "say", "run", "ask", "for", "if", "match", "repeat", "parallel",
     "ensure", "return", "yield", "break", "continue", "wait", "emit", "spawn", "start", "follow",
-    "fail", "workflow", "post", "hold", "race", "undo", "stop",
+    "fail", "workflow", "post", "hold", "race", "undo", "stop", "together",
 ];
 
 /// The first words of what a file declares, for the same.
@@ -552,6 +552,10 @@ impl Parser<'_> {
             "catch" | "except" | "rescue" | "finally" => format!(
                 "there is no `{w}`: what a failure leads to is written in the `on fail {{ ... }}` of a task, a call, a `run`, a whole workflow, or several steps at once (`paid = try {{ ... }} on fail {{ retry 2  skip }}`, and then `if paid == none {{ ... work(paid).failure ... }}`), and what puts a step right in the `undo {{ ... }}` after it"
             ),
+            "transaction" | "atomic" | "atomically" => format!(
+                "there is no `{w}`: `together {{ close jobs j done  add bills b  emit billed(b) }}` keeps and says all of it, or nothing"
+            ),
+            "together" => "`together` is followed by its steps: `together { close jobs j done  add bills b  emit billed(b) }`: all of it is kept and said, or nothing".into(),
             "rollback" | "compensate" | "revert" => format!(
                 "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"
             ),

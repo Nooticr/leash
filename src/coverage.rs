@@ -413,7 +413,7 @@ impl<'a> Marker<'a> {
                 Step::Hold(h) => {
                     let a = num(h.num);
                     let (had, late) = (
-                        self.ix.has(&a, "lock.taken"),
+                        self.ix.has(&a, "lock.taken") || self.ix.has(&a, "together.kept"),
                         self.ix.has(&a, "lock.timeout"),
                     );
                     self.mark(key(h, STEP), had);
@@ -733,7 +733,10 @@ impl<'a> Lister<'a, '_> {
                     self.steps(&u.steps, policy, in_loop);
                 }
                 Step::Hold(h) => {
-                    let what = format!("hold `{}`", h.names());
+                    let what = match h.whole {
+                        true => h.called(),
+                        false => format!("hold `{}`", h.names()),
+                    };
                     self.push(key(h, STEP), false, what.clone(), h.line);
                     self.steps(&h.steps, policy, in_loop);
                     if let Some(els) = &h.els {

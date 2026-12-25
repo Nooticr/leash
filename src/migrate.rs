@@ -729,10 +729,7 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
             // Several steps written as one: what they name is named after them.
             Step::Seq(list) => places_in(file, list, addr, idx, out),
             Step::Hold(h) => {
-                out.insert(
-                    format!("{addr}.{}{idx}", h.num),
-                    (format!("hold {}", h.names()), h.def),
-                );
+                out.insert(format!("{addr}.{}{idx}", h.num), (h.called(), h.def));
                 for b in s.blocks() {
                     places(file, b, addr, idx, out);
                 }
@@ -1219,7 +1216,7 @@ pub fn prove(
             | "memory.forgotten" | "rule.proposed" | "run.shown" | "run.looked" | "run.stopped"
             | "runs.stopped" | "work.moved" | "run.spoken" | "metric.posted" | "signal.emitted"
             | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
-            | "undo.ready" | "branch.stopped"
+            | "undo.ready" | "branch.stopped" | "together.kept"
                 if d["def"].is_u64() =>
             {
                 let at = open_loops(addr);

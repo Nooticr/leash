@@ -19,6 +19,8 @@ pub struct Audit {
 
 struct Walker<'a> {
     file: &'a File,
+    /// Within a `together`.
+    whole: bool,
     /// (address, kind) -> position of the first such event in the journal.
     at: HashMap<(String, String), usize>,
     /// Keys of the events, for the checks that are told apart by line.
@@ -86,6 +88,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     let mut w = Walker {
         file,
+        whole: false,
         at: HashMap::new(),
         keys: HashSet::new(),
         loops: HashMap::new(),
@@ -397,14 +400,20 @@ impl Walker<'_> {
                     let late = self
                         .at
                         .contains_key(&(a.clone(), "lock.timeout".to_string()));
-                    let kind = if late { "lock.timeout" } else { "lock.taken" };
-                    let name = format!("hold {}", h.names());
+                    let kind = match h.whole {
+                        true => "together.kept",
+                        false if late => "lock.timeout",
+                        false => "lock.taken",
+                    };
+                    let name = h.called();
                     after = self.step(&a, &name, kind, after).unwrap_or(after);
                     let played = match &h.els {
                         Some(els) if late => els,
                         _ => &h.steps,
                     };
+                    let around = std::mem::replace(&mut self.whole, h.whole);
                     after = self.steps(played, addr, idx, after);
+                    self.whole = around;
                 }
                 // Written down is what is owed of it. What it holds is played
                 // only where the workflow, or the item, fails.
@@ -416,9 +425,10 @@ impl Walker<'_> {
                 }
                 Step::Made(u) => {
                     let a = format!("{addr}.{}{idx}", u.num);
-                    after = self
-                        .step(&a, &u.name, u.what.event(), after)
-                        .unwrap_or(after);
+                    // In a `together` it is made before any of it is kept.
+                    let from = if self.whole { 0 } else { after };
+                    let at = self.step(&a, &u.name, u.what.event(), from);
+                    after = at.unwrap_or(after).max(after);
                 }
                 Step::Let(..) | Step::Fail(..) => {}
                 Step::Say(say) => {

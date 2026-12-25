@@ -10009,6 +10009,7 @@ impl<'s> Parser<'s> {
             }
             b.steps = vec![Step::Hold(Hold {
                 bind: None,
+                whole: false,
                 on,
                 within,
                 who,
@@ -11396,6 +11397,8 @@ impl<'s> Parser<'s> {
             self.step_post(n, line)
         } else if self.is_kw("hold") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_hold(None, n, line)
+        } else if self.is_kw("together") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.step_together(n, line)
         } else if self.is_kw("stop") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_stop(n, line)
         } else if self.is_kw("undo") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -12834,6 +12837,35 @@ impl<'s> Parser<'s> {
         Ok(())
     }
 
+    /// `together { close jobs j done  add bills b  emit billed(b) }`.
+    #[inline(never)]
+    fn step_together(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let num = next_num(n);
+        let steps = self.block(n)?;
+        if steps.is_empty() {
+            return Err(format!("line {line}: `together {{ }}` has no step"));
+        }
+        let beside = self.pos > 0 && self.toks[self.pos - 1].line == self.line();
+        if beside && self.is_kw("on") && self.is_kw_at(1, "fail") {
+            return self.err("what is done when a `together` fails is said of a `try` around it: `try { together { ... } } on fail { retry 2 backoff 5s }`");
+        }
+        Ok(Step::Hold(Hold {
+            bind: None,
+            whole: true,
+            on: vec![],
+            within: None,
+            who: None,
+            steps,
+            els: None,
+            line,
+            else_line: 0,
+            num,
+            def: self.fingerprint(start),
+        }))
+    }
+
     /// Whether a `hold` begins here, and not a value named `hold` with the next
     /// step below it.
     fn holds_a_lock(&self, at: usize) -> bool {
@@ -12978,6 +13010,7 @@ impl<'s> Parser<'s> {
         };
         Ok(Step::Hold(Hold {
             bind,
+            whole: false,
             on,
             within,
             who,

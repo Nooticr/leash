@@ -198,7 +198,7 @@
     },
     "step": {
       "name": "keyword.control.leash",
-      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|untold|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*\\{)|try(?=\\s*\\{)|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip|stop(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:$|\\}|//))|while(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:\\{|if\\b))|and(?=\\s*\\{|\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{|\\s+(?:[\\p{L}_][\\p{L}\\p{N}_]*\\s+)?(?:after|while|if)\\b|\\s+each\\s+signal\\b)|each(?=\\s+signal\\b)|(?<=[(,]\\s)one\\s+of|(?<=\\()one\\s+of)\\b"
+      "match": "\\b(if|else|match|for|in|parallel|race|or|repeat|up|to|until|untold|yield|return|await|fail|abort|retry|then|wait|break|continue|hold|undo(?=\\s*\\{)|try(?=\\s*\\{)|together(?=\\s*\\{)|begin\\s+again(?=\\s*\\()|skip(?=\\s*\\})|(?<=refused\\s)skip|stop(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:$|\\}|//))|while(?=\\s+[\\p{L}_][\\p{L}\\p{N}_]*(?:\\s*,\\s*[\\p{L}_][\\p{L}\\p{N}_]*)*\\s*(?:\\{|if\\b))|and(?=\\s*\\{|\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*\\{|\\s+(?:[\\p{L}_][\\p{L}\\p{N}_]*\\s+)?(?:after|while|if)\\b|\\s+each\\s+signal\\b)|each(?=\\s+signal\\b)|(?<=[(,]\\s)one\\s+of|(?<=\\()one\\s+of)\\b"
     },
     "setting": {
       "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",

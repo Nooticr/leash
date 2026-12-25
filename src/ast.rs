@@ -4463,6 +4463,9 @@ impl LockDecl {
 pub struct Hold {
     /// `said = hold deploy { ... yield x }`: named for what it hands out.
     pub bind: Option<String>,
+    /// `together { ... }`: it holds no lock, and what its steps keep and say
+    /// is kept and said as one.
+    pub whole: bool,
     pub on: Vec<HoldOn>,
     /// `within 10m`: how long to wait for them (an hour, unsaid).
     pub within: Option<Within>,
@@ -4493,6 +4496,14 @@ impl Hold {
     pub fn patience(&self) -> &str {
         let said = self.within.as_ref().map(|w| w.time.as_str());
         said.unwrap_or(crate::lock::PATIENCE)
+    }
+
+    /// How a message names it: `hold account`, `together`.
+    pub fn called(&self) -> String {
+        match self.whole {
+            true => "together".into(),
+            false => format!("hold {}", self.names()),
+        }
     }
 
     /// The locks by their names, `shared` said: `account, prices shared`.
@@ -4865,7 +4876,7 @@ impl Step {
             Step::Post(p) => format!("post {}", p.metric),
             Step::Stop(s) => s.said(),
             Step::Keep(k) => k.label(),
-            Step::Hold(h) => format!("hold {}", h.names()),
+            Step::Hold(h) => h.called(),
             Step::Undo(_) => "undo".into(),
             Step::Made(u) => format!("let {}", u.name),
             Step::Seq(_) => "steps".into(),
