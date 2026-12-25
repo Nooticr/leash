@@ -9,6 +9,12 @@
 
 use super::*;
 
+/// The notes some steps hold, and the version of each.
+pub(super) struct Kept {
+    values: Vec<(String, Value)>,
+    versions: HashMap<String, u64>,
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// What the board holds now of the notes this workflow reads, where it is
     /// not what the run holds: `{"known.users": {"value", "version"}}`.
@@ -80,13 +86,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    /// The version of a note this run last read or wrote. Its branches are
-    /// one run: played again they come by in any order, and the journal says
-    /// which of them was last.
+    /// The version of a note these steps last read or wrote.
     pub(super) fn version_seen(&self, full: &str, version: u64) {
-        let last = self.journal.with(|j| j.note_version(full));
         let mut seen = self.note_versions.lock().unwrap();
-        seen.insert(full.to_string(), last.unwrap_or(version));
+        seen.insert(full.to_string(), version);
+    }
+
+    /// For a branch to go on from, on its own.
+    pub(super) fn versions_alone(&self) -> Arc<Mutex<HashMap<String, u64>>> {
+        Arc::new(Mutex::new(self.note_versions.lock().unwrap().clone()))
     }
 
     /// Whether the workflow being played reads any note.
@@ -95,7 +103,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// What steps played apart left in the notes: the last that each of them
-    /// was written, or read under a lock, by the steps at these places.
+    /// was written, or read again (under a lock, in a wait until something
+    /// holds), by the steps at these places.
     pub(super) fn notes_left(&mut self, by: impl Fn(&str) -> bool) {
         if !self.reads_notes() {
             return;
@@ -109,9 +118,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             };
             let its = |e: &&Value| by(e["addr"].as_str().unwrap_or(""));
-            for e in j.of_kind("lock.taken").filter(its) {
-                for (name, n) in e["data"]["notes"].as_object().into_iter().flatten() {
-                    one(name, &n["version"], &n["value"]);
+            for kind in ["lock.taken", "until.held", "until.timeout"] {
+                for e in j.of_kind(kind).filter(its) {
+                    for (name, n) in e["data"]["notes"].as_object().into_iter().flatten() {
+                        one(name, &n["version"], &n["value"]);
+                    }
                 }
             }
             for e in j.of_kind("note.written").filter(its) {
@@ -119,36 +130,64 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 one(d["note"].as_str().unwrap_or(""), &d["version"], &d["now"]);
             }
         });
-        for (full, (_, value)) in left {
-            // One of a workflow begun in there, which this one does not read.
-            if self.note_versions.lock().unwrap().contains_key(&full) {
+        for (full, (version, value)) in left {
+            // One of a workflow begun in there, which this one does not read;
+            // or one that these steps have read since, as it is now.
+            let had = self.note_versions.lock().unwrap().get(&full).copied();
+            if had.is_some_and(|had| had <= version) {
                 let (set, name) = match full.split_once('.') {
                     Some((set, name)) => (Some(set), name),
                     None => (None, full.as_str()),
                 };
                 self.hold_note(set, name, value);
+                self.version_seen(&full, version);
             }
         }
     }
 
     /// The notes as the run holds them, for branches played one after the
     /// other to begin alike.
-    pub(super) fn notes_kept(&self) -> Vec<(String, Value)> {
-        let seen = self.note_versions.lock().unwrap();
+    pub(super) fn notes_kept(&self) -> Kept {
+        let versions = self.note_versions.lock().unwrap().clone();
+        let seen = &versions;
         let mut all: Vec<String> = seen
             .keys()
             .map(|n| n.split('.').next().unwrap_or(n).to_string())
             .collect();
         all.sort_unstable();
         all.dedup();
-        all.into_iter()
+        let values = (all.into_iter())
             .filter_map(|n| self.globals.get(&n).cloned().map(|v| (n, v)))
-            .collect()
+            .collect();
+        Kept { values, versions }
     }
 
-    pub(super) fn notes_again(&mut self, kept: &[(String, Value)]) {
-        for (name, v) in kept {
+    pub(super) fn notes_again(&mut self, kept: &Kept) {
+        for (name, v) in &kept.values {
             self.globals.insert(name.clone(), v.clone());
         }
+        (*self.note_versions.lock().unwrap()).clone_from(&kept.versions);
+    }
+
+    /// Something is asked of the notes as they stand now, on the board, and
+    /// of the figures: what the steps go on with stays what they had. The
+    /// notes that had changed come with the answer.
+    pub(super) fn on_live_notes<T>(
+        &mut self,
+        ask: impl FnOnce(&mut Self) -> T,
+    ) -> Result<(T, serde_json::Map<String, Value>), String> {
+        self.refresh_figures();
+        let anew = self.notes_anew()?;
+        let before = self.notes_kept();
+        for (full, n) in &anew {
+            let (set, name) = match full.split_once('.') {
+                Some((set, name)) => (Some(set), name),
+                None => (None, full.as_str()),
+            };
+            self.hold_note(set, name, n["value"].clone());
+        }
+        let out = ask(self);
+        self.notes_again(&before);
+        Ok((out, anew))
     }
 }

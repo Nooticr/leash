@@ -3458,7 +3458,7 @@ main(plan: Document, site: List<Image>, walk: Video, memo: Audio, part: Model3D)
   |---|---|
   | picture | the path alone (a picture is not words). One in a format the providers do not take (BMP…) is made a PNG by `ffmpeg` |
   | PDF | its text |
-  | office file | its text: paragraphs, rows of cells apart by tabs, slides in turn. The old binary formats (`.doc`, `.xls`, `.ppt`) are refused: save them as `.docx`, `.xlsx`, `.pptx` or PDF |
+  | office file | its text: paragraphs, the rows of each sheet under its name, cells apart by tabs and each in its own column (a day as `2026-03-14`), slides in turn. The old binary formats (`.doc`, `.xls`, `.ppt`) are refused: save them as `.docx`, `.xlsx`, `.pptx` or PDF |
   | file of text | its text |
   | recording | what it says, written down by the agent `hears:` names (`does: speech_to_text`). A recording an `openai` model takes that is not WAV or MP3 is made a WAV by `ffmpeg` |
   | video | stills taken by `ffmpeg`, one a second and eight at most, at most 1024 points wide; and what is said in it, where the agent `hears:`. Without `ffmpeg` on the machine, the attempt fails and says to install it |
@@ -4917,11 +4917,13 @@ itself names `Number` is used in place of this one.
 | `padded(n, width)` | `Text`: zeros in front up to the width: `padded(7, 3)` is `"007"` |
 | `json(value)` | `Text`: any value written as JSON, a text quoted and escaped |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
-| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header, which is left out (quoted fields read), and its header |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header, which is left out (quoted fields read), and its header. The fields stand apart by commas, or by the semicolons or tabs that the header has more of outside quotes; a first line `sep=;` says so itself |
 | `labelled(text, label)` | `Text?`: what follows a label, whole, and its `:` (or `=`) on the first line that has them: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"`; `"Received by: Ana"` is not that label |
-| `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
+| `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs, a workbook of one sheet as `sheet` gives it (of several, the run stops and names them). Text is UTF-8, or UTF-16 with its mark; other bytes stop the run. Kept to the program's directory, as the engine's file tools are |
+| `read_as(path, letters)` | `Text`: a text file in the letters named, by a label of the Encoding Standard (`"windows-1252"`); one that is valid UTF-8 is read as UTF-8 all the same |
+| `sheet(path, name)`, `sheets(path)` | `Text`: one sheet of an `.xlsx` or an `.ods` as CSV with commas, each cell in its own column by the value it holds (`2026-03-14`, `2026-03-15T09:30:00`, `1250.5`, `true`; a formula, what it last came to), empty rows left out; `List<Text>`: the names of its sheets. A workbook that unpacks to more than 200 MB, or has more than 2,000,000 cells, is refused |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
-| `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Number`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
+| `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Number` (`12,50` too where semicolons stand between the fields), a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
 | `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))`; a JSON list as records, `List<Rate>.from_json(text)` |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
@@ -9560,7 +9562,7 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   outside one, which may be `shared`. The `hold` is in the workflow of the step (what a workflow is run inside of is not seen from it). With
   a key, only a memory or a session is guarded, and the step names the key the lock was held with, written alike: `balances(from)` inside `hold
   account(from)`. A lock of `at most` more than one guards nothing. Not held to it: `wait until`, `when` and `on change`, a search
-  in a memory, and people at the command line.
+  in a memory, the words of `on fail` and `on cancel` (they change nothing), and people at the command line.
 - **`hold account(id) { ... }`** waits until nobody else holds the lock, plays
   the block, and lets go as it ends, whichever way: its last step, a `break`,
   a `yield`, a step that fails, a run that is cancelled or stopped. A name the

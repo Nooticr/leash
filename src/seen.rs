@@ -233,7 +233,10 @@ pub fn what(name: &str, bytes: &[u8]) -> (Kind, String) {
         "usda" | "usd" if at(0, b"#usda") => return own(Kind::Model3D, "model/vnd.usda"),
         _ => {}
     }
-    if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
+    // UTF-16 says so by its first two bytes.
+    let marked =
+        matches!(encoding_rs::Encoding::for_bom(bytes), Some((l, _)) if l != encoding_rs::UTF_8);
+    if marked || !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
         let mime = match end.as_str() {
             "md" | "markdown" => "text/markdown",
             "csv" => "text/csv",
@@ -714,7 +717,7 @@ impl<'h> Showing<'h> {
                 Ok("text")
             }
             Kind::Text => {
-                let text = String::from_utf8_lossy(&bytes).to_string();
+                let text = crate::files::text_of(name, bytes)?;
                 self.words(out, head, text);
                 Ok("text")
             }
@@ -816,6 +819,12 @@ impl<'h> Showing<'h> {
                     [one] => Ok(one),
                     _ => Ok("frames+transcript"),
                 }
+            }
+            // A text in other letters: which, a program says.
+            Kind::Other
+                if matches!(ending(name).as_str(), "txt" | "csv" | "tsv" | "md" | "html" | "xml") =>
+            {
+                crate::files::text_of(name, bytes).map(|_| "text")
             }
             Kind::Other => Err(format!(
                 "`{name}` is {mime}: a model is shown pictures, recordings, videos, documents (PDF, office, text) and 3D models, and its bytes are none of these"
@@ -944,6 +953,10 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Result<String, String> {
             "`{name}` is an office file of the old binary kind (.doc, .xls, .ppt), which cannot be read: save it as .docx, .xlsx, .pptx or PDF"
         ));
     }
+    if crate::sheets::is_book(bytes) {
+        return crate::sheets::text(name, bytes);
+    }
+    crate::sheets::weighed(name, bytes)?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|e| format!("`{name}`: not an office file ({e})"))?;
     let mut read = |n: &str| -> Option<String> {
@@ -969,44 +982,8 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Result<String, String> {
         v.sort();
         v.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
     };
-    let text = if let Some(doc) = read("word/document.xml") {
-        xml_text(&doc, &["w:p"], &["w:tab"], "w:t")
-    } else if read("xl/workbook.xml").is_some() {
-        let shared: Vec<String> = read("xl/sharedStrings.xml")
-            .map(|x| {
-                x.split("<si>")
-                    .skip(1)
-                    .map(|si| xml_text(si.split("</si>").next().unwrap_or(""), &[], &[], "t"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut out = vec![];
-        for (i, sheet) in numbered("xl/worksheets/sheet").iter().enumerate() {
-            let Some(x) = read(sheet) else { continue };
-            out.push(format!("Sheet {}:", i + 1));
-            for row in x.split("<row").skip(1) {
-                let row = row.split("</row>").next().unwrap_or("");
-                let mut cells = vec![];
-                for c in row.split("<c ").skip(1) {
-                    let (attrs, body) = c.split_once('>').unwrap_or((c, ""));
-                    let value = between(body, "<v>", "</v>").unwrap_or_default();
-                    let cell = if attrs.contains("t=\"s\"") {
-                        value
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|i| shared.get(i).cloned())
-                            .unwrap_or_default()
-                    } else if attrs.contains("t=\"inlineStr\"") {
-                        xml_text(body, &[], &[], "t")
-                    } else {
-                        unescape(&value)
-                    };
-                    cells.push(cell);
-                }
-                out.push(cells.join("\t"));
-            }
-        }
-        out.join("\n")
+    let text = if read("word/document.xml").is_some() {
+        crate::files::docx_text(bytes).unwrap_or_default()
     } else if read("ppt/presentation.xml").is_some() {
         let mut out = vec![];
         for (i, slide) in numbered("ppt/slides/slide").iter().enumerate() {
@@ -1033,18 +1010,13 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Result<String, String> {
     Ok(text.trim().to_string())
 }
 
-fn between(s: &str, a: &str, b: &str) -> Option<String> {
-    let from = s.find(a)? + a.len();
-    let to = s[from..].find(b)? + from;
-    Some(s[from..to].to_string())
-}
-
-fn unescape(t: &str) -> String {
-    t.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+/// XML's `&amp;`, `&#233;`, as what they stand for. A text with one that
+/// stands for nothing is left as it is written.
+pub(crate) fn unescape(t: &str) -> String {
+    match quick_xml::escape::unescape(t) {
+        Ok(t) => t.into_owned(),
+        Err(_) => t.to_string(),
+    }
 }
 
 /// The text inside the `text` elements of some XML, a line break after

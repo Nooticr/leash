@@ -82,7 +82,10 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "csv_header", params: &[("text", Text)], gives: TextList, says: "the names in the first row of a CSV text" },
     Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that starts with them: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\", and not \"Received by: Ana\"; none if no line does" },
     // Files of the program's directory, read where they are needed.
-    Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs" },
+    Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs, a workbook (.xlsx, .ods) by the rows of its one sheet, as CSV" },
+    Function { name: "read_as", params: &[("path", Text), ("letters", Text)], gives: Text, says: "the same, for a text that may not be in UTF-8: read_as(\"clients.csv\", \"windows-1252\") reads what Excel saved on Windows in Western Europe; one that is good UTF-8 is read as that" },
+    Function { name: "sheet", params: &[("path", Text), ("name", Text)], gives: Text, says: "the rows of one sheet of a workbook (.xlsx, .ods), as CSV: `Client.from_csv(sheet(\"book.xlsx\", \"Clients\"))`" },
+    Function { name: "sheets", params: &[("path", Text)], gives: TextList, says: "the names of the sheets of a workbook (.xlsx, .ods), in its order" },
     Function { name: "files", params: &[("pattern", Text)], gives: TextList, says: "the paths of the program's files that match a pattern, * for any characters: files(\"data/invoices/*\")" },
     Function { name: "file_exists", params: &[("path", Text)], gives: Bool, says: "whether a file or folder of the program's directory exists" },
     // `T.from_csv(text)` and `T.from_json(text)`, as the parser writes them.
@@ -94,7 +97,10 @@ pub const FUNCTIONS: &[Function] = &[
 /// file tool that does it.
 pub fn reads_files(name: &str) -> Option<&'static str> {
     match name {
-        "read" => Some("read_file"),
+        "read" => Some("read"),
+        "read_as" => Some("read_as"),
+        "sheet" => Some("sheet"),
+        "sheets" => Some("sheets"),
         "files" => Some("find_files"),
         "file_exists" => Some("file_exists"),
         _ => None,
@@ -417,9 +423,48 @@ pub fn scaled(text: &str, places: i64) -> Option<i64> {
     Some(if negative { -v } else { v })
 }
 
-/// The fields of each line of a CSV text: commas between them, a field in
-/// double quotes read whole (`""` in it is one quote), blank lines left out.
+/// What stands between the fields of a CSV text: a comma, a semicolon (Excel's,
+/// where the comma is in the numbers) or a tab, the one its first line that is
+/// not blank has most of outside quotes; the comma, of two alike. Excel may
+/// say it on a line before the others, `sep=;`, which is not one of them.
+pub fn csv_parts(text: &str) -> (char, &str) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if let Some(rest) = text
+        .get(4..)
+        .filter(|_| text[..4].eq_ignore_ascii_case("sep="))
+    {
+        let mut rest = rest.chars();
+        if let Some(sep) = rest.next().filter(|c| !matches!(c, '\r' | '\n' | '"')) {
+            let after = rest.as_str();
+            let after = after.strip_prefix('\r').unwrap_or(after);
+            if after.is_empty() || after.starts_with('\n') {
+                return (sep, after);
+            }
+        }
+    }
+    let (mut quoted, mut seen) = (false, [0usize; 3]);
+    let kinds = [',', ';', '\t'];
+    for c in text.trim_start_matches(['\r', '\n']).chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '\n' if !quoted => break,
+            c if !quoted => {
+                if let Some(i) = kinds.iter().position(|k| *k == c) {
+                    seen[i] += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let most = (1..3).fold(0, |a, b| if seen[b] > seen[a] { b } else { a });
+    (kinds[most], text)
+}
+
+/// The fields of each line of a CSV text: a comma between them, or what
+/// `csv_parts` finds, a field in double quotes read whole (`""` in it is one
+/// quote), blank lines left out.
 pub fn csv(text: &str) -> Vec<Vec<String>> {
+    let (sep, text) = csv_parts(text);
     let mut rows = vec![];
     let (mut row, mut field, mut quoted, mut was_quoted) = (vec![], String::new(), false, false);
     let mut chars = text.chars().peekable();
@@ -449,7 +494,7 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
                 quoted = true;
                 was_quoted = true;
             }
-            ',' if !quoted => {
+            c if c == sep && !quoted => {
                 row.push(if was_quoted {
                     std::mem::take(&mut field)
                 } else {

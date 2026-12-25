@@ -361,7 +361,10 @@ test "json_at follows a path" {
 ### `csv_rows(text: Text) -> List<List<Text>>`
 
 The rows of a CSV text **under its header** (the first row is left out),
-each a list of its fields. Fields are separated by commas; a field in double
+each a list of its fields. Fields are separated by commas, or by the
+semicolons or tabs that the header has more of: a spreadsheet writes
+semicolons where the comma is in the numbers, as in most of Europe. (A first
+line `sep=;`, which Excel understands, says so itself.) A field in double
 quotes is read whole, commas and line breaks included, and `""` in it is one
 quote. Spaces around a field that is not quoted are taken off. Blank lines
 are left out.
@@ -375,6 +378,7 @@ test "csv_rows" {
   run main()
   expect csv_rows("name,city\nAna,Lyon\n\n\"Lima, Mia\",Porto") == [["Ana", "Lyon"], ["Lima, Mia", "Porto"]]
   expect csv_rows("a\n\"say \"\"hi\"\"\"") == [["say \"hi\""]]
+  expect csv_rows("name;due\nAna;12,50") == [["Ana", "12,50"]]
 }
 ```
 
@@ -401,7 +405,8 @@ from the column of its name. Column names are matched capitals aside, with
 spaces and dashes read as `_`: the column `Unit Price` fills the field
 `unit_price`. A column the type does not have is left aside. A field with
 `?` may have no column, or an empty cell, and is then `none`. A field of type
-`Int` takes a whole number, a `Bool` a yes or a no (see
+`Int` takes a whole number, a `Number` one with decimals (`12.5`; `12,50` too
+where semicolons stand between the fields), a `Bool` a yes or a no (see
 [Bool](bool.md#a-bool-from-outside)), a choice type one of its words. A
 missing column or a cell of the wrong kind stops the run, naming the row and
 the field: `` `Row.from_csv`, row 1, `unit_price`: `x` is not a whole number ``.
@@ -478,7 +483,11 @@ worked out, as the run gets there.
 ### `read(path: Text) -> Text`
 
 A file as text: a text file as it is, a PDF by the text it shows, a Word
-`.docx` by its paragraphs. A file that is not there stops the run
+`.docx` by its paragraphs, a workbook (`.xlsx`, `.ods`) of one sheet as CSV.
+One of several sheets is not guessed at: [`sheet`](#sheetpath-text-name-text---text)
+names it. A text file is UTF-8, or UTF-16 that says so in its first two bytes;
+one in other letters stops the run, which names
+[`read_as`](#read_aspath-text-letters-text---text). A file that is not there stops the run
 (`` `read`: `nope.txt`: No such file or directory ``); ask
 [`file_exists`](#file_existspath-text---bool) first when it may not be.
 
@@ -491,6 +500,71 @@ main {
 test "read what is there" {
   run main()
   expect read("main.leash").starts_with("main {")
+}
+```
+
+### `read_as(path: Text, letters: Text) -> Text`
+
+A text file written in other letters than UTF-8, as older programs of Windows
+write them: `"windows-1252"` for Western Europe, `"windows-1250"` for Central
+Europe, `"shift_jis"`, `"gbk"` and the others that the
+[Encoding Standard](https://encoding.spec.whatwg.org/#names-and-labels) names.
+A file that is UTF-8 is read as UTF-8 whatever is named, so the program goes
+on the day the other one is brought up to date.
+
+```leash
+type Client { nom: Text, solde: Number }
+
+main {
+  let clients = if file_exists("clients.csv") { Client.from_csv(read_as("clients.csv", "windows-1252")) } else { [] }
+  say "{clients.len} clients"
+}
+
+test "the letters are named, and UTF-8 is read as it is" {
+  run main()
+  expect read_as("main.leash", "windows-1252") == read("main.leash")
+}
+```
+
+### `sheet(path: Text, name: Text) -> Text`
+
+One sheet of a workbook, `.xlsx` or `.ods`, as CSV: for
+[`Type.from_csv`](#typefrom_csvtext-text---listtype),
+[`csv_rows`](#csv_rowstext-text---listlisttext) and
+[`csv_header`](#csv_headertext-text---listtext). Each cell is what it holds,
+and not how the sheet shows it: a day is `2026-03-14`, a moment
+`2026-03-15T09:30:00`, an amount `1250.5`, a yes `true`, a formula what it last
+came to. An empty cell is an empty field, in its own column. A name that no
+sheet has stops the run and lists those there are. The old `.xls` is not read:
+save it as `.xlsx`.
+
+```leash
+type Client { name: Text, since: Text, balance: Number, vip: Bool }
+
+main(book: Text = "clients.xlsx") {
+  let clients = if file_exists(book) { Client.from_csv(sheet(book, "Clients")) } else { [] }
+  for c in clients.filter(c => c.vip) { say "{c.name}, since {c.since}" }
+}
+
+test "no workbook yet" {
+  run main()
+  expect done
+}
+```
+
+### `sheets(path: Text) -> List<Text>`
+
+The names of a workbook's sheets, in their order, hidden ones too.
+
+```leash
+main(book: Text = "clients.xlsx") {
+  let names = if file_exists(book) { sheets(book) } else { [] }
+  say "{names.len} sheets: {names.join(", ")}"
+}
+
+test "no workbook yet" {
+  run main()
+  expect done
 }
 ```
 

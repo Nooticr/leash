@@ -506,7 +506,10 @@ pub fn act_at(
                 "`{queue}` is worked by people ({roles}): say as whom you `{what}` it (`as`), and who you are (`who`)"
             ));
         }
-        if !q.people.iter().any(|r| r == hand.role) {
+        let of_these: Vec<&str> = q.people.iter().map(String::as_str).collect();
+        // One of another role who was asked for help writes on it.
+        let helps = ["note", "draft"].contains(&what);
+        if !helps && !of_these.contains(&hand.role) {
             return Err(format!(
                 "role `{}` may not {what} an item of `{queue}`: it is for {roles}",
                 hand.role
@@ -520,7 +523,7 @@ pub fn act_at(
         }
         crate::staff::says(file, hand.role, who)?;
         if ["pass", "share"].contains(&what) {
-            crate::staff::known(file, "", hand.to)?;
+            crate::people::handed_to(Some(file), &of_these, what, hand.to)?;
         }
     } else if theirs && !["release", "close"].contains(&what) {
         return Err(format!(
@@ -545,6 +548,7 @@ pub fn act_at(
             wip: q.wip.map(|w| w as usize),
             draft: hand.draft.cloned().unwrap_or_default(),
             counted: file.asked.contains(crate::staff::WORKED),
+            outside: !q.people.iter().any(|r| r == hand.role),
         })
     } else {
         let who = match who {

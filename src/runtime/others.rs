@@ -59,6 +59,37 @@ pub struct Beside {
 
 pub type Runs = Arc<Mutex<Beside>>;
 
+/// A run of a test that waits as the next begins is one of those the next
+/// can ask after, speak to and stop.
+pub fn goes_by(
+    runs: &Runs,
+    file: &crate::ast::File,
+    wf: &Workflow,
+    inputs: &Value,
+    j: &crate::journal::Journal,
+) {
+    let Some(id) = j.events.first().and_then(|e| e["data"]["id"].as_str()) else {
+        return;
+    };
+    let mut all = runs.lock().unwrap_or_else(|e| e.into_inner());
+    if all.runs.iter().any(|g| g.stands["run"] == id) {
+        return;
+    }
+    let Some(stands) = others::stand_in_memory(j, id) else {
+        return;
+    };
+    let of = others::subject(file, wf, inputs).ok().flatten();
+    all.runs.push(Given {
+        workflow: wf.name.clone(),
+        which: of.unwrap_or_else(|| json!(id)),
+        stands,
+        from: 0,
+        after: None,
+        begun: true,
+        at_work: !crate::tell::at_work(&j.events).is_empty(),
+    });
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// The runs of other workflows a test speaks of.
     pub fn given_runs(&mut self, runs: Runs) {

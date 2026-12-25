@@ -446,3 +446,83 @@ fn a_burst_that_is_counted_out_of_order_is_held_to_the_limit() {
         .count();
     assert_eq!(later, 100);
 }
+
+/// A model that hands in the same good result each time, and counts its turns.
+struct Counts(Arc<Mutex<usize>>);
+impl Host for Counts {
+    fn turn(&mut self, _: &TurnRequest) -> Result<Turn, String> {
+        *self.0.lock().unwrap() += 1;
+        Ok(Turn {
+            calls: vec![leash::host::ToolCall {
+                id: "1".into(),
+                name: "submit".into(),
+                args: json!({"n": "good"}),
+            }],
+            input_tokens: 1_000_000,
+            ..Turn::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Err("no tool here".into())
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        None
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A run's name is long, and so is the place of a step in a loop: each turn is
+/// counted all the same, those of one run as those of several.
+#[test]
+fn every_turn_of_a_long_run_is_counted_once() {
+    let dir = std::env::temp_dir().join(format!("leash-limits-long-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (policy, most, why) in [
+        (
+            "limit turns 2 per day",
+            2,
+            "the policy allows 2 model turn(s) per day: 2 so far in this window",
+        ),
+        (
+            "limit money \"3.00\" USD per day for a",
+            3,
+            "the policy allows 3.00 USD per day by a: 3.000000 USD so far in this window",
+        ),
+    ] {
+        let p = accepted(&format!(
+            r#"use roles {{ owner }}
+agent a {{ provider: http url: "http://a.invalid" price {{ input: "1.00" output: "5.00" currency: USD }} }}
+policy {{ {policy} }}
+main() -> Text {{
+  agent: a
+  on fail {{ notify owner "it failed" abort }}
+  let all = for i in range(1, 8) {{
+    task a_step_with_a_long_name -> n: Text {{ goal: "g {{i}}" ensure n.len > 2 }}
+    yield n
+  }}
+  return "all {{all.len}}"
+}}
+"#
+        ));
+        let turns = Arc::new(Mutex::new(0));
+        let board = dir.join(format!("{most}.json"));
+        for _ in 0..2 {
+            let run = Engine::new(&p, Counts(Arc::clone(&turns)))
+                .board(FileBoard(board.clone()))
+                .run(None, &json!({}), &json!({}), "owner")
+                .unwrap();
+            match run.outcome {
+                Outcome::Failed(said) => assert!(said.contains(why), "{policy}: {said}"),
+                other => panic!("{policy}: {other:?}"),
+            }
+            assert_eq!(*turns.lock().unwrap(), most, "{policy}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

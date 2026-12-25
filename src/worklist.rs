@@ -116,9 +116,17 @@ pub fn waiting(
     let whose = look.whose();
     let mut all = vec![];
     // `access { offered: [manager]  taken: [manager] }`
-    let seen = |workflow: &str, taken: bool| {
-        let access = file.workflow(workflow).and_then(|w| w.body.access.as_ref());
-        let roles = access?.own(if taken { "taken" } else { "offered" })?;
+    let seen = |workflow: &str, rights: &Value, taken: bool| {
+        let what = if taken { "taken" } else { "offered" };
+        // As its question says; one put by an earlier version, as the
+        // workflow does.
+        let roles: Vec<String> = match rights[what].as_array() {
+            Some(r) => r.iter().filter_map(|r| Some(r.as_str()?.into())).collect(),
+            None => {
+                let access = file.workflow(workflow).and_then(|w| w.body.access.as_ref());
+                access?.own(what)?.to_vec()
+            }
+        };
         Some(look.role.as_ref().is_some_and(|r| roles.contains(r)))
     };
     if look.queue.is_none() {
@@ -206,6 +214,7 @@ pub fn next(
                 .into(),
         );
     };
+    crate::staff::says(file, role, who)?;
     if look.state.is_some() || look.limit.is_some() {
         return Err("the next piece of work is the first that is offered: `state` and `limit` are for the worklist".into());
     }

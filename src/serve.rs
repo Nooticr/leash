@@ -4431,6 +4431,26 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             };
             segments[1] = &of_one;
         }
+        // Somebody who says who they are does it as one of the role they
+        // name: `ana` does not stop a run as an `owner` she is not.
+        let does = matches!(
+            (req.method.as_str(), segments.last().copied()),
+            ("DELETE", _)
+                | (
+                    "POST",
+                    Some("pause" | "resume" | "tell" | "cancel" | "fork")
+                )
+        );
+        let named = |name: &str| {
+            let said = req.body[name].as_str().map(String::from);
+            said.or_else(|| query_value(&req.query, name).map(decoded))
+        };
+        if let (true, Some(who)) = (does, named("who")) {
+            let role = named("as").unwrap_or_default();
+            if let Err(why) = crate::staff::known(file, &role, &who) {
+                return respond(&stream, 403, &json!({"error": why}));
+            }
+        }
     }
     match (req.method.as_str(), segments.as_slice()) {
         ("GET", ["runs"]) => {
@@ -5008,16 +5028,13 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             // What is done with a question besides answering it.
             if crate::people::HANDS.contains(&answer) {
-                let to = b["to"].as_str().map(|to| crate::staff::known(file, "", to));
-                if let Some(Err(m)) = to {
-                    return respond(&stream, 400, &json!({"error": m}));
-                }
                 let me = crate::people::Person::new(role, b["who"].as_str());
                 let with = crate::people::Doing {
                     to: b["to"].as_str(),
                     note: b["note"].as_str(),
                     value: b.get("value"),
                     at: None,
+                    file: Some(file),
                 };
                 return match crate::hand(&path, ask, answer, &me, &with) {
                     Ok(()) => respond(&stream, 200, &json!({"recorded": true})),

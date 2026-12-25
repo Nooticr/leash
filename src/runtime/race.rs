@@ -287,6 +287,13 @@ impl Place<'_> {
     pub(super) fn own(&self) -> String {
         format!("{}{}", self.addr, self.idx)
     }
+
+    /// What was written in its lanes, and where each line stands, oldest
+    /// first.
+    fn written<'j>(&self, j: &'j crate::journal::Journal) -> Vec<(usize, &'j Value)> {
+        let blocks = format!("{}{}[", self.addr, self.idx);
+        j.beginning(self.steps.begin().chain([blocks.as_str()]))
+    }
     pub(super) fn shown(&self) -> Value {
         self.steps.shown()
     }
@@ -707,9 +714,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> Vec<String> {
         self.journal.with(|j| {
             let mut back: Vec<String> = vec![];
+            let all = at.written(j);
             for lane in lanes {
                 let mut heard: Vec<String> = vec![];
-                for e in &j.events {
+                for (_, e) in &all {
                     if !at.of(lane, e["addr"].as_str().unwrap_or("")) {
                         continue;
                     }
@@ -736,9 +744,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The lanes that did something, in this process or an earlier one.
     fn begun_lanes(&self, at: &Place) -> HashSet<usize> {
         self.journal.with(|j| {
-            j.events
-                .iter()
-                .filter_map(|e| at.steps.lane(e["addr"].as_str()?))
+            at.written(j)
+                .into_iter()
+                .filter_map(|(_, e)| at.steps.lane(e["addr"].as_str()?))
                 .collect()
         })
     }
@@ -764,8 +772,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn moments(&self, at: &Place) -> Vec<(usize, u64)> {
         self.journal.with(|j| {
             let mut open = vec![];
-            let kinds = ["wait.started", "signal.waiting", "until.waiting"];
-            for e in kinds.into_iter().flat_map(|k| j.of_kind(k)) {
+            for (_, e) in at.written(j) {
                 let over: &[&str] = match e["kind"].as_str() {
                     Some("wait.started") => &["wait.done"],
                     Some("signal.waiting") => &["signal.received", "signal.timeout"],
@@ -812,11 +819,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .count();
         let now = self.clock();
         self.journal.with(|j| {
-            let its = |e: &&Value| at.steps.lane(e["addr"].as_str().unwrap_or("")) == Some(lane);
-            let asks: Vec<Value> = j.pending_of(|a| at.steps.lane(a) == Some(lane));
+            let its = |e: &Value| at.steps.lane(e["addr"].as_str().unwrap_or("")) == Some(lane);
+            let lines = at.written(j).into_iter().map(|(_, e)| e);
+            let asks = j.pending_at(at.steps.begin(), |a| at.steps.lane(a) == Some(lane));
             let late = |e: &&Value| crate::people::next_change(e, false).is_some_and(|t| t <= now);
             News {
-                answers: j.of_kind("ask.answered").filter(its).count(),
+                answers: lines
+                    .filter(|e| e["kind"] == "ask.answered" && its(e))
+                    .count(),
                 due: due + asks.iter().filter(late).count(),
                 open: !asks
                     .iter()
@@ -881,7 +891,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             Of::Branches(list, _) => {
                 // The notes its forerunners wrote are there for it.
-                let ahead: Vec<usize> = list[lane].sees.iter().map(|(j, _)| *j).collect();
+                let mut ahead: Vec<usize> = list[lane].sees.iter().map(|(j, _)| *j).collect();
+                // And those the items did, for `once` so many came in.
+                if let After::Items { .. } = list[lane].after {
+                    ahead.extend(lane.checked_sub(1));
+                }
                 if !ahead.is_empty() {
                     self.notes_left(|a| ahead.iter().any(|j| at.of(*j, a)));
                 }
@@ -1043,7 +1057,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// When the last question of a lane was answered.
     fn answered(&self, at: &Place, lane: usize) -> Option<(u64, u64)> {
         self.journal.with(|j| {
-            let mut all = j.events.iter().enumerate().rev();
+            let mut all = at.written(j).into_iter().rev();
             all.find_map(|(i, e)| {
                 let its =
                     e["kind"] == "ask.answered" && at.of(lane, e["addr"].as_str().unwrap_or(""));
@@ -1055,7 +1069,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The lines written since it was last read.
     fn read_on(&self, at: &Place, heard: &mut Heard) {
         self.journal.with(|j| {
-            for (i, e) in j.events.iter().enumerate().skip(heard.upto) {
+            let new = j.events.len() - heard.upto;
+            let lines = match new > 64 {
+                true => at.written(j),
+                false => j.events.iter().enumerate().skip(heard.upto).collect(),
+            };
+            for (i, e) in lines.into_iter().filter(|(i, _)| *i >= heard.upto) {
                 let addr = e["addr"].as_str().unwrap_or("");
                 let Some(lane) = at.lane(addr) else {
                     continue;

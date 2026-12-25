@@ -749,7 +749,7 @@ the collector asks for.
 | `POST /signals` | `{signal, value, as}`: begins what listens, wakes what waits |
 | `GET /runs?as=role&state=&last=` | the runs this role may watch: in one state, or the last so many |
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
-| `GET /runs/{id}?as=role&values=` | the state, every step, the open questions, the cost; with `values=yes`, what it was given and what each step gave |
+| `GET /runs/{id}?as=role&values=` | the state, every step, the open questions, the cost; with `values=yes`, what it was given and what each task, call, question, signal and follow gave |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
 | `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be what a person [does with a question](ch11-08-people.md#in-whose-hands-it-is) besides answering it: `claim`, `begin`, `pass` and `share` (with `to`), `release`, `note` (with `note`), `draft` (with `value`), `suspend`, `resume` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |

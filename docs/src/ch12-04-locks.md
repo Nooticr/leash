@@ -253,8 +253,8 @@ main.leash:9:3: `recall balances(from)`: `balances` is guarded by the lock `acco
 - With a key, the lock held and the step name the same one, written the same way: inside `hold account(from)`, `balances(from)` is
   covered and `balances(to)` is not.
 - The `hold` is in the workflow of the step. A workflow that is run inside a `hold` of another takes its own.
-- Three things read without the lock: a condition that waits or begins a run (`wait until`, `when`), a search in a memory, which knows
-  no key before it has found one, and a person at the command line.
+- Four things read without the lock: a condition that waits or begins a run (`wait until`, `when`), a search in a memory, which knows
+  no key before it has found one, what `on fail` and `on cancel` tell somebody, and a person at the command line.
 
 ## Two locks at once
 

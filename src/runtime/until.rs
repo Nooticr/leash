@@ -104,24 +104,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some((reads, stood))
             }
         };
-        self.refresh_figures();
-        let anew = self.notes_anew().map_err(fail)?;
-        let before = self.notes_kept();
-        for (full, n) in &anew {
-            let (set, name) = match full.split_once('.') {
-                Some((set, name)) => (Some(set), name),
-                None => (None, full.as_str()),
-            };
-            self.hold_note(set, name, n["value"].clone());
-        }
-        let holds = match self.queues_now(w, &looks) {
-            Ok(()) => self.ev(&w.cond),
-            Err(m) => Err(fail(m)),
-        };
-        for l in &w.looks {
-            self.scopes.last_mut().unwrap().remove(&l.bind);
-        }
-        self.notes_again(&before);
+        let (holds, anew) = self
+            .on_live_notes(|now| {
+                let holds = match now.queues_now(w, &looks) {
+                    Ok(()) => now.ev(&w.cond),
+                    Err(m) => Err(fail(m)),
+                };
+                for l in &w.looks {
+                    now.scopes.last_mut().unwrap().remove(&l.bind);
+                }
+                holds
+            })
+            .map_err(fail)?;
         let held = match holds? {
             Value::Bool(b) => b,
             v => return Err(fail(format!("it is {v}, not true or false"))),

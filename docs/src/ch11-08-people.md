@@ -133,7 +133,7 @@ noted on 1.1
 | `share NAME` | somebody helps: they may note, draft and answer it too | who has it |
 | `pass NAME` | puts it in the hands of another of the role, named in the question or not: whoever is away hands on what was theirs. One whom a `not` leaves out is refused | who has it |
 | `release` | gives it back to all it is for | who has it, or another it is for: somebody falls ill |
-| `note "..."` | writes a line on it, for whoever comes next | anyone it is for |
+| `note "..."` | writes a line on it, for whoever comes next | anyone of the role it is asked of, named in it or not, but one whom a `not` leaves out; and who helps |
 | `suspend`, `resume` | its time stands still, where the question says [`suspend up to`](#what-time-does-to-it) | who has it |
 
 None of them ends the question. Each is on record with its hour and its person. Over HTTP they are answers too: `POST /runs/{id}/answers` with `{"ask": "1.1", "answer": "claim", "as": "clerk",

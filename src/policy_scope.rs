@@ -694,6 +694,17 @@ struct Says {
     stays: bool,
 }
 
+/// What a call is counted under, once however often it is asked: the first
+/// letters of its key where that is a hash, and else those of its hash. (A
+/// turn's key begins with the run's name, which alone is almost as long: cut
+/// short, the turns of one run were all one turn.)
+fn short_of(call: &str) -> String {
+    match call.len() >= 24 && call.bytes().all(|b| b.is_ascii_hexdigit()) {
+        true => call[..24].to_string(),
+        false => crate::knowledge::sha(call.as_bytes())[..24].to_string(),
+    }
+}
+
 /// Counts `add` for the call `call` on each counter, under its subject in
 /// the window that begins at its `start`, if it stays within its `most`.
 /// One transaction: two runs on one board cannot both take the last one,
@@ -716,7 +727,7 @@ pub fn take_all(
     let of = |_: &Value| Some(items.iter().map(|it| part(&["windows", &it.id])).collect());
     let out = board.keep_at(&of, &mut |doc| {
         let all = windows(doc);
-        let short = &call[..call.len().min(24)];
+        let short = &*short_of(call);
         // First what each says of this call, with nothing written.
         let mut taken: Vec<Taken> = vec![];
         let mut says: Vec<Says> = vec![];
@@ -938,7 +949,7 @@ pub fn lag(len: u64) -> u64 {
 /// where it goes, and those given a moment behind it make room.
 pub fn went_at(board: &dyn Board, items: &[Item], call: &str, now: u64) -> Result<(), String> {
     let of = |_: &Value| Some(items.iter().map(|it| part(&["windows", &it.id])).collect());
-    let short = &call[..call.len().min(24)];
+    let short = &*short_of(call);
     board.keep_at(&of, &mut |doc| {
         for it in items {
             let Some(then) = it.now else { continue };
@@ -967,7 +978,7 @@ pub fn went_at(board: &dyn Board, items: &[Item], call: &str, now: u64) -> Resul
 /// The moment a call was given is given back: it will not come for it.
 pub fn give_back(board: &dyn Board, ids: &[String], call: &str) {
     let of = |_: &Value| Some(ids.iter().map(|id| part(&["windows", id])).collect());
-    let short = &call[..call.len().min(24)];
+    let short = &*short_of(call);
     let _ = board.keep_at(&of, &mut |doc| {
         for id in ids {
             let subjects = doc["windows"][id]["subjects"].as_object_mut();

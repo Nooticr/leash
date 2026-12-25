@@ -574,8 +574,8 @@ impl Access {
     /// What a workflow may leave to some roles by itself. Unsaid, stopping a
     /// run, holding it, going back in it and speaking to its agents are for
     /// those who run it or decide in it.
-    pub const OWN: [&'static str; 7] = [
-        "cancel", "pause", "tell", "fork", "pass", "offered", "taken",
+    pub const OWN: [&'static str; 9] = [
+        "cancel", "pause", "tell", "fork", "pass", "release", "suspend", "offered", "taken",
     ];
 
     pub fn own(&self, what: &str) -> Option<&[String]> {

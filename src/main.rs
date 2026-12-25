@@ -6065,25 +6065,23 @@ fn one_of_its_people(
     path: &str,
     flags: &HashMap<String, String>,
     role: &str,
-    to: Option<&str>,
-) -> Result<(), String> {
+    need: bool,
+) -> Result<Option<Program>, String> {
     let program = match flags.get("program") {
         Some(p) => load(p)?,
         None => match leash::Program::load(".") {
-            Ok(p) if p.file.people.is_some() => p,
-            _ => return Ok(()),
+            Ok(p) if p.file.people.is_some() || need => p,
+            _ => return Ok(None),
         },
     };
     let own = leash::journal::Journal::existing(path)?;
     let own = own.workflow_name().and_then(|n| program.file.workflow(n));
     if own.is_none() {
-        return Ok(());
+        return Ok(None);
     }
     let who = flags.get("who").map_or("", String::as_str);
     leash::staff::says(&program.file, role, who)?;
-    to.map_or(Ok(()), |to| {
-        leash::staff::known(&program.file, "", to).map(|_| ())
-    })
+    Ok(Some(program))
 }
 
 /// `leash answer RUN ASK claim|pass NAME|release|note WORDS`: what a person
@@ -6120,7 +6118,8 @@ fn cmd_hand(
         }
         _ => {}
     };
-    one_of_its_people(path, flags, role, with.to)?;
+    let program = one_of_its_people(path, flags, role, with.to.is_some())?;
+    with.file = program.as_ref().map(|p| &*p.file);
     leash::hand(path, id, what, &me, &with)?;
     let done = match what {
         "claim" => format!("{} has {id} in hand", me.who),
@@ -6197,7 +6196,7 @@ fn cmd_answer(
     let role = flags
         .get("as")
         .ok_or("--as ROLE is required: who is answering?")?;
-    one_of_its_people(path, flags, role, None)?;
+    one_of_its_people(path, flags, role, false)?;
     let value = match flags.get("value") {
         Some(v) => Some(given_value(path, id, v)?),
         // `reject --reason "too early"`: why, on record with the no.
@@ -6312,6 +6311,9 @@ fn cmd_tell(
         .ok_or("--as ROLE is required: who is speaking?")?;
     let flag = |name: &str| flags.get(name).map(String::as_str);
     let program = load(program)?;
+    if let Some(who) = flag("by") {
+        leash::staff::known(&program.file, role, who)?;
+    }
     let s = leash::tell(&program, journal, role, flag("by"), flag("step"), text)?;
     let last = s["told"].as_array().and_then(|t| t.last());
     let to = last.and_then(|w| w["to"].as_array());

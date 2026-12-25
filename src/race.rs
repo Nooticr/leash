@@ -5,8 +5,9 @@
 //! server that wakes a run) asks here, so that all of them read it alike.
 
 use crate::ast::Step;
+use crate::journal::Journal;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The steps of the lanes of one race, by address: `{addr}.{num}{idx}[` for
 /// each step, before the number of the lane.
@@ -55,6 +56,11 @@ impl Places {
     pub fn shown(&self) -> Value {
         json!(self.0)
     }
+
+    /// What the addresses of their steps begin with.
+    pub fn begin(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
 }
 
 /// `1.4` and `1.4[2]`, `1.4.1`, `1.4#retry1`; not `1.40`.
@@ -71,45 +77,54 @@ fn lane_after(place: &str, addr: &str) -> Option<usize> {
         .flatten()
 }
 
-/// Every place of a run that was left behind.
-#[derive(Debug, Default)]
-pub struct Behind(Vec<(Places, HashSet<usize>)>);
+/// Every place of a run that was left behind: by what the addresses of its
+/// steps begin with, and for each time, the lanes that were kept.
+#[derive(Debug, Default, Clone)]
+pub struct Behind(HashMap<String, Vec<HashSet<usize>>>);
+
+/// The lines that leave places behind.
+const LEAVE: [&str; 5] = [
+    "race.won",
+    "race.failed",
+    "loop.enough",
+    "block.left",
+    "branch.stopped",
+];
 
 impl Behind {
     pub fn of<'e>(events: impl IntoIterator<Item = &'e Value>) -> Behind {
-        Behind(
-            events
-                .into_iter()
-                .filter(|e| {
-                    matches!(
-                        e["kind"].as_str(),
-                        Some(
-                            "race.won"
-                                | "race.failed"
-                                | "loop.enough"
-                                | "block.left"
-                                | "branch.stopped"
-                        )
-                    )
-                })
-                .map(|e| {
-                    let left = &e["data"]["left"];
-                    let at = left["at"].as_array().into_iter().flatten();
-                    let kept = left["but"].as_array().into_iter().flatten();
-                    (
-                        Places(at.filter_map(|p| p.as_str().map(String::from)).collect()),
-                        kept.filter_map(|n| n.as_u64().map(|n| n as usize))
-                            .collect(),
-                    )
-                })
-                .collect(),
-        )
+        let mut all = Behind::default();
+        events.into_iter().for_each(|e| all.add(e));
+        all
+    }
+
+    /// One more line of the run.
+    pub fn add(&mut self, e: &Value) {
+        if !e["kind"].as_str().is_some_and(|k| LEAVE.contains(&k)) {
+            return;
+        }
+        let left = &e["data"]["left"];
+        let kept = left["but"].as_array().into_iter().flatten();
+        let kept: HashSet<usize> = kept
+            .filter_map(|n| n.as_u64().map(|n| n as usize))
+            .collect();
+        let at = left["at"].as_array().into_iter().flatten();
+        for p in at.filter_map(Value::as_str) {
+            let all = self.0.entry(p.to_string()).or_default();
+            all.push(kept.clone());
+        }
     }
 
     pub fn has(&self, addr: &str) -> bool {
-        self.0
-            .iter()
-            .any(|(p, kept)| p.lane(addr).is_some_and(|l| !kept.contains(&l)))
+        if self.0.is_empty() {
+            return false;
+        }
+        addr.match_indices('[').any(|(i, _)| {
+            let place = &addr[..=i];
+            let all = self.0.get(place).into_iter().flatten();
+            let lane = lane_after(place, addr);
+            lane.is_some_and(|l| all.into_iter().any(|kept| !kept.contains(&l)))
+        })
     }
 
     /// The same, of the address an event was written at.
@@ -120,24 +135,23 @@ impl Behind {
 
 /// Whether a call that does something is on its way in a test (`tool pay
 /// takes 5m`), sent from one of these places.
-pub fn still_out(events: &[Value], of: impl Fn(&str) -> bool) -> bool {
-    out_until(events, of).is_some()
+pub fn still_out(j: &Journal, of: impl Fn(&str) -> bool) -> bool {
+    out_until(j, of).is_some()
 }
 
 /// When the last of them is answered.
-pub fn out_until(events: &[Value], of: impl Fn(&str) -> bool) -> Option<u64> {
-    let answers = |kind: &'static str| {
-        let all = events.iter().filter(move |e| e["kind"] == kind);
-        all.filter(|e| e["data"]["why"] == "answer")
+pub fn out_until(j: &Journal, of: impl Fn(&str) -> bool) -> Option<u64> {
+    let answers = |e: &&Value| e["data"]["why"] == "answer";
+    let over = |at: &str| {
+        let mut its = j.placed(at).map(|(_, e)| e);
+        its.any(|e| e["kind"] == "wait.done" && answers(&e))
     };
-    let over: HashSet<&str> = answers("wait.done")
-        .filter_map(|e| e["addr"].as_str())
-        .collect();
-    answers("wait.started")
+    j.of_kind("wait.started")
+        .filter(answers)
         .filter(|e| e["data"]["call"]["acts"] == true)
         .filter(|e| {
             let at = e["addr"].as_str().unwrap_or("");
-            !over.contains(at) && of(at)
+            of(at) && !over(at)
         })
         .filter_map(|e| e["data"]["until"].as_u64())
         .max()

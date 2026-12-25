@@ -10,6 +10,7 @@
 |---|---|
 | A caller of an `expose`d workflow that takes a file, or whose agents see a caller's text and can see pictures, can have any file of the server read, `.env` included | do not expose such a workflow |
 | An agent with a `url:` of another company and no `key:` is asked with your `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`; one that `does: embedding` at a `url:` held in a variable sends its texts and key to `api.openai.com` | name its `key:`, write the address between quotes, and change the key that was sent |
+| `limit turns` and `limit money` over a window (`per day`, `per 1m`) let far more through than they say | set a `limit` or a `budget` per run too, and a cap at the provider |
 | At a door open to anyone, a stranger makes tenants, each with a fresh `limit` | do not open one in a program with tenants |
 | `not starter` and `quorum` are passed by giving no name (very likely) | give each person's name (`who`) |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
@@ -74,6 +75,19 @@ what it does about it (a choice type, `.vouch("…")`, an approval).
 - Where an agent uses a workflow as a tool, and a service that this workflow asked refused, the agent read the service's words. It is told which tool failed, and
   the status. The same holds for an MCP server's refusal of a request. What an MCP tool itself answers with `isError` is its answer, and is read.
 - An input that the program gives a tool by itself (`tools: [refund(customer: order.customer)]`) could be read by the agent in what it was told of its earlier calls.
+
+**A limit on an agent's turns or money over a window did not hold.** `limit turns 60 per 1m`, and `limit money "5.00" USD per hour for writer`, count each turn on the board,
+under the run's name and the place of the step. That was cut to 24 letters, of which the run's name takes most: the turns of a loop, or of one task, were counted as one.
+With a limit of 2 turns a day a run of 2.8.0 took 12, and with one of 3 dollars it spent 12. **2.8.0 has this.** Each turn is counted now. Limits on calls
+(`limit tool_call`, `limit total`), those of one run, `budget`, and `limit money … per day` for the whole program were not concerned. What a limit refuses is said in amounts (`3.00 USD`).
+
+**A program reads a workbook: `Client.from_csv(sheet("clients.xlsx", "Clients"))`**, `.xlsx` and `.ods`, each cell in its own column and by what it holds: a day is `2026-03-14`.
+`sheets(path)` names its sheets, and `read(path)` gives the one of a workbook that has no other. ([Files of the program](docs/src/std/functions.md#files-of-the-program))
+- **A spreadsheet shown to a model had its cells moved**: an empty cell was left out, so what followed stood under the wrong heading, and a day was a number (`46095`). **2.8.0 has this**: an agent
+  that reads workbooks may have read them wrong. They are read as above now, each sheet under its name.
+- **CSV as it is written in most of Europe is read**: semicolons or tabs between the fields, `12,50` as a `Number`. All of a row was one field.
+- `read_as("clients.csv", "windows-1252")` reads a file in other letters than UTF-8, and `read` says so where it meets one.
+- An office file that unpacks to more than 200 MB is refused, before it fills the memory of a server that was sent it.
 
 **A refresh token that a service replaces at each use is kept for the next run** (`oauth { … refresh: BANK_REFRESH }`), in `.signins.json`, for the server's user alone. The
 second run was refused before, and somebody had to sign in again.
@@ -229,6 +243,22 @@ run it came from, which went on: an order had two. The new run takes the old one
 - `leash status RUN --format json --values yes`, and `GET /runs/{id}?values=yes`: what the run was given, and what each step gave, whole.
 - `use context { quota: Int, note: Text? }`: what the application gives a run is held to its type before the run begins, and the compiler knows it.
 - `signal pallet: Pallet kept 30d`: how long a signal waits for a run that is not there to hear it yet. It was seven days for all, and is where nothing is said.
+
+**What the fifteenth readers met.** Five more rated the same 152 patterns, from the book and the compiler alone. Mended since:
+- **Two branches of one run that write the same note no longer lose what one of them wrote.** `note desk.free = desk.free - 1` in both kept the second only. The second is refused, as when another
+  run writes meanwhile, and `on fail { retry }` works it out again; `+=` and `-=` always counted both. A branch that waited, a `once`, and the `ensure` of a question read a note as it is by then.
+- **Another role's name is not a person.** `ask clerk("manager")`, `pass "clerk"` and `ask assessor(manager)` put the question to somebody called so: nobody. They are refused, by
+  `leash check` where the name is written out. So is `pass` to somebody who is not of the role; `share` takes help from any of the program's people.
+- `not work(first).who`, where nobody answered `first`, left out everybody. It leaves out nobody. An empty list to choose from still fails the question, and one in a `not` does not.
+- A note on a question is not taken from somebody the question leaves out. Who pauses, stops, tells or forks a run under a name (`who`) is of the role they give.
+- **A run paused while its last question was open ended once that was answered.** It waits for `resume`.
+- Time that has stood still for as long as `suspend up to` lets it goes on, and a second `suspend` says why not. It was taken, and did nothing.
+- **`access` says who takes a question from somebody's hands and who stops its clock** (`release: [manager]`, `suspend: [manager]`), and `pass: [holder, manager]` adds them to whoever has it.
+  A workflow played inside another has its own `access` for its questions.
+- `early: yes` on a question that reads who answered another is refused: it may be answered first. The worklist says which questions stand there `early`.
+- What a workflow `shows` is of one type, that of every workflow played inside it.
+- In a test, `cancel every` stops the runs begun before it, and plays their `on cancel`; each run of a test has a `run_id()` and `uuid()`s of its own.
+- **A `race` in each item of a wide loop stays fast.** Each read the whole record of the run: 500 side by side took 14 seconds, and take one.
 
 **What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
 exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:

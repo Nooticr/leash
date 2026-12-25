@@ -137,6 +137,7 @@ pub mod serve_ops;
 pub mod serve_tls;
 pub mod server_build;
 mod shared;
+pub mod sheets;
 pub mod shift;
 pub mod signed;
 pub mod skills;
@@ -3445,9 +3446,9 @@ pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
 
 /// When time does something to an open question: its limit passes, or the one
 /// after which somebody else is asked. None when it never does, or has.
-fn question_due(events: &[Value], ask: &Value) -> Option<u64> {
-    let over = |e: &Value| e["kind"] == "ask.timeout" && e["addr"] == ask["addr"];
-    people::next_change(ask, events.iter().rev().any(over))
+fn question_due(j: &Journal, ask: &Value) -> Option<u64> {
+    let mut its = j.placed(ask["addr"].as_str().unwrap_or(""));
+    people::next_change(ask, its.any(|(_, e)| e["kind"] == "ask.timeout"))
 }
 
 /// Where a run stands, from its journal alone: its state, every step reached
@@ -3548,9 +3549,10 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
         }
         match ev["kind"].as_str().unwrap_or("") {
             "run.paused" => parked = ev["data"].clone(),
-            // Its people may be told, and may answer, while it stands still.
-            "notify.sent" | "ask.answered" => {}
-            _ => parked = Value::Null,
+            // Its people may answer while it stands still, and what they said
+            // is taken in: it goes on once it says so.
+            "run.resumed" => parked = Value::Null,
+            _ => {}
         }
         let s = match ev["kind"].as_str().unwrap_or("") {
             "run.done" => {
@@ -3695,7 +3697,7 @@ pub(crate) fn standing(j: &Journal, journal: &str) -> Result<Value, String> {
     // And a question with a limit is looked at when it passes.
     let wakes_at = wakes_at
         .into_iter()
-        .chain(open.iter().filter_map(|e| question_due(&j.events, e)))
+        .chain(open.iter().filter_map(|e| question_due(j, e)))
         .min();
     if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";

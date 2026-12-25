@@ -29,6 +29,9 @@ pub const NAMES: &[&str] = &[
     "file_info",
 ];
 
+/// What a program reads files with and no agent is given (`sheet(path, name)`).
+const PROGRAMS: &[&str] = &["read", "read_as", "sheet", "sheets"];
+
 /// Those of them that change the machine's files: `acts` to the policy and
 /// to the taint pass, and in a test they write nothing the test did not say.
 pub const WRITERS: &[&str] = &[
@@ -166,19 +169,47 @@ pub(crate) fn folder(root: Option<&Path>, given: &str, makes: bool) -> Result<Pa
 }
 
 /// A file read as text: a text file as it is, a PDF by the text it shows,
-/// a Word file (`.docx`) by its paragraphs.
+/// an office file by its paragraphs, its slides or its sheets.
 pub fn text_of(path: &str, bytes: Vec<u8>) -> Result<String, String> {
     if bytes.starts_with(b"%PDF") {
         return pdf_text(path, &bytes);
     }
     if bytes.starts_with(b"PK\x03\x04") {
-        if let Some(t) = docx_text(&bytes) {
-            return Ok(t);
-        }
+        return crate::seen::office_text(path, &bytes);
     }
-    String::from_utf8(bytes).map_err(|_| {
-        format!("`{path}` is not a text file (text, PDF and Word .docx files are read)")
+    // The mark of UTF-16 says how the rest is written.
+    if let Some((letters, _)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return Ok(letters.decode(&bytes).0.into_owned());
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        // A picture, a program: letters of no kind.
+        if e.as_bytes().iter().any(|b| *b < 9) {
+            return format!("`{path}` is not a text file (text, PDF and office files are read)");
+        }
+        format!(
+            "`{path}` is a text that is not written in UTF-8: `read_as(\"{path}\", \"windows-1252\")` reads one that a program for Western Europe saved (Excel, on Windows)"
+        )
     })
+}
+
+/// A text file in the letters it is said to be in, by the names browsers know
+/// them (`windows-1252`, `shift_jis`). One that is good UTF-8, or that begins
+/// with the mark of UTF-16, is read as that: a text in other letters is
+/// hardly ever either.
+fn text_as(path: &str, bytes: Vec<u8>, letters: &str) -> Result<String, String> {
+    let Some(known) = encoding_rs::Encoding::for_label(letters.trim().as_bytes()) else {
+        return Err(format!(
+            "`{letters}` names no letters a text is written in: \"windows-1252\", \"iso-8859-2\", \"windows-1251\", \"shift_jis\", \"gbk\" are some"
+        ));
+    };
+    if let Ok(text) = text_of(path, bytes.clone()) {
+        return Ok(text);
+    }
+    let (text, wrong) = known.decode_without_bom_handling(&bytes);
+    if wrong || text.contains('\0') {
+        return Err(format!("`{path}` is not a text in {}", known.name()));
+    }
+    Ok(text.into_owned())
 }
 
 /// The text a PDF shows, page after page. One that holds only pictures of
@@ -214,7 +245,7 @@ pub(crate) fn pdf_text(path: &str, bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The paragraphs of a Word file, one a line; None when it is another zip.
-fn docx_text(bytes: &[u8]) -> Option<String> {
+pub(crate) fn docx_text(bytes: &[u8]) -> Option<String> {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut xml = String::new();
@@ -232,7 +263,7 @@ fn docx_text(bytes: &[u8]) -> Option<String> {
         match name {
             "w:t" if !tag.ends_with('/') => {
                 let end = after.find("</w:t>").unwrap_or(after.len());
-                out.push_str(&unescape(&after[..end]));
+                out.push_str(&crate::seen::unescape(&after[..end]));
                 rest = &after[end..];
                 continue;
             }
@@ -244,14 +275,6 @@ fn docx_text(bytes: &[u8]) -> Option<String> {
         rest = after;
     }
     Some(out.trim_end().to_string())
-}
-
-fn unescape(t: &str) -> String {
-    t.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
 }
 
 pub(crate) fn relative(root: &Path, p: &Path) -> String {
@@ -341,6 +364,11 @@ pub(crate) fn number(args: &Value, k: &str) -> Option<i64> {
 
 /// A text file read whole, of a size a file tool reads.
 pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
+    text_of(given, read_bytes(root, given)?)
+}
+
+/// The bytes of a file of the program's directory, of a size that is read.
+fn read_bytes(root: &Path, given: &str) -> Result<Vec<u8>, String> {
     let p = inside(root, given)?;
     let meta = std::fs::metadata(&p).map_err(|e| format!("`{given}`: {e}"))?;
     if !meta.is_file() {
@@ -352,8 +380,7 @@ pub(crate) fn read_text(root: &Path, given: &str) -> Result<String, String> {
             meta.len()
         ));
     }
-    let bytes = std::fs::read(&p).map_err(|e| format!("`{given}`: {e}"))?;
-    text_of(given, bytes)
+    std::fs::read(&p).map_err(|e| format!("`{given}`: {e}"))
 }
 
 /// The lines a step asked for, all of them.
@@ -488,7 +515,7 @@ pub fn call(
     if name == "diff_text" {
         return Some(crate::edits::diff_text(args));
     }
-    if !NAMES.contains(&name) {
+    if !NAMES.contains(&name) && !PROGRAMS.contains(&name) {
         return None;
     }
     let Some(root) = root else {
@@ -501,6 +528,31 @@ pub fn call(
     }
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some((|| match name {
+        // A program's `read(path)`. A workbook is the rows of its only sheet,
+        // for `Type.from_csv`: which one of several is not guessed.
+        "read" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            match crate::sheets::is_book(&bytes) {
+                true => crate::sheets::csv(&given, &bytes, None).map(Value::String),
+                false => text_of(&given, bytes).map(Value::String),
+            }
+        }
+        "read_as" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            text_as(&given, bytes, &text("letters")).map(Value::String)
+        }
+        "sheet" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            crate::sheets::csv(&given, &bytes, Some(&text("sheet"))).map(Value::String)
+        }
+        "sheets" => {
+            let given = text("path");
+            let bytes = read_bytes(root, &given)?;
+            crate::sheets::names(&given, &bytes).map(|n| json!(n))
+        }
         "read_file" => {
             let given = text("path");
             let t = read_text(root, &given)?;

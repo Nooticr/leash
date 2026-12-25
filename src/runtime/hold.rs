@@ -600,14 +600,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         false => crate::keep::stamp_ms(self.clock()),
                     }),
                     Making::Id => self.said_or(u, |me| me.new_id(&a).map(Value::from))?,
-                    Making::Run => self.said_or(u, |me| {
-                        // One of a test has no name of its own to keep: it
-                        // is made up, the same wherever the run asks for it.
-                        Ok(Value::from(match me.no_sleep {
-                            true => me.new_id("run")?,
-                            false => me.own_id(),
-                        }))
-                    })?,
+                    Making::Run => self.said_or(u, |me| Ok(Value::from(me.own_id())))?,
                     Making::Version => {
                         self.said_or(u, |me| Ok(Value::from(me.journal.with(|j| j.plan.clone()))))?
                     }
@@ -779,19 +772,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|e| e["data"].clone())
                 .unwrap_or_default()
         });
+        self.seed_of(a, &began)
+    }
+
+    fn seed_of(&self, a: &str, began: &Value) -> String {
         let from = &began["origin"];
-        json!([
+        let mut of = json!([
             a,
             began["workflow"],
             began["inputs"],
             from["step"],
             from["signal"]
-        ])
-        .to_string()
+        ]);
+        // Two runs of one test make nothing alike.
+        if let (Some(k), Some(of)) = (self.nth.filter(|k| *k > 0), of.as_array_mut()) {
+            of.push(json!(k));
+        }
+        of.to_string()
+    }
+
+    /// The name of a run that is about to begin. One of a test is the same
+    /// each time it is played, and no other run of the test has it.
+    pub(super) fn a_name(&self, wf: &Workflow, inputs: &Value) -> String {
+        if self.nth.is_none() {
+            return super::new_run_id();
+        }
+        let began = json!({"workflow": wf.name, "inputs": inputs, "origin": self.origin});
+        let seed = self.seed_of("run", &began);
+        let made = self.made_id(Some(seed));
+        made.unwrap_or_else(|_| super::new_run_id())
     }
 
     fn new_id(&self, a: &str) -> R<String> {
-        let seed = self.no_sleep.then(|| self.seed(a));
+        self.made_id(self.no_sleep.then(|| self.seed(a)))
+    }
+
+    fn made_id(&self, seed: Option<String>) -> R<String> {
         let at = match (self.no_sleep, self.frozen) {
             (true, None) => 0,
             _ => self.clock(),

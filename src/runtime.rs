@@ -1143,6 +1143,8 @@ pub struct Runtime<'a, 'h> {
     /// The workflows being played, the innermost last: where a call is
     /// made, for the settings of the policy's rules.
     flows: Vec<String>,
+    /// What `access` says of the workflows being played, the outermost first.
+    accesses: Vec<&'a crate::ast::Access>,
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
@@ -1165,7 +1167,7 @@ pub struct Runtime<'a, 'h> {
     pub(crate) begun: Option<Box<dyn Fn() + Send + Sync + 'a>>,
     board_at_start: serde_json::Map<String, Value>,
     /// The workflow this run began as, and the version of each of its notes
-    /// that the run last read or wrote (shared by what runs side by side).
+    /// that the run last read or wrote. Each branch has its own.
     kept_wf: String,
     /// The name its own notes are kept under: the workflow's, or, for one
     /// that is `one per` something, the one of what this run is of.
@@ -1278,6 +1280,8 @@ pub struct Runtime<'a, 'h> {
     begun_ahead: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
+    /// Which run of its test it is, from 0.
+    pub nth: Option<usize>,
     /// In a test: the moment the clock stands at when the run begins, in
     /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
     pub frozen: Option<u64>,
@@ -1394,6 +1398,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             flows: vec![],
+            accesses: vec![],
             budgets: vec![],
             round_reads: vec![],
             judge_turns: vec![],
@@ -1455,6 +1460,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_measures: vec![],
             begun_ahead: vec![],
             skew_ms: 0,
+            nth: None,
             frozen: None,
             no_sleep: false,
             naps: 0,
@@ -1561,7 +1567,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn escalate_asks(&mut self, a: &str) {
         use crate::people::ByTime;
         let now = self.clock();
-        let own = |j: &Journal| j.pending_of(|at| at.starts_with(a));
+        let own = |j: &Journal| j.pending_at(std::iter::once(a), |_| true);
         // Each changes whose it is, and with it what time does next.
         while let Some((ask, at, what)) = self.journal.with(|j| {
             own(j).into_iter().find_map(|q| {
@@ -1742,6 +1748,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             autonomy: self.autonomy.clone(),
             decide: self.decide.clone(),
             flows: self.flows.clone(),
+            accesses: self.accesses.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             asking: self.asking.clone(),
@@ -1753,7 +1760,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
             holder: self.holder.clone(),
-            note_versions: self.note_versions.clone(),
+            // Its own: what another branch writes meanwhile it has not read.
+            note_versions: self.versions_alone(),
             noting: self.noting.clone(),
             active: self.active.clone(),
             stay_ms: self.stay_ms,
@@ -1799,6 +1807,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             reuse: None,
             climbs: false,
             skew_ms: self.skew_ms,
+            nth: self.nth,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
             naps: 0,
@@ -2119,7 +2128,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.fresh && queued.is_none() && wf.body.one_per.is_some() {
             // One kept in memory goes by the id it is about to be given.
             if self.run_id.is_empty() {
-                self.run_id = new_run_id();
+                self.run_id = self.a_name(wf, inputs);
             }
             match self.one_of_next(wf, inputs, &self.own_id()) {
                 Ok(others::Of::Lives(run)) => {
@@ -2163,7 +2172,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Which agent each trial gives it.
         let run_id = match self.run_id.is_empty() {
-            true => new_run_id(),
+            true => self.a_name(wf, inputs),
             false => self.run_id.clone(),
         };
         let mut trials = serde_json::Map::new();
@@ -4501,10 +4510,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // answer is every step's (a lapsed credential is asked after once).
         let asking = self.asking.clone();
         let _asking = asking.lock().unwrap_or_else(|e| e.into_inner());
-        let put = self.journal.with(|j| {
-            j.of_kind("ask.waiting")
-                .any(|e| e["data"]["id"] == id && e["data"]["n"] == idx)
-        });
+        let put = self.journal.with(|j| j.was_put(id, idx));
         if put
             && !self.journal.with(|j| {
                 j.recorded(addr, "ask.waiting", key_of(&[id]).wrapping_add(idx))
@@ -4594,6 +4600,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.decide.push(decide);
         self.flows.push(wf.name.clone());
+        let accesses = self.accesses.len();
+        self.accesses.extend(wf.body.access.as_ref());
         let own_budget = b
             .budget
             .as_ref()
@@ -4656,6 +4664,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
                 if !over {
                     return Err(Stop::Cancelled);
+                }
+            }
+            // Paused during its last step: it ends once it goes on.
+            if addr == "1" && self.held_back() && !crate::serve_ops::no_new_step() {
+                let over = self.journal.recorded(addr, "workflow.done", 0).is_some();
+                if !over {
+                    return Err(Stop::Waiting);
                 }
             }
             let v = match flow {
@@ -4763,6 +4778,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.autonomy.pop();
         self.decide.pop();
         self.flows.pop();
+        self.accesses.truncate(accesses);
         if own_budget.is_some() {
             self.budgets.pop();
         }
@@ -6094,7 +6110,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let kept = f.parallel.is_some().then(|| self.notes_kept());
                         for (i, item) in items.into_iter().enumerate() {
                             // Side by side as far as the program can tell.
-                            self.notes_again(kept.as_deref().unwrap_or(&[]));
+                            if let Some(kept) = &kept {
+                                self.notes_again(kept);
+                            }
                             let i = numbers.as_ref().map_or(i, |(n, _)| n[i]);
                             begun_at.push(i);
                             self.begin_item(&held, i);
@@ -8196,7 +8214,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether a call that does something is out, of the step at one of these
     /// places: another way won the race, and it is let finish all the same.
     pub(super) fn still_out(&self, of: impl Fn(&str) -> bool) -> bool {
-        self.no_sleep && self.journal.with(|j| crate::race::still_out(&j.events, of))
+        self.no_sleep && self.journal.with(|j| crate::race::still_out(j, of))
     }
 
     /// An attempt of a task with `best of N by expert "..."`: the agent makes
@@ -15399,10 +15417,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if s.early {
             context["early"] = json!(true);
         }
-        let of = self.journal.with(|j| j.workflow_name().map(String::from));
-        let access = of.and_then(|w| self.file.workflow(&w)?.body.access.as_ref());
-        if let Some(who) = access.and_then(|a| a.own("pass")) {
+        // Its own workflow says who may do what with it, or the one that
+        // plays that one.
+        let who = |right: &str| self.accesses.iter().rev().find_map(|a| a.own(right));
+        if let Some(who) = who("pass") {
             context["pass"] = json!(who);
+        }
+        for right in ["release", "suspend", "offered", "taken"] {
+            if let Some(who) = who(right) {
+                context["rights"][right] = json!(who);
+            }
         }
         if let Some((to, after)) = &s.backup {
             context["backup"] = json!({"to": to, "after": after});
@@ -15661,6 +15685,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The value of a `not`, without those it reads of an answer nobody
+    /// gave: `work(first).who`, `[work(a).who, work(b).who]`. An empty text
+    /// that comes from elsewhere is a mistake, and stays.
+    fn but_nobody(&mut self, e: &Expr, v: Value) -> Result<Value, String> {
+        let mut of_an_answer = |e: &Expr| -> Result<bool, String> {
+            let Expr::Field(of, name) = e else {
+                return Ok(false);
+            };
+            Ok(name == "who" && self.eval(of)?["asked"].is_number())
+        };
+        match (e, v) {
+            (e, Value::String(s)) if s.is_empty() && of_an_answer(e)? => Ok(Value::Null),
+            (Expr::List(each), Value::Array(all)) if each.len() == all.len() => {
+                let mut kept = vec![];
+                for (e, v) in each.iter().zip(all) {
+                    if v != json!("") || !of_an_answer(e)? {
+                        kept.push(v);
+                    }
+                }
+                Ok(Value::Array(kept))
+            }
+            (_, v) => Ok(v),
+        }
+    }
+
     /// The people a question is for, by name: `{"only": ["ana"], "not":
     /// [{"by": role, "who": name, "why": ...}]}`.
     fn asked_of(&mut self, of: &str, people: &'a [crate::ast::AskedOf]) -> Result<Value, String> {
@@ -15691,14 +15740,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let v = self.eval(e).map_err(|m| format!("`{}`: {m}", p.src))?;
             // `not work(first).who`, where nobody answered `first` nor had
             // it in hand: there is nobody to leave out.
-            let on_record = matches!(e, Expr::Field(of, f)
-                if f == "who" && matches!(&**of, Expr::Var(n) if expr::is_work_key(n)));
-            if p.not && on_record && v == json!("") {
-                continue;
-            }
+            let v = match p.not {
+                true => self.but_nobody(e, v)?,
+                false => v,
+            };
             let named = crate::people::names(&v).map_err(|m| format!("`{}`: {m}", p.src))?;
-            if named.is_none() && !p.not {
-                return Err(format!("`{}` is none: it names nobody to ask", p.src));
+            if named.as_ref().is_none_or(Vec::is_empty) && !p.not {
+                let what = if named.is_none() {
+                    "none"
+                } else {
+                    "an empty list"
+                };
+                return Err(format!(
+                    "`{}` is {what}: it names nobody to ask (the role itself, given as the name, is anyone of it: `\"{of}\"`)",
+                    p.src
+                ));
             }
             for n in named.iter().flatten() {
                 match (p.not, role(n)) {
@@ -15708,7 +15764,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     (true, false) => not.push(
                         json!({"by": "", "who": n, "why": format!("is named in `{}`", p.src)}),
                     ),
-                    (false, true) => anyone = true,
+                    (false, true) if n == of => anyone = true,
+                    (false, true) => {
+                        return Err(format!(
+                            "`{}`: `{n}` is a role, and this question is asked of `{of}`: one for that role says so, `ask {n}`",
+                            p.src
+                        ))
+                    }
                     (false, false) => {
                         let n = crate::staff::known(self.file, of, n)
                             .map_err(|m| format!("`{}`: {m}", p.src))?;
@@ -15747,24 +15809,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.scopes
             .push(HashMap::from([(s.out_name.clone(), value.clone())]));
-        let mut wrong = None;
-        for (en, _) in &s.ensures {
-            let (ok, why) = self.verdict(en, None, "", value);
-            self.flush_checks(addr, path, asked);
-            if !ok {
-                let said = match en.words() {
-                    Some(parts) => self.render(parts),
-                    None => format!("it must hold that {}", en.src()),
-                };
-                wrong = Some(match why.is_empty() {
-                    true => said,
-                    false => format!("{said} ({why})"),
-                });
-                break;
+        // A question may be open for days: its answer is held to the notes
+        // as they are when it comes.
+        let wrong = self.on_live_notes(|now| {
+            for (en, _) in &s.ensures {
+                let (ok, why) = now.verdict(en, None, "", value);
+                now.flush_checks(addr, path, asked);
+                if !ok {
+                    let said = match en.words() {
+                        Some(parts) => now.render(parts),
+                        None => format!("it must hold that {}", en.src()),
+                    };
+                    return Some(match why.is_empty() {
+                        true => said,
+                        false => format!("{said} ({why})"),
+                    });
+                }
             }
-        }
+            None
+        });
         self.scopes.pop();
-        wrong.map_or(Ok(()), Err)
+        wrong?.0.map_or(Ok(()), Err)
     }
 }
 

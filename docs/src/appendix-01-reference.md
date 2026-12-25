@@ -853,9 +853,11 @@ main {
 | `padded(n, width)` | `Text`: `padded(7, 3)` is `"007"` |
 | `json(value)` | `Text`: the value as JSON |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a dotted path |
-| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`: the rows under the header, which is left out; `List<Text>`: the header |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`: the rows under the header, which is left out; `List<Text>`: the header. Commas between the fields, or the semicolons or tabs that the header has more of |
 | `labelled(text, label)` | `Text?`: what follows `Label:` (the whole label, then `:` or `=`) on the first line that has it |
-| `read(path)` | `Text`: a file of the program's directory (text, PDF or `.docx`) |
+| `read(path)` | `Text`: a file of the program's directory (text, PDF, `.docx`, or a workbook of one sheet, as CSV) |
+| `read_as(path, letters)` | `Text`: a text file in other letters than UTF-8 (`"windows-1252"`) |
+| `sheet(path, name)`, `sheets(path)` | `Text`: one sheet of a workbook (`.xlsx`, `.ods`), as CSV; `List<Text>`: the names of its sheets |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
 | `Type.from_json(text)`, `List<Type>.from_json(text)` | `Type`, or a list of them: a JSON text held to the type |
@@ -5187,7 +5189,7 @@ let <name> = worked(<List>)
 ```
 
 **Meaning.** What each of these people has open and has done, over all the runs of the program: a `List<PersonWork>`, in the order of the list. A
-`PersonWork` has `who`, `open` and `done` (how many questions and items), `minutes` (how long they had what they did in hand, in all),
+`PersonWork` has `who`, `open` and `done` (how many questions and items), `minutes` (how long one took them on average, from when it was theirs),
 `last` (a `Text?`, the moment of the latest) and `steps`, a `Map<Int>` of how often they did each: `"claim.paid"` is the question `paid` of the workflow `claim`,
 `"fixes"` an item of that queue. It is counted from the first run of a program that says `worked` or `least_busy`; nothing done before is.
 A step of its own, on the journal (`worked.counted`). In a test, `given team = [PersonWork { ... }]` says it.

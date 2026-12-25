@@ -3,6 +3,7 @@
 //! starter)`), whether two are one person, and who has a question in hand:
 //! a person may claim it, pass it on, give it back, and note something on it.
 
+use crate::ast::File;
 use crate::journal::{key_of, Journal};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -75,7 +76,8 @@ impl<'a> Person<'a> {
 }
 
 /// What the answer of `people` names: a text, or a list of them. None (a
-/// `Text?` that is none) names nobody: a `not` leaves nobody out then.
+/// `Text?` that is none) and an empty list name nobody: a `not` leaves
+/// nobody out then.
 pub fn names(v: &Value) -> Result<Option<Vec<String>>, String> {
     let all: Vec<String> = match v {
         Value::Null => return Ok(None),
@@ -83,8 +85,11 @@ pub fn names(v: &Value) -> Result<Option<Vec<String>>, String> {
         v => vec![crate::expr::text(v)],
     };
     let all: Vec<String> = all.iter().map(|n| n.trim().to_string()).collect();
-    if all.is_empty() || all.iter().any(String::is_empty) {
-        return Err("it names nobody: the role itself, given as the name, is anyone of it".into());
+    if all.iter().any(String::is_empty) {
+        return Err(match v.is_array() {
+            true => "one of its names is an empty text, which is nobody's: leave it out, `.filter(n => n != \"\")`".into(),
+            false => "an empty text is nobody's name".into(),
+        });
     }
     Ok(Some(all))
 }
@@ -167,6 +172,53 @@ pub struct Doing<'a> {
     pub note: Option<&'a str>,
     pub value: Option<&'a Value>,
     pub at: Option<u64>,
+    /// The program, where whoever does it has it: who its people are.
+    pub file: Option<&'a File>,
+}
+
+/// Whom work is passed on to, or who is asked for help. It is passed on to a
+/// person who can do it, one of these roles; help may come from anybody, and
+/// from a whole role (`share engineer`).
+pub fn handed_to(
+    file: Option<&File>,
+    roles: &[&str],
+    what: &str,
+    to: &str,
+) -> Result<String, String> {
+    let to = to.trim();
+    let is_role = roles.contains(&to) || file.is_some_and(|f| f.roles.iter().any(|r| r == to));
+    match (what, is_role) {
+        ("pass", true) => {
+            return Err(format!(
+                "`{to}` is a role, and work is passed on to a person: `release` gives it back, for any {} to take",
+                roles.join(" or ")
+            ))
+        }
+        (_, true) if roles.contains(&to) => {
+            return Err(format!(
+                "`{to}` is whom this is for: name the one who helps, or a role that is not asked"
+            ))
+        }
+        (_, true) => return Ok(to.to_string()),
+        _ => {}
+    }
+    let Some(file) = file else {
+        return Ok(to.to_string());
+    };
+    if what != "pass" {
+        return crate::staff::known(file, "", to);
+    }
+    let mut known = roles.iter().map(|r| crate::staff::known(file, r, to));
+    let first = known.next().unwrap_or_else(|| Ok(to.to_string()));
+    first.or_else(|m| known.find_map(Result::ok).ok_or(m))
+}
+
+/// Whether this person was asked for help with it, by name or as one of a
+/// role: they write on it, and one whose role it is may finish it too.
+fn is_helper(held: &Value, me: &Person) -> bool {
+    let with = held["with"].as_array().into_iter().flatten();
+    let mut with = with.filter_map(Value::as_str);
+    with.any(|n| n == me.role || one_name(n, me.who))
 }
 
 /// What was done with the questions of a run besides answering them, by
@@ -193,6 +245,8 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     let (mut held, mut draft) = (Value::Null, Value::Null);
     let mut said = vec![];
     let (mut still, mut since, mut moved) = (0, None, 0);
+    // By whom, where it stands still at the will of one who may stop it.
+    let (mut paused, mut at_will) = (0, None);
     let id = ask["data"]["id"].as_str().unwrap_or("").to_string();
     for e in hands.get(id.as_str()).into_iter().flatten() {
         let (d, kind) = (&e["data"], e["kind"].as_str().unwrap_or(""));
@@ -237,14 +291,22 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
             held["who"].as_str().unwrap_or(""),
             d["who"].as_str().unwrap_or(""),
         );
-        // Working on it is having it in hand.
-        if ["ask.begun", "ask.drafted", "ask.suspended"].contains(&kind) && held.is_null() {
+        // Working on it is having it in hand; stopping its clock from
+        // outside is not.
+        let at_work = ["ask.begun", "ask.drafted", "ask.suspended"].contains(&kind);
+        if at_work && held.is_null() && d["at_will"] != true {
             held = json!({"by": d["by"], "who": d["who"], "at": at});
         }
-        let other_hands = ["ask.passed", "ask.released"].contains(&kind);
-        if other_hands || kind == "ask.resumed" {
+        // Whoever takes it over begins with the clock going, but where one
+        // who may has stopped it for all.
+        let other_hands = ["ask.passed", "ask.released"].contains(&kind) && at_will.is_none();
+        let taken_over = kind == "ask.suspended" && d["at_will"] == true && at_will.is_none();
+        if other_hands || taken_over || kind == "ask.resumed" {
             let stood = since.take().map_or(0, |s| at.saturating_sub(s));
-            still += stood;
+            match at_will.take() {
+                Some(_) => paused += stood,
+                None => still += stood,
+            }
             if held.is_object() && stood > 0 {
                 held["still"] = json!(held["still"].as_u64().unwrap_or(0) + stood);
             }
@@ -265,7 +327,12 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
                 Some(with) => with.push(d["to"].clone()),
                 None => held["with"] = json!([d["to"]]),
             },
-            "ask.suspended" => since = since.or(Some(at)),
+            "ask.suspended" => {
+                since = since.or(Some(at));
+                if d["at_will"] == true {
+                    at_will = at_will.or(d["who"].as_str().map(String::from));
+                }
+            }
             _ => {}
         }
         if let Some(words) = d["note"].as_str() {
@@ -284,12 +351,37 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
     for (k, n) in [
         ("suspended", since),
         ("still", Some(still)),
+        ("paused", Some(paused)),
         ("moved", Some(moved)),
     ] {
         if let Some(n) = n.filter(|n| *n > 0) {
             d[k] = json!(n);
         }
     }
+    if let Some(who) = at_will {
+        d["at_will"] = json!(true);
+        d["stopped_by"] = json!(who);
+    }
+}
+
+/// `access { pass: [holder, manager] }`: whoever has it in hand.
+pub const HOLDER: &str = "holder";
+
+fn rights_said(who: &[&str]) -> String {
+    let said = |w: &&str| match *w {
+        HOLDER => "whoever has it in hand".to_string(),
+        w => w.to_string(),
+    };
+    who.iter().map(said).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether the clock of a question stands still now: until it has for as
+/// long as the question lets it, or for as long as one who may says.
+pub fn stands_still(d: &Value, now: u64) -> bool {
+    let most = lasts(&d["context"]["suspend"]).unwrap_or(0);
+    let left = most.saturating_sub(d["still"].as_u64().unwrap_or(0));
+    let since = d["suspended"].as_u64();
+    since.is_some_and(|s| d["at_will"] == true || now < s.saturating_add(left))
 }
 
 /// When an open question will have been open for so long: the time it stood
@@ -304,9 +396,12 @@ pub fn open_for(ask: &Value, ms: u64) -> Option<u64> {
 /// for as long as its question lets it.
 fn stood(d: &Value) -> u64 {
     let most = lasts(&d["context"]["suspend"]).unwrap_or(0);
+    let still = d["still"].as_u64().unwrap_or(0).min(most);
+    let paused = d["paused"].as_u64().unwrap_or(0);
     match d["suspended"].is_u64() {
-        true => most,
-        false => d["still"].as_u64().unwrap_or(0).min(most),
+        true if d["at_will"] == true => u64::MAX,
+        true => paused.saturating_add(most),
+        false => paused.saturating_add(still),
     }
 }
 
@@ -358,7 +453,10 @@ pub fn next_change(ask: &Value, ended: bool) -> Option<u64> {
         .into_iter()
         .flatten()
         .filter_map(|ms| open_for(ask, ms));
-    ends.chain(by_time(ask).into_iter().map(|(t, _)| t)).min()
+    // One whose clock stands still at somebody's will waits for them alone.
+    ends.chain(by_time(ask).into_iter().map(|(t, _)| t))
+        .filter(|t| *t != u64::MAX)
+        .min()
 }
 
 /// Whether this person may answer that open question, as far as people go:
@@ -369,8 +467,7 @@ pub fn may_answer(ask: &Value, me: &Person) -> Result<(), String> {
     // Handed on to them by whoever had it: `not` holds all the same.
     let passed = held["from"].is_string() && one_name(held["who"].as_str().unwrap_or(""), me.who);
     let people = &ask["context"]["people"];
-    let asked = held["with"].as_array().into_iter().flatten();
-    let asked = asked.filter_map(Value::as_str).any(|n| one_name(n, me.who));
+    let asked = is_helper(held, me);
     match passed || asked {
         true => is_for(&json!({"not": people["not"]}), me, backup)?,
         false => is_for(people, me, backup)?,
@@ -406,22 +503,38 @@ impl Journal {
             return Err(format!("nothing is waiting under `{id}`"));
         };
         let d = &ask["data"];
+        let held = d["claimed"]["who"].as_str().unwrap_or("");
+        let holds = !me.who.is_empty() && one_name(held, me.who);
         // `access { pass: [manager] }`: what is in somebody's hands is
-        // handed on by these, whoever it is asked of, and by nobody else.
-        let hands_on = d["context"]["pass"].as_array();
-        let may = hands_on.is_some_and(|p| p.iter().any(|r| r == me.role));
-        let moves = may && ["pass", "release"].contains(&what);
-        if let (Some(p), "pass", false) = (hands_on, what, may) {
-            let who: Vec<&str> = p.iter().filter_map(Value::as_str).collect();
-            return Err(format!(
-                "role `{}` may not pass this question on: that is for {}",
-                me.role,
-                who.join(", ")
-            ));
+        // handed on by these, whoever it is asked of, and by nobody else;
+        // `pass: [holder, manager]`, by whoever has it too. The same of who
+        // takes it from another (`release`) and stops its clock (`suspend`).
+        let (own, rights) = (&d["context"]["pass"], &d["context"]["rights"]);
+        let right = match what {
+            "pass" => own,
+            "release" if rights["release"].is_array() => &rights["release"],
+            "release" => own,
+            "suspend" | "resume" => &rights["suspend"],
+            _ => &Value::Null,
+        };
+        let right = right.as_array().map(|r| {
+            let of: Vec<&str> = r.iter().filter_map(Value::as_str).collect();
+            of
+        });
+        let moves = right.as_ref().is_some_and(|r| r.contains(&me.role));
+        if let (Some(p), "pass", false) = (&right, what, moves) {
+            if !(p.contains(&HOLDER) && holds) {
+                return Err(format!(
+                    "role `{}` may not pass this question on: that is for {}",
+                    me.role,
+                    rights_said(p)
+                ));
+            }
         }
         let roles = d["roles"].as_array().into_iter().flatten();
-        if !moves && !roles.clone().any(|r| r == me.role) {
-            let roles: Vec<&str> = roles.filter_map(Value::as_str).collect();
+        let roles: Vec<&str> = roles.filter_map(Value::as_str).collect();
+        let writes = ["note", "draft"].contains(&what) && is_helper(&d["claimed"], me);
+        if !moves && !writes && !roles.contains(&me.role) {
             return Err(format!(
                 "role `{}` may not {what} this question: it is for {}",
                 me.role,
@@ -441,7 +554,6 @@ impl Journal {
         let now = with.at.unwrap_or_else(crate::inbox::now_ms);
         let note = with.note.map(str::trim).filter(|n| !n.is_empty());
         let to = with.to.map(str::trim).filter(|t| !t.is_empty());
-        let held = d["claimed"]["who"].as_str().unwrap_or("");
         let mut data = json!({"id": id, "n": d["n"], "by": me.role, "who": me.who, "at": now});
         if !moves && !["release", "note"].contains(&what) {
             may_answer(d, me)?;
@@ -457,8 +569,9 @@ impl Journal {
                             .into(),
                     );
                 }
+                let to = handed_to(with.file, &roles, what, to)?;
                 let not = json!({"not": d["context"]["people"]["not"]});
-                is_for(&not, &Person::new(me.role, Some(to)), None)?;
+                is_for(&not, &Person::new(me.role, Some(&to)), None)?;
                 data["to"] = json!(to);
             }
             "release" => {
@@ -471,11 +584,10 @@ impl Journal {
                 // everybody waiting. The record says who did.
                 if !moves {
                     let own = may_answer(d, me);
-                    if let (Some(p), Err(_)) = (hands_on, &own) {
-                        let who: Vec<&str> = p.iter().filter_map(Value::as_str).collect();
+                    if let (Some(p), Err(_)) = (&right, &own) {
                         return Err(format!(
                             "{held} has this question in hand: {held} gives it back, or {}",
-                            who.join(", ")
+                            rights_said(p)
                         ));
                     }
                     is_for(&d["context"]["people"], me, d["backup"].as_str())
@@ -484,6 +596,10 @@ impl Journal {
             }
             "note" => {
                 note.ok_or("`note` says something: `note`")?;
+                // By a colleague too, whoever has it in hand: not by one whom
+                // the question leaves out.
+                let not = json!({"not": d["context"]["people"]["not"]});
+                is_for(&not, me, d["backup"].as_str())?;
             }
             "draft" => {
                 let value = with.value.filter(|v| !v.is_null());
@@ -491,21 +607,38 @@ impl Journal {
                     .ok_or("`draft` keeps what there is of the answer: `value`")?
                     .clone();
             }
-            "suspend" => {
-                let Some(most) = d["context"]["suspend"].as_str() else {
-                    return Err(
-                        "this question does not let its time stand still: one that does says for how long at most, `suspend up to 5d`"
-                            .into(),
-                    );
-                };
-                if d["suspended"].is_u64() {
+            "suspend" if moves => {
+                if d["suspended"].is_u64() && d["at_will"] == true {
                     return Ok(());
                 }
-                if d["still"].as_u64() >= lasts(&json!(most)) {
+                data["at_will"] = json!(true);
+            }
+            "suspend" => {
+                let Some(most) = d["context"]["suspend"].as_str() else {
+                    return Err(match &right {
+                        Some(r) => format!(
+                            "role `{}` may not stop the clock of this question: that is for {}",
+                            me.role,
+                            rights_said(r)
+                        ),
+                        None => "this question does not let its time stand still: one that does says for how long at most, `suspend up to 5d`".into(),
+                    });
+                };
+                if stands_still(d, now) {
+                    return Ok(());
+                }
+                if d["suspended"].is_u64() || d["still"].as_u64() >= lasts(&json!(most)) {
                     return Err(format!(
                         "the time of this question has stood still for {most}, which is as long as it may"
                     ));
                 }
+            }
+            "resume" if d["suspended"].is_u64() && d["at_will"] == true && !moves => {
+                return Err(format!(
+                    "its time stands still by the word of {}: that is for {} to lift",
+                    d["stopped_by"].as_str().unwrap_or("another"),
+                    right.map_or_else(|| "them".into(), |r| rights_said(&r))
+                ))
             }
             "resume" if !d["suspended"].is_u64() => {
                 return Err(
@@ -539,7 +672,7 @@ pub struct Whose<'a> {
 pub fn asked(
     journal: &str,
     whose: &Whose,
-    seen: &dyn Fn(&str, bool) -> Option<bool>,
+    seen: &dyn Fn(&str, &Value, bool) -> Option<bool>,
 ) -> Vec<Value> {
     let Ok(j) = Journal::existing(journal) else {
         return vec![];
@@ -556,9 +689,13 @@ pub fn asked(
             .filter_map(Value::as_str)
             .collect();
         let taken = d["claimed"].is_object();
-        let seen = seen(j.workflow_name().unwrap_or(""), taken);
+        let rights = &d["context"]["rights"];
+        let seen = seen(j.workflow_name().unwrap_or(""), rights, taken);
         let other_role = whose.role.is_some_and(|r| !roles.contains(&r));
-        if other_role && seen != Some(true) {
+        // Asked for help, whatever their role.
+        let me = Person::new(whose.role.unwrap_or(""), whose.who);
+        let helps = is_helper(&d["claimed"], &me);
+        if other_role && !helps && seen != Some(true) {
             continue;
         }
         // A name alone is looked for as each role that is asked.
@@ -580,7 +717,7 @@ pub fn asked(
                 Some(_) => as_roles.iter().any(|r| theirs(r)),
                 None => !nobody || seen != Some(false),
             };
-        if !mine && seen != Some(true) {
+        if !mine && !helps && seen != Some(true) {
             continue;
         }
         let context = &d["context"];
@@ -592,7 +729,8 @@ pub fn asked(
             .map(|n| Person::of(n).name())
             .collect();
         out.push(json!({
-            "ask": d["id"], "n": d["n"], "yours": mine, "step": q["path"], "message": d["message"],
+            "ask": d["id"], "n": d["n"], "yours": mine, "helps": helps,
+            "early": context["early"] == true, "step": q["path"], "message": d["message"],
             "roles": roles, "choices": d["choices"], "show": context["show"],
             "wants": context["wants"], "declines": context["declines"], "optional": context["optional"],
             "must": context["must"], "for": people["only"], "not": not,
@@ -602,8 +740,8 @@ pub fn asked(
             "priority": context["priority"].as_str().unwrap_or("normal"),
             "due": context["due"].as_u64().map(crate::keep::show),
             "overdue": context["due"].as_u64().is_some_and(|t| t < now),
-            // Until when its time may stand still.
-            "suspended": d["suspended"].as_u64().map(crate::keep::show),
+            // Since when its time stands still.
+            "suspended": d["suspended"].as_u64().filter(|_| stands_still(d, now)).map(crate::keep::show),
             "next_change": next_change(&q, ended(&q["addr"])).map(crate::keep::show),
         }));
     }
@@ -621,9 +759,9 @@ pub fn to_work(
     for q in file.queues.iter().filter(|q| !q.people.is_empty()) {
         let looks = whose.role.is_some_and(|r| q.seen.iter().any(|p| p == r));
         let works = whose.role.is_none_or(|r| q.people.iter().any(|p| p == r));
-        if !looks && (!works || whose.role.is_none() && !q.seen.is_empty()) {
-            continue;
-        }
+        // What they may only see where they are asked to help.
+        let apart = !looks && (!works || whose.role.is_none() && !q.seen.is_empty());
+        let me = Person::new(whose.role.unwrap_or(""), whose.who);
         let items = crate::keep_admin::items(file, board, &q.name, None)?;
         for mut i in items.as_array().cloned().unwrap_or_default() {
             let holder = i["in_hand"]["who"].as_str().unwrap_or("");
@@ -631,7 +769,7 @@ pub fn to_work(
             let theirs = match (i["state"].as_str().unwrap_or(""), whose.who) {
                 ("done" | "blocked", _) => false,
                 ("taken", None) => true,
-                ("taken", Some(me)) => one_name(holder, me) || helps_with(&i["in_hand"], me),
+                ("taken", Some(w)) => one_name(holder, w) || is_helper(&i["in_hand"], &me),
                 (_, None) => true,
                 (_, Some(me)) => {
                     let of_role = whose.role.is_some_and(|r| one_name(r, assigned));
@@ -639,8 +777,10 @@ pub fn to_work(
                 }
             };
             let open = !["done", "blocked"].contains(&i["state"].as_str().unwrap_or(""));
-            if works && theirs || looks && open {
+            let helps = i["state"] == "taken" && is_helper(&i["in_hand"], &me);
+            if !apart && (works && theirs || looks && open) || helps {
                 i["yours"] = json!(works && theirs);
+                i["helps"] = json!(helps);
                 i["queue"] = json!(q.name);
                 out.push(i);
             }
@@ -670,16 +810,14 @@ pub struct OnItem {
     pub draft: Value,
     /// Whether the program asks how much each person has done.
     pub counted: bool,
+    /// Their role is none that the queue is for: they may have been asked
+    /// for help.
+    pub outside: bool,
 }
 
 pub const ON_ITEM: [&str; 8] = [
     "take", "begin", "pass", "release", "close", "note", "draft", "share",
 ];
-
-fn helps_with(person: &Value, who: &str) -> bool {
-    let with = person["with"].as_array().into_iter().flatten();
-    with.filter_map(Value::as_str).any(|n| one_name(n, who))
-}
 
 /// `Op::Person`, carried out on the board.
 pub(crate) fn on_item(
@@ -700,7 +838,13 @@ pub(crate) fn on_item(
     let taken = it["state"] == "taken";
     let holder = it["taken_by"].as_str().unwrap_or("").to_string();
     let by_a_run = taken && !it["person"].is_object();
-    let helps = helps_with(&it["person"], who);
+    let helps = is_helper(&it["person"], &Person::new(&p.role, Some(who)));
+    if p.outside && !(taken && helps) {
+        return Err(format!(
+            "role `{}` may not {} item `{id}` of `{queue}`: it is for others, and none of them asked for help with it (`share`)",
+            p.role, p.what
+        ));
+    }
     let mine = taken && !by_a_run && (one_name(&holder, who) || helps && p.what != "pass");
     // What another has in hand is not worked on, passed on or closed under
     // them: it is given back first, and the record says by whom.
@@ -729,7 +873,7 @@ pub(crate) fn on_item(
         }
         "share" => {
             let to = p.to.trim();
-            if !helps_with(&it["person"], to) && !one_name(&holder, to) {
+            if !is_helper(&it["person"], &Person::new(to, Some(to))) && !one_name(&holder, to) {
                 match it["person"]["with"].as_array_mut() {
                     Some(with) => with.push(json!(to)),
                     None => it["person"]["with"] = json!([to]),

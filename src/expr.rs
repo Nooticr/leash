@@ -705,7 +705,11 @@ pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, 
             } else {
                 "path"
             };
-            let args = serde_json::json!({ key: given[0].clone() });
+            let mut args = serde_json::json!({ key: given[0].clone() });
+            if let Some(more) = given.get(1) {
+                let key = if name == "sheet" { "sheet" } else { "letters" };
+                args[key] = more.clone();
+            }
             // Whole, however long: the program reads it, not a model.
             let _whole = crate::amount::Whole::when(true);
             crate::files::call(tool, &args, file.root.as_deref(), false)
@@ -1404,6 +1408,7 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
         conform(&v, &ty, f).map_err(|e| format!("`{t}.from_json`: {e}"))?;
         return Ok(v);
     }
+    let (sep, _) = crate::math::csv_parts(text);
     let rows = crate::math::csv(text);
     let Some((header, body)) = rows.split_first() else {
         return Ok(Value::Array(vec![]));
@@ -1425,7 +1430,18 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
                     ))
                 }
             };
-            let v = from_cell(&Type::Text, cell, fty, f)
+            // `12,50`, where the comma is in the numbers and not between them.
+            let of = match fty {
+                Type::Optional(t) => t,
+                t => t,
+            };
+            let point = sep == ';' && *of == Type::Number && cell.matches(',').count() == 1;
+            let told = if point {
+                cell.replace(',', ".")
+            } else {
+                cell.to_string()
+            };
+            let v = from_cell(&Type::Text, &told, fty, f)
                 .unwrap_or_else(|| Err(format!("a column gives no {}", type_name(fty))))
                 .map_err(|e| format!("`{t}.from_csv`, row {}, `{field}`: {e}", n + 1))?;
             obj.insert(field.clone(), v);
@@ -2868,9 +2884,22 @@ pub fn work_key(task: &str) -> String {
     format!("\u{0}work:{task}")
 }
 
-/// Whether a name is one of these.
-pub fn is_work_key(name: &str) -> bool {
-    name.starts_with("\u{0}work:")
+/// The steps an expression reads the record of, `work(first).who`: tasks,
+/// questions and calls, and a `run` that may be skipped.
+pub fn work_read(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Rule(name, args) if name == WORK => {
+            out.extend(args.iter().filter_map(|a| match a {
+                Expr::Var(of) => Some(of.clone()),
+                _ => None,
+            }));
+        }
+        Expr::Var(n) => {
+            let of_run = n.strip_prefix('_').and_then(|n| n.strip_suffix("_lost"));
+            out.extend(of_run.map(String::from));
+        }
+        _ => e.inner().iter().for_each(|(x, _)| work_read(x, out)),
+    }
 }
 
 /// The name the engine keeps the value of `previous(name)` under, where

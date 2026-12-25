@@ -8930,8 +8930,11 @@ impl<'s> Parser<'s> {
 
     fn body(&mut self) -> PResult<Body> {
         let around = std::mem::take(&mut self.persons);
+        // What one workflow skips is no matter of the next one.
+        let gone = self.gone.clone();
         let read = self.body_of();
         self.persons = around;
+        self.gone = gone;
         read
     }
 
@@ -9303,22 +9306,36 @@ impl<'s> Parser<'s> {
         self.bump();
         self.expect_sym("{")?;
         while !self.is_sym("}") {
+            let at = self.pos;
             let key = self.ident()?;
+            let known = ["run", "watch", "decide"].contains(&key.as_str())
+                || Access::OWN.contains(&key.as_str());
+            if !known {
+                self.pos = at;
+                let all = ["run", "watch", "decide"].into_iter().chain(Access::OWN);
+                let hint = crate::check::near(&key, all);
+                return self.stop(&format!(
+                    "`access` says nothing of `{key}`{hint}: it takes `run`, `watch` and `decide`, and by itself each of `{}`",
+                    Access::OWN.join("`, `")
+                ));
+            }
+            let twice = match key.as_str() {
+                "run" => !a.run.is_empty(),
+                "watch" => !a.watch.is_empty(),
+                "decide" => !a.decide.is_empty(),
+                own => a.own(own).is_some(),
+            };
+            if twice {
+                self.pos = at;
+                return self.stop(&format!("`access` says `{key}` twice: one list of roles"));
+            }
             self.expect_sym(":")?;
             let roles = self.ident_list()?;
             match key.as_str() {
                 "run" => a.run = roles,
                 "watch" => a.watch = roles,
                 "decide" => a.decide = roles,
-                own if Access::OWN.contains(&own) && a.own(own).is_none() => {
-                    a.own.push((key, roles));
-                }
-                _ => {
-                    return self.err(&format!(
-                        "access takes `run`, `watch` and `decide`, and by itself each of `{}`, each once",
-                        Access::OWN.join("`, `")
-                    ))
-                }
+                _ => a.own.push((key, roles)),
             }
             self.eat_sym(",");
         }

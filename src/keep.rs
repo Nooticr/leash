@@ -1175,6 +1175,11 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
                         .and_then(|h| h["at"].as_u64())
                         .map(show)
                         .unwrap_or_default();
+                    if by == run {
+                        return Err(format!(
+                            "another branch of this run wrote `{name}` beside this one (version {version}; this one read version {seen}). It was not written over: write it in one branch, or after them, or use `+=` where writes may be added together (`note {name} = ... anyway` writes over it)"
+                        ));
+                    }
                     return Err(format!(
                         "another run wrote `{name}` while this one was playing: {by}, at {at}, made it version {version}, and this run read version {seen}. It was not written over; start the run again to read what the other wrote (or write `note {name} = ... anyway`, or use `+=` where writes may be added together)"
                     ));

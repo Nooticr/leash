@@ -1628,6 +1628,7 @@ fn reacher(runs: crate::runtime::others::Runs) -> crate::others::Reacher<'static
         (s["state"], s["alive"], s["error"]) =
             (json!("cancelled"), json!(false), json!(ask.reason));
         (s["result"], s["ended"]) = (Value::Null, s["began"].clone());
+        s["stopped_by"] = json!(ask.role);
         one.from = 0;
         Ok(true)
     })
@@ -1958,6 +1959,7 @@ struct Asleep {
     /// How what it waits to see change stood as it was last played.
     stood: Option<Value>,
     outcome: Outcome,
+    nth: usize,
 }
 
 /// What a run of a test that goes on beside another one shares with it.
@@ -1976,6 +1978,18 @@ struct With<'a, 'f> {
     inbox: Arc<crate::inbox::MemoryInbox>,
     began: u64,
     timed: bool,
+}
+
+/// Whether another run of the test told this one to stop: as whom, and why.
+fn told_to_stop(
+    runs: &crate::runtime::others::Runs,
+    journal: &Journal,
+) -> Option<(String, String)> {
+    let id = &journal.events.first()?["data"]["id"];
+    let all = runs.lock().unwrap_or_else(|e| e.into_inner());
+    let one = all.runs.iter().rev().find(|g| g.stands["run"] == *id)?;
+    let (by, why) = (&one.stands["stopped_by"], &one.stands["error"]);
+    Some((by.as_str()?.into(), why.as_str().unwrap_or("").into()))
 }
 
 /// Plays on the runs that still wait, for as long as one of them has a signal
@@ -2001,7 +2015,9 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         }
         let hears = crate::inbox::to_hear(&one.journal.events, &*one.inbox);
         let stands = data_stands([&one.journal], &*with.board, now);
-        let news = !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood;
+        let told = told_to_stop(&with.runs, &one.journal);
+        let news =
+            !hears.is_empty() && hears != one.looked_at.0 || stands != one.stood || told.is_some();
         if !news && one.looked_at.1 == now {
             continue;
         }
@@ -2050,7 +2066,14 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
         rt.origin = one.origin.clone();
         rt.skew_ms = now.saturating_sub(one.began).max(one.skew);
         rt.no_sleep = true;
+        rt.nth = Some(one.nth);
         rt.timed = with.timed;
+        // Another of the test's runs told it to stop.
+        if let Some((by, why)) = &told {
+            let stopper = crate::host::Stopper::new();
+            stopper.stop(by, why);
+            rt.halt_on(stopper.halt());
+        }
         one.outcome = rt.launch(wf, &one.inputs, &one.context, &test.role);
         one.skew = rt.skew_ms;
         rt.stands_now();
@@ -2119,7 +2142,7 @@ fn next_moment(journal: &Journal, now: u64) -> Option<u64> {
     let settles = match journal.over() {
         None => {
             let behind = crate::race::Behind::of(&journal.events);
-            crate::race::out_until(&journal.events, |at| behind.has(at))
+            crate::race::out_until(journal, |at| behind.has(at))
         }
         Some(_) => None,
     };
@@ -2902,6 +2925,7 @@ fn play_run<'f>(
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
+        rt.nth = Some(world.nth);
         rt.timed = world.timed;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         // What it slept through has gone by for everything that follows.
@@ -3130,8 +3154,10 @@ fn play_run<'f>(
             })
             .collect();
         let was = used.clone();
+        // The lines with a `when` that hold for none of those left.
+        let mut dry: HashSet<usize> = HashSet::new();
         for (i, step) in script {
-            if used[i] && !picks(step) {
+            if used[i] && !picks(step) || dry.contains(&i) {
                 continue;
             }
             // The question this line answers: of the open ones of this name,
@@ -3351,6 +3377,7 @@ fn play_run<'f>(
                         if moved && !picks(step) {
                             break;
                         }
+                        dry.insert(i);
                         continue;
                     };
                     if told.iter().any(|t| are_rivals(&races, t, name)) {
@@ -3387,6 +3414,7 @@ fn play_run<'f>(
                             let words = value.as_ref().and_then(Value::as_str);
                             let mut with = crate::people::Doing {
                                 at: Some(frozen.unwrap_or_else(crate::inbox::now_ms) + skew),
+                                file: Some(file),
                                 ..Default::default()
                             };
                             match choice.as_str() {
@@ -3395,18 +3423,11 @@ fn play_run<'f>(
                                 _ => with.note = words,
                             }
                             let me = crate::people::Person::new(role, who);
-                            let to = with.to.map(|to| crate::staff::known(file, "", to));
-                            match to.transpose() {
-                                Ok(_) => {
-                                    let done = journal.record_hand(&id, choice, &me, &with);
-                                    let open = journal.pending();
-                                    let its = open.iter().find(|q| q["data"]["id"] == *id);
-                                    let at = with.at.unwrap_or(0);
-                                    crate::staff::moved(&*board, its, at);
-                                    done
-                                }
-                                Err(m) => Err(m),
-                            }
+                            let done = journal.record_hand(&id, choice, &me, &with);
+                            let open = journal.pending();
+                            let its = open.iter().find(|q| q["data"]["id"] == *id);
+                            crate::staff::moved(&*board, its, with.at.unwrap_or(0));
+                            done
                         }
                         false => {
                             let done = journal.record_answer_as(&id, choice, value, role, who);
@@ -4301,6 +4322,7 @@ fn play_run<'f>(
     // One that waits as the next begins goes on beside it.
     if !world.last && matches!(outcome, Outcome::Waiting) {
         journal.rewind();
+        crate::runtime::others::goes_by(&world.runs, file, wf, &inputs, &journal);
         world.asleep.push(Asleep {
             test: test.clone(),
             journal,
@@ -4318,6 +4340,7 @@ fn play_run<'f>(
             watched,
             trials: takes,
             outcome,
+            nth: world.nth,
         });
     }
     // What they played counts as played.

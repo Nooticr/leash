@@ -14,6 +14,15 @@ use super::*;
 use crate::people::{Person, Told};
 use crate::policy_scope as ps;
 
+/// What a limit has counted, in words.
+fn so_much(c: &Counted, n: i64) -> String {
+    match &c.what {
+        Counting::Total(_, _, money) => ps::amount(n, money),
+        Counting::Money(cur, _) => format!("{} {cur}", crate::costs::amount(n)),
+        _ => n.to_string(),
+    }
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether a gate of the policy that speaks of this tool reads the clock.
     pub(super) fn reads_clock(&self, full: &str, agent: Option<&str>) -> bool {
@@ -183,10 +192,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// What a limit says in words, for a refusal: `3 call(s) to mail.send
     /// per day for each customer(to)`.
     fn limit_said(c: &Counted) -> String {
+        let most = match &c.what {
+            Counting::Money(..) => c.what.said(),
+            Counting::Total(_, _, money) => {
+                format!("{} {}", ps::amount(c.most, money), c.what.said())
+            }
+            _ => format!("{} {}", c.most, c.what.said()),
+        };
         format!(
-            "{} {} per {}{}{}",
-            c.most,
-            c.what.said(),
+            "{most} per {}{}{}",
             c.window
                 .as_ref()
                 .map(|w| w.word())
@@ -219,9 +233,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let used = self.run_used(c, full, key, args);
             if used + c.adds(args) > c.most {
                 return Some(format!(
-                    "the policy allows {}: {used} so far, and this call would make {}",
+                    "the policy allows {}: {} so far, and this call would make {}",
                     Self::limit_said(c),
-                    used + c.adds(args)
+                    so_much(c, used),
+                    so_much(c, used + c.adds(args))
                 ));
             }
         }
@@ -395,21 +410,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(m) => (false, 0, Some(m.clone())),
             };
             let end = w.bounds(at).1;
+            let so_much = |n: i64| so_much(c, n);
             let why = match problem {
                 Some(m) => format!(
                     "the policy allows {}, and this call could not be counted ({m}): it is refused rather than let through uncounted",
                     Self::limit_said(c)
                 ),
                 None if w.sliding().is_some() => format!(
-                    "the policy allows {}: {used} since {}, and this call would make {}",
+                    "the policy allows {}: {} since {}, and this call would make {}",
                     Self::limit_said(c),
+                    so_much(used),
                     said(it.start),
-                    used + it.add,
+                    so_much(used + it.add),
                 ),
                 None => format!(
-                    "the policy allows {}: {used} so far, and this call would make {} (the window began {}, and ends {})",
+                    "the policy allows {}: {} so far, and this call would make {} (the window began {}, and ends {})",
                     Self::limit_said(c),
-                    used + it.add,
+                    so_much(used),
+                    so_much(used + it.add),
                     said(it.start),
                     said(end)
                 ),
@@ -560,10 +578,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             "the policy allows {}, and it could not be counted ({m})",
                             Self::limit_said(c)
                         ),
-                        None => format!(
-                            "the policy allows {}: {used} so far in this window",
-                            Self::limit_said(c)
-                        ),
+                        None => {
+                            let used = so_much(c, used);
+                            format!(
+                                "the policy allows {}: {used} so far in this window",
+                                Self::limit_said(c)
+                            )
+                        }
                     };
                     let mut data = json!({"limit": id, "line": c.said(), "subject": "", "start": start, "ends": end,
                         "now": at, "used": used, "adds": 1, "most": c.most, "ok": ok, "key": turn_key});

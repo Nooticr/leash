@@ -26,14 +26,53 @@ pub fn settle(file: &mut File) -> Vec<String> {
             }
         }
     }
+    let mut errs = roles_written(file);
     let Some(p) = file.people.clone() else {
-        return vec![];
+        return errs;
     };
     match read(file, &p.from, p.call) {
         Ok(all) => file.people.as_mut().expect("it is there").all = all,
-        Err(m) => return vec![format!("line {}: `people: {}`: {m}", p.line, p.from)],
+        Err(m) => {
+            errs.push(format!("line {}: `people: {}`: {m}", p.line, p.from));
+            return errs;
+        }
     }
-    written(file)
+    errs.extend(written(file));
+    errs
+}
+
+/// A role written where a person is named. That of the question itself is
+/// anyone of it, and leaving it out would leave nobody; another is a
+/// question for that other role.
+fn roles_written(file: &File) -> Vec<String> {
+    let mut errs = vec![];
+    let mut named = |role: &str, people: &[AskedOf], line: usize| {
+        for p in people {
+            for n in p.who.iter().flat_map(spelled) {
+                if !file.roles.iter().any(|r| r == n) {
+                    continue;
+                }
+                match (p.not, n == role) {
+                    (true, true) => errs.push(format!(
+                        "line {line}: `{}` leaves out every `{role}`, and this question is asked of `{role}`: nobody could answer it",
+                        p.src
+                    )),
+                    (false, false) => errs.push(format!(
+                        "line {line}: `{}`: `{n}` is a role, and this question is asked of `{role}`: one for that role says so, `ask {n}`",
+                        p.src
+                    )),
+                    _ => {}
+                }
+            }
+        }
+    };
+    for a in crate::memory::asks(file) {
+        named(&a.role, &a.people, a.line);
+        for m in &a.moves {
+            named(&m.role, &m.people, a.line);
+        }
+    }
+    errs
 }
 
 fn read(file: &File, from: &str, call: bool) -> Result<Vec<(String, Vec<String>)>, String> {

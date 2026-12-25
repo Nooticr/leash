@@ -292,7 +292,7 @@ fn nearest_rank(sorted: &[i64], p: f64) -> i64 {
     sorted[rank.min(sorted.len()) - 1]
 }
 
-fn amount(micros: i64) -> String {
+pub(crate) fn amount(micros: i64) -> String {
     let sign = if micros < 0 { "-" } else { "" };
     let m = micros.unsigned_abs();
     format!("{sign}{}.{:06}", m / 1_000_000, m % 1_000_000)

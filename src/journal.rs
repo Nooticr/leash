@@ -451,6 +451,8 @@ pub struct Journal {
     /// As they are written: the keys are put back as one is read, once it is
     /// known whose run this is.
     answers: HashMap<String, Vec<Value>>,
+    /// Which times each question was put, by its id.
+    asked_for: HashMap<String, Vec<u32>>,
     last_err: HashMap<String, String>,
     /// Every reason an attempt at a step was refused, oldest first.
     errs: HashMap<String, Vec<String>>,
@@ -461,7 +463,10 @@ pub struct Journal {
     /// Where the events of each step, and those of each kind, sit: a run of
     /// thousands of agents asks for one step's at every turn, and must not
     /// read all the others' to find them.
-    by_addr: HashMap<String, Vec<usize>>,
+    /// In the order of the addresses: what is under one stands beside it.
+    by_addr: std::collections::BTreeMap<String, Vec<usize>>,
+    /// What the races of the run left behind.
+    behind: crate::race::Behind,
     by_kind: HashMap<String, Vec<usize>>,
     /// The model turns so far, the tokens they read and wrote, and what they
     /// cost in each currency (in millionths).
@@ -515,10 +520,12 @@ impl Journal {
             cost: HashMap::new(),
             ms: HashMap::new(),
             answers: HashMap::new(),
+            asked_for: HashMap::new(),
             last_err: HashMap::new(),
             kinds: HashMap::new(),
             last_failure: HashMap::new(),
-            by_addr: HashMap::new(),
+            by_addr: Default::default(),
+            behind: Default::default(),
             by_kind: HashMap::new(),
             turns: 0,
             tokens: (0, 0),
@@ -801,28 +808,25 @@ impl Journal {
         sits.iter().map(|i| (*i, &self.events[*i]))
     }
 
+    /// The events whose address begins with one of these, and where each
+    /// stands, oldest first: found without reading the others.
+    pub fn beginning<'p>(&self, with: impl Iterator<Item = &'p str>) -> Vec<(usize, &Value)> {
+        let mut sits: Vec<usize> = vec![];
+        for p in with {
+            let from = (std::ops::Bound::Included(p), std::ops::Bound::Unbounded);
+            let from = self.by_addr.range::<str, _>(from);
+            let its = from.take_while(|(addr, _)| addr.starts_with(p));
+            sits.extend(its.flat_map(|(_, sits)| sits));
+        }
+        sits.sort_unstable();
+        sits.dedup();
+        sits.into_iter().map(|i| (i, &self.events[i])).collect()
+    }
+
     /// The events of one kind, oldest first.
     pub fn of_kind(&self, kind: &str) -> impl DoubleEndedIterator<Item = &Value> {
         let sits = self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
         sits.iter().map(|i| &self.events[*i])
-    }
-
-    /// The version of a note the run last wrote, or read under a lock.
-    pub fn note_version(&self, note: &str) -> Option<u64> {
-        let sits = |kind: &str| self.by_kind.get(kind).map_or(&[][..], Vec::as_slice);
-        let wrote = sits("note.written").iter().rev();
-        let wrote = wrote
-            .copied()
-            .find(|i| self.events[*i]["data"]["note"] == note);
-        let read = sits("lock.taken").iter().rev().copied();
-        let read = read
-            .take_while(|i| Some(*i) > wrote)
-            .find(|i| self.events[*i]["data"]["notes"][note].is_object());
-        let data = &self.events[read.or(wrote)?]["data"];
-        match read {
-            Some(_) => data["notes"][note]["version"].as_u64(),
-            None => data["version"].as_u64(),
-        }
     }
 
     /// The last event that says the run is over, if one does.
@@ -830,18 +834,6 @@ impl Journal {
         let last = |kind: &str| self.by_kind.get(kind).and_then(|sits| sits.last());
         let at = ENDS.into_iter().filter_map(last).max()?;
         Some(&self.events[*at])
-    }
-
-    /// What the races of the run left behind.
-    fn behind(&self) -> crate::race::Behind {
-        let kinds = [
-            "race.won",
-            "race.failed",
-            "loop.enough",
-            "block.left",
-            "branch.stopped",
-        ];
-        crate::race::Behind::of(kinds.into_iter().flat_map(|k| self.of_kind(k)))
     }
 
     /// The plan this run is on: the one it started with, unless it has been
@@ -885,15 +877,22 @@ impl Journal {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         let d = &ev["data"];
         let kind = ev["kind"].as_str().unwrap_or("");
-        for (index, name) in [
-            (&mut self.by_addr, addr.as_str()),
-            (&mut self.by_kind, kind),
-        ] {
-            match index.get_mut(name) {
-                Some(sits) => sits.push(self.events.len()),
-                None => {
-                    index.insert(name.to_string(), vec![self.events.len()]);
-                }
+        self.behind.add(ev);
+        if let ("ask.waiting", Some(id)) = (kind, d["id"].as_str()) {
+            let n = d["n"].as_u64().unwrap_or(0) as u32;
+            self.asked_for.entry(id.to_string()).or_default().push(n);
+        }
+        let here = self.events.len();
+        match self.by_addr.get_mut(&addr) {
+            Some(sits) => sits.push(here),
+            None => {
+                self.by_addr.insert(addr.clone(), vec![here]);
+            }
+        }
+        match self.by_kind.get_mut(kind) {
+            Some(sits) => sits.push(here),
+            None => {
+                self.by_kind.insert(kind.to_string(), vec![here]);
             }
         }
         if kind == "agent.turn" {
@@ -1343,6 +1342,12 @@ impl Journal {
             .and_then(|a| a.get(idx as usize))
             .map(|e| as_it_was(e).into_owned()["data"].take())
     }
+    /// Whether this question was put, for the `n`-th time, at whichever
+    /// address.
+    pub fn was_put(&self, id: &str, n: u32) -> bool {
+        self.asked_for.get(id).is_some_and(|all| all.contains(&n))
+    }
+
     pub fn answer_count(&self, id: &str) -> usize {
         self.answers.get(id).map(|a| a.len()).unwrap_or(0)
     }
@@ -1709,7 +1714,7 @@ impl Journal {
                     who.told()
                 ));
             }
-            let behind = self.behind();
+            let behind = &self.behind;
             if self
                 .events
                 .iter()
@@ -1854,6 +1859,20 @@ impl Journal {
 
     /// Those of them that were put at one of these places.
     pub fn pending_of(&self, of: impl Fn(&str) -> bool) -> Vec<Value> {
+        self.open_among(self.of_kind("ask.waiting").collect(), of)
+    }
+
+    /// The same, of those whose address begins so: the others are not read.
+    pub fn pending_at<'p>(
+        &self,
+        with: impl Iterator<Item = &'p str>,
+        of: impl Fn(&str) -> bool,
+    ) -> Vec<Value> {
+        let all = self.beginning(with).into_iter().map(|(_, e)| e);
+        self.open_among(all.filter(|e| e["kind"] == "ask.waiting").collect(), of)
+    }
+
+    fn open_among(&self, asked: Vec<&Value>, of: impl Fn(&str) -> bool) -> Vec<Value> {
         // A run that has ended asks nothing more, whatever was open when it did.
         if self.over().is_some() {
             return vec![];
@@ -1864,15 +1883,16 @@ impl Journal {
                 && d["n"].as_u64().unwrap_or(0) as usize
                     >= self.answer_count(d["id"].as_str().unwrap_or(""))
         };
-        if !self.of_kind("ask.waiting").any(|e| open(&e)) {
+        if !asked.iter().any(open) {
             return vec![];
         }
         // What was done with each since it was put, gone through once however
         // many are open.
         let hands = crate::people::hands(self);
         // What the losers of a race asked is asked no more.
-        let behind = self.behind();
-        self.of_kind("ask.waiting")
+        let behind = &self.behind;
+        asked
+            .into_iter()
             .filter(open)
             .filter(|e| !behind.holds(e) && !self.never_came_to(e))
             .cloned()
@@ -2137,6 +2157,17 @@ pub fn key_of(parts: &[&str]) -> u32 {
     h
 }
 
+/// What a step did to a note or a figure: `= 3`, `+= 2`, and `-= 2` for a
+/// number below zero that was added.
+fn changed(d: &Value, (more, less): (&str, &str)) -> String {
+    let by = short(&d["value"], 40);
+    match (d["add"] == true, by.strip_prefix('-')) {
+        (true, Some(by)) if d["value"].is_number() => format!("{less} {by}"),
+        (true, _) => format!("{more} {by}"),
+        (false, _) => format!("= {by}"),
+    }
+}
+
 pub fn fmt_event(ev: &Value) -> String {
     let d = &ev["data"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
@@ -2196,12 +2227,7 @@ pub fn fmt_event(ev: &Value) -> String {
                 )
                 .unwrap_or_default()
         ),
-        "metric.posted" => format!(
-            "{} {} -> now {}",
-            if d["add"] == true { "+" } else { "=" },
-            short(&d["value"], 40),
-            short(&d["now"], 40)
-        ),
+        "metric.posted" => format!("{} -> now {}", changed(d, ("+", "-")), short(&d["now"], 40)),
         "run.shown" => short(&d["value"], 80),
         "run.looked" => format!(
             "{}({}): {}{}",
@@ -2238,10 +2264,9 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "note.written" => format!(
-            "{} {} {} -> now {} (version {})",
+            "{} {} -> now {} (version {})",
             s(&d["note"]),
-            if d["add"] == true { "+=" } else { "=" },
-            short(&d["value"], 40),
+            changed(d, ("+=", "-=")),
             short(&d["now"], 40),
             d["version"]
         ),

@@ -3767,6 +3767,7 @@ impl<'a> Checker<'a> {
             for e in named.chain(&a.show).chain(a.press.exprs()) {
                 let mut read = vec![];
                 crate::expr::reads(e, &mut vec![], &mut read);
+                crate::expr::work_read(e, &mut read);
                 if let Some(n) = read.iter().find(|n| made.contains(*n)) {
                     self.err(a.line, format!("`early: yes` puts `{}` as `{name}` begins, and it reads `{n}`, which is not known yet then: an early question reads what the workflow is given", a.out_name));
                 }
@@ -5957,7 +5958,11 @@ impl<'a> Checker<'a> {
         let b = &w.body;
         self.ty(&w.out_type, w.line);
         if let Some(acc) = &b.access {
-            let own = acc.own.iter().flat_map(|(_, roles)| roles);
+            // `pass: [holder]`: whoever has the question in hand, no role.
+            let own = acc.own.iter().flat_map(|(k, roles)| {
+                let holder = move |r: &&String| k == "pass" && *r == crate::people::HOLDER;
+                roles.iter().filter(move |r| !holder(r))
+            });
             for r in (acc.run.iter().chain(&acc.watch))
                 .chain(&acc.decide)
                 .chain(own)
@@ -9338,6 +9343,41 @@ impl<'a> Checker<'a> {
             }
             let mut played = vec![];
             parts(&w.body.steps, &mut played);
+            // What a run shows is one thing: that of a workflow played in it,
+            // however deep, is of the type this one says.
+            if let Some((mine, _)) = &w.body.shows {
+                let find = |n: &str| self.f.workflow(n).or_else(|| self.f.offered_workflow(n));
+                let mut wrong = vec![];
+                for (name, line, how) in &played {
+                    let mut seen: Vec<&str> = vec![];
+                    let mut left = vec![*name];
+                    while let Some(of) = left.pop().and_then(find) {
+                        if seen.contains(&of.name.as_str()) {
+                            continue;
+                        }
+                        seen.push(&of.name);
+                        if let Some((theirs, _)) = of.body.shows.as_ref().filter(|(t, _)| t != mine)
+                        {
+                            wrong.push((
+                                *line,
+                                how.clone(),
+                                of.name.clone(),
+                                crate::expr::type_name(theirs),
+                            ));
+                            break;
+                        }
+                        let mut inner = vec![];
+                        parts(&of.body.steps, &mut inner);
+                        left.extend(inner.iter().map(|(n, ..)| *n));
+                    }
+                }
+                let mine = crate::expr::type_name(mine);
+                for (line, how, name, theirs) in wrong {
+                    self.err(line, format!(
+                        "{how} plays `{name}` as a part of this run, which shows {theirs}, and `{0}` shows {mine}: a run shows one thing, of one type. Give both the same type, or begin a run of its own with `spawn`",
+                        w.name));
+                }
+            }
             for (name, line, how) in played {
                 let of = self
                     .f

@@ -380,7 +380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// what it was asked of before is not asked again.
     fn such(
         &mut self,
-        list: &[Branch],
+        list: &'a [Branch],
         lane: usize,
         at: &Place,
         b: &mut Board,
@@ -398,14 +398,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         while !b.such.1 && b.such.0 < came.len() && self.none_missing(list, lane, b.such.0 + 1, at)
         {
             let so_far = self.gave(list, lane, &came[..b.such.0 + 1], at);
-            self.scopes.push(HashMap::from([(name.clone(), so_far)]));
-            let holds = self.ev(n);
-            self.scopes.pop();
-            b.such = match holds {
-                Ok(v) => (b.such.0 + 1, v == Value::Bool(true)),
-                Err(Stop::Failed(why)) => return Err(Stop::Failed(format!("`once {src}`: {why}"))),
-                Err(other) => return Err(other),
-            };
+            b.such = (b.such.0 + 1, self.once_holds((n, src), name, so_far)?);
+        }
+        // What it reads besides the items may have come to hold since.
+        if !b.such.1 && b.such.0 > 0 && self.reads_live(n, name) {
+            let so_far = self.gave(list, lane, &came[..b.such.0], at);
+            b.such.1 = self.once_holds((n, src), name, so_far)?;
         }
         Ok(Some(match b.such.1 {
             true => b.such.0,
@@ -698,6 +696,36 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(holds)
     }
 
+    /// Whether the condition of a `once` holds of these items, and of the
+    /// notes and figures as they stand now.
+    fn once_holds(&mut self, (cond, src): (&'a Expr, &str), name: &str, items: Value) -> R<bool> {
+        let fail = |why: String| Stop::Failed(format!("`once {src}`: {why}"));
+        self.scopes.push(HashMap::from([(name.to_string(), items)]));
+        let holds = self.on_live_notes(|now| now.ev(cond));
+        self.scopes.pop();
+        match holds.map_err(fail)?.0 {
+            Ok(v) => Ok(v == Value::Bool(true)),
+            Err(Stop::Failed(why)) => Err(fail(why)),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Whether a condition reads notes or figures, besides the items.
+    fn reads_live(&self, e: &Expr, items: &str) -> bool {
+        let mut read = vec![];
+        crate::expr::reads(e, &mut vec![items.to_string()], &mut read);
+        let figure = |n: &String| {
+            let team = self.file.team.iter();
+            team.flat_map(|t| &t.metrics).any(|m| m.name == *n)
+        };
+        let seen = self.note_versions.lock().unwrap();
+        let note = |n: &String| {
+            let set = format!("{n}.");
+            seen.keys().any(|k| k == n || k.starts_with(&set))
+        };
+        read.iter().any(|n| figure(n) || note(n))
+    }
+
     /// Whether what `once` asks of this loop holds, of the items that came in.
     fn has_enough(
         &mut self,
@@ -730,17 +758,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(came.len() >= count);
         }
         let Some(name) = name else { return Ok(false) };
+        let first = |n: usize| Value::Array(came[..n].iter().flatten().cloned().collect());
         while !b.such.1 && b.such.0 < came.len() {
-            let so_far: Vec<Value> = came[..=b.such.0].iter().flatten().cloned().collect();
-            self.scopes
-                .push(HashMap::from([(name.clone(), Value::Array(so_far))]));
-            let holds = self.ev(n);
-            self.scopes.pop();
-            b.such = match holds {
-                Ok(v) => (b.such.0 + 1, v == Value::Bool(true)),
-                Err(Stop::Failed(why)) => return Err(Stop::Failed(format!("`once {src}`: {why}"))),
-                Err(other) => return Err(other),
-            };
+            let so_far = first(b.such.0 + 1);
+            b.such = (b.such.0 + 1, self.once_holds((n, src), name, so_far)?);
+        }
+        if !b.such.1 && b.such.0 > 0 && self.reads_live(n, name) {
+            b.such.1 = self.once_holds((n, src), name, first(b.such.0))?;
         }
         Ok(b.such.1)
     }
