@@ -42,6 +42,7 @@ mod turnstile;
 use turnstile::Pass;
 mod undo;
 mod until;
+mod when;
 
 pub enum Stop {
     /// A human has to answer before this branch can go on.
@@ -527,8 +528,14 @@ pub fn preflight(
         }
     }
     for name in &file.context {
-        if context.get(name).is_none() {
-            return Err(format!("context value `{name}` is missing"));
+        let ty = file.context_type(name);
+        match (context.get(name), ty) {
+            (None, Some(Type::Optional(_))) => {}
+            (None, _) => return Err(format!("context value `{name}` is missing")),
+            (Some(v), Some(ty)) => {
+                conform(v, ty, file).map_err(|m| format!("context value `{name}`: {m}"))?
+            }
+            (Some(_), None) => {}
         }
     }
     if !inputs.is_object() {
@@ -3042,6 +3049,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// A step that writes a note, or carries, takes or closes an item.
     fn keep_step(&mut self, k: &'a Keep, addr: &str, path: &str, idx: &str) -> R<()> {
+        use crate::ast::KeepOp;
+        use crate::when::Wrote;
+        let a = format!("{addr}.{}{idx}", k.num);
+        let before = self.journal.recorded(&a, k.event(), 0).is_some();
+        self.keep_step_alone(k, addr, path, idx)?;
+        if before {
+            return Ok(());
+        }
+        let what = match &k.op {
+            KeepOp::Note { set: Some(set), .. } => Wrote::Notes(set),
+            // What a run keeps for itself is no other's to begin on, and a
+            // memory tells of each record it is written.
+            KeepOp::Note { .. }
+            | KeepOp::Recall { .. }
+            | KeepOp::Remember { .. }
+            | KeepOp::Forget { .. } => return Ok(()),
+            _ if k.of_runs() => return Ok(()),
+            _ => Wrote::Queues,
+        };
+        let p = format!("{path}/{}{idx}", k.label().replace(' ', "_"));
+        self.wrote(&a, &p, what)
+    }
+
+    fn keep_step_alone(&mut self, k: &'a Keep, addr: &str, path: &str, idx: &str) -> R<()> {
         use crate::ast::{KeepOp, Until};
         use crate::keep::Op;
         let a = format!("{addr}.{}{idx}", k.num);
@@ -3166,6 +3197,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             KeepOp::Show { .. }
             | KeepOp::Stand { .. }
             | KeepOp::Stop { .. }
+            | KeepOp::StopEvery { .. }
             | KeepOp::Tell { .. } => unreachable!("played by `of_runs`"),
             KeepOp::Recall { .. } | KeepOp::Remember { .. } | KeepOp::Forget { .. } => {
                 unreachable!("played by `memory_step`")
@@ -4912,6 +4944,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             0,
                             json!({"metric": po.metric, "add": po.add, "value": v, "now": now, "def": po.def}),
                         );
+                        self.wrote(&a, &p, crate::when::Wrote::Figure(&po.metric))?;
                     }
                     self.refresh_figures();
                 }
@@ -7340,6 +7373,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
+        let whole = t.needs.is_empty() && t.unless.is_empty();
+        if !whole && !self.needs_met(t, addr, path, idx)? {
+            return Ok(());
+        }
         if t.kept.is_empty() {
             return self.task_run(t, addr, path, idx);
         }
@@ -7360,6 +7397,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         self.kept_end(saved);
         r
+    }
+
+    /// What a task's `require`s say, in the order they are written: whether it
+    /// is played. One that has begun is not asked again, however things stand
+    /// since.
+    fn needs_met(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<bool> {
+        let a = format!("{addr}.{}{idx}", t.num);
+        let begun = self
+            .journal
+            .with(|j| j.at(&a).any(|e| e["kind"] == "task.started"));
+        if begun || self.journal.done(&a).is_some() {
+            return Ok(true);
+        }
+        let mut from = 0;
+        for u in &t.unless {
+            self.steps(&t.needs[from..u.after], addr, path, idx)?;
+            from = u.after;
+            self.stop_here()?;
+            if self.ev(&u.on)? != Value::Bool(true) {
+                let p = format!("{path}/{}{idx}", t.name);
+                let why = format!("`require {}` does not hold", u.src);
+                self.task_skipped(t, &a, &p, 0, &why)?;
+                return Ok(false);
+            }
+        }
+        self.steps(&t.needs[from..], addr, path, idx)?;
+        Ok(true)
     }
 
     /// The run under whose name this step asks its tools.

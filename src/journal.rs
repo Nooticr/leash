@@ -2216,6 +2216,12 @@ pub fn fmt_event(ev: &Value) -> String {
                 false => format!(", shows {}", short(&d["status"]["shown"], 60)),
             }
         ),
+        "runs.stopped" => format!(
+            "every {}: {} {}",
+            s(&d["workflow"]),
+            d["runs"].as_array().map_or(0, Vec::len),
+            short(&d["reason"], 60)
+        ),
         "run.stopped" | "run.spoken" => format!(
             "{}({}) {}{}",
             s(&d["workflow"]),
@@ -2430,6 +2436,16 @@ pub fn fmt_event(ev: &Value) -> String {
             up_to if up_to.starts_with("until ") => up_to,
             long => format!("for {long}"),
         },
+        "when.began" => format!(
+            "{}: {} {}",
+            short(&d["when"], 60),
+            short(&d["workflow"], 40),
+            match (d["refused"].as_str(), d["lives"].as_str()) {
+                (Some(why), _) => format!("does not begin ({why})"),
+                (_, Some(run)) => format!("has a run already, {run}"),
+                _ => format!("begun on its own as {}", short(&d["run"], 60)),
+            }
+        ),
         "run.spawned" if d["again"].is_u64() => format!(
             "{} begins again: {} goes on in this run's place",
             short(&d["workflow"], 40),

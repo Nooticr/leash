@@ -691,6 +691,13 @@ impl<'f> Taint<'f> {
                     },
                 );
             }
+            for l in w.body.when_listens.iter().filter(|l| !l.holds) {
+                self.line = l.line;
+                if let (None, Some(p)) = (l.memory(self.f), w.params.first()) {
+                    let v = self.ev(&l.on, &mut vec![]);
+                    self.give(&w.name, &p.name, &v.t);
+                }
+            }
             let mut ret = T::default();
             self.body(&w.body, &mut ret, &mut None);
             if let Some(out) = &w.out_name {
@@ -1865,7 +1872,14 @@ impl<'f> Taint<'f> {
     fn steps(&mut self, steps: &[Step], ret: &mut T, yields: &mut Option<V>) {
         for s in steps {
             match s {
-                Step::Task(t) => self.task(t),
+                Step::Task(t) => {
+                    for u in &t.unless {
+                        self.line = u.line;
+                        self.ev(&u.on, &mut vec![]);
+                    }
+                    self.steps(&t.needs, ret, yields);
+                    self.task(t)
+                }
                 Step::Call(c) => self.call_step(c),
                 Step::Let(name, e, line, ann) => {
                     self.line = *line;
@@ -2926,6 +2940,14 @@ impl<'f> Taint<'f> {
                 }
                 if let Some(b) = bind {
                     self.bind(b, V::clean(Some(Type::Bool)));
+                }
+            }
+            KeepOp::StopEvery { reason, bind, .. } => {
+                if let Some(r) = reason {
+                    self.ev(r, &mut vec![]);
+                }
+                if let Some(b) = bind {
+                    self.bind(b, V::clean(Some(Type::Int)));
                 }
             }
             // Read by the agents of that run as the program's own word.

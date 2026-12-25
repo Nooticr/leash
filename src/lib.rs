@@ -173,6 +173,7 @@ mod way_out;
 pub mod web;
 pub mod webhook;
 pub mod whatif;
+pub mod when;
 pub mod whole;
 mod wire;
 pub mod work;
@@ -1370,6 +1371,7 @@ fn merge_read(
         merged.handlers.extend(f.handlers);
         merged.roles.extend(f.roles);
         merged.context.extend(f.context);
+        merged.context_types.extend(f.context_types);
         merged.types.extend(f.types);
         merged.applied.extend(f.applied);
         merged.traits.extend(f.traits);
@@ -1601,6 +1603,7 @@ fn package_file(
         let begins = !w.body.schedules.is_empty()
             || !w.body.listens.is_empty()
             || !w.body.ready_listens.is_empty()
+            || !w.body.when_listens.is_empty()
             || !w.body.exposes.is_empty()
             || !w.body.routes.is_empty();
         if begins {
@@ -1621,6 +1624,7 @@ fn package_file(
     f.handlers.clear();
     f.roles.clear();
     f.context.clear();
+    f.context_types.clear();
     f.policy.clear();
     f.autonomy_rules.clear();
     f.agent_policies.clear();

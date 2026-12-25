@@ -51,6 +51,9 @@ pub struct Signal {
     pub nth: u64,
     /// Who said it: a role, or the run that emitted it.
     pub by: String,
+    /// How long it is kept for a run that has not taken it, in ms, where its
+    /// declaration says (`kept 30d`); else `KEPT_MS`.
+    pub kept: Option<u64>,
 }
 
 /// When a signal came, as signals are put in order.
@@ -70,10 +73,14 @@ fn next() -> u64 {
 
 impl Signal {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "id": self.id, "signal": self.name,
             "value": self.value, "at": self.at, "n": self.nth, "by": self.by,
-        })
+        });
+        if let Some(ms) = self.kept {
+            v["kept"] = json!(ms);
+        }
+        v
     }
 
     /// Whether it came after this moment (`moment_now`), if there is one.
@@ -96,6 +103,7 @@ impl Signal {
             at: v["at"].as_u64()?,
             nth: v["n"].as_u64().unwrap_or(0),
             by: v["by"].as_str().unwrap_or("").to_string(),
+            kept: v["kept"].as_u64(),
         })
     }
 
@@ -146,6 +154,7 @@ pub fn signal_for(
         at,
         nth: next(),
         by: by.to_string(),
+        kept: decl.kept.as_ref().map(|_| decl.kept_ms()),
     })
 }
 
@@ -210,15 +219,17 @@ impl MemoryInbox {
         Self::default()
     }
 
-    /// Lets go of what was put there before `limit`, and says its names.
-    pub fn let_go(&self, limit: u64) -> Vec<String> {
+    /// Lets go, at the moment `now`, of what has been kept as long as it is
+    /// to be, and says its names.
+    pub fn let_go(&self, now: u64) -> Vec<String> {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut gone = vec![];
         all.retain(|s| {
-            if s.at < limit {
+            let old = s.at + s.kept.unwrap_or(KEPT_MS) < now;
+            if old {
                 gone.push(s.name.clone());
             }
-            s.at >= limit
+            !old
         });
         gone
     }
@@ -312,6 +323,7 @@ impl FileInbox {
                         name: s.name,
                         id: s.id,
                         at: s.at,
+                        until: s.at + s.kept.unwrap_or(KEPT_MS),
                     });
                     here.insert(n, h.clone());
                     h
@@ -322,11 +334,11 @@ impl FileInbox {
         out
     }
 
-    /// What was kept for longer than `KEPT_MS` is let go of.
+    /// What has been kept as long as it is to be is let go of.
     pub fn forget_old(&self) {
-        let limit = now_ms().saturating_sub(KEPT_MS);
+        let now = now_ms();
         for (path, s) in self.all() {
-            if s.at < limit {
+            if s.until < now {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -356,6 +368,8 @@ struct Head {
     name: String,
     id: String,
     at: u64,
+    /// The moment it is let go of.
+    until: u64,
 }
 
 fn read(path: &std::path::Path) -> Option<Signal> {
@@ -398,6 +412,7 @@ impl Inbox for FileInbox {
         until: u64,
         taken: &HashSet<String>,
     ) -> Result<Vec<Signal>, String> {
+        self.tidy();
         // Only those asked for are read.
         let asked = self.all().into_iter().filter(|(_, s)| {
             s.name == name && s.at >= since && s.at <= until && !taken.contains(&s.id)
@@ -722,6 +737,7 @@ mod tests {
             at,
             nth: 0,
             by: "x".into(),
+            kept: None,
         }
     }
 

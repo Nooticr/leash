@@ -157,11 +157,12 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 160] = [
+pub const EVENT_KINDS: [&str; 162] = [
     "tool.resent",
     "run.shown",
     "run.looked",
     "run.stopped",
+    "runs.stopped",
     "run.spoken",
     "once.claimed",
     "once.found",
@@ -192,6 +193,7 @@ pub const EVENT_KINDS: [&str; 160] = [
     "signal.emitted",
     "signal.waiting",
     "until.waiting",
+    "when.began",
     "until.held",
     "until.timeout",
     "signal.received",
@@ -1929,6 +1931,21 @@ impl<'a> Checker<'a> {
             }
             self.ty(&s.ty, s.line);
         }
+        let mut typed: Vec<(&String, &Type)> = vec![];
+        for (name, ty, line) in &self.f.context_types {
+            self.ty(ty, *line);
+            match typed.iter().find(|(n, _)| *n == name) {
+                Some((_, t)) if *t != ty => self.err(
+                    *line,
+                    format!(
+                        "`use context`: `{name}` is a `{}` in one place, and a `{}` here",
+                        crate::expr::type_name(t),
+                        crate::expr::type_name(ty)
+                    ),
+                ),
+                _ => typed.push((name, ty)),
+            }
+        }
         if let Some(team) = &self.f.team {
             let mut names = HashSet::new();
             for m in &team.metrics {
@@ -1987,6 +2004,9 @@ impl<'a> Checker<'a> {
             nested(&w.body.steps, &mut inner);
             for l in inner {
                 self.err(l.line, "a signal begins a run: `on signal` goes in a workflow of the file, not in one nested in another".into());
+            }
+            for l in &w.body.when_listens {
+                self.when_listen(w, l);
             }
             for l in &w.body.listens {
                 let Some(sig) = self.f.signal(&l.signal) else {
@@ -3801,6 +3821,9 @@ impl<'a> Checker<'a> {
                     | crate::ast::KeepOp::Stop {
                         bind: Some(bind), ..
                     }
+                    | crate::ast::KeepOp::StopEvery {
+                        bind: Some(bind), ..
+                    }
                     | crate::ast::KeepOp::Tell {
                         bind: Some(bind), ..
                     } = &k.op
@@ -4652,8 +4675,12 @@ impl<'a> Checker<'a> {
                     | TestStep::Judge(n, _, _, _, _)
                     | TestStep::Pick(n, _, _, _)
                     | TestStep::Trusted(n, _)
-                        if !tasks.contains(n.as_str()) && !made_tasks.contains(n.as_str()) => {
-                        self.err(t.line, format!("test \"{}\": `task {n}`: no task `{n}`", t.name))
+                        if !tasks.contains(n.as_str()) && !made_tasks.contains(n.as_str()) =>
+                    {
+                        self.err(
+                            t.line,
+                            format!("test \"{}\": `task {n}`: no task `{n}`", t.name),
+                        )
                     }
                     // What the engine works out itself is not said for it.
                     // What touches the machine's files may be: a test then
@@ -4676,16 +4703,18 @@ impl<'a> Checker<'a> {
                     // Of a set that is all its server lists: what the test
                     // speaks for is what the server has.
                     TestStep::Tool(n, _, _)
-                        if !self.tools.contains(n.as_str()) && !crate::whole::sets(self.f).is_empty() =>
+                        if !self.tools.contains(n.as_str())
+                            && !crate::whole::sets(self.f).is_empty() =>
                     {
                         let sets = crate::whole::sets(self.f);
                         if sets.len() > 1 {
                             self.err(t.line, format!("test \"{}\": `tool {n}`: the sets {} are all their servers list (`use: all`), and nothing says which of them has `{n}`: write a contract for it in its set, `tool {n}(...) -> ...`", t.name, sets.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(" and ")))
                         }
                     }
-                    TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
-                        self.err(t.line, format!("test \"{}\": `tool {n}`: no tool `{n}`", t.name))
-                    }
+                    TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => self.err(
+                        t.line,
+                        format!("test \"{}\": `tool {n}`: no tool `{n}`", t.name),
+                    ),
                     TestStep::GivenKept(n, _, _)
                         if self.f.memory(n).is_none()
                             && self.f.session(n).is_none()
@@ -4720,6 +4749,10 @@ impl<'a> Checker<'a> {
                                 .workflow(&t.workflow)
                                 .is_some_and(|w| w.body.notes.iter().any(|x| &x.name == n)) =>
                     {
+                        if let Some(how) = said_by(&self.f.workflows, n) {
+                            self.err(t.line, format!("test \"{}\": `{n}` is {how}", t.name));
+                            continue;
+                        }
                         self.err(
                             t.line,
                             format!(
@@ -4798,12 +4831,21 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
-                    TestStep::RuleSet { rule, role, scope, line, .. } => {
+                    TestStep::RuleSet {
+                        rule,
+                        role,
+                        scope,
+                        line,
+                        ..
+                    } => {
                         match crate::autonomy::rule(self.f, rule) {
                             Err(m) => self.err(*line, format!("test \"{}\": {m}", t.name)),
                             Ok(r) => {
                                 if let Err(m) = crate::autonomy::parse_scope(self.f, r, scope) {
-                                    self.err(*line, format!("test \"{}\": rule {rule}: {m}", t.name));
+                                    self.err(
+                                        *line,
+                                        format!("test \"{}\": rule {rule}: {m}", t.name),
+                                    );
                                 }
                             }
                         }
@@ -4816,7 +4858,10 @@ impl<'a> Checker<'a> {
                     {
                         self.err(
                             *line,
-                            format!("test \"{}\": `answer {n}`: no task or ask `{n}` to answer", t.name),
+                            format!(
+                                "test \"{}\": `answer {n}`: no task or ask `{n}` to answer",
+                                t.name
+                            ),
                         )
                     }
                     TestStep::AnswerQueued(tool, _, edits, line) => {
@@ -4849,9 +4894,7 @@ impl<'a> Checker<'a> {
                         let by: Vec<String> = crate::memory::tasks(self.f)
                             .iter()
                             .filter(|_| full.is_some())
-                            .filter(|k| {
-                                k.tools.iter().any(|t| self.f.full_tool(t) == full)
-                            })
+                            .filter(|k| k.tools.iter().any(|t| self.f.full_tool(t) == full))
                             .map(|k| format!("`answer {} with approve`", k.name))
                             .collect();
                         // What a workflow offered as a tool asks itself goes
@@ -4882,7 +4925,10 @@ impl<'a> Checker<'a> {
                         };
                         self.err(
                             t.line,
-                            format!("test \"{}\": `answer {n}`: no task or ask `{n}` to answer{hint}", t.name),
+                            format!(
+                                "test \"{}\": `answer {n}`: no task or ask `{n}` to answer{hint}",
+                                t.name
+                            ),
                         )
                     }
                     TestStep::Expect(e, line) => {
@@ -5569,6 +5615,52 @@ impl<'a> Checker<'a> {
         }
         let mut path = vec![from.to_string()];
         walk(self.f, from, from, &mut path).then_some(path)
+    }
+
+    /// `when desk.free < 3 as owner`: as whom the run is begun, and that what
+    /// it reads is something that is kept, and so may change.
+    fn when_listen(&mut self, w: &Workflow, l: &crate::ast::WhenListen) {
+        let said = format!("`{} {}`", l.word(), l.src);
+        let may = w.body.access.as_ref();
+        if !self.f.roles.contains(&l.role) {
+            let hint = near(&l.role, self.f.roles.iter().map(|r| r.as_str()));
+            self.err(
+                l.line,
+                format!("{said}: role `{}` is not declared{hint}", l.role),
+            );
+        } else if may.is_some_and(|a| !a.run.is_empty() && !a.run.contains(&l.role)) {
+            self.err(
+                l.line,
+                format!(
+                    "{said}: `{}` may not run `{}` (see its `access`)",
+                    l.role, w.name
+                ),
+            );
+        }
+        if l.memory(self.f).is_some() {
+            return;
+        }
+        let mut reads = vec![];
+        crate::expr::reads(&l.on, &mut vec![], &mut reads);
+        for q in l.looks.iter().filter_map(|q| q.key.as_ref()) {
+            crate::expr::reads(q, &mut vec![], &mut reads);
+        }
+        let own = |n: &&String| w.body.notes.iter().any(|d| d.name == **n);
+        if let Some(n) = reads.iter().find(own) {
+            self.err(l.line, format!("{said}: `{n}` is a note of `{}` itself, which its own runs write. What others change is a shared note (`notes desk {{ {n}: ... }}`), one of the team's figures, or a queue", w.name));
+            return;
+        }
+        let input = |n: &&String| w.params.iter().any(|p| p.name == **n);
+        if let Some(n) = reads.iter().find(input) {
+            self.err(l.line, format!("{said}: `{n}` is an input of a run, and there is no run yet: it reads what the program keeps, a shared note (`desk.free`), one of the team's figures, or a queue (`fixes.figures().ready`)"));
+            return;
+        }
+        let changes = |n: &String| {
+            self.f.metric(n).is_some() || self.f.shared_notes.iter().any(|s| s.name == *n)
+        };
+        if l.looks.is_empty() && !reads.iter().any(changes) {
+            self.err(l.line, format!("{said}: nothing it reads changes between runs. What does: a shared note (`desk.free`), one of the team's figures (`margin`), a queue (`fixes.figures().ready > 0`), and for `on change` a memory (`on change customers`). A time is a `schedule`, and what somebody tells is a signal (`on signal`)"));
+        }
     }
 
     /// The `on fail` of a level: its plain actions, then each section for a
@@ -7004,6 +7096,19 @@ impl<'a> Checker<'a> {
                                 self.bind(scopes, b, k.line);
                             }
                         }
+                        KeepOp::StopEvery {
+                            workflow,
+                            reason,
+                            bind,
+                        } => {
+                            if let Some(r) = reason {
+                                self.names(r, scopes, &mut vec![], k.line);
+                            }
+                            self.reaches(k, workflow, inh);
+                            if let Some(b) = bind {
+                                self.bind(scopes, b, k.line);
+                            }
+                        }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
                         KeepOp::Recall { read, bind } => {
                             self.recalled(read, scopes);
@@ -7536,6 +7641,14 @@ impl<'a> Checker<'a> {
 
     fn task(&mut self, t: &'a Task, scopes: &mut Scopes, inh: &Inherited<'a>) {
         self.ty(&t.out_type, t.line);
+        self.steps(&t.needs, scopes, inh, true);
+        for u in &t.unless {
+            self.names(&u.on, scopes, &mut vec![], u.line);
+        }
+        if let (Some(u), false) = (t.unless.first(), matches!(t.out_type, Type::Optional(_))) {
+            let ty = crate::expr::type_name(&t.out_type);
+            self.err(u.line, format!("task `{}` is left out where `{}` does not hold, and its value is `none` then: make its type `{ty}?`", t.name, u.src));
+        }
         // A model that writes down a recording needs no words of its own:
         // what it is given to do is the recording.
         let hears =
@@ -9249,6 +9362,12 @@ impl<'a> Checker<'a> {
                         "work that is ready begins a run: `on ready` goes in a workflow of the file, not in one nested in another".into(),
                     );
                 }
+                if let Some(l) = n.body.when_listens.first() {
+                    self.err(
+                        l.line,
+                        format!("`{} {}` begins a run: it goes in a workflow of the file, not in one nested in another", l.word(), l.src),
+                    );
+                }
                 if let Some((_, line)) = &n.body.depth {
                     self.err(*line, format!(
                         "`depth`: `{}` stands in `{}`, where nothing can run it by its name, itself neither: a workflow that runs itself is one of the file",
@@ -9262,4 +9381,28 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+/// What a step gives the name `n`, and how a test says what that step gives:
+/// for a test that writes it as a `given`.
+fn said_by(all: &[Workflow], n: &str) -> Option<String> {
+    fn of(steps: &[Step], n: &str) -> Option<String> {
+        steps.iter().find_map(|s| match s {
+            Step::Task(t) if t.out_name == n => Some(format!(
+                "what the task `{0}` hands in: `task {0} returns ...`",
+                t.name
+            )),
+            Step::Call(c) if c.out_name == n => Some(format!(
+                "what the tool `{0}` answers: `tool {0} returns ...`",
+                c.tool
+            )),
+            Step::Ask(a) if a.out_name == n => Some(format!(
+                "what a person answers: `answer {n} with approve as {}`",
+                a.role
+            )),
+            Step::Workflow(w) => of(&w.body.steps, n),
+            s => s.blocks().into_iter().find_map(|b| of(b, n)),
+        })
+    }
+    all.iter().find_map(|w| of(&w.body.steps, n))
 }

@@ -2718,6 +2718,12 @@ fn play_run<'f>(
     if !report.failures.is_empty() {
         return report;
     }
+    // How things stand as the test begins is nothing new to anybody.
+    let at = frozen.unwrap_or_else(crate::inbox::now_ms);
+    let any = crate::when::Wrote::Any;
+    if let Err(m) = crate::when::look(file, &*board, any, at, true) {
+        fail(&mut report, m);
+    }
     let (inputs, context) = (Value::Object(inputs), Value::Object(context));
     // A workflow begun by a signal, played by a test, reads `received` as
     // if each signal it is given had come in as the run began: `<signal>-test-1`, ...
@@ -2843,10 +2849,10 @@ fn play_run<'f>(
     let mut let_go: Vec<String> = vec![];
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
-        let too_old = (start + skew).saturating_sub(crate::inbox::KEPT_MS);
-        let_go.extend(own_inbox.let_go(too_old));
+        let here = start + skew;
+        let_go.extend(own_inbox.let_go(here));
         for a in &world.asleep {
-            a.inbox.let_go((too_old + start).saturating_sub(a.began));
+            a.inbox.let_go((here + start).saturating_sub(a.began));
         }
         // Work handed over whose time has passed says so.
         let has_terms = world.timed && !file.queues.is_empty();
@@ -4280,7 +4286,9 @@ fn play_run<'f>(
         let_go.sort();
         let_go.dedup();
         for name in &let_go {
-            report.failures.push(format!("a signal `{name}` was let go of before a run asked for it: one that nobody takes is kept for 7 days"));
+            let kept = file.signal(name).and_then(|s| s.kept.clone());
+            let kept = kept.map_or("for 7 days".to_string(), |k| format!("`{k}`"));
+            report.failures.push(format!("a signal `{name}` was let go of before a run asked for it: one that nobody takes is kept {kept} (`signal {name}: … kept 30d` says how long)"));
         }
     }
     // What a test says is printed, where a key of this machine is not.

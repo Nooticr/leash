@@ -237,6 +237,51 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .and_then(|dir| others::place_of(wf, which, &dir).run()))
     }
 
+    /// The runs of a workflow that have not ended, this one left out: those
+    /// begun first come first.
+    fn living(&self, workflow: &str) -> Vec<String> {
+        let now = self.clock();
+        let mut out: Vec<String> = {
+            let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+            let alive = all
+                .runs
+                .iter()
+                .filter(|g| g.workflow == workflow && g.at(now)["alive"] == true);
+            alive
+                .filter_map(|g| g.stands["run"].as_str().map(String::from))
+                .collect()
+        };
+        if let Some(dir) = self.folder() {
+            for path in crate::runs::under_way(&dir, workflow) {
+                if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
+                    out.push(id.to_string());
+                }
+            }
+        }
+        let own = self.own_id();
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|id| *id != own && seen.insert(id.clone()));
+        out
+    }
+
+    /// What a program calls this run of `workflow`: what it is `one per` of,
+    /// or its id.
+    fn of_what(&self, workflow: &str, run: &str) -> Value {
+        let given = {
+            let all = self.others.lock().unwrap_or_else(|e| e.into_inner());
+            let one = (all.runs.iter())
+                .find(|g| g.workflow == workflow && g.stands["run"].as_str() == Some(run));
+            one.map(|g| g.which.clone())
+        };
+        let read = || {
+            let wf = self.file.workflow(workflow)?;
+            let path = self.folder()?.join(format!("{run}.jsonl"));
+            let j = crate::journal::Journal::existing(&path.to_string_lossy()).ok()?;
+            others::subject(self.file, wf, &j.events.first()?["data"]["inputs"]).ok()?
+        };
+        given.or_else(read).unwrap_or_else(|| json!(run))
+    }
+
     fn stands(&self, workflow: &str, which: &Value) -> R<Value> {
         if let Some(s) = self.given(workflow, which) {
             return Ok(s);
@@ -264,6 +309,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 KeepOp::Stand { bind, .. } => self.bind(bind, ev["data"]["status"].clone()),
                 KeepOp::Stop { bind: Some(b), .. } | KeepOp::Tell { bind: Some(b), .. } => {
                     self.bind(b, heard(&ev))
+                }
+                KeepOp::StopEvery { bind: Some(b), .. } => {
+                    let runs = ev["data"]["runs"].as_array().map_or(0, Vec::len);
+                    self.bind(b, json!(runs))
                 }
                 _ => {}
             }
@@ -303,6 +352,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"workflow": workflow, "which": which, "status": status, "def": k.def}),
                 );
                 self.bind(bind, status);
+            }
+            KeepOp::StopEvery {
+                workflow,
+                reason,
+                bind,
+            } => {
+                let why = match reason {
+                    Some(e) => self.ev(e)?.as_str().unwrap_or("").to_string(),
+                    None => String::new(),
+                };
+                let Some(reach) = self.reacher.clone() else {
+                    return Err(fail("nothing here can reach another run".into()));
+                };
+                // Each is on record as it is told: a run killed in between
+                // goes on with those that are left.
+                let mut told: Vec<String> = vec![];
+                let mut n = 1;
+                while let Some(ev) = self.journal.recorded(a, "run.stopped", n) {
+                    told.extend(ev["data"]["run"].as_str().map(String::from));
+                    n += 1;
+                }
+                for run in self.living(workflow) {
+                    if told.contains(&run) {
+                        continue;
+                    }
+                    let ask = Reach {
+                        workflow: workflow.clone(),
+                        run: run.clone(),
+                        tell: None,
+                        reason: why.clone(),
+                        role: self.role.clone(),
+                        from: self.own_id(),
+                    };
+                    // One that ended a moment ago was not stopped.
+                    if !reach(&ask).map_err(fail)? {
+                        continue;
+                    }
+                    let which = self.of_what(workflow, &run);
+                    let data = json!({"workflow": workflow, "which": which, "run": run, "heard": true,
+                        "reason": why, "def": k.def});
+                    self.emit(a, p, "run.stopped", n, data);
+                    n += 1;
+                    told.push(run);
+                }
+                let many = told.len();
+                let data = json!({"workflow": workflow, "runs": told, "reason": why, "def": k.def});
+                self.emit(a, p, event, 0, data);
+                if let Some(b) = bind {
+                    self.bind(b, json!(many));
+                }
             }
             KeepOp::Stop {
                 workflow, which, ..

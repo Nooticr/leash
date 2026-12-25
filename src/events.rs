@@ -340,7 +340,10 @@ pub fn tick(
         // Every batch of the workflow whose run has not begun, begins.
         for (path, b) in batches_of(runs, &w.name) {
             let at = b["at"].as_u64().unwrap_or(0);
-            if at + KEEP_BATCH_MS < now {
+            let kept = program.file.signal(b["signal"].as_str().unwrap_or(""));
+            // Remembered for as long as what it holds may be there, so that
+            // it is not gathered again.
+            if at + kept.map_or(crate::inbox::KEPT_MS, |s| s.kept_ms()) < now {
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
@@ -363,10 +366,6 @@ pub fn tick(
     }
     Ok(asked)
 }
-
-/// A batch is remembered for as long as a signal is kept, so that what it
-/// holds is not gathered again.
-const KEEP_BATCH_MS: u64 = crate::inbox::KEPT_MS;
 
 /// For `leash status` and the server: what each gathering listener holds
 /// back now.

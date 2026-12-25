@@ -900,6 +900,17 @@ fn describe(t: &Tok) -> String {
     }
 }
 
+impl Task {
+    /// The waits it begins with have numbers of their own, after its own.
+    fn number_needs(&mut self, n: &mut usize) {
+        for s in &mut self.needs {
+            if let Step::WaitHeld(w) = s {
+                w.num = next_num(n);
+            }
+        }
+    }
+}
+
 fn next_num(n: &mut usize) -> usize {
     *n += 1;
     *n
@@ -2129,7 +2140,7 @@ impl<'s> Parser<'s> {
         let what = self.ident()?;
         match what.as_str() {
             "roles" => f.roles.extend(self.ident_block()?),
-            "context" => f.context.extend(self.ident_block()?),
+            "context" => self.context_block(f)?,
             // The engine's own tools. Asked for in several places,
             // they are one set.
             "tools" => {
@@ -2219,10 +2230,25 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let kept = match self.is_kw("kept") && matches!(self.peek_n(1), Tok::Dur(_)) {
+            true => {
+                self.bump();
+                let kept = self.duration("how long a signal is `kept`")?;
+                let ms = crate::expr::duration_ms(&kept).unwrap_or(0);
+                if !(3_600_000..=crate::ast::PARKED_MS).contains(&ms) {
+                    return Err(format!(
+                        "line {line}: `signal {name}` is `kept {kept}`: for an hour at least, and ten years (`3650d`) at most"
+                    ));
+                }
+                Some(kept)
+            }
+            false => None,
+        };
         f.signals.push(SignalDecl {
             name,
             ty,
             priority,
+            kept,
             line,
         });
         Ok(())
@@ -5777,9 +5803,7 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.bump();
                 let name = self.ident()?;
-                self.expect_sym("(")?;
-                let value = self.expr()?;
-                self.expect_sym(")")?;
+                let value = self.one_value(&format!("signal {name}"))?;
                 t.steps.push(TestStep::Signal(name, value, l));
             } else if matches!(self.peek(), Tok::Ident(w) if crate::people::ON_ITEM.contains(&w.as_str()))
                 && matches!(self.peek_n(1), Tok::Ident(_))
@@ -6258,6 +6282,27 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(ev)
+    }
+
+    /// `{ quota: Int, region }`: what a run is given from outside, each with
+    /// its type or without.
+    fn context_block(&mut self, f: &mut File) -> PResult<()> {
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            let name = self.ident()?;
+            if self.eat_sym(":") {
+                let ty = self.ty()?;
+                f.context_types.push((name.clone(), ty, line));
+            }
+            f.context.push(name);
+            if !self.eat_sym(",") && !self.is_sym("}") && self.line() == line {
+                return Err(format!(
+                    "line {line}: names stand apart by a comma or a new line: `use context {{ quota: Int, region: Text }}`"
+                ));
+            }
+        }
+        self.expect_sym("}")
     }
 
     fn ident_block(&mut self) -> PResult<Vec<String>> {
@@ -8040,6 +8085,7 @@ impl<'s> Parser<'s> {
         }
         let mut t = self.task()?;
         t.num = 1;
+        t.number_needs(&mut 1);
         let def = self.fingerprint(start);
         let out = t.out_name.clone();
         let out_type = t.out_type.clone();
@@ -9070,6 +9116,11 @@ impl<'s> Parser<'s> {
                 } else {
                     Hook::After(target, acts)
                 });
+            } else if self.is_kw("when") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
+                let line = self.line();
+                self.bump();
+                let l = self.when_listen(true, line)?;
+                b.when_listens.push(l);
             } else if self.is_kw("on") {
                 let line = self.line();
                 self.bump();
@@ -9102,6 +9153,9 @@ impl<'s> Parser<'s> {
                     b.hooks.push(Hook::OnCancel(self.actions_block()?));
                 } else if self.eat_kw("finalize") {
                     b.hooks.push(Hook::OnFinalize(self.actions_block()?));
+                } else if self.eat_kw("change") {
+                    let l = self.when_listen(false, line)?;
+                    b.when_listens.push(l);
                 } else if self.eat_kw("ready") {
                     let queue = self.ident()?;
                     self.expect_kw("as")?;
@@ -10382,6 +10436,9 @@ impl<'s> Parser<'s> {
         } else if (self.is_kw("cancel") || self.is_kw("tell"))
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("("))
+            || self.is_kw("cancel")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "every")
+                && matches!(self.peek_n(2), Tok::Ident(_))
         {
             self.step_reach(n, line)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
@@ -10753,9 +10810,7 @@ impl<'s> Parser<'s> {
         let start = self.pos;
         self.bump();
         let signal = self.ident()?;
-        self.expect_sym("(")?;
-        let value = self.expr()?;
-        self.expect_sym(")")?;
+        let value = self.one_value(&format!("emit {signal}"))?;
         Ok(Step::Emit(Emit {
             signal,
             value,
@@ -10796,6 +10851,13 @@ impl<'s> Parser<'s> {
         self.explore = (None, None);
         let mut t = self.task()?;
         t.num = next_num(n);
+        t.number_needs(n);
+        if self.explore != (None, None) && !(t.needs.is_empty() && t.unless.is_empty()) {
+            return Err(format!(
+                "line {line}: task `{}` is open (`explore`) and has a `require`: each candidate would ask it. Ask it above the task: `ensure ... else \"...\"`, `if ... {{ }}` or `wait until ... timeout 3d`",
+                t.name
+            ));
+        }
         match std::mem::take(&mut self.explore) {
             (None, None) => Ok(Step::Task(t)),
             (Some(_), _) | (_, Some(_)) if t.best.is_some() => Err(format!(
@@ -11180,6 +11242,21 @@ impl<'s> Parser<'s> {
             }
     }
 
+    /// `(Order { id: "o-1" })`: what a signal carries, which is one value and
+    /// not inputs by name.
+    fn one_value(&mut self, what: &str) -> PResult<Expr> {
+        self.expect_sym("(")?;
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
+            let (line, field) = (self.line(), self.ident()?);
+            return Err(format!(
+                "line {line}: a signal carries one value, of the type it is declared with, and not inputs by name: `{what}(Order {{ {field}: ... }})`, where `Order` is that type"
+            ));
+        }
+        let value = self.expr()?;
+        self.expect_sym(")")?;
+        Ok(value)
+    }
+
     /// `(user)`: which run of a workflow is meant, by its id, or by what the
     /// workflow is `one per` of.
     fn which_run(&mut self, what: &str) -> PResult<Expr> {
@@ -11202,8 +11279,12 @@ impl<'s> Parser<'s> {
     fn step_reach(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
         let start = self.pos;
         let verb = self.ident()?;
+        let every = !matches!(self.peek_n(1), Tok::Sym("(")) && self.eat_kw("every");
         let workflow = self.ident()?;
-        let which = self.which_run(&format!("{verb} {workflow}"))?;
+        let which = match every {
+            true => Expr::Lit(Value::Null),
+            false => self.which_run(&format!("{verb} {workflow}"))?,
+        };
         // What is said is on the same line: the next one may begin with a text.
         let said = matches!(self.peek(), Tok::Str(_)) || {
             let here = self.toks[self.pos - 1].line;
@@ -11215,7 +11296,13 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        let op = if verb == "cancel" {
+        let op = if every {
+            KeepOp::StopEvery {
+                workflow,
+                reason: words,
+                bind,
+            }
+        } else if verb == "cancel" {
             KeepOp::Stop {
                 workflow,
                 which,
@@ -11350,6 +11437,30 @@ impl<'s> Parser<'s> {
             self.queue_reads(inner, &each, out)?;
         }
         Ok(())
+    }
+
+    /// What follows `when` or `on change`, in a workflow.
+    #[inline(never)]
+    fn when_listen(&mut self, holds: bool, line: usize) -> PResult<WhenListen> {
+        let word = if holds { "when" } else { "on change" };
+        let (mut on, src) = self.expr_src()?;
+        let mut looks = vec![];
+        self.queue_reads(&mut on, &[], &mut looks)
+            .map_err(|m| format!("line {line}: `{word} {src}`: {m}"))?;
+        if !self.is_kw("as") {
+            return self.stop(&format!(
+                "`{word} {src}` says as whom the run is begun: `{word} {src} as owner`"
+            ));
+        }
+        self.bump();
+        Ok(WhenListen {
+            holds,
+            on,
+            src,
+            looks,
+            role: self.ident()?,
+            line,
+        })
     }
 
     /// `wait until desk.free > 0 timeout 3d -> held`, its condition read.
@@ -13315,6 +13426,8 @@ impl<'s> Parser<'s> {
             reads: vec![list.clone()],
             fixed: vec![],
             requires: vec![],
+            needs: vec![],
+            unless: vec![],
             answer_from: vec![],
             delegates: vec![],
             makes: None,
@@ -13434,6 +13547,8 @@ impl<'s> Parser<'s> {
             reads: vec![],
             fixed: vec![],
             requires: vec![],
+            needs: vec![],
+            unless: vec![],
             answer_from: vec![],
             delegates: vec![],
             makes: None,
@@ -13567,6 +13682,8 @@ impl<'s> Parser<'s> {
             } else if self.setting("learns")? {
                 let who = t.name.clone();
                 self.learns(&who, &mut t.kept)?;
+            } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
+                self.task_needs(&mut t)?;
             } else if self.setting("requires")? {
                 t.requires = self.ident_list()?;
             } else if self.setting("answer")? {
@@ -14018,6 +14135,52 @@ impl<'s> Parser<'s> {
             after,
             window,
         })
+    }
+
+    /// `require note != none else "..."`, in a task: what holds before the
+    /// task begins, and what is done when it does not. Said with words, the
+    /// step fails; with `skip`, the run goes on without the task; with
+    /// `wait timeout 3d`, the run waits until it holds.
+    #[inline(never)]
+    fn task_needs(&mut self, t: &mut Task) -> PResult<()> {
+        let (line, start) = (self.line(), self.pos);
+        self.bump();
+        let (on, src) = self.expr_src()?;
+        if !self.eat_kw("else") {
+            if let Some(why) = self.after_value() {
+                return self.stop(why);
+            }
+            return Err(format!(
+                "line {line}: a task's `require` says what is done when it does not hold: `require {src} else \"...\"` fails the step, `else skip` goes on without the task, and `else wait timeout 3d` waits until it holds"
+            ));
+        }
+        if self.eat_kw("skip") {
+            let after = t.needs.len();
+            t.unless.push(Unless {
+                on,
+                src,
+                after,
+                line,
+            });
+        } else if self.eat_kw("wait") {
+            let step = self.step_wait_held(&mut 0, line, start, (on, src))?;
+            if matches!(&step, Step::WaitHeld(w) if w.out_name.is_some()) {
+                return Err(format!(
+                    "line {line}: what a task waits for has no name of its own: not held in time, the step fails. `wait until ... timeout 3d -> held` above the task says whether it did"
+                ));
+            }
+            t.needs.push(step);
+        } else if matches!(self.peek(), Tok::Str(_)) {
+            let raw = self.raw_string()?;
+            let says = self.parts(&raw, line)?;
+            let seq = self.next_block();
+            let en = Ensure::Expr(on, src, Some(says));
+            let def = self.fingerprint(start);
+            t.needs.push(Step::Ensure(en, line, seq, def));
+        } else {
+            return self.err("a task's `require` is followed, after `else`, by the words the step fails with, by `skip`, or by `wait timeout 3d`");
+        }
+        Ok(())
     }
 
     fn ensure(&mut self) -> PResult<Ensure> {

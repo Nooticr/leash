@@ -423,6 +423,8 @@ fn probe(file: &File) -> Vec<String> {
         )
     };
     let task = |line: usize| Task {
+        needs: vec![],
+        unless: vec![],
         name: "house_rule".into(),
         out_name: OUT.into(),
         out_type: Type::Text,

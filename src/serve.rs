@@ -3283,7 +3283,7 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             }
         });
     }
-    if !file.queues.is_empty() {
+    if !file.queues.is_empty() || crate::when::lines(file).next().is_some() {
         let ready = root.clone();
         let every = ready_every();
         std::thread::spawn(move || {
@@ -3448,6 +3448,31 @@ fn begun_as(runs: &std::path::Path, prefix: &str) -> Vec<String> {
         .collect()
 }
 
+/// The workflows that begin when what is kept is so (`when desk.free < 3 as
+/// owner`), or has changed: what a run wrote it has looked at itself, and this
+/// is for what a person, or another program, wrote.
+fn begin_when(server: &Arc<Server>, board: &crate::board::FileBoard, now: u64) {
+    let due = match crate::when::look(
+        &server.program.file,
+        board,
+        crate::when::Wrote::Any,
+        now,
+        false,
+    ) {
+        Ok(due) => due,
+        Err(m) => return eprintln!("leash: {m}"),
+    };
+    for d in due {
+        let origin = json!({"when": d.src});
+        let (inputs, wf) = (d.inputs.clone(), &d.workflow);
+        match begin(server, &d.run, wf, inputs, json!({}), &d.role, origin) {
+            Ok(()) => eprintln!("leash: `{}` began `{wf}` as run {}", d.src, d.run),
+            Err(m) => eprintln!("leash: `{}`: `{wf}` does not begin: {m}", d.src),
+        }
+        let _ = crate::when::begun(board, &d);
+    }
+}
+
 /// One look at the queues: each workflow with ready work and no run of its
 /// own under way begins one, as the role it says, with the inputs it has by
 /// default. Gives back when there is something to look at again, if that is
@@ -3482,6 +3507,7 @@ fn begin_ready(
             code < 500
         });
     }
+    begin_when(server, &board, now);
     let (ready, mut next) = crate::keep::ready_and_next(&server.program.file, &board, now);
     next = next
         .into_iter()
@@ -4663,7 +4689,19 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                     }));
                 }
             }
-            respond(&stream, 200, &json!({"listeners": list}))
+            // Those that begin when what is kept is so, or changes.
+            let of = server.program.file.workflows.iter();
+            let changes: Vec<Value> = of
+                .flat_map(|w| w.body.when_listens.iter().map(move |l| (w, l)))
+                .map(|(w, l)| {
+                    json!({"workflow": w.name, "on": format!("{} {}", l.word(), l.src), "as": l.role})
+                })
+                .collect();
+            respond(
+                &stream,
+                200,
+                &json!({"listeners": list, "changes": changes}),
+            )
         }
         // Over a transport: where it stands (`leash org --transport` reads who is up).
         ("GET", ["transport"]) => match &server.remote {

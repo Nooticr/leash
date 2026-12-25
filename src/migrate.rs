@@ -334,6 +334,14 @@ fn declarations(file: &File) -> u32 {
     roles.sort();
     context.sort();
     all.push_str(&format!("roles {roles:?} context {context:?}\n"));
+    let mut typed: Vec<String> = file
+        .context_types
+        .iter()
+        .map(|(n, t, _)| format!("context {n}: {t:?}\n"))
+        .collect();
+    typed.sort();
+    typed.dedup();
+    all.push_str(&typed.concat());
     for t in &file.types {
         if t.line == 0 && t.name == crate::deploy::TYPE {
             continue;
@@ -539,6 +547,12 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
             }
             Step::Task(t) => {
                 out.insert(format!("{addr}.{}{idx}", t.num), (t.name.clone(), t.def));
+                for w in &t.needs {
+                    if let Step::WaitHeld(w) = w {
+                        let said = format!("wait until {}", w.cond_src);
+                        out.insert(format!("{addr}.{}{idx}", w.num), (said, w.def));
+                    }
+                }
             }
             Step::Ask(a) => {
                 out.insert(
@@ -1175,8 +1189,9 @@ pub fn prove(
             | "queue.looked" | "queue.marked" | "queue.handed" | "queue.refused"
             | "queue.counted" | "memory.recalled" | "memory.read" | "memory.written"
             | "memory.forgotten" | "rule.proposed" | "run.shown" | "run.looked" | "run.stopped"
-            | "run.spoken" | "metric.posted" | "signal.emitted" | "signal.received"
-            | "signal.timeout" | "follow.done" | "watch.done" | "undo.ready" | "branch.stopped"
+            | "runs.stopped" | "run.spoken" | "metric.posted" | "signal.emitted"
+            | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
+            | "undo.ready" | "branch.stopped"
                 if d["def"].is_u64() =>
             {
                 let at = open_loops(addr);

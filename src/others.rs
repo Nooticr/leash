@@ -465,7 +465,10 @@ pub fn knows(file: &File, wf: &Workflow) -> bool {
         steps.iter().any(|s| match s {
             Step::Keep(k) => matches!(
                 k.op,
-                KeepOp::Stand { .. } | KeepOp::Stop { .. } | KeepOp::Tell { .. }
+                KeepOp::Stand { .. }
+                    | KeepOp::Stop { .. }
+                    | KeepOp::StopEvery { .. }
+                    | KeepOp::Tell { .. }
             ),
             Step::Workflow(w) => asks(file, &w.body.steps, seen),
             Step::Run(r) if !seen.contains(&r.target) => {

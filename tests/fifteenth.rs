@@ -1,0 +1,820 @@
+//! What the readers of the fourteenth outside round still called missing in
+//! what a program does with its data and its cases: a condition on a task, a
+//! run that begins when something changes, a signal kept for longer than two
+//! days, values of the whole program with their types, and a step that stops
+//! every run of a workflow.
+
+mod support_port;
+
+use leash::Program;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_leash");
+
+fn refused(src: &str, why: &str) {
+    let said = match Program::parse(src) {
+        Ok(_) => panic!("accepted:\n{src}"),
+        Err(e) => e.join("\n"),
+    };
+    assert!(said.contains(why), "{said}\n--- does not say\n{why}");
+}
+
+fn accepted(src: &str) {
+    if let Err(e) = Program::parse(src) {
+        panic!("{}\n{src}", e.join("\n"));
+    }
+}
+
+/// Every test of a program holds, and again when it is played again.
+fn all_pass(src: &str) {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")));
+    for _ in 0..2 {
+        let all = p.test();
+        assert!(!all.is_empty());
+        for r in all {
+            assert!(
+                r.failures.is_empty(),
+                "\"{}\":\n{}",
+                r.name,
+                r.failures.join("\n")
+            );
+        }
+    }
+}
+
+fn folder(name: &str, src: &str) -> PathBuf {
+    let d = std::env::temp_dir()
+        .join(format!("leash-fifteenth-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    d
+}
+
+fn leash(dir: &Path, args: &[&str]) -> Output {
+    let mut c = Command::new(BIN);
+    c.args(args).current_dir(dir).env("K", "k");
+    c.env_remove("LEASH_TRACE").stdin(Stdio::null());
+    c.output().unwrap()
+}
+
+fn said(o: &Output) -> String {
+    let both = [&o.stdout[..], &o.stderr[..]].concat();
+    String::from_utf8_lossy(&both).to_string()
+}
+
+struct Served(Child, String);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve(dir: &Path) -> Served {
+    let port = support_port::free_port();
+    let child = Command::new(BIN)
+        .args(["serve", ".", "--port", &port.to_string(), "--runs", "runs"])
+        .current_dir(dir)
+        .env("K", "k")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..400 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Served(child, format!("http://127.0.0.1:{port}"))
+}
+
+impl Served {
+    fn ask(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let req = ureq::request(method, &format!("{}{path}", self.1));
+        let got = match body {
+            Some(b) => req
+                .set("content-type", "application/json")
+                .send_string(&b.to_string()),
+            None => req.call(),
+        };
+        match got {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => {
+                let code = r.status();
+                let text = r.into_string().unwrap_or_default();
+                (code, serde_json::from_str(&text).unwrap_or(json!(text)))
+            }
+            Err(e) => panic!("{path}: {e}"),
+        }
+    }
+
+    fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.ask("POST", path, Some(body))
+    }
+
+    fn begin(&self, workflow: &str, inputs: Value, role: &str, who: &str) -> String {
+        let (code, r) = self.post(
+            "/runs",
+            json!({"workflow": workflow, "inputs": inputs, "as": role, "who": who}),
+        );
+        assert_eq!(code, 201, "{r}");
+        r["id"].as_str().unwrap().to_string()
+    }
+
+    /// What it gave, once it has ended.
+    fn output(&self, run: &str) -> Value {
+        let from = Instant::now();
+        loop {
+            let (_, s) = self.ask("GET", &format!("/runs/{run}?as=owner"), None);
+            if ["done", "failed", "cancelled"]
+                .iter()
+                .any(|k| s["state"] == *k)
+            {
+                return s["output"].clone();
+            }
+            assert!(from.elapsed() < Duration::from_secs(40), "{s}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The list of a person, once there is so much on it.
+    fn list(&self, of: &str, many: usize) -> Value {
+        let from = Instant::now();
+        loop {
+            let (code, l) = self.ask("GET", &format!("/worklist?{of}"), None);
+            if n(&l, "questions") + n(&l, "items") >= many || code != 200 {
+                return l;
+            }
+            assert!(from.elapsed() < Duration::from_secs(40), "{l}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn n(v: &Value, k: &str) -> usize {
+    v[k].as_array().map_or(0, Vec::len)
+}
+
+// ---- `cancel every`
+
+const OFFICE: &str = r#"
+use roles { owner, clerk }
+
+workflow claim(id: Text) -> Text {
+  ask clerk -> fine: Bool { label: "Is it in order?"  show: id }
+  return "{id}: {fine}"
+}
+
+workflow account(user: Text) -> Text {
+  one per user
+  ask clerk -> go: Bool { label: "Go on?"  show: user }
+  return user
+}
+
+workflow close_office(why: Text) -> Text {
+  cancel every claim why -> stopped
+  cancel every account "closed"
+  return "{stopped} stopped"
+}
+
+test "each run that goes on is stopped" {
+  given claim("c-1") waiting
+  given claim("c-2") running
+  given claim("c-3") done returns "fine"
+  given account("ana") running
+  run close_office(why: "flood") as owner
+  expect result == "2 stopped"
+  expect cancelled claim("c-1") "flood"
+  expect cancelled claim("c-2")
+  expect !cancelled claim("c-3")
+  expect cancelled account("ana") "closed"
+}
+"#;
+
+#[test]
+fn one_step_stops_every_run_of_a_workflow() {
+    all_pass(OFFICE);
+    refused(
+        &OFFICE.replace("cancel every claim why", "cancel every clam why"),
+        "clam",
+    );
+}
+
+#[test]
+fn every_run_stops_under_a_server() {
+    let d = folder("every", OFFICE);
+    let s = serve(&d);
+    let ids: Vec<String> = ["c-1", "c-2"]
+        .iter()
+        .map(|id| s.begin("claim", json!({"id": id}), "owner", "o"))
+        .collect();
+    s.list("as=clerk", 2);
+    let by = s.begin("close_office", json!({"why": "flood"}), "owner", "o");
+    assert_eq!(s.output(&by), "2 stopped");
+    for id in ids {
+        s.output(&id);
+        let (_, r) = s.ask("GET", &format!("/runs/{id}?as=owner"), None);
+        assert_eq!(r["state"], "cancelled", "{r}");
+    }
+}
+
+// ---- a signal that is kept
+
+const PALLETS: &str = r#"
+use roles { owner, yard }
+
+type Pallet { id: Text }
+signal pallet: Pallet kept 30d
+signal bell: Pallet
+
+workflow load(truck: Text) -> Text {
+  ask yard -> ready: Bool { label: "Is the truck there?"  show: truck }
+  wait for signal pallet timeout 1h -> p
+  return p?.id ?? "none"
+}
+
+test "a pallet that came twenty days early is there" {
+  run load(truck: "T-1") as owner
+  signal pallet(Pallet { id: "P-1" })
+  later 20d
+  answer ready with provide true as yard
+  expect result == "P-1"
+}
+"#;
+
+#[test]
+fn a_signal_says_how_long_it_is_kept() {
+    all_pass(PALLETS);
+    let short = PALLETS.replace("kept 30d", "kept 1h");
+    let p = Program::parse(&short).unwrap();
+    assert!(p.test().iter().all(|r| !r.failures.is_empty()));
+    refused(&PALLETS.replace("kept 30d", "kept 1m"), "kept");
+}
+
+// ---- `use context` with types
+
+const CONTEXT: &str = r#"
+use roles { owner }
+use context { quota: Int, plan: Plan, note: Text? }
+
+type Plan = "free" | "paid"
+
+workflow part(n: Int) -> Text {
+  return match plan { "free" => "free {n + quota}"  "paid" => "paid" }
+}
+
+workflow whole(n: Int) -> Text {
+  run part(n: n) -> a
+  return "{a} {note ?? "-"}"
+}
+
+test "both read it" {
+  given quota = 2
+  given plan = "free"
+  run whole(n: 1) as owner
+  expect result == "free 3 -"
+}
+test "of its type" {
+  given quota = "two"
+  given plan = "free"
+  run whole(n: 1) as owner
+  expect refused "expected Int"
+}
+"#;
+
+#[test]
+fn a_value_of_the_whole_program_has_its_type() {
+    all_pass(CONTEXT);
+    refused(&CONTEXT.replace("{n + quota}", "{quota.upper}"), "upper");
+    refused(&CONTEXT.replace("plan: Plan", "plan: Plans"), "Plans");
+    let d = folder("context", CONTEXT);
+    let run = |context: &str| {
+        said(&leash(
+            &d,
+            &[
+                "run",
+                "main.leash",
+                "--workflow",
+                "whole",
+                "--as",
+                "owner",
+                "--input",
+                "{\"n\":1}",
+                "--context",
+                context,
+            ],
+        ))
+    };
+    let good = run("{\"quota\":2,\"plan\":\"free\"}");
+    assert!(good.contains("free 3 -"), "{good}");
+    let bad = run("{\"quota\":\"two\",\"plan\":\"free\"}");
+    assert!(bad.contains("quota") && bad.contains("Int"), "{bad}");
+    let none = run("{\"plan\":\"free\"}");
+    assert!(none.contains("quota"), "{none}");
+}
+
+// ---- a condition on a task
+
+const PACK: &str = r#"
+use roles { owner }
+
+type Order { id: Text  lines: List<Text>  note: Text? }
+
+notes desk { free: Int = 0 }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow pack(order: Order) -> Text {
+  agent: clerk
+  task greet -> card: Text? {
+    require order.note != none else skip
+    goal: "Write a card from {order.note.upper}"
+    ensure card.exists
+  }
+  task list -> out: Text {
+    require order.lines.len > 0 else "order {order.id} is empty"
+    require desk.free > 0 else wait timeout 3d
+    goal: "Pack {order.lines.join(", ")}"
+    ensure out.words > 0
+  }
+  return "{card ?? "no card"} / {out}"
+}
+
+workflow open() -> Int {
+  note desk.free += 1
+  return desk.free
+}
+
+test "no note: no card, no model asked" {
+  given desk.free = 1
+  task list returns "packed"
+  run pack(order: Order { id: "o1", lines: ["a"], note: none }) as owner
+  expect result == "no card / packed"
+}
+test "all of it" {
+  given desk.free = 1
+  task greet returns "Hello"
+  task list returns "packed"
+  run pack(order: Order { id: "o1", lines: ["a"], note: "hi" }) as owner
+  expect result == "Hello / packed"
+}
+test "empty" {
+  given desk.free = 1
+  run pack(order: Order { id: "o1", lines: [], note: none }) as owner
+  expect failed "order o1 is empty"
+}
+test "waits" {
+  run pack(order: Order { id: "o1", lines: ["a"], note: none }) as owner
+  expect waiting
+}
+test "too long" {
+  run pack(order: Order { id: "o1", lines: ["a"], note: none }) as owner
+  later 4d
+  expect failed "did not hold within 3d"
+}
+"#;
+
+#[test]
+fn a_task_says_what_must_hold_before_it() {
+    all_pass(PACK);
+    // What is asked is known inside the task, and nowhere else.
+    refused(
+        &PACK.replace(
+            "return \"{card ??",
+            "say order.note.upper  return \"{card ??",
+        ),
+        "may be none",
+    );
+    // One that may be left out gives nothing then.
+    refused(
+        &PACK.replace("card: Text?", "card: Text"),
+        "make its type `Text?`",
+    );
+    refused(
+        &PACK.replace("order.lines.len > 0 else", "order.lines.len else"),
+        "true or false",
+    );
+}
+
+/// A stand-in for a model: hands in `packed`, and counts what it was asked.
+fn model() -> (u16, Arc<AtomicUsize>) {
+    let at = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = at.local_addr().unwrap().port();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in at.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let (mut line, mut length) = (String::new(), 0);
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            count.fetch_add(1, Ordering::SeqCst);
+            let said = json!({"out": "packed"}).to_string();
+            let reply = json!({"content": [{"type": "text", "text": said}],
+                "stop_reason": "end_turn", "usage": {"input_tokens": 9, "output_tokens": 4}})
+            .to_string();
+            let _ = write!(
+                &stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    (port, asked)
+}
+
+/// Under a server the run waits and asks no model; it goes on as soon as the
+/// condition holds, also when the server was another one meanwhile.
+#[test]
+fn a_task_waits_for_its_condition_and_asks_no_model_until_then() {
+    let (port, asked) = model();
+    let src = PACK.replace(
+        "model: \"claude-haiku-5-5\"",
+        &format!("model: \"m\"  url: \"http://127.0.0.1:{port}\"  key: K"),
+    );
+    let d = folder("waits", &src);
+    let order = json!({"order": {"id": "o1", "lines": ["a"], "note": null}});
+    let first = serve(&d);
+    let run = first.begin("pack", order, "owner", "o");
+    let waits = |s: &Served| {
+        let (_, l) = s.ask("GET", &format!("/runs/{run}?as=owner"), None);
+        l["state"] == "waiting"
+    };
+    until(|| waits(&first), || journals(&d));
+    drop(first);
+    let second = serve(&d);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(waits(&second), "{}", journals(&d));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    second.begin("open", json!({}), "owner", "o");
+    assert_eq!(second.output(&run), "no card / packed", "{}", journals(&d));
+    // The one that was left out asked nothing.
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+// ---- a run that begins because something changed
+
+const SHOP: &str = r#"
+use roles { owner, clerk }
+notes shop { mugs: Int = 5, bowls: Int = 5 }
+type Customer { id: Text  tier: Text }
+memory customers: Customer by id
+queue jobs: Job by id
+type Job { id: Text }
+
+team { goal: "x"  metric margin: Int = 50 }
+
+workflow set_mugs(to: Int) -> Int { note shop.mugs = to  return shop.mugs }
+workflow set_bowls(to: Int) -> Int { note shop.bowls = to  return shop.bowls }
+workflow margins(to: Int) -> Int { post margin = to  return margin }
+workflow write(id: Text, tier: Text) -> Text { remember customers(id) { tier: tier }  return tier }
+workflow add(id: Text) -> Text { let j = Job { id: id }  add jobs j  return id }
+
+workflow restock() -> Text {
+  when shop.mugs < 3 as owner
+  return "ordered at {shop.mugs}"
+}
+workflow tell(now: Int) -> Text {
+  on change shop.mugs as clerk
+  return "mugs {now}"
+}
+workflow alarm() -> Text {
+  when margin > 85 || shop.bowls == 0 as owner
+  return "alarm"
+}
+workflow greet(who: Customer) -> Text {
+  on change customers as clerk
+  return "hello {who.id} {who.tier}"
+}
+workflow busy() -> Text {
+  when jobs.figures().ready > 1 as owner
+  return "busy"
+}
+
+test "falls under" {
+  run set_mugs(to: 2) as owner
+  expect begun restock 1 times
+  expect begun tell(now: 2) 1 times
+  expect begun alarm 0 times
+  run set_mugs(to: 1) as owner
+  expect begun restock 0 times
+  expect begun tell(now: 1) 1 times
+  run set_mugs(to: 4) as owner
+  expect begun restock 0 times
+  run set_mugs(to: 0) as owner
+  expect begun restock 1 times
+}
+test "as given it is nothing new" {
+  given shop.mugs = 1
+  run set_mugs(to: 2) as owner
+  expect begun restock 0 times
+  expect begun tell(now: 2)
+}
+test "a figure" {
+  run margins(to: 90) as owner
+  expect begun alarm 1 times
+  run set_bowls(to: 0) as owner
+  expect begun alarm 0 times
+}
+test "a record" {
+  run write(id: "ana", tier: "gold") as owner
+  expect begun greet(who: Customer { id: "ana", tier: "gold" }) 1 times
+}
+test "a queue" {
+  run add(id: "a") as owner
+  expect begun busy 0 times
+  run add(id: "b") as owner
+  expect begun busy 1 times
+}
+"#;
+
+#[test]
+fn a_run_begins_when_what_is_kept_changes() {
+    all_pass(SHOP);
+}
+
+#[test]
+fn what_may_begin_a_run_is_checked() {
+    let of = |settings: &str, inputs: &str| {
+        format!(
+            r#"
+use roles {{ owner, clerk }}
+notes shop {{ mugs: Int = 5 }}
+type Customer {{ id: Text  tier: Text }}
+memory customers: Customer by id
+workflow a({inputs}) -> Text {{
+  {settings}
+  return "a"
+}}
+"#
+        )
+    };
+    accepted(&of("when shop.mugs < 3 as owner", ""));
+    accepted(&of("when shop.mugs < 3 as owner", "x: Int = 2"));
+    accepted(&of("on change shop.mugs as owner", ""));
+    accepted(&of("on change shop.mugs as owner", "n: Int, more: Int = 1"));
+    accepted(&of("on change customers as clerk", "c: Customer"));
+    refused(
+        &of("when shop.mugs < 3 as owner", "x: Int"),
+        "needs a default",
+    );
+    refused(&of("when 1 < 3 as owner", ""), "nothing it reads changes");
+    refused(&of("when shop.mugs as owner", ""), "true or false");
+    refused(&of("when shop.mugs < 3 as nobody", ""), "not declared");
+    refused(&of("when shop.mugs < 3", ""), "as whom");
+    refused(&of("when x < 3 as owner", "x: Int"), "is an input of a run");
+    refused(
+        &of("on change shop.mugs as clerk", "n: Text"),
+        "what changed",
+    );
+    refused(
+        &of("on change customers as clerk", "c: Customer, n: Int"),
+        "needs a default",
+    );
+    refused(
+        &of(
+            "access { run: [owner] }\n  on change shop.mugs as clerk",
+            "",
+        ),
+        "may not run",
+    );
+    refused(
+        &of("notes { left: Int = 0 }\n  when left > 3 as owner", ""),
+        "a note of `a` itself",
+    );
+}
+
+/// What goes round for ever is refused; what puts right what it waits for is
+/// not, and has an end all the same.
+#[test]
+fn runs_that_begin_one_another_by_what_they_change_have_an_end() {
+    let round = r#"
+use roles { owner }
+notes shop { mugs: Int = 5, bowls: Int = 5 }
+workflow a(n: Int) -> Text {
+  on change shop.mugs as owner
+  if n > 0 { note shop.bowls = n - 1 }
+  return "a"
+}
+workflow b(n: Int) -> Text {
+  on change shop.bowls as owner
+  if n > 0 { note shop.mugs = n - 1 }
+  return "b"
+}
+"#;
+    refused(round, "begins itself by what it changes");
+    accepted(&round.replacen("as owner", "as owner\n  depth: 4", 1));
+    // Another note of the same set is not what it is told of.
+    accepted(
+        &round
+            .replace("note shop.mugs = n - 1", "note shop.bowls = 1")
+            .replacen("on change shop.bowls", "on change shop.mugs", 1),
+    );
+    let d = folder(
+        "rounds",
+        r#"
+use roles { owner }
+notes shop { sold: Int = 0 }
+workflow silly() -> Int {
+  when shop.sold > 3 as owner
+  note shop.sold = 0
+  note shop.sold = 10
+  return 1
+}
+workflow start() -> Int { note shop.sold = 9  return 1 }
+"#,
+    );
+    let o = leash(
+        &d,
+        &[
+            "run",
+            "main.leash",
+            "--workflow",
+            "start",
+            "--as",
+            "owner",
+            "--runs",
+            "runs",
+        ],
+    );
+    assert!(o.status.success(), "{}", said(&o));
+    let last = |all: &str| all.contains("is not played once more: 32 of it");
+    until(|| last(&journals(&d)), || journals(&d));
+}
+
+fn journals(d: &Path) -> String {
+    let all = std::fs::read_dir(d.join("runs")).into_iter().flatten();
+    let all = all.flatten().map(|f| f.path());
+    all.filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+        .collect()
+}
+
+fn until(ok: impl Fn() -> bool, said: impl Fn() -> String) {
+    let from = Instant::now();
+    while !ok() {
+        assert!(from.elapsed() < Duration::from_secs(60), "{}", said());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The runs of one workflow in a folder, and what each gave.
+fn gave(d: &Path, workflow: &str) -> Vec<String> {
+    let all = std::fs::read_dir(d.join("runs")).into_iter().flatten();
+    let mut out = vec![];
+    for f in all.flatten().map(|f| f.path()) {
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let line = |kind: &str| {
+            let at = format!("\"kind\":\"{kind}\"");
+            let l = text.lines().find(|l| l.contains(&at))?;
+            serde_json::from_str::<Value>(l).ok()
+        };
+        let (Some(from), Some(end)) = (line("run.started"), line("run.done")) else {
+            continue;
+        };
+        if from["data"]["workflow"] == workflow {
+            out.push(end["data"]["output"].as_str().unwrap_or("").to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A write of a run, of a person with nobody there, and of a person while a
+/// server runs: each begins it, and each once.
+#[test]
+fn whoever_writes_it_the_run_begins_once() {
+    let d = folder("whoever", SHOP);
+    let set = |to: &str| {
+        let o = leash(
+            &d,
+            &["notes", ".", "shop", "set", "mugs", to, "--runs", "runs"],
+        );
+        assert!(o.status.success(), "{}", said(&o));
+    };
+    let o = leash(
+        &d,
+        &[
+            "run",
+            "main.leash",
+            "--workflow",
+            "set_mugs",
+            "--input",
+            "{\"to\":2}",
+            "--as",
+            "owner",
+            "--runs",
+            "runs",
+        ],
+    );
+    assert!(o.status.success(), "{}", said(&o));
+    until(|| gave(&d, "restock").len() == 1, || journals(&d));
+    until(|| gave(&d, "tell").len() == 1, || journals(&d));
+    // Nobody is there: whoever ticks sees it.
+    set("6");
+    let o = leash(&d, &["tick", ".", "--runs", "runs"]);
+    assert!(said(&o).contains("tell"), "{}", said(&o));
+    set("1");
+    let o = leash(&d, &["tick", ".", "--runs", "runs"]);
+    assert!(said(&o).contains("restock"), "{}", said(&o));
+    let o = leash(&d, &["tick", ".", "--runs", "runs"]);
+    assert!(said(&o).contains("nothing to begin"), "{}", said(&o));
+    until(|| gave(&d, "restock").len() == 2, || journals(&d));
+    let s = serve(&d);
+    let (_, l) = s.ask("GET", "/listeners?as=owner", None);
+    assert_eq!(l["changes"][0]["on"], "when shop.mugs < 3", "{l}");
+    set("0");
+    until(|| gave(&d, "tell").len() == 4, || journals(&d));
+    set("8");
+    until(|| gave(&d, "tell").len() == 5, || journals(&d));
+    set("2");
+    until(|| gave(&d, "restock").len() == 3, || journals(&d));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(gave(&d, "restock").len(), 3);
+}
+
+/// A run stopped between the record it wrote and telling of it tells of it
+/// when it goes on.
+#[test]
+fn a_record_written_before_a_stop_is_told_of_after_it() {
+    let d = folder("stopped", SHOP);
+    let run = |more: &[&str]| {
+        let mut args = vec![
+            "run",
+            "main.leash",
+            "--workflow",
+            "write",
+            "--input",
+            "{\"id\":\"ana\",\"tier\":\"gold\"}",
+            "--as",
+            "owner",
+            "--journal",
+            "runs/w.jsonl",
+        ];
+        args.extend(more);
+        leash(&d, &args)
+    };
+    assert!(run(&[]).status.success());
+    until(|| gave(&d, "greet") == ["hello ana gold"], || journals(&d));
+    // As it stood when the process died, and the run it begins never begun.
+    let at = d.join("runs/w.jsonl");
+    let text = std::fs::read_to_string(&at).unwrap();
+    let cut: Vec<&str> = text
+        .lines()
+        .take_while(|l| !l.contains("\"when.began\""))
+        .collect();
+    assert!(cut.last().unwrap().contains("memory.written"));
+    std::fs::write(&at, cut.join("\n") + "\n").unwrap();
+    for f in std::fs::read_dir(d.join("runs")).unwrap().flatten() {
+        if f.file_name().to_string_lossy().contains("greet") {
+            std::fs::remove_file(f.path()).unwrap();
+        }
+    }
+    let o = run(&[]);
+    assert!(o.status.success(), "{}", said(&o));
+    until(|| gave(&d, "greet") == ["hello ana gold"], || journals(&d));
+    // Told once: a run that is over is played again and begins nothing.
+    assert!(run(&[]).status.success());
+    let told = std::fs::read_to_string(&at).unwrap();
+    assert_eq!(told.matches("\"when.began\"").count(), 1);
+}
+
+/// What someone outside wrote is still theirs in the run it begins.
+#[test]
+fn what_changed_keeps_its_mark() {
+    let of = |mark: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+notes shop {{ word: Text{mark} = "" }}
+tools web {{
+  tool post_note(text: Text) -> Text acts "Posts a note."
+}}
+workflow a(w: Text) -> Text {{
+  on change shop.word as owner
+  call post_note(text: w) -> r: Text
+  return r
+}}
+"#
+        )
+    };
+    refused(&of(" untrusted"), "note `shop.word`, marked untrusted");
+    accepted(&of(""));
+}

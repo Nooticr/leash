@@ -361,6 +361,9 @@ fn steps_act(
                 crate::ast::KeepOp::Stop { workflow, .. } => {
                     Some(format!("it stops a run of `{workflow}`"))
                 }
+                crate::ast::KeepOp::StopEvery { workflow, .. } => {
+                    Some(format!("it stops every run of `{workflow}`"))
+                }
                 crate::ast::KeepOp::Tell { workflow, .. } => {
                     Some(format!("it speaks to the agents of a run of `{workflow}`"))
                 }

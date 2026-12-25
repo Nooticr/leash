@@ -503,8 +503,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     for (h, line) in gates {
         let line = &line;
         if let Hook::Gate(_, cond, src) = h {
-            let mut globals: HashMap<String, Ty> =
-                f.context.iter().map(|c| (c.clone(), None)).collect();
+            let mut globals: HashMap<String, Ty> = context_of(f);
             globals.extend(
                 crate::policy_scope::hours_in(cond)
                     .into_iter()
@@ -727,8 +726,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     }
     for w in &f.workflows {
         ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
-        let mut globals: HashMap<String, Ty> =
-            f.context.iter().map(|c| (c.clone(), None)).collect();
+        let mut globals: HashMap<String, Ty> = context_of(f);
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(x.ty()))));
         globals.insert("today".into(), Some(Type::Text));
         globals.insert("started".into(), Some(Type::Text));
@@ -787,6 +785,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     &format!("`{name}`, given by the schedule of `{}`,", w.name),
                 );
             }
+        }
+        for l in &w.body.when_listens {
+            t.when_listen(w, l, &scopes);
         }
         for p in &w.params {
             if let Some(d) = &p.default {
@@ -893,7 +894,12 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                     }
                     read(e, test.line, &mut t)
                 }
-                TestStep::Given(_, e) => read(e, test.line, &mut t),
+                TestStep::Given(n, e) => {
+                    if let Some(ty) = f.context_type(n) {
+                        t.mix_for(e, ty);
+                    }
+                    read(e, test.line, &mut t)
+                }
                 TestStep::Tool(n, says, _) => {
                     let gives = tool_of(f, n).and_then(|c| c.output.clone());
                     for s in says {
@@ -6052,7 +6058,7 @@ impl<'a> Typer<'a> {
         }
         let out = plain(&t.out_type);
         // Gone on without where it fails, its value may be none.
-        let skips = t.on_fail.as_deref().is_some_and(crate::failure::skips);
+        let skips = t.may_be_left();
         let hands_in = |want: &Type, word: &str| {
             let maybe = matches!(out, Type::Optional(t) if skips && **t == *want);
             (out != want && !maybe).then(|| {
@@ -6374,6 +6380,76 @@ impl<'a> Typer<'a> {
         bind(scopes, name, Self::yielded(types), mixed);
     }
 
+    /// `when desk.free < 3 as owner`, `on change desk.free as owner`: what
+    /// stands there, and what the run it begins is given.
+    fn when_listen(&mut self, w: &Workflow, l: &crate::ast::WhenListen, scopes: &Scopes) {
+        let said = format!("`{} {}`", l.word(), l.src);
+        let ty = match l.memory(self.f) {
+            Some(m) => Some(m.ty.clone()),
+            None => {
+                let mut inner = scopes.clone();
+                inner.push(HashMap::new());
+                for q in &l.looks {
+                    let of = match &q.key {
+                        Some(key) => {
+                            self.queue_key(&q.queue, key, scopes, l.line);
+                            crate::ast::ITEM_STATUS
+                        }
+                        None => crate::ast::FIGURES,
+                    };
+                    bind(&mut inner, &q.bind, Some(Type::Named(of.into())), None);
+                }
+                self.expr(&l.on, &inner, &mut vec![], l.line)
+            }
+        };
+        if l.holds {
+            self.boolean(&ty, l.line, &said);
+        }
+        for (i, p) in w.params.iter().enumerate() {
+            match (&ty, i == 0 && !l.holds) {
+                (Some(ty), true) if p.default.is_none() || p.ty == *ty => {
+                    if p.ty != *ty {
+                        let (is, wants) =
+                            (crate::expr::type_name(ty), crate::expr::type_name(&p.ty));
+                        self.err(l.line, format!("{said}: the first input of `{}` is given what changed, which is of type `{is}`, and `{}` is `{wants}`", w.name, p.name));
+                    }
+                }
+                (None, true) => {}
+                _ if p.default.is_none() => {
+                    let given = match l.holds {
+                        true => "a run it begins is given no inputs",
+                        false => "a run it begins is given what changed and nothing else",
+                    };
+                    self.err(l.line, format!("{said}: {given}, so `{}` of `{}` needs a default. The run reads what it needs itself", p.name, w.name));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `require note != none` in a task: true or false, and past it known.
+    fn holds_past(&mut self, on: &Expr, src: &str, line: usize, scopes: &mut Scopes) {
+        let got = self.expr(on, scopes, &mut vec![], line);
+        self.boolean(&got, line, &format!("`require {src}`"));
+        let known = self.known(on, true, scopes, &[]);
+        if let Some(here) = scopes.last_mut() {
+            here.extend(known);
+        }
+    }
+
+    /// What a task requires that fails the step, or that is waited for.
+    fn needs(&mut self, needs: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
+        for s in needs {
+            match s {
+                Step::Ensure(Ensure::Expr(on, src, says), line, ..) => {
+                    self.holds_past(on, src, *line, scopes);
+                    self.parts(says.as_deref().unwrap_or(&[]), scopes, *line);
+                }
+                s => self.step(s, scopes, out, wf),
+            }
+        }
+    }
+
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
             self.wf = wf.to_string();
@@ -6451,6 +6527,16 @@ impl<'a> Typer<'a> {
                 if let Some(places) = self.stands.get_mut(&t.name) {
                     places.insert(t as *const Task as usize, scopes.clone());
                 }
+                // What its `require`s ask is known to hold inside it, and
+                // there alone.
+                scopes.push(HashMap::new());
+                let mut from = 0;
+                for u in &t.unless {
+                    self.needs(&t.needs[from..u.after], scopes, out, wf);
+                    from = u.after;
+                    self.holds_past(&u.on, &u.src, u.line, scopes);
+                }
+                self.needs(&t.needs[from..], scopes, out, wf);
                 if let Some(by) = &t.by {
                     self.agent_ref(by, scopes);
                 }
@@ -6550,6 +6636,7 @@ impl<'a> Typer<'a> {
                 if kept_pushed {
                     scopes.pop();
                 }
+                scopes.pop();
                 bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
             }
             Step::Workflow(w) => {
@@ -7354,6 +7441,17 @@ impl<'a> Typer<'a> {
                             bind(scopes, n, Some(Type::Bool), None);
                         }
                     }
+                    KeepOp::StopEvery {
+                        reason, bind: name, ..
+                    } => {
+                        if let Some(r) = reason {
+                            let got = self.expr(r, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "why the runs are stopped");
+                        }
+                        if let Some(n) = name {
+                            bind(scopes, n, Some(Type::Int), None);
+                        }
+                    }
                     KeepOp::Tell {
                         workflow,
                         which,
@@ -7695,6 +7793,12 @@ fn names_one(f: &File, t: &Type, depth: usize) -> bool {
 }
 
 /// The type of what says which run of a workflow is meant.
+/// What a run is given from outside (`use context`), with the types it has.
+fn context_of(f: &File) -> HashMap<String, Ty> {
+    let one = |c: &String| (c.clone(), f.context_type(c).cloned());
+    f.context.iter().map(one).collect()
+}
+
 fn subject_type(f: &File, workflow: &str, of_runs: &HashMap<String, Type>) -> Option<Type> {
     match &f.workflow(workflow)?.body.one_per {
         Some(_) => of_runs.get(workflow).cloned(),

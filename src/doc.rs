@@ -228,6 +228,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 format!("signal {} as {}", l.signal, l.role),
             ));
         }
+        for l in &w.body.when_listens {
+            let said = match l.holds {
+                true => format!("when {} as {}", l.src, l.role),
+                false => format!("a change of {} as {}", l.src, l.role),
+            };
+            it.facts.push(("begins on".into(), said));
+        }
         // Whom a signal it hears comes from, outside the program.
         for h in &f.webhooks {
             for l in &h.lines {
@@ -364,6 +371,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         named_in(&s.ty, &mut items[at].uses);
         if let Some(p) = &s.priority {
             items[at].facts.push(("priority".into(), p.clone()));
+        }
+        if let Some(k) = &s.kept {
+            items[at].facts.push(("kept".into(), k.clone()));
         }
     }
     for l in &f.locks {

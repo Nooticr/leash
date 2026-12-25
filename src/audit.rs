@@ -342,6 +342,11 @@ impl Walker<'_> {
             match s {
                 Step::Task(t) => {
                     let a = format!("{addr}.{}{idx}", t.num);
+                    let left = self.at.contains_key(&(a.clone(), "task.done".to_string()))
+                        && !t.unless.is_empty();
+                    if !left {
+                        after = self.steps(&t.needs, addr, idx, after);
+                    }
                     after = self.step(&a, &t.name, "task.done", after).unwrap_or(after);
                 }
                 Step::Ask(k) => {

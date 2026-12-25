@@ -912,7 +912,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let value = self.or_blank(value, &w.name, key);
             let version = d["version"].as_u64().unwrap_or(0);
             let mut seen = self.kept_seen.lock().unwrap();
-            seen.insert(slot(key), (version, value));
+            seen.insert(slot(key), (version, value.clone()));
+            drop(seen);
+            self.wrote_record(a, p, &w.name, &value, 0);
             return Ok(());
         }
         self.stop_here()?;
@@ -999,8 +1001,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let d =
             json!({"memory": w.name, "key": key, "kind": kind, "value": value, "version": version});
         self.emit(a, p, "memory.written", 0, d);
-        let mut seen = self.kept_seen.lock().unwrap();
-        seen.insert(slot(&key), (version, value));
+        self.kept_seen
+            .lock()
+            .unwrap()
+            .insert(slot(&key), (version, value.clone()));
+        self.wrote_record(a, p, &w.name, &value, 0);
         Ok(())
     }
 
@@ -1073,6 +1078,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 wrote[i] = Some(json!({"data": d}));
                 self.emit(a, p, "memory.written", i as u32, d);
             }
+        }
+        for (i, prop) in proposals.iter().enumerate() {
+            self.wrote_record(a, p, &of(prop, "memory"), &prop["value"], i);
         }
         let mut seen = self.kept_seen.lock().unwrap();
         for (prop, e) in proposals.iter().zip(wrote.iter().flatten()) {

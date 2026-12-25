@@ -375,6 +375,16 @@ fn steps(
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
                 }
+                for u in &t.unless {
+                    extra.push_str(&format!(" skipped unless {}", u.src));
+                }
+                for s in &t.needs {
+                    extra.push_str(&match s {
+                        Step::Ensure(e, ..) => format!(" require {}", e.src()),
+                        Step::WaitHeld(w) => format!(" waits until {}", w.cond_src),
+                        _ => String::new(),
+                    });
+                }
                 let mut n = Node::new(at(t.num), &t.name, "task", "task    ", extra, depth, t.line)
                     .with(
                         "agent",
@@ -901,7 +911,7 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
             | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
             | "now.read" | "events.counted" | "random.drawn" | "turn.given" | "least.given"
             | "worked.counted" | "run.named" | "version.read" | "branch.stopped" | "env.read"
-            | "run.shown" | "run.looked" | "run.stopped" | "run.spoken" => "done",
+            | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped" | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

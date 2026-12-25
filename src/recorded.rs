@@ -1765,7 +1765,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
     };
     for name in &file.context {
         if let Some(v) = d["context"].get(name) {
-            given(name.clone(), v, None);
+            given(name.clone(), v, file.context_type(name));
         }
     }
     for m in file.team.iter().flat_map(|t| &t.metrics) {
@@ -2214,6 +2214,9 @@ fn happened(file: &File, events: &[Value], given: &[String]) -> Vec<String> {
                 format!("expect begun {name}")
             }
             "signal.emitted" => format!("expect emitted {}", text(&e["data"]["signal"])),
+            "when.began" if e["data"]["run"].is_string() => {
+                format!("expect begun {}", text(&e["data"]["workflow"]))
+            }
             "handler.called" => format!("expect called {}", text(&e["data"]["handler"])),
             "run.stopped" | "run.spoken" if e["data"]["heard"] == true => {
                 let d = &e["data"];

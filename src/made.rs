@@ -302,7 +302,8 @@ impl Walk<'_> {
                     .into(),
             );
         }
-        if !b.listens.is_empty() || !b.ready_listens.is_empty() {
+        let listens = !b.listens.is_empty() || !b.ready_listens.is_empty();
+        if listens || !b.when_listens.is_empty() {
             self.err(line, "a workflow written by an agent is played inside this run: no signal or queue begins it".into());
         }
         if !b.exposes.is_empty() || !b.routes.is_empty() {
@@ -342,6 +343,7 @@ impl Walk<'_> {
         for s in steps {
             match s {
                 Step::Task(t) => {
+                    self.steps(&t.needs);
                     if let Some(r) = &t.by {
                         self.agent(r, t.line);
                     }
@@ -399,6 +401,7 @@ impl Walk<'_> {
                         crate::ast::KeepOp::Show { .. } => "a workflow written by an agent shows nothing of its own: the run it is played in does",
                         crate::ast::KeepOp::Stand { .. }
                         | crate::ast::KeepOp::Stop { .. }
+                        | crate::ast::KeepOp::StopEvery { .. }
                         | crate::ast::KeepOp::Tell { .. } => "a workflow written by an agent neither looks at other runs, nor stops or speaks to them",
                         _ => "a workflow written by an agent keeps nothing beyond the run: no notes or queues",
                     }

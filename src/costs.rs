@@ -196,6 +196,7 @@ fn plan_steps(program: &Program) -> HashMap<(String, String), (String, &'static 
             match s {
                 Step::Task(t) => {
                     out.insert((root.into(), at(t.num)), (t.name.clone(), "task", t.line));
+                    steps(p, &t.needs, addr, root, out, depth);
                 }
                 Step::Workflow(w) => workflow(p, w, &at(w.num), root, out, depth),
                 Step::Run(r) if r.background => {

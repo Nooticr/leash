@@ -339,6 +339,7 @@ impl<'a> Marker<'a> {
                 Step::Task(t) => {
                     let a = num(t.num);
                     self.mark(key(t, STEP), self.ix.at.contains(&a));
+                    self.steps(&t.needs, addr, entered, looped);
                     let failed = ["task.attempt_failed", "task.failed", "task.escalated"]
                         .iter()
                         .any(|k| self.ix.has(&a, k));
@@ -567,6 +568,7 @@ impl<'a> Lister<'a, '_> {
         for s in list {
             match s {
                 Step::Task(t) => {
+                    self.steps(&t.needs, policy, in_loop);
                     self.push(key(t, STEP), false, format!("task `{}`", t.name), t.line);
                     let agent = match &t.by {
                         Some(r) if !r.handed => Some(r.name.clone()),

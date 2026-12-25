@@ -2118,6 +2118,13 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
         };
         return format!("`begin again`, in the place of run {}{first}", text("run"));
     }
+    if o.contains_key("when") {
+        let by = match text("run") {
+            "" => String::new(),
+            run => format!(", by run {run}"),
+        };
+        return format!("{}{by}", text("when"));
+    }
     let what = if o.contains_key("signal") {
         format!("signal {}", text("signal"))
     } else {
@@ -2793,7 +2800,9 @@ fn emit_into(
         }
     }
     if got.nobody() && !got.duplicate {
-        println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days, for a run already begun that comes to wait for it");
+        let kept = program.file.signal(signal).and_then(|s| s.kept.clone());
+        let kept = kept.unwrap_or_else(|| "7 days".into());
+        println!("signal {signal}: nobody listens and no run waits for it now; it is kept for {}, for a run already begun that comes to wait for it", kept);
     }
     for req in &got.begun {
         // A signal received before began its runs then: said once, and not
@@ -2821,9 +2830,16 @@ fn tick_now(
     runs: &std::path::Path,
     env_file: Option<&String>,
 ) -> Result<Vec<String>, String> {
-    leash::events::tick(program, runs, leash::inbox::now_ms(), &|req| {
-        begin_process(path, runs, env_file, req)
-    })
+    let now = leash::inbox::now_ms();
+    let begin = |req: &leash::runtime::Spawn| begin_process(path, runs, env_file, req);
+    let mut begun = leash::events::tick(program, runs, now, &begin)?;
+    let board = leash::board::FileBoard(runs.join("board.json"));
+    for d in leash::when::look(&program.file, &board, leash::when::Wrote::Any, now, false)? {
+        begin(&d.request())?;
+        leash::when::begun(&board, &d)?;
+        begun.push(d.run);
+    }
+    Ok(begun)
 }
 
 /// `leash tick <program>`: looks at the signals that are gathered, and begins

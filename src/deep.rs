@@ -28,6 +28,8 @@ struct Leads {
     begun: Vec<String>,
     /// Begun by a signal it says.
     told: Vec<String>,
+    /// Begun because it changes what they are told of (`on change`).
+    changes: Vec<String>,
     /// Begun by several of the signals it says, gathered.
     gathers: Vec<String>,
 }
@@ -54,6 +56,10 @@ fn leads(file: &File) -> HashMap<String, Leads> {
             // What comes after a person's answer is not begun by itself.
             if answered && matches!(s, Step::Emit(_)) {
                 continue;
+            }
+            if !answered {
+                let told = crate::when::told_by(file, s);
+                out.changes.extend(told.iter().map(|w| w.name.clone()));
             }
             match s {
                 Step::Ask(a) if a.timeout.is_none() => answered = true,
@@ -94,6 +100,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
             inside: known(out.inside),
             begun: known(out.begun),
             told: known(out.told),
+            changes: known(out.changes),
             gathers: known(out.gathers),
         };
         (w.name.clone(), leads)
@@ -183,24 +190,26 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
     let all = |n: &str| -> Vec<&String> {
         graph.get(n).map_or(vec![], |l| {
             let counted = l.inside.iter().chain(&l.begun).chain(&l.told);
-            counted.chain(&l.gathers).collect()
+            counted.chain(&l.changes).chain(&l.gathers).collect()
         })
     };
     let counted = |n: &str| -> Vec<&String> {
         graph.get(n).map_or(vec![], |l| {
-            l.inside.iter().chain(&l.begun).chain(&l.told).collect()
+            let runs = l.inside.iter().chain(&l.begun);
+            runs.chain(&l.told).chain(&l.changes).collect()
         })
     };
-    // Whether a ring goes from one of these to the next by a signal.
-    let by_signal = |ring: &[String]| {
+    // Whether a ring goes from one of these to the next by a signal, or by
+    // what it changes.
+    let by = |of: &dyn Fn(&Leads) -> &Vec<String>, ring: &[String]| {
         let told = |a: &String, b: &String| {
             let from = graph.get(a);
-            from.is_some_and(|l| {
-                l.told.contains(b) && !l.inside.contains(b) && !l.begun.contains(b)
-            })
+            from.is_some_and(|l| of(l).contains(b) && !l.inside.contains(b) && !l.begun.contains(b))
         };
         ring.windows(2).any(|p| told(&p[0], &p[1]))
     };
+    let by_signal = |ring: &[String]| by(&|l| &l.told, ring);
+    let by_change = |ring: &[String]| by(&|l| &l.changes, ring);
     // A ring through one that says how deep it goes has an end.
     let unbounded = |n: &str| -> Vec<&String> {
         match bounded(n) {
@@ -226,6 +235,10 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
             )));
         } else if let Some(ring) = way(&unbounded, &w.name, &w.name) {
             out.push((w.line, match by_signal(&ring) {
+                _ if by_change(&ring) => format!(
+                    "workflow `{}` begins itself by what it changes (`on change`): it would never end ({}). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when nothing is written. What only goes on when something is not as it should be is a condition, `when shop.mugs < 3 as owner`",
+                    w.name, ring.join(" -> ")
+                ),
                 true => format!(
                     "workflow `{}` begins itself through a signal: it would never end ({}). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when the signal is not said. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
                     w.name, ring.join(" -> ")
@@ -239,7 +252,7 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
         if let Some((_, line)) = w.body.depth {
             if way(&counted, &w.name, &w.name).is_none() {
                 out.push((line, format!(
-                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, `spawn {}(...)`, among the `tools` of its own agent, or by a signal it says)",
+                    "`depth` is how many of a workflow may stand inside one another, and `{}` never runs itself (`run {}(...)`, `spawn {}(...)`, among the `tools` of its own agent, by a signal it says, or by what it changes)",
                     w.name, w.name, w.name
                 )));
             }
@@ -291,7 +304,7 @@ fn before(line: &Value, name: &str) -> usize {
 /// Whether one more of this workflow may be played, or begun, at a path of a
 /// run begun by such a line, and why not.
 pub fn may(wf: &Workflow, path: &str, line: &Value) -> Result<(), String> {
-    let Some((most, _)) = wf.body.depth else {
+    let Some(most) = crate::when::most(wf) else {
         return Ok(());
     };
     let earlier = before(line, &wf.name);
@@ -302,8 +315,12 @@ pub fn may(wf: &Workflow, path: &str, line: &Value) -> Result<(), String> {
         0 => "stand inside one another",
         _ => "began one another",
     };
+    let said = match wf.body.depth {
+        Some(_) => format!("`depth: {most}`"),
+        None => "`depth` among its settings says another number".into(),
+    };
     Err(format!(
-        "`{}` is not played once more: {most} of it {how} already, the most it may (`depth: {most}`)",
+        "`{}` is not played once more: {most} of it {how} already, the most it may ({said})",
         wf.name
     ))
 }
@@ -312,7 +329,8 @@ pub fn may(wf: &Workflow, path: &str, line: &Value) -> Result<(), String> {
 /// are of each workflow that says its `depth`. None where there is no such.
 pub fn line(file: &File, path: &str, line: &Value) -> Option<Value> {
     let mut out = serde_json::Map::new();
-    for w in file.workflows.iter().filter(|w| w.body.depth.is_some()) {
+    let counted = |w: &&Workflow| crate::when::most(w).is_some();
+    for w in file.workflows.iter().filter(counted) {
         let n = before(line, &w.name) + standing(path, &w.name);
         if n > 0 {
             out.insert(w.name.clone(), n.into());

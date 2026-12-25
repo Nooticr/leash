@@ -723,7 +723,18 @@ impl Body {
         for r in &mut self.requires {
             out.extend([&mut r.on, &mut r.says]);
         }
+        for l in &mut self.when_listens {
+            out.push(&mut l.on);
+            out.extend(l.looks.iter_mut().filter_map(|q| q.key.as_mut()));
+        }
         out
+    }
+}
+
+impl Task {
+    /// Whether the run may go on without it, its value `none` then.
+    pub fn may_be_left(&self) -> bool {
+        !self.unless.is_empty() || self.on_fail.as_deref().is_some_and(crate::failure::skips)
     }
 }
 
@@ -741,6 +752,7 @@ impl Step {
                     parts_mut(parts, &mut out);
                 }
                 parts_mut(&mut t.goal, &mut out);
+                out.extend(t.unless.iter_mut().map(|u| &mut u.on));
                 out.extend(t.history.iter_mut().map(|(e, _)| e));
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
                 let limits = t.within.iter_mut().chain(&mut t.quiet);
@@ -892,6 +904,7 @@ impl Step {
                     out.push(which);
                     out.extend(reason.iter_mut());
                 }
+                KeepOp::StopEvery { reason, .. } => out.extend(reason.iter_mut()),
                 KeepOp::Tell { which, text, .. } => out.extend([which, text]),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
@@ -933,6 +946,7 @@ impl Step {
             Step::Race(r) => r.ways.iter_mut().collect(),
             Step::Hold(h) => std::iter::once(&mut h.steps).chain(&mut h.els).collect(),
             Step::Undo(u) => vec![&mut u.steps],
+            Step::Task(t) if !t.needs.is_empty() => vec![&mut t.needs],
             _ => vec![],
         }
     }
@@ -1142,6 +1156,7 @@ pub struct Body {
     /// `on ready fixes as ops`: a run begins when work carried in that queue
     /// is ready.
     pub ready_listens: Vec<ReadyListen>,
+    pub when_listens: Vec<WhenListen>,
     /// `one per user`: one run at a time lives for each value of it.
     pub one_per: Option<OnePer>,
     /// `require n > 0 else "..."`: what its inputs must meet for a run to
@@ -1167,6 +1182,17 @@ pub struct Body {
 pub struct OnePer {
     pub on: Expr,
     pub src: String,
+    pub line: usize,
+}
+
+/// `require lines.any else skip`, in a task: with this not so, the run goes on
+/// without it, and what it would have made is `none`.
+#[derive(Debug, Clone)]
+pub struct Unless {
+    pub on: Expr,
+    pub src: String,
+    /// How many of the task's `needs` stand before it.
+    pub after: usize,
     pub line: usize,
 }
 
@@ -1463,7 +1489,17 @@ pub struct SignalDecl {
     /// `signal site_down: Alert priority urgent`: what `received.priority`
     /// reads for a signal of this name (`normal` if not said).
     pub priority: Option<String>,
+    /// `kept 30d`: how long one that nobody has taken is kept (else 7 days).
+    pub kept: Option<String>,
     pub line: usize,
+}
+
+impl SignalDecl {
+    /// How long one is kept, in ms.
+    pub fn kept_ms(&self) -> u64 {
+        let said = self.kept.as_deref().and_then(crate::expr::duration_ms);
+        said.map_or(crate::inbox::KEPT_MS, |ms| ms as u64)
+    }
 }
 
 /// `on signal signup_spike as owner`, in a workflow: it begins, as that role,
@@ -2016,6 +2052,37 @@ pub struct ReadyListen {
     pub line: usize,
 }
 
+/// `when desk.free < 3 as owner`, `on change desk.free as owner`, in a
+/// workflow: a run of it begins each time this comes to hold, or changes
+/// (`src/when.rs`).
+#[derive(Debug, Clone)]
+pub struct WhenListen {
+    /// `when`: a condition. Otherwise a value, or the name of a memory.
+    pub holds: bool,
+    pub on: Expr,
+    pub src: String,
+    /// What it reads of a queue: each stands in `on` as a name.
+    pub looks: Vec<QueueRead>,
+    pub role: String,
+    pub line: usize,
+}
+
+impl WhenListen {
+    pub fn word(&self) -> &'static str {
+        match self.holds {
+            true => "when",
+            false => "on change",
+        }
+    }
+    /// `on change customers`: the memory, each record of which tells.
+    pub fn memory<'f>(&self, file: &'f File) -> Option<&'f MemoryDecl> {
+        match &self.on {
+            Expr::Var(n) if !self.holds => file.memory(n),
+            _ => None,
+        }
+    }
+}
+
 /// When a deferred item is ready again.
 #[derive(Debug, Clone)]
 pub enum Until {
@@ -2125,6 +2192,13 @@ pub enum KeepOp {
         reason: Option<Expr>,
         bind: Option<String>,
     },
+    /// `cancel every claim "the office is closed" -> stopped`: each run of
+    /// the workflow that has not ended is told to stop; how many were.
+    StopEvery {
+        workflow: String,
+        reason: Option<Expr>,
+        bind: Option<String>,
+    },
     /// `tell account(user) "Look in France only" -> heard`: a word to the
     /// agents at work in that run.
     Tell {
@@ -2200,7 +2274,11 @@ impl Keep {
     pub fn of_runs(&self) -> bool {
         matches!(
             self.op,
-            KeepOp::Show { .. } | KeepOp::Stand { .. } | KeepOp::Stop { .. } | KeepOp::Tell { .. }
+            KeepOp::Show { .. }
+                | KeepOp::Stand { .. }
+                | KeepOp::Stop { .. }
+                | KeepOp::StopEvery { .. }
+                | KeepOp::Tell { .. }
         )
     }
     /// The event the journal holds when the step has been played.
@@ -2223,6 +2301,7 @@ impl Keep {
             KeepOp::Show { .. } => "run.shown",
             KeepOp::Stand { .. } => "run.looked",
             KeepOp::Stop { .. } => "run.stopped",
+            KeepOp::StopEvery { .. } => "runs.stopped",
             KeepOp::Tell { .. } => "run.spoken",
         }
     }
@@ -2253,6 +2332,7 @@ impl Keep {
             KeepOp::Show { .. } => "show".into(),
             KeepOp::Stand { workflow, .. } => format!("status {workflow}"),
             KeepOp::Stop { workflow, .. } => format!("cancel {workflow}"),
+            KeepOp::StopEvery { workflow, .. } => format!("cancel every {workflow}"),
             KeepOp::Tell { workflow, .. } => format!("tell {workflow}"),
         }
     }
@@ -2277,6 +2357,7 @@ impl Keep {
             KeepOp::Show { .. } => "says how the run stands, for whoever asks",
             KeepOp::Stand { .. } => "reads how another run stands",
             KeepOp::Stop { .. } => "tells another run to stop",
+            KeepOp::StopEvery { .. } => "tells every run of a workflow to stop",
             KeepOp::Tell { .. } => "says something to the agents of another run",
         }
     }
@@ -3026,6 +3107,12 @@ pub struct Fixed {
 
 #[derive(Debug, Clone)]
 pub struct Task {
+    /// `require note != none else "..."`, `else skip`, `else wait timeout 3d`:
+    /// what holds before it begins. Those that fail are an `ensure` here, and
+    /// those that wait a `wait until`; those that leave the task out stand in
+    /// `unless`, each with how many of these it comes after.
+    pub needs: Vec<Step>,
+    pub unless: Vec<Unless>,
     pub name: String,
     pub out_name: String,
     pub out_type: Type,
@@ -4144,6 +4231,7 @@ impl Step {
             Step::Branches(b) => b.list.iter().map(|b| b.steps.as_slice()).collect(),
             Step::Race(r) => r.ways.iter().map(Vec::as_slice).collect(),
             Step::Undo(u) => vec![&u.steps],
+            Step::Task(t) if !t.needs.is_empty() => vec![&t.needs],
             Step::Hold(h) => std::iter::once(&h.steps)
                 .chain(&h.els)
                 .map(Vec::as_slice)
@@ -5925,6 +6013,8 @@ pub struct File {
     /// sorted): the first is who a run started with no `--as` is.
     pub roles_written: Vec<String>,
     pub context: Vec<String>,
+    /// `use context { quota: Int }`: the types of those that have one.
+    pub context_types: Vec<(String, Type, usize)>,
     pub types: Vec<TypeDecl>,
     /// The types made from a type that takes types, as they are written.
     pub applied: Applied,
@@ -6084,6 +6174,11 @@ impl File {
             || self.workflows.iter().any(|w| !w.body.notes.is_empty())
     }
     /// The shared notes of that name.
+    /// The type a value of the run's context is declared with.
+    pub fn context_type(&self, name: &str) -> Option<&Type> {
+        let one = self.context_types.iter().find(|(n, ..)| n == name);
+        one.map(|(_, t, _)| t)
+    }
     pub fn shared(&self, name: &str) -> Option<&SharedNotes> {
         self.shared_notes.iter().find(|s| s.name == name)
     }

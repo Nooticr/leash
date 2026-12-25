@@ -580,6 +580,7 @@ fn review(id: &str, stars: i64, at: u64) -> Signal {
         at,
         nth: 0,
         by: "owner".into(),
+        kept: None,
     }
 }
 

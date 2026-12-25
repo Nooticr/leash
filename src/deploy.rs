@@ -142,6 +142,7 @@ pub fn declare(file: &mut File, sources: &[String]) {
         name: SIGNAL.to_string(),
         ty: Type::Named(TYPE.to_string()),
         priority: None,
+        kept: None,
         line: 0,
     });
 }
