@@ -743,7 +743,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     match e["kind"].as_str().unwrap_or("") {
                         "signal.received" => {
-                            heard.extend(e["data"]["id"].as_str().map(String::from))
+                            heard.extend(e["data"]["id"].as_str().map(String::from));
+                            let with = list(&e["data"]["with"]).filter_map(Value::as_str);
+                            heard.extend(with.map(String::from));
                         }
                         // Given back by a race inside this way already.
                         "race.settled" => {
@@ -1107,10 +1109,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if kind == "signal.received" {
                     let d = &e["data"];
-                    *last = d["id"].as_str().map(|id| {
+                    let came = d["id"].as_str().map(|id| {
                         let n = d["n"].as_u64().unwrap_or(0);
                         (d["at"].as_u64().unwrap_or(0), n, id.to_string())
                     });
+                    // Of those that came together, the last of them.
+                    *last = match d["beside"].is_string() {
+                        true => came.max(last.take()),
+                        false => came,
+                    };
                 }
                 *worked |= !IDLE.contains(&kind);
             }

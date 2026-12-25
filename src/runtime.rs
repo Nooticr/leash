@@ -40,6 +40,8 @@ mod race;
 mod reuse;
 mod room;
 mod rubric;
+mod several;
+use several::received;
 mod stops;
 mod together;
 mod tries;
@@ -5632,6 +5634,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let a = format!("{addr}.{}{idx}", w.num);
                     let p = format!("{path}/{}{idx}", w.out_name);
                     let (within_ms, long) = self.heard_for(w, &a)?;
+                    if !w.and.is_empty() {
+                        self.wait_for_each(w, &a, &p, within_ms, &long)?;
+                        continue;
+                    }
                     let got = self.await_signal(
                         &a,
                         &p,
@@ -16305,7 +16311,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// own without playing the run: the fields its `where` says equal a value
     /// the run has (`reply.thread == tid`), as texts. Anything else is left to
     /// the `where` itself.
-    fn hints(&mut self, cond: Option<&Expr>, bind: &str) -> Value {
+    /// `binds`: the name of the signal, and those of others it is to come
+    /// with, which nobody knows yet.
+    fn hints(&mut self, cond: Option<&Expr>, binds: &[&str]) -> Value {
+        let bind = binds[0];
         fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
             match e {
                 Expr::Binary(l, "&&", r) => {
@@ -16336,7 +16345,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             };
             let mut names = vec![];
             expr::reads(other, &mut vec![], &mut names);
-            if names.iter().any(|n| n == bind) {
+            if names.iter().any(|n| binds.contains(&n.as_str())) {
                 continue;
             }
             if let Some(t) = self
@@ -16377,7 +16386,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.stop_here()?;
         let hints = match w.signal {
-            Some(_) => self.hints(w.cond, w.bind),
+            Some(_) => self.hints(w.cond, &[w.bind]),
             None => Value::Null,
         };
         let mut begins = json!({"signal": w.signal, "match": hints, "for": w.for_text, "round": round,
@@ -16448,10 +16457,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Makes a signal this run's. The line is the commit: from here the
     /// journal answers, not the inbox.
     fn takes(&mut self, a: &str, p: &str, round: u32, def: u32, s: crate::inbox::Signal) -> Value {
-        let mut d = json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
-                           "n": s.nth, "by": s.by, "round": round, "def": def});
-        s.about.write(&mut d);
-        self.emit(a, p, "signal.received", round, d);
+        self.emit(a, p, "signal.received", round, received(&s, round, def));
         s.value
     }
 

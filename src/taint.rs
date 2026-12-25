@@ -2164,14 +2164,16 @@ impl<'f> Taint<'f> {
                 }
                 Step::WaitSignal(w) => {
                     self.line = w.line;
-                    let t = self.signals.get(&w.signal).cloned().unwrap_or_default();
-                    let ty = self.f.signal(&w.signal).map(|s| match w.open {
-                        true => s.ty.clone(),
-                        false => Type::Optional(Box::new(s.ty.clone())),
-                    });
-                    self.bind(&w.out_name, V { t, ty });
-                    let with = self.comes_with(&mut [w.signal.as_str()].into_iter(), w.open);
-                    self.bind(&crate::attributes::key(&w.out_name), with);
+                    for (signal, name) in w.each() {
+                        let t = self.signals.get(signal).cloned().unwrap_or_default();
+                        let ty = self.f.signal(signal).map(|s| match w.open {
+                            true => s.ty.clone(),
+                            false => Type::Optional(Box::new(s.ty.clone())),
+                        });
+                        self.bind(name, V { t, ty });
+                        let with = self.comes_with(&mut [signal].into_iter(), w.open);
+                        self.bind(&crate::attributes::key(name), with);
+                    }
                 }
                 Step::Follow(f) => {
                     self.line = f.line;

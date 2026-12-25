@@ -373,6 +373,52 @@ the end of the wait, so it needs no `timeout` of its own, and `bill` is there fo
 every way waits for a signal, one of them says a `timeout`. The run is parked just the same, and wakes on the first. [Side by
 side, and whichever comes first](ch11-05-side-by-side.md) covers it.
 
+### Two signals that belong together
+
+A parcel goes out once there is an order and the payment of that order, and either may be first. Name both, and say in the `where` what makes them a pair:
+
+*Listing 11-60: a parcel waits for its order and its payment (pair/main.leash)*
+
+```leash
+use roles { warehouse }
+
+type Order { id: Text, city: Text }
+type Payment { order: Text, cents: Int }
+signal order_placed: Order
+signal order_paid: Payment
+
+main(city: Text = "Oslo") {
+  say "the van for {city} is at the door"
+  wait for signal order_placed and order_paid
+    where p.order == o.id && o.city == city
+    timeout 8h -> o, p
+  if o == none || p == none { return "nothing for {city} today" }
+  return "{o.id} goes to {city}, paid {p.cents}"
+}
+
+test "the payment came first" {
+  signal order_paid(Payment { order: "A7", cents: 1200 })
+  signal order_placed(Order { id: "B2", city: "Oslo" })
+  signal order_placed(Order { id: "A7", city: "Oslo" })
+  run main() as warehouse
+  expect result == "A7 goes to Oslo, paid 1200"
+}
+
+test "nobody paid" {
+  signal order_placed(Order { id: "B2", city: "Oslo" })
+  run main() as warehouse
+  later 8h
+  expect result == "nothing for Oslo today"
+}
+```
+
+- The names after `->` are in the order of the signals. The `where` reads each of them, and what the run has.
+- The run takes the pair or nothing. `B2` was never paid, so it is still there for whatever waits next.
+- When the time is over both names are `none`, and the compiler asks about each of them.
+- There may be more than two: `wait for signal order and payment and label … -> o, p, l`.
+
+A workflow that has nothing to do before both are there [begins with them](ch11-01-signals.md#a-run-that-several-signals-begin-and) instead: `on signal order_placed and order_paid where …`.
+
 ## Hearing several signals until it is over: `listen`
 
 One signal is often not the whole story. A patient on a ward sends temperatures and pulses for days, until the day they go home. `listen`
@@ -580,7 +626,7 @@ test "three reviews arrive, two are worth a run" {
 The full form of `on signal`:
 
 ```leash,fragment
-on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
+on signal <signal> as <role> [gather <duration> [until <condition>]] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
 ```
 
 - **`skip r when r.stars >= 4`** is read first, for each signal, with the
@@ -637,6 +683,20 @@ the ticking by itself, every five seconds. A batch is written whole, once,
 before its run begins, and the run's id is made from it: a process that
 dies between the two leaves a batch the next look begins, and no signal is
 ever in two batches. A signal waits at most a day to be gathered.
+
+### Enough before the time is over: `until`
+
+A window alone makes a busy hour wait as long as a slow one. `until` says what is enough:
+
+```leash,fragment
+workflow bank(paid: List<Payment>) -> Text {
+  on signal order_paid as shop gather 1d until paid.len >= 100 || paid.map(p => p.cents).sum >= 500_000
+  …
+}
+```
+
+The condition reads the list under the name of the input. The run begins with the payment that makes it true, and has those up to that one. Those that come after it are the start of the next batch. On a day
+when it never holds, the run begins when the day is over, with what there is.
 
 `at most` needs `gather`, since what is over the cap must ride on a later
 run:

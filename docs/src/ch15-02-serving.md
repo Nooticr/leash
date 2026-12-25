@@ -606,7 +606,7 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
 - **`type`** may be said with the signal, for one event: `emit parcel_sent(p) { type: "com.example.parcel.sent.v2" }`.
 - **`ids: own`** gives each event the id its signal says and nothing before it, `A7`. Two signals of two sorts with one id are then one event to the other side.
 - **What is no JSON** says so: `emit label(xml) { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://…" } }`, of a `signal label: Text`, sends the text as it is.
-  Of an event you hear, `received(o).attributes` has the same two.
+  An event you hear has the same two in `received(o).attributes`, and a signal declared as a `Text` is given its data as they came, unread.
 - A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
 
 ## A message broker: MQTT, RabbitMQ, NATS, Kafka

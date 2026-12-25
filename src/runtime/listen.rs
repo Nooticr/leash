@@ -196,7 +196,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if came(self).is_none() {
             for (a, p, w) in &waits {
-                let hints = self.hints(w.cond.as_ref(), &w.out_name);
+                let hints = self.hints(w.cond.as_ref(), &[&w.out_name]);
                 let mut d = json!({"signal": w.signal, "match": hints, "for": said, "round": 0,
                                    "until": ends.0, "quiet": ends.1, "follow": false, "def": w.def});
                 if !times.from.is_null() {

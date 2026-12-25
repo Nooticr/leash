@@ -5240,6 +5240,7 @@ main(user: Text) -> Int {
 
 ```leash,fragment
 wait for signal <signal> [where <condition>] [from now] timeout <duration> -> <name>
+wait for signal <signal> and <signal> ... [where <condition>] [from now] timeout <duration> -> <name>, <name> ...
 ```
 
 **Meaning.** The run is parked until a signal of that name arrives whose
@@ -5250,6 +5251,9 @@ signal's value, or `none` when the time ran out. A signal is taken by a run
 once, however often the run is played. One that came after the run began and before the wait
 is heard, unless the wait says `from now`. Signals come from `emit`, `leash emit`
 or `POST /signals`.
+
+With `and` it waits for one of each, whichever comes first, that belong together by the `where`, which reads each of them. The names are given in the order
+of the signals. It takes all of them, or, when the time runs out, none.
 
 **Example.**
 
@@ -7300,7 +7304,7 @@ workflow celebrate(spike: Spike) -> Text {
 ### on signal
 
 ```leash,fragment
-on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
+on signal <signal> as <role> [gather <duration> [until <condition>]] [at most <N> per hour] [skip <name> when <condition>] [urgent <name> when <condition>]
 on signal <signal> and <signal> ... [where <condition>] [within <duration>] as <role>
 ```
 
@@ -7312,6 +7316,8 @@ have the signal's type). The other inputs need defaults.
   nothing. No model, tool or person is asked.
 - `gather 2m`: signals are kept; once the first has waited two minutes, one
   run begins with the **list** (the first input is then `List<Signal>`).
+- `gather 1d until batch.len >= 100`: the run begins sooner, once this holds for the list (called as the first
+  input is), with the first so many that it holds for.
 - `at most 6 per hour`: counts runs begun in the last hour; the rest waits
   for the next run. It needs `gather`.
 - `urgent e when …`: read for each signal not skipped; one it holds for

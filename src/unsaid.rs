@@ -401,7 +401,7 @@ fn heard_afresh(steps: &[Step]) -> Vec<String> {
                     here = true;
                 }
                 Step::WaitSignal(w) => {
-                    given.push(w.out_name.clone());
+                    given.extend(w.each().map(|(_, n)| n.to_string()));
                     here = true;
                 }
                 Step::Let(name, e, ..) if reads_any(e, given) => given.push(name.clone()),

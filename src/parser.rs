@@ -10885,14 +10885,15 @@ impl<'s> Parser<'s> {
                     self.expect_kw("as")?;
                     let role = self.ident()?;
                     let (mut gather, mut cap, mut skip, mut urgent) = (None, None, None, None);
-                    // `gather 2m`, `at most 6 per hour`, `skip r when ...`,
+                    let mut enough = None;
+                    // `gather 2m until rs.len >= 9`, `at most 6 per hour`, `skip r when ...`,
                     // `urgent r when ...`, in any order, each once.
                     loop {
                         if self.is_kw("gather") && gather.is_none() {
                             self.bump();
                             let Tok::Dur(d) = self.bump() else {
                                 return Err(format!(
-                                    "line {line}: `gather` takes a duration: `gather 2m`"
+                                    "line {line}: `gather` takes a duration, and may say what is enough before it is over: `gather 2m`, `gather 1d until all.len >= 100`"
                                 ));
                             };
                             if !crate::expr::duration_ms(&d)
@@ -10903,6 +10904,9 @@ impl<'s> Parser<'s> {
                                 ));
                             }
                             gather = Some(d);
+                            if self.eat_kw("until") {
+                                enough = Some(self.expr_src()?);
+                            }
                         } else if self.is_kw("at")
                             && matches!(self.peek_n(1), Tok::Ident(k) if k == "most")
                             && cap.is_none()
@@ -10942,6 +10946,7 @@ impl<'s> Parser<'s> {
                         within,
                         role,
                         gather,
+                        enough,
                         cap,
                         skip,
                         urgent,
@@ -13732,19 +13737,22 @@ impl<'s> Parser<'s> {
         self.bump();
         self.bump();
         let signal = self.ident()?;
+        let mut more = vec![];
+        while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            more.push(self.ident()?);
+        }
+        if let (true, Tok::Ident(other)) = (self.is_kw("or"), self.peek_n(1).clone()) {
+            return self.stop(&format!(
+                "the first of several signals is a `race`: `race {{ wait for signal {signal} -> a ... }} or {{ wait for signal {other} -> b ... }}`; each of them as it comes, a `listen`: `listen timeout 3d {{ on {signal} -> a {{ ... }} on {other} -> b {{ ... }} }}`"
+            ));
+        }
         let (cond, cond_src) = if self.eat_kw("where") {
             let (e, src) = self.expr_src()?;
             (Some(e), src)
         } else {
             (None, String::new())
         };
-        if let (Tok::Ident(w), Tok::Ident(other)) = (self.peek().clone(), self.peek_n(1).clone()) {
-            if ["and", "or"].contains(&w.as_str()) {
-                return self.stop(&format!(
-                    "one wait hears one signal. For the first of several: `race {{ wait for signal {signal} -> a ... }} or {{ wait for signal {other} -> b ... }}`; for all of them, `parallel {{ wait for signal {signal} timeout 3d -> a }} and {{ wait for signal {other} timeout 3d -> b }}`. A workflow that begins with both says `on signal {signal} and {other} where ...`"
-                ));
-            }
-        }
         let fresh = self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(k) if k == "now");
         if fresh {
             self.bump();
@@ -13757,6 +13765,15 @@ impl<'s> Parser<'s> {
         };
         self.expect_sym("->")?;
         let out_name = self.ident()?;
+        let mut and = vec![];
+        for other in more {
+            if !self.eat_sym(",") {
+                return self.stop(&format!(
+                    "each signal it waits for has a name, in the order they are named: `wait for signal {signal} and {other} ... -> a, b`"
+                ));
+            }
+            and.push((other, self.ident()?));
+        }
         Ok(Step::WaitSignal(WaitSignal {
             signal,
             cond,
@@ -13766,6 +13783,7 @@ impl<'s> Parser<'s> {
             open,
             fresh,
             out_name,
+            and,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -15355,6 +15373,7 @@ impl<'s> Parser<'s> {
             open: true,
             fresh: false,
             out_name,
+            and: vec![],
             line,
             num,
             def,

@@ -198,6 +198,11 @@ has a `version:`, `tags:` and `metadata:` of its own, a task `metadata:`. A run 
 **Several kinds of signal, one after the other, until it is over: `chart = listen timeout 30d quiet 12h { on temperature -> t { … }  on pulse -> p { … }  until signal discharged -> d }`.** ([listen](docs/src/ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen))
 Each signal is taken in the order it came, whatever its kind, and what its steps yield makes a list. It is over with a signal, a condition over what was heard (`until chart.len >= 100`), a time, or a silence.
 
+**Signals that belong together, inside a run: `wait for signal order and payment where p.order == o.id timeout 3d -> o, p`.** ([Two signals that belong together](docs/src/ch11-02-waiting.md#two-signals-that-belong-together))
+One of each, whichever comes first, and all of them or none. Only a run's beginning could ask for that before (`on signal order and payment where …`).
+
+**A batch that begins once there is enough: `on signal sold as shop gather 1d until sales.len >= 100`.** ([until](docs/src/ch11-02-waiting.md#enough-before-the-time-is-over-until)) The condition reads the list. Where it never holds, the window ends as before.
+
 **`schedule after 10m`, and schedules in seconds.** `schedule after 10m as robot` begins a run ten minutes after the last one has ended, however long that one
 took; `schedule every 10s as robot` is allowed now, where a minute was the least ([Starting on the clock](docs/src/ch11-03-watchers.md#starting-on-the-clock-schedule)).
 

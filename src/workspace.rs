@@ -2037,13 +2037,13 @@ pub fn facts(file: &File) -> Facts {
                     workflow: wf.to_string(),
                     line: w.line,
                 }),
-                Step::WaitSignal(w) => f.hears.push(Hears {
-                    signal: w.signal.clone(),
+                Step::WaitSignal(w) => f.hears.extend(w.each().map(|(signal, _)| Hears {
+                    signal: signal.to_string(),
                     workflow: wf.to_string(),
                     how: "wait for signal",
                     role: None,
                     line: w.line,
-                }),
+                })),
                 Step::For(crate::ast::For { more: Some(m), .. }) => f.hears.push(Hears {
                     signal: m.signal.clone(),
                     workflow: wf.to_string(),

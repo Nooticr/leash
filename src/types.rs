@@ -3476,9 +3476,21 @@ impl<'a> Typer<'a> {
                     .contains(&name)
                         || name.starts_with("correlation")
                         || name.starts_with("causation");
-                    let how = match its && past {
-                        true => ": `.trail` is every signal and item that led to it",
-                        false => "",
+                    // The attributes of a CloudEvent, as others call them.
+                    let plain = name.replace('_', "").to_lowercase();
+                    let how = match (its, plain.as_str()) {
+                        (true, _) if past => {
+                            ": `.trail` is every signal and item that led to it".to_string()
+                        }
+                        (true, "datacontenttype" | "contenttype" | "dataschema") => {
+                            let own = match plain.as_str() {
+                                "dataschema" => "dataschema",
+                                _ => "datacontenttype",
+                            };
+                            format!(": what else an event says of itself is in `.attributes.get(\"{own}\")`, a `Text?`")
+                        }
+                        (true, "data" | "payload" | "body" | "raw") => ": this is what came with it, and the name in the brackets is the value itself; one declared as a `Text` is given it as it came".to_string(),
+                        _ => String::new(),
                     };
                     self.err(
                         line,
@@ -6081,6 +6093,12 @@ impl<'a> Typer<'a> {
             let got = self.expr(cond, &inner, &mut vec![], l.line);
             self.boolean(&got, l.line, &format!("`where {src}`"));
         }
+        if let (Some((cond, src)), Some(p)) = (&l.enough, w.params.first()) {
+            let mut inner = scopes.clone();
+            inner.push(came(&p.name, Some(p.ty.clone())));
+            let got = self.expr(cond, &inner, &mut vec![], l.line);
+            self.boolean(&got, l.line, &format!("`gather ... until {src}`"));
+        }
         let sig = self.f.signal(&l.signal).map(|s| s.ty.clone());
         for (word, on) in [("skip", &l.skip), ("urgent", &l.urgent)] {
             let Some((bound, cond, src)) = on else {
@@ -7534,24 +7552,25 @@ impl<'a> Typer<'a> {
             }
             Step::WaitSignal(w) => {
                 self.lasts(&w.long, scopes, w.line, "it is waited for");
-                let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
+                let of = |signal: &str| self.f.signal(signal).map(|s| s.ty.clone());
+                let all: Vec<(&str, Ty)> = w.each().map(|(s, n)| (n, of(s))).collect();
                 if let Some(c) = &w.cond {
                     let mut inner = scopes.clone();
-                    inner.push(came(&w.out_name, sig.clone()));
+                    for (name, sig) in &all {
+                        inner.push(came(name, sig.clone()));
+                    }
                     let cond = self.expr(c, &inner, &mut vec![], w.line);
                     self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
                 }
-                bind(
-                    scopes,
-                    &w.out_name,
-                    match w.open {
+                for (name, sig) in all {
+                    let sig = match w.open {
                         true => sig,
                         false => sig.map(|t| Type::Optional(Box::new(t))),
-                    },
-                    None,
-                );
-                let ty = Some(crate::attributes::ty(w.open));
-                bind(scopes, &crate::attributes::key(&w.out_name), ty, None);
+                    };
+                    bind(scopes, name, sig, None);
+                    let ty = Some(crate::attributes::ty(w.open));
+                    bind(scopes, &crate::attributes::key(name), ty, None);
+                }
             }
             Step::Follow(f) => {
                 self.steps(&f.look, scopes, out, wf);

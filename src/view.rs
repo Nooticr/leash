@@ -187,8 +187,8 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
             Step::WaitSignal(w) => {
                 let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
                 n.note = match w.open {
-                    true => format!("for {}", w.signal),
-                    false => format!("for {}, at most {}", w.signal, w.timeout),
+                    true => format!("for {}", w.signals()),
+                    false => format!("for {}, at most {}", w.signals(), w.timeout),
                 };
                 out.push(n);
             }

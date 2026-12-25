@@ -53,7 +53,7 @@ integration patterns have direct support and 3 partial support; of the 39 things
 | 30 | Structured Partial Join | yes | a branch that comes `after 2 of north, south, east` |
 | 31 | Blocking Partial Join | yes | `for … parallel … { … } once 2 { … }` in a loop |
 | 32 | Cancelling Partial Join | yes | `for … parallel … first N` |
-| 33 | Generalised AND-Join | another way | a run for each case, with a `parallel` of two `wait for signal` |
+| 33 | Generalised AND-Join | another way | a run for each case that waits for both: `wait for signal order and payment where … -> o, p` |
 | 34 | Static Partial Join for Multiple Instances | yes | `for … parallel … { … } once 2 as first { … }` |
 | 35 | Cancelling Partial Join for Multiple Instances | yes | `for … parallel … first N` |
 | 37 | Local Synchronizing Merge | yes | a branch that comes `after papers, value`, either of which may be left out by its `if` |
@@ -176,7 +176,7 @@ each with a test.
 | Word | What is meant | In Leash |
 |---|---|---|
 | Debounce | a burst is one run, once it has been quiet for a while, on the last that came | [`one per first.doc`](ch11-07-one-for-each.md), then `repeat until next == none { wait for signal … timeout 30s -> next … }` |
-| Batch | what comes within a while is one run, given it all | [`on signal item_sold as owner gather 2m`](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip): the workflow takes a `List` |
+| Batch | what comes within a while is one run, given it all | [`on signal item_sold as owner gather 2m`](ch11-02-waiting.md#signals-that-do-not-flood-gather-at-most-skip): the workflow takes a `List`; `gather 1d until sold.len >= 100` begins sooner, once there is enough |
 | Rate limit on runs | so many runs an hour, what is over it in the next | `gather 2m at most 6 per hour` |
 | Throttle | so many calls a second or a minute, the rest wait for room | [`limit tool_call office.ship to 5 per sliding 1s else wait`](appendix-01-reference.md#limits-over-time-and-by-key) in the policy, for all runs together; `per carrier(with)` counts for each |
 | Concurrency | so many at a time, of all or for each key | [`lock packers(house: Text) at most 3`](ch12-04-locks.md), and `hold packers("north") { … }` |

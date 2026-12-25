@@ -1146,8 +1146,13 @@ fn what_the_eighteenth_readers_wrote() {
     for (name, src, why) in [
         (
             "a-wait-for-two-signals",
-            "signal paid: Text\nsignal gone: Text\nmain() { wait for signal paid §and§ gone timeout 2d -> x  return \"x\" }\n",
-            "one wait hears one signal. For the first of several: `race { wait for signal paid -> a ... } or { wait for signal gone -> b ... }`",
+            "signal paid: Text\nsignal gone: Text\nmain() { wait for signal paid and gone timeout 2d -> x  §return§ \"x\" }\n",
+            "each signal it waits for has a name, in the order they are named: `wait for signal paid and gone ... -> a, b`",
+        ),
+        (
+            "a-wait-for-one-of-two-signals",
+            "signal paid: Text\nsignal gone: Text\nmain() { wait for signal paid §or§ gone timeout 2d -> x  return \"x\" }\n",
+            "the first of several signals is a `race`: `race { wait for signal paid -> a ... } or { wait for signal gone -> b ... }`; each of them as it comes, a `listen`",
         ),
         (
             "a-client-written-out",

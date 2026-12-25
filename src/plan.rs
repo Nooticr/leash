@@ -652,8 +652,8 @@ fn steps(
                     "wait",
                     "wait    ",
                     match w.open {
-                        true => format!("for signal {}", w.signal),
-                        false => format!("for signal {}, at most {}", w.signal, w.timeout),
+                        true => format!("for signal {}", w.signals()),
+                        false => format!("for signal {}, at most {}", w.signals(), w.timeout),
                     },
                     depth,
                     w.line,

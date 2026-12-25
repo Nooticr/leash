@@ -7698,6 +7698,8 @@ wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
 
 wait for signal customer_replied timeout days * 1d -> later   // a time the run works out
 wait for signal bell_rang from now timeout 1h -> ring         // not one that rang before
+
+wait for signal order and payment where p.order == o.id timeout 3d -> o, p   // one of each, that belong together
 ```
 
 The run is parked on its journal, as for `wait 3d`: no process holds it. A
@@ -7737,6 +7739,11 @@ can do both.
   up to the end of its wait. One that came before is not its own, unless the run
   goes on after another (`begin again`). With `from now` (after the `where`) it takes only
   those that arrive once the wait has begun, a moment that is on the journal.
+- **Several that belong together: `and`.** `wait for signal order and payment where p.order == o.id timeout 3d -> o, p` waits for one of each, whichever comes
+  first, and gives each its name, in the order they are named. The `where` reads each of them (refused where it leaves one out: any of those would do) and what the run has; without
+  it, the first of each go together. Of several such sets the run takes the one that was whole first, and what is left is there for the next wait.
+  It takes them together or not at all: one that waits for its others is not the run's yet, and when the time runs out every name is none. A `race` gives back the set of a way that did not win.
+  On record: a `signal.waiting` for each, told apart by `round`; the `signal.received` of the first names the others (`with`), and theirs name it (`beside`). `received(o)` and `received(p)` are what came with each.
 - **A run hears what it says itself.** A signal the run emits is there for a wait of
   its own that comes after, as for any other run.
 - **Time.** `timeout` is written to the journal as a moment
@@ -7831,6 +7838,9 @@ workflow triage(batch: List<Review>) -> Text {
   (the first input is `List<Signal>`). `at most 6 per hour` counts the runs
   begun in the last hour; what arrives over it waits and rides on the next run,
   which is given it all. `at most` needs `gather`.
+- **`gather 1d until batch.len >= 100`**: enough is enough. The condition is read of the list, under the name of the first input, with the program's own values, as `skip` is; one that does not read the list is refused.
+  The run begins as soon as it holds, with the first so many it holds for: what came after them waits for the next, so a batch is the same whoever looks, and when.
+  Where it never holds, the window ends as it does without it. `at most` holds back such a batch too. `origin.until` says the condition, in a run that began by it, and `GET /follows` gives it.
 - **A batch is a file**, written whole and once (`signals/batches/<run>.json`)
   before its run begins, and the run's id is made from it. A process that dies
   between the two leaves a batch that the next look begins; no signal is in two
@@ -7865,8 +7875,8 @@ workflow triage(batch: List<Review>) -> Text {
   true`, the id and the first moment. In a test, a workflow begun by a
   signal reads `received` as if each signal it is given had come as the
   run began (`alert-test-1`, ...).
-- **Who looks**: `leash serve` every five seconds, `leash tick <program>`
-  when asked, and `leash emit` after it kept the signal. `GET /follows` lists
+- **Who looks**: `leash serve` every five seconds, and within a second of a signal that came to it or that one of its runs said, where a listener has an `until` or an `urgent`; `leash tick <program>`
+  when asked; and `leash emit` after it kept the signal. `GET /follows` lists
   what each gathering workflow holds (and, with `urgent`, the urgent runs of
   the last hour).
 
@@ -14071,7 +14081,7 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
   `expirytime`) are what the signal says of itself. The `id` is `<signal>/<its own id>`, or the run and the step, and is the same each time it is sent.
   With `ids: own`, it is the signal's own id and nothing else: two signals that say one id are then one event to who hears them.
   A value that is no JSON says so in its attributes: `attributes: Map { "datacontenttype": "application/xml", "dataschema": "…" }` on a signal of a `Text` sends the
-  text as it is, of that type. The texts of the block are fixed: a `{` in its `source` or a type is refused.
+  text as it is, of that type. `received(o).attributes` has both of an event that is heard, and a signal declared as a `Text` is given its data as they came. The texts of the block are fixed: a `{` in its `source` or a type is refused.
   The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy.
 - *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. `header: "aeg-sas-key"` names the header the
   key goes in, alone, in place of `Authorization: Bearer`.

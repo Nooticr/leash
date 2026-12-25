@@ -702,6 +702,9 @@ fn take(taken: &mut HashSet<String>, e: &Value, first: bool) {
     }
     if e["kind"] == "signal.received" {
         taken.extend(e["data"]["id"].as_str().map(String::from));
+        // Those it took with it, of which the lines may not be there yet.
+        let with = e["data"]["with"].as_array().into_iter().flatten();
+        taken.extend(with.filter_map(Value::as_str).map(String::from));
     } else if e["kind"] == "race.settled" || e["kind"] == "branch.settled" {
         for id in e["data"]["back"].as_array().into_iter().flatten() {
             taken.remove(id.as_str().unwrap_or(""));

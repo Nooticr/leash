@@ -2472,6 +2472,17 @@ impl<'a> Checker<'a> {
                         ),
                     ),
                 }
+                if let (Some((cond, src)), Some(p)) = (&l.enough, w.params.first()) {
+                    self.names(cond, &vec![with_it(&p.name)], &mut vec![], l.line);
+                    let mut read = vec![];
+                    crate::expr::reads(cond, &mut vec![], &mut read);
+                    let its = |r: &String| *r == p.name || *r == crate::attributes::key(&p.name);
+                    if !read.iter().any(its) {
+                        self.err(l.line, format!(
+                            "`on signal {} ... gather ... until {src}` does not read `{}`: it says when there is enough of what is gathered (`until {}.len >= 100`)",
+                            l.signal, p.name, p.name));
+                    }
+                }
                 if l.cap.is_some() && l.gather.is_none() {
                     self.err(
                         l.line,
@@ -2505,6 +2516,25 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+            }
+        }
+    }
+
+    /// `wait for signal a and b where ... -> x, y`: the condition says which of
+    /// each belong together.
+    fn reads_each(&mut self, w: &crate::ast::WaitSignal, cond: &Expr) {
+        if w.and.is_empty() {
+            return;
+        }
+        // One of them that it does not read goes with any of the others.
+        let mut read = vec![];
+        crate::expr::reads(cond, &mut vec![], &mut read);
+        for (signal, name) in w.each() {
+            let its = |r: &String| r == name || *r == crate::attributes::key(name);
+            if !read.iter().any(its) {
+                self.err(w.line, format!(
+                    "`wait for signal {}`: `where {}` does not read `{name}`: which `{signal}` belongs to the others is not said, and any would do",
+                    w.signals(), w.cond_src));
             }
         }
     }
@@ -6220,8 +6250,8 @@ impl<'a> Checker<'a> {
 
     /// A `where` over a signal reads it by the name that stands after `->`,
     /// further on in the line: said where another was not found.
-    fn the_signal_is(&mut self, before: usize, name: &str, how: &str) {
-        for e in &mut self.errs[before..] {
+    fn the_signal_is(&mut self, these: std::ops::Range<usize>, name: &str, how: &str) {
+        for e in &mut self.errs[these] {
             // (Whatever other name was guessed to be meant.)
             let said = "` is read before anything produces it";
             if let Some(i) = e.find(said) {
@@ -7467,7 +7497,8 @@ impl<'a> Checker<'a> {
             inner.push(HashSet::from([f.var.clone()]));
             let before = self.errs.len();
             self.names(c, &inner, &mut vec![], m.line);
-            self.the_signal_is(before, &f.var, "as an item of the loop is");
+            let these = before..self.errs.len();
+            self.the_signal_is(these, &f.var, "as an item of the loop is");
         }
         if let Some(MoreUntil::Holds(c, _)) = &m.until {
             self.names(c, scopes, &mut vec![], m.line);
@@ -8018,15 +8049,18 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::WaitSignal(w) => {
-                    if self.f.signal(&w.signal).is_none() {
-                        let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                    for (signal, _) in w.each().filter(|(s, _)| self.f.signal(s).is_none()) {
+                        let hint = near(signal, self.f.signals.iter().map(|s| s.name.as_str()));
                         self.err(
                             w.line,
-                            format!(
-                                "`wait for signal {}`: no signal of that name{hint}",
-                                w.signal
-                            ),
+                            format!("`wait for signal {signal}`: no signal of that name{hint}"),
                         );
+                    }
+                    let mut seen = HashSet::new();
+                    for (signal, _) in w.each().filter(|(s, _)| !seen.insert(*s)) {
+                        self.err(w.line, format!(
+                            "`wait for signal {}`: `{signal}` is there twice, and it waits for one of each. For several of one signal: `all = listen timeout 3d {{ on {signal} -> x {{ yield x }}  until all.len == 2 }}`",
+                            w.signals()));
                     }
                     if let Some(e) = w.long.value() {
                         self.names(e, scopes, &mut vec![], w.line);
@@ -8035,14 +8069,30 @@ impl<'a> Checker<'a> {
                         // The condition reads the signal under the name the
                         // step gives its result, and what the run has.
                         let mut inner = scopes.clone();
-                        inner.push(with_it(&w.out_name));
+                        inner.push(w.each().flat_map(|(_, n)| with_it(n)).collect());
                         let before = self.errs.len();
                         self.names(c, &inner, &mut vec![], w.line);
-                        self.the_signal_is(before, &w.out_name, "the name after `->`");
+                        // Called by the signal's own name, not by the one it
+                        // is given.
+                        let own = |e: &String| {
+                            let of = w
+                                .each()
+                                .find(|(s, _)| e.contains(&format!("`{s}` is read")));
+                            of.map_or(&*w.out_name, |(_, n)| n).to_string()
+                        };
+                        for i in before..self.errs.len() {
+                            let name = own(&self.errs[i]);
+                            self.the_signal_is(i..i + 1, &name, "the name after `->`");
+                        }
+                        if before == self.errs.len() {
+                            self.reads_each(w, c);
+                        }
                     }
-                    self.bind(scopes, &w.out_name, w.line);
-                    if let Some(here) = scopes.last_mut() {
-                        here.insert(crate::attributes::key(&w.out_name));
+                    for (_, name) in w.each() {
+                        self.bind(scopes, name, w.line);
+                        if let Some(here) = scopes.last_mut() {
+                            here.insert(crate::attributes::key(name));
+                        }
                     }
                 }
                 Step::Follow(f) => {
@@ -8065,7 +8115,8 @@ impl<'a> Checker<'a> {
                             inner.push(with_it(&w.bind));
                             let before = self.errs.len();
                             self.names(c, &inner, &mut vec![], f.line);
-                            self.the_signal_is(before, &w.bind, "the name after `as`");
+                            let these = before..self.errs.len();
+                            self.the_signal_is(these, &w.bind, "the name after `as`");
                         }
                     }
                     scopes.push(HashSet::new());

@@ -250,7 +250,7 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             }
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
             Step::Listen(l) => out.extend(l.bind.clone().map(|n| (n, None))),
-            Step::WaitSignal(w) => out.push((w.out_name.clone(), None)),
+            Step::WaitSignal(w) => out.extend(w.each().map(|(_, n)| (n.to_string(), None))),
             Step::WaitHeld(w) => out.extend(w.out_name.clone().map(|n| (n, None))),
             Step::Follow(f) => loop_names(&f.look, out),
             Step::Parallel(steps, _) | Step::Seq(steps) => loop_names(steps, out),
@@ -333,8 +333,10 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
                 out.extend(h.who.clone());
             }
             Step::WaitSignal(w) => {
-                out.insert(w.out_name.clone());
-                out.insert(crate::attributes::key(&w.out_name));
+                for (_, name) in w.each() {
+                    out.insert(name.to_string());
+                    out.insert(crate::attributes::key(name));
+                }
             }
             Step::WaitHeld(w) => out.extend(w.out_name.clone()),
             Step::Watch(w) => {

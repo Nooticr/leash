@@ -2566,6 +2566,34 @@ fn journal_missed(
     }
 }
 
+/// Signals that are gathered: the runs whose window is over begin, and those
+/// for which there is enough, or one that is urgent.
+fn gather(server: &Arc<Server>, now: u64) {
+    if crate::events::gatherers(&server.program.file).is_empty() {
+        return;
+    }
+    let again = server.clone();
+    let tick = crate::events::tick(
+        &server.program,
+        std::path::Path::new(&server.runs),
+        now,
+        &move |req| {
+            begin(
+                &again,
+                &req.id,
+                &req.workflow,
+                req.inputs.clone(),
+                json!({}),
+                &req.role,
+                req.origin.clone(),
+            )
+        },
+    );
+    if let Err(m) = tick {
+        eprintln!("leash: gathering signals: {m}");
+    }
+}
+
 /// One tick of one tenant's clock: every scheduled workflow begins at its
 /// moments, from the moment the clock last looked, in this process or the one
 /// before. A moment missed by less than the grace is made up for, the last one
@@ -2582,29 +2610,7 @@ fn clock_tick(
     if st.unserved.is_some() {
         return;
     }
-    // Signals that are gathered: the runs whose window is over begin.
-    if !crate::events::gatherers(&clock.program.file).is_empty() {
-        let again = clock.clone();
-        let tick = crate::events::tick(
-            &clock.program,
-            std::path::Path::new(&clock.runs),
-            now.max(0) as u64,
-            &move |req| {
-                begin(
-                    &again,
-                    &req.id,
-                    &req.workflow,
-                    req.inputs.clone(),
-                    json!({}),
-                    &req.role,
-                    req.origin.clone(),
-                )
-            },
-        );
-        if let Err(m) = tick {
-            eprintln!("leash: gathering signals: {m}");
-        }
-    }
+    gather(clock, now.max(0) as u64);
     // The tenant's profile, read once in a tick and only if a schedule due
     // now asks for it.
     let mut profile: Option<Result<Value, String>> = None;
@@ -3410,6 +3416,26 @@ fn start_loops(root: &Arc<Server>, tag: &str) {
             }
         }
     });
+    // What is enough for a run, or urgent, does not wait for the clock where
+    // it was said here.
+    if crate::events::hurries(file) {
+        let gatherer = root.clone();
+        std::thread::spawn(move || {
+            let mut heard = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let rang = crate::inbox::rang();
+                if rang == heard || crate::serve_ops::draining() {
+                    continue;
+                }
+                heard = rang;
+                let all = looked_after(&gatherer);
+                if all.len() <= FEW_TENANTS {
+                    all.iter().for_each(|s| gather(s, crate::inbox::now_ms()));
+                }
+            }
+        });
+    }
     // What another process lets go of (`leash run`, another replica on the
     // same folder) says nothing here: the board does.
     if !file.locks.is_empty() {

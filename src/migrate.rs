@@ -639,7 +639,7 @@ fn places_in(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Place
             Step::WaitSignal(w) => {
                 out.insert(
                     format!("{addr}.{}{idx}", w.num),
-                    (format!("wait for signal {}", w.signal), w.def),
+                    (format!("wait for signal {}", w.signals()), w.def),
                 );
             }
             Step::Follow(f) => {

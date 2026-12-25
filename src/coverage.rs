@@ -685,7 +685,7 @@ impl<'a> Lister<'a, '_> {
                     self.push(
                         key(w, STEP),
                         false,
-                        format!("wait for signal `{}`", w.signal),
+                        format!("wait for signal `{}`", w.signals()),
                         w.line,
                     );
                     self.push(

@@ -872,6 +872,7 @@ impl Body {
             let on = l.skip.iter_mut().chain(l.urgent.iter_mut());
             out.extend(on.map(|(_, cond, _)| cond));
             out.extend(l.joins.iter_mut().map(|(cond, _)| cond));
+            out.extend(l.enough.iter_mut().map(|(cond, _)| cond));
         }
         for l in &mut self.ready_listens {
             out.extend(l.skip.iter_mut().map(|(_, cond, _)| cond));
@@ -1844,6 +1845,10 @@ pub struct Listen {
     /// `gather 2m`: the signals that arrive within this window of the first
     /// one begin one run, which is given the list. As written.
     pub gather: Option<String>,
+    /// `gather 1d until orders.len >= 100`: those gathered begin their run as
+    /// soon as this holds for them, read of the input they are given as; and
+    /// its text.
+    pub enough: Option<(Expr, String)>,
     /// `at most 6 per hour`: runs this listener may begin in an hour; what
     /// arrives over it is gathered into the next.
     pub cap: Option<i64>,
@@ -2127,12 +2132,34 @@ pub struct WaitSignal {
     /// The name given the value: the signal's type with `?`, none when the
     /// time ran out.
     pub out_name: String,
+    /// `wait for signal order and payment where p.order == o.id ... -> o, p`:
+    /// the others there must be, each with its name. They come together, or
+    /// none of them does.
+    pub and: Vec<(String, String)>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
 }
 
 impl WaitSignal {
+    /// Each signal it waits for, with the name it is given.
+    pub fn each(&self) -> impl Iterator<Item = (&str, &str)> {
+        let others = self.and.iter().map(|(s, n)| (s.as_str(), n.as_str()));
+        std::iter::once((self.signal.as_str(), self.out_name.as_str())).chain(others)
+    }
+
+    /// Its signals, as they are written: `order and payment`.
+    pub fn signals(&self) -> String {
+        let all: Vec<&str> = self.each().map(|(s, _)| s).collect();
+        all.join(" and ")
+    }
+
+    /// Its names, as they are written: `o, p`.
+    pub fn names(&self) -> String {
+        let all: Vec<&str> = self.each().map(|(_, n)| n).collect();
+        all.join(", ")
+    }
+
     /// Its name in a plan: what the program calls what comes, or else the
     /// signal itself (`listen` hears some it gives no name to).
     pub fn called(&self) -> &str {
@@ -5150,7 +5177,11 @@ impl Step {
         match self {
             Step::WaitSignal(w) if w.open => Some((
                 w.line,
-                format!("wait for signal {} timeout 3d -> {}", w.signal, w.out_name),
+                format!(
+                    "wait for signal {} timeout 3d -> {}",
+                    w.signals(),
+                    w.names()
+                ),
             )),
             Step::WaitHeld(w) if w.open => Some((w.line, format!("{} timeout 3d", w.shown()))),
             Step::Race(_) => None,
@@ -5288,7 +5319,7 @@ impl Step {
             Step::Say(s) => s.word().into(),
             Step::Wait(w) => format!("wait {}", w.time),
             Step::Emit(e) => format!("emit {}", e.signal),
-            Step::WaitSignal(w) => format!("wait for signal {}", w.signal),
+            Step::WaitSignal(w) => format!("wait for signal {}", w.signals()),
             Step::WaitHeld(w) => w.shown(),
             Step::Follow(_) => "follow".into(),
             Step::Watch(w) => format!("watch {}", w.signal),

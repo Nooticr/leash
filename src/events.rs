@@ -11,7 +11,9 @@
 //! the two begins the run the next time anyone looks, and a batch is never
 //! made twice for one signal. What is in no batch of a workflow and not skipped
 //! is what waits; `at most 6 per hour` counts the batches of the last hour,
-//! and what arrives over it waits for the next.
+//! and what arrives over it waits for the next. `gather 1d until x.len >= 100`
+//! makes the batch before the window is over, of the first of them that the
+//! condition holds for.
 //!
 //! A listener that says `urgent e when ...` makes a batch of one for each
 //! signal the condition holds for, as soon as anyone looks: it waits for no
@@ -78,6 +80,60 @@ fn counted(runs: &Path, workflow: &str, now: u64) -> usize {
         .filter(|(_, b)| b["urgent"] != true)
         .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
         .count()
+}
+
+/// How many of those that wait are enough for a run, by the listener's
+/// `until`: the first so many that it holds for, whoever looks and whenever.
+fn enough(
+    file: &File,
+    w: &Workflow,
+    l: &Listen,
+    pending: &[Signal],
+) -> Result<Option<usize>, String> {
+    let (Some((cond, src)), Some(p)) = (&l.enough, w.params.first()) else {
+        return Ok(None);
+    };
+    let least = at_least(cond, &p.name).max(1);
+    if pending.len() < least {
+        return Ok(None);
+    }
+    let values: Vec<Value> = pending.iter().map(|s| s.value.clone()).collect();
+    let with = |s: &Signal| crate::attributes::record(file, &s.name, &s.brief(), false);
+    let with: Vec<Value> = pending.iter().map(with).collect();
+    for n in least..=pending.len() {
+        let names = json!({ p.name.as_str(): values[..n],
+                            crate::attributes::key(&p.name): with[..n] });
+        match crate::testing::eval_in(file, cond, &names) {
+            Ok(Value::Bool(true)) => return Ok(Some(n)),
+            Ok(Value::Bool(false)) => {}
+            Ok(v) => {
+                return Err(format!(
+                    "`gather ... until {src}` is {v}, not true or false"
+                ))
+            }
+            Err(m) => return Err(format!("`gather ... until {src}`: {m}")),
+        }
+    }
+    Ok(None)
+}
+
+/// The number that `x.len >= 100` asks for, where a condition is that or needs
+/// it: fewer need not be asked about.
+fn at_least(cond: &Expr, name: &str) -> usize {
+    let len = |e: &Expr| matches!(e, Expr::Field(of, f) if f == "len" && matches!(&**of, Expr::Var(v) if v == name));
+    let whole = |v: &Value| {
+        v.as_u64()
+            .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    match cond {
+        Expr::Binary(a, op, b) if *op == "&&" => at_least(a, name).max(at_least(b, name)),
+        Expr::Binary(a, op, b) if len(a) => match (&**b, *op) {
+            (Expr::Lit(n), ">=" | "==") => whole(n),
+            (Expr::Lit(n), ">") => whole(n).saturating_add(1),
+            _ => 0,
+        },
+        _ => 0,
+    }
 }
 
 /// What a condition on a signal reads: the signal under the name it is given
@@ -196,6 +252,12 @@ pub fn gatherers(file: &File) -> Vec<(&Workflow, &Listen)> {
         .collect()
 }
 
+/// Whether one of them may begin a run before its window is over.
+pub fn hurries(file: &File) -> bool {
+    let soon = |l: &Listen| l.enough.is_some() || l.urgent.is_some();
+    gatherers(file).iter().any(|(_, l)| soon(l))
+}
+
 fn batches_dir(runs: &Path) -> PathBuf {
     runs.join("signals").join("batches")
 }
@@ -278,25 +340,26 @@ fn waiting(
     Ok(keep)
 }
 
-/// Two inputs that a `where` holds to be the same: `p.order == o.id`, each
+/// Two signals that a `where` holds to be the same: `p.order == o.id`, each
 /// side a path from one of them to a text or a whole number.
 struct Same {
     a: (usize, Vec<String>),
     b: (usize, Vec<String>),
 }
 
-/// Those of a condition whose parts must all hold.
-fn sames(file: &File, w: &Workflow, cond: &Expr, out: &mut Vec<Same>) {
+/// Those of a condition whose parts must all hold. `names`: what each signal
+/// is called there, and its type.
+fn sames(file: &File, names: &[(&str, &Type)], cond: &Expr, out: &mut Vec<Same>) {
     let Expr::Binary(x, op, y) = cond else { return };
     if *op == "&&" {
-        sames(file, w, x, out);
-        sames(file, w, y, out);
+        sames(file, names, x, out);
+        sames(file, names, y, out);
         return;
     }
     if *op != "==" {
         return;
     }
-    if let (Some((a, s)), Some((b, t))) = (path(file, w, x), path(file, w, y)) {
+    if let (Some((a, s)), Some((b, t))) = (path(file, names, x), path(file, names, y)) {
         // What reads alike is alike only where the two are of one type.
         if a.0 != b.0 && s == t && matches!(s, Type::Text | Type::Int) {
             out.push(Same { a, b });
@@ -304,16 +367,16 @@ fn sames(file: &File, w: &Workflow, cond: &Expr, out: &mut Vec<Same>) {
     }
 }
 
-/// `o.customer.id`: which input it starts from, the fields it goes through,
+/// `o.customer.id`: which signal it starts from, the fields it goes through,
 /// and the type it ends at.
-fn path(file: &File, w: &Workflow, e: &Expr) -> Option<((usize, Vec<String>), Type)> {
+fn path(file: &File, names: &[(&str, &Type)], e: &Expr) -> Option<((usize, Vec<String>), Type)> {
     match e {
         Expr::Var(name) => {
-            let i = w.params.iter().position(|p| &p.name == name)?;
-            Some(((i, vec![]), w.params[i].ty.clone()))
+            let i = names.iter().position(|(n, _)| n == name)?;
+            Some(((i, vec![]), names[i].1.clone()))
         }
         Expr::Field(of, name) => {
-            let ((i, mut at), ty) = path(file, w, of)?;
+            let ((i, mut at), ty) = path(file, names, of)?;
             let fields = crate::expr::fields_of(&ty, file)?;
             let (_, ty) = fields.iter().find(|(n, _)| n == name)?;
             at.push(name.clone());
@@ -351,11 +414,38 @@ pub fn joined(
     l: &Listen,
     waiting: &[Vec<Signal>],
 ) -> Result<Vec<Vec<Signal>>, String> {
-    let mut same = vec![];
-    if let Some((cond, _)) = &l.joins {
-        sames(file, w, cond, &mut same);
-    }
+    let names: Vec<(&str, &Type)> = (w.params.iter().zip(waiting))
+        .map(|(p, _)| (p.name.as_str(), &p.ty))
+        .collect();
     let within = l.within.as_deref().and_then(crate::expr::duration_ms);
+    let mut fits = |of: &[&Signal]| {
+        let (first, last) = (
+            of.iter().map(|s| s.at).min().unwrap_or(0),
+            of.iter().map(|s| s.at).max().unwrap_or(0),
+        );
+        if within.is_some_and(|ms| last - first > ms as u64) {
+            return Ok(false);
+        }
+        together(file, w, l, of)
+    };
+    let cond = l.joins.as_ref().map(|(cond, _)| cond);
+    matched(file, &names, cond, waiting, &mut fits)
+}
+
+/// One of each that `fits` holds to belong together, as often as there are: each of the first signal is given the earliest of
+/// the others that fit it, and none is given twice. What `cond` says to be
+/// the same is looked up, and not compared one by one.
+pub(crate) fn matched(
+    file: &File,
+    names: &[(&str, &Type)],
+    cond: Option<&Expr>,
+    waiting: &[Vec<Signal>],
+    fits: &mut dyn FnMut(&[&Signal]) -> Result<bool, String>,
+) -> Result<Vec<Vec<Signal>>, String> {
+    let mut same = vec![];
+    if let Some(cond) = cond {
+        sames(file, names, cond, &mut same);
+    }
     let read = |s: &Signal, at: &[String]| -> String {
         let v = at.iter().fold(&s.value, |v, k| &v[k.as_str()]);
         v.to_string()
@@ -382,19 +472,16 @@ pub fn joined(
         found: &'s [Option<Found>],
         used: Vec<HashSet<usize>>,
         read: &'s dyn Fn(&Signal, &[String]) -> String,
-        fits: &'s dyn Fn(&[&Signal]) -> Result<bool, String>,
+        fits: &'s mut dyn FnMut(&[&Signal]) -> Result<bool, String>,
     }
     impl<'s> Search<'s> {
-        fn go(&self, with: &mut Vec<usize>) -> Result<bool, String> {
+        fn go(&mut self, with: &mut Vec<usize>) -> Result<bool, String> {
             let k = with.len();
-            let of = |with: &[usize]| -> Vec<&'s Signal> {
-                with.iter()
-                    .enumerate()
-                    .map(|(i, n)| &self.waiting[i][*n])
-                    .collect()
-            };
             if k == self.waiting.len() {
-                return (self.fits)(&of(with));
+                let waiting = self.waiting;
+                let of = with.iter().enumerate();
+                let of: Vec<&Signal> = of.map(|(i, n)| &waiting[i][*n]).collect();
+                return (self.fits)(&of);
             }
             let all: Vec<usize> = match &self.found[k] {
                 Some(((i, at), by)) => {
@@ -416,22 +503,12 @@ pub fn joined(
             Ok(false)
         }
     }
-    let fits = |of: &[&Signal]| {
-        let (first, last) = (
-            of.iter().map(|s| s.at).min().unwrap_or(0),
-            of.iter().map(|s| s.at).max().unwrap_or(0),
-        );
-        if within.is_some_and(|ms| last - first > ms as u64) {
-            return Ok(false);
-        }
-        together(file, w, l, of)
-    };
     let mut search = Search {
         waiting,
         found: &found,
         used: vec![HashSet::new(); waiting.len()],
         read: &read,
-        fits: &fits,
+        fits,
     };
     let mut out = vec![];
     for n in 0..waiting.first().map_or(0, Vec::len) {
@@ -544,6 +621,16 @@ pub fn tick(
             true => waiting(program, runs, w, l, now)?,
             false => vec![],
         };
+        // One look at a time makes batches: what waits is read again, now
+        // that nobody else takes of it.
+        let mut turn = None;
+        if !pending.is_empty() {
+            let dir = batches_dir(runs);
+            crate::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let lock = dir.join(format!(".{}.lock", plain(&w.name)));
+            turn = Some(crate::others::Turn::at(lock)?);
+            pending = waiting(program, runs, w, l, now)?;
+        }
         // An urgent signal is a batch of its own, made now, named by the
         // signal: it waits for no window and no `at most`, and it is never
         // in a batch of the others, which are made from what is left.
@@ -570,15 +657,23 @@ pub fn tick(
             }
             pending = rest;
         }
-        if let Some(first) = pending.first() {
+        while let Some(first) = pending.first() {
             let due = first.at + window <= now;
             let made = counted(runs, &w.name, now) as i64;
             let room = l.cap.is_none_or(|cap| made < cap);
-            if due && room {
+            let enough = match room {
+                true => enough(&program.file, w, l, &pending)?,
+                false => None,
+            };
+            if !room || !(due || enough.is_some()) {
+                break;
+            }
+            let rest = pending.split_off(enough.unwrap_or(pending.len()));
+            if let Some(first) = pending.first() {
                 let id = format!("gather-{}-{}", plain(&w.name), hash_of(&json!(first.id)));
                 let ids: Vec<&str> = pending.iter().map(|s| s.id.as_str()).collect();
                 let values: Vec<&Value> = pending.iter().map(|s| &s.value).collect();
-                let batch = json!({
+                let mut batch = json!({
                     "id": id, "workflow": w.name, "role": l.role, "signal": l.signal,
                     "ids": ids, "at": now,
                     "inputs": {w.params[0].name.clone(): values},
@@ -586,14 +681,22 @@ pub fn tick(
                                "first": first.at, "last": pending.last().map(|s| s.at),
                                "signals": pending.iter().map(Signal::brief).collect::<Vec<_>>()},
                 });
+                if let (Some(_), Some((_, src))) = (enough, &l.enough) {
+                    batch["origin"]["until"] = json!(src);
+                }
                 create_once(
                     &batches_dir(runs).join(format!("{id}.json")),
                     &batch.to_string(),
                 )?;
             }
+            pending = rest;
         }
-        // Every batch of the workflow whose run has not begun, begins.
-        for (path, b) in batches_of(runs, &w.name) {
+        drop(turn);
+        // Every batch of the workflow whose run has not begun, begins, in the
+        // order they were made and their first signals came.
+        let mut made = batches_of(runs, &w.name);
+        made.sort_by_key(|(_, b)| (b["at"].as_u64(), b["origin"]["first"].as_u64()));
+        for (path, b) in made {
             let at = b["at"].as_u64().unwrap_or(0);
             // As long as the longest of them.
             let kept = l.signals().filter_map(|s| program.file.signal(s));
@@ -645,6 +748,9 @@ pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
                 "since": pending.first().map(|s| s.at),
                 "runs_last_hour": made, "at_most_per_hour": l.cap,
             });
+            if let Some((_, src)) = &l.enough {
+                v["until"] = json!(src);
+            }
             if let Some((_, _, src)) = &l.urgent {
                 v["urgent_when"] = json!(src);
                 v["urgent_last_hour"] = json!(urgent);

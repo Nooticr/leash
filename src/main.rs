@@ -2396,8 +2396,12 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
             (Some(a), _) => format!(", at {a}"),
             _ => String::new(),
         };
+        let enough = match text("until") {
+            "" => String::new(),
+            src => format!(", enough for `{src}`"),
+        };
         format!(
-            "{what}, gathered: {} signal(s){span}",
+            "{what}, gathered: {} signal(s){span}{enough}",
             o.get("gathered").and_then(|v| v.as_u64()).unwrap_or(0)
         )
     } else if text("from") == "joined" {
@@ -3071,6 +3075,8 @@ fn emit_into(
                 "{w}: kept until the others are there too (`on signal {}`)",
                 l.said()
             );
+        } else if let Some(src) = enough_for(program, w, signal) {
+            println!("{w}: kept to be gathered; a run begins once `{src}` holds, or `leash tick` or `leash serve` begins it when its window ends");
         } else {
             println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
         }
@@ -3112,6 +3118,13 @@ fn emit_into(
 fn heard_with<'p>(program: &'p Program, workflow: &str) -> Option<&'p leash::ast::Listen> {
     let w = program.file.workflow(workflow)?;
     w.body.listens.iter().find(|l| !l.and.is_empty())
+}
+
+/// `gather 1d until x.len >= 100` of the workflow that gathers this signal.
+fn enough_for<'p>(program: &'p Program, workflow: &str, signal: &str) -> Option<&'p str> {
+    let w = program.file.workflow(workflow)?;
+    let l = w.body.listens.iter().find(|l| l.signal == signal)?;
+    l.enough.as_ref().map(|(_, src)| src.as_str())
 }
 
 fn tick_now(

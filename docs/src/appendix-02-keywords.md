@@ -236,6 +236,7 @@ anywhere else: a value may be called `note` or `limit`.
 | Word | Where, and what it does | Chapter |
 |---|---|---|
 | `where` | `wait for signal … where`: only signals that match | [Waiting](ch11-02-waiting.md) |
+| `and` | `wait for signal order and payment`: one of each, that belong together | [Waiting](ch11-02-waiting.md#two-signals-that-belong-together) |
 | `listen`, `quiet` | hears several kinds of signal, one after the other, until one that ends it, a condition, a time or a silence | [Waiting](ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen) |
 | `begin again` | ends the run and begins a fresh one of the same workflow in its place | [A run that lives for years](ch11-06-long-lives.md) |
 | `one per` | one run at a time for each account, file or conversation | [One run for each](ch11-07-one-for-each.md) |
@@ -249,7 +250,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `hear`, `group` | in an `events` block: what the program listens to at a broker (MQTT, RabbitMQ, NATS, Kafka), and the servers that share it | [Serving](ch15-02-serving.md#a-message-broker-mqtt-rabbitmq-nats-kafka) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `zone` | at the top: the time zone of the run's day; in a `schedule`, the zone of its clock | [Time and durations](std/time.md#the-day-the-run-began-today-and-started) |
-| `gather`, `skip`, `urgent` | on a signal: wait and take several at once; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
+| `gather`, `until`, `skip`, `urgent` | on a signal: wait and take several at once, or as soon as there is enough; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |
 | `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
 | `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
 | `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
