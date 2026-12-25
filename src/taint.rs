@@ -263,7 +263,8 @@ pub fn used(f: &File) -> bool {
         .any(|w| w.params.iter().any(|p| p.untrusted))
         || f.types.iter().any(|t| {
             // The language's own, of what comes with a signal: where it is read.
-            let made = t.line == 0 && t.name == crate::ast::RECEIVED;
+            let own = [crate::ast::RECEIVED, crate::attributes::HOP];
+            let made = t.line == 0 && own.contains(&t.name.as_str());
             !t.untrusted.is_empty() && (!made || crate::attributes::from_senders(f))
         })
         || f.tools
@@ -2161,6 +2162,16 @@ impl<'f> Taint<'f> {
                     if let Some(m) = &f.more {
                         let t = self.signals.get(&m.signal).cloned().unwrap_or_default();
                         one.t.join(&t);
+                    }
+                    if let Some(q) = crate::attributes::queue_over(&f.iter) {
+                        // What names an item is a field of it, and as clean.
+                        let by = self.f.queue(q).map(|q| q.by.clone()).unwrap_or_default();
+                        let id = self.field_of(one.clone(), &by);
+                        let with = V {
+                            t: self.whole(&id).under("id".to_string()),
+                            ty: Some(crate::attributes::ty(true)),
+                        };
+                        self.bind(&crate::attributes::key(&f.var), with);
                     }
                     self.bind(&f.var, one);
                     if let Some(a) = &f.again {

@@ -8136,7 +8136,20 @@ impl<'a> Checker<'a> {
                     if let Some(m) = &f.more {
                         self.more_items(f, m, scopes);
                     }
-                    scopes.push(HashSet::from([f.var.clone()]));
+                    let queued = crate::attributes::of_a_queue(&f.iter);
+                    // `received(j)` would be of the one around it.
+                    let its = crate::attributes::key(&f.var);
+                    if !queued
+                        && crate::attributes::reads_one(self.f)
+                        && scopes.iter().any(|s| s.contains(&its))
+                    {
+                        let n = &f.var;
+                        self.err(f.line, format!("`{n}` is a signal, or an item of a queue, where this loop stands, and `received({n})` is what came with it: give the loop's items another name"));
+                    }
+                    scopes.push(match queued {
+                        true => with_it(&f.var),
+                        false => HashSet::from([f.var.clone()]),
+                    });
                     let mut b = vec![];
                     crate::link::loop_names(&f.steps, &mut b);
                     self.loops.push((

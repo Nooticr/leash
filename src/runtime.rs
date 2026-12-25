@@ -2137,6 +2137,95 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .collect()
     }
 
+    /// What came with each item that was taken, by its id: beside the list.
+    fn bind_with(&mut self, list: &str, taken: &Value) {
+        let all = taken.as_array().into_iter().flatten();
+        let with: serde_json::Map<String, Value> = all
+            .filter(|t| t["with"].is_object())
+            .map(|t| {
+                (
+                    t["id"].as_str().unwrap_or("").to_string(),
+                    t["with"].clone(),
+                )
+            })
+            .collect();
+        if !with.is_empty() {
+            self.bind(&crate::attributes::key(list), Value::Object(with));
+        }
+    }
+
+    /// What `received(job)` is for each item of a loop over a queue: the name
+    /// it is kept under, and its value.
+    fn came_with(&self, f: &For, held: &[(String, String)]) -> Vec<(String, Value)> {
+        let Expr::Var(over) = &f.iter else {
+            return vec![];
+        };
+        let over = crate::attributes::key(over);
+        let Some(all) = self.scopes.iter().rev().find_map(|s| s.get(&over)) else {
+            return vec![];
+        };
+        let name = crate::attributes::key(&f.var);
+        held.iter()
+            .map(|(_, id)| (name.clone(), all[id.as_str()].clone()))
+            .collect()
+    }
+
+    /// The trails of all that this step was given: the signals that began the
+    /// run or that it waited for, and the items it holds, as far as they can be
+    /// read here; and the ids they end on.
+    fn trail_here(&self) -> Value {
+        let all: Vec<_> = [&self.globals].into_iter().chain(&self.scopes).collect();
+        self.trail_among(&all)
+    }
+
+    fn trail_among(&self, names: &[&HashMap<String, Value>]) -> Value {
+        use crate::attributes::{joined, of_key, AROUND};
+        let mut all: Vec<&Value> = vec![];
+        let began = self.globals.get("received").and_then(Value::as_array);
+        all.extend(began.into_iter().flatten());
+        for names in names {
+            // (In an order that is the same each time.)
+            let mut here: Vec<_> = names
+                .iter()
+                .filter(|(k, v)| of_key(k).is_some() && v["trail"].is_array())
+                .collect();
+            here.sort_by_key(|(k, _)| k.as_str());
+            all.extend(here.into_iter().map(|(_, v)| v));
+        }
+        let (mut hops, mut last) = (vec![], vec![]);
+        for v in all {
+            let its = v["trail"].as_array().cloned().unwrap_or_default();
+            last.extend(its.last().map(|h| h["id"].clone()));
+            hops.extend(its);
+        }
+        // The nearest holds what stood around the farther ones too.
+        if let Some(v) = names.iter().rev().find_map(|s| s.get(AROUND)) {
+            hops.extend(v["hops"].as_array().cloned().unwrap_or_default());
+            last.extend(v["last"].as_array().cloned().unwrap_or_default());
+        }
+        let mut each: Vec<Value> = vec![];
+        for id in last {
+            if !each.contains(&id) {
+                each.push(id);
+            }
+        }
+        json!({"hops": joined(hops), "last": each})
+    }
+
+    /// The trail of what this step says, or puts on a queue: what led to it,
+    /// and itself.
+    fn trail_of(&self, name: &str, id: &str) -> Vec<Value> {
+        let here = self.trail_here();
+        let after = here["last"].as_array().cloned().unwrap_or_default();
+        let run = Some(self.run_id.as_str());
+        let own = crate::attributes::hop(name, id, &self.kept_wf, run, self.clock(), &after);
+        let mut all = here["hops"].as_array().cloned().unwrap_or_default();
+        // The same item again, in the hands of who holds it: once, and last.
+        all.retain(|h| h["name"] != name || h["id"] != id);
+        all.push(own);
+        crate::attributes::joined(all)
+    }
+
     /// An item of a queue is begun, in the loop that goes through them.
     fn begin_item(&self, held: &[(String, String)], i: usize) {
         if let Some(it) = held.get(i) {
@@ -2434,6 +2523,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.globals.insert(crate::attributes::key(p), with);
             }
             self.globals.insert("received".into(), came);
+        }
+        // What led to the step of another run that spawned this one.
+        if crate::attributes::hands_on(self.file) {
+            let first = |j: &mut Journal| {
+                j.events
+                    .first()
+                    .map(|e| e["data"]["origin"]["trail"].clone())
+            };
+            let around = self.journal.with(first).unwrap_or(Value::Null);
+            if around.is_object() {
+                self.globals
+                    .insert(crate::attributes::AROUND.into(), around);
+            }
         }
         // Each shared set reads as a record of its notes (`care.last_run`);
         // its versions are kept by the note's full name.
@@ -3273,6 +3375,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(bind, ev["data"]["figures"].clone());
                 }
                 KeepOp::Take { bind, .. } => {
+                    self.bind_with(bind, &ev["data"]["items"]);
                     let items: Vec<Value> = ev["data"]["items"]
                         .as_array()
                         .map(|l| l.iter().map(|i| i["value"].clone()).collect())
@@ -3409,6 +3512,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let (id, value) = self.item(q, item).map_err(&fail)?;
                 let mut work_v = self.work_value(q, work)?;
                 self.as_the_queue_says(q, &mut work_v);
+                if crate::attributes::hands_on(self.file) {
+                    work_v["trail"] = json!(self.trail_of(queue, &id));
+                }
                 let until_v = match until {
                     None => Value::Null,
                     Some(Until::After(d)) => {
@@ -3561,6 +3667,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let (id, value) = self.item(q, item).map_err(&fail)?;
                 let mut work_v = self.work_value(q, work)?;
                 self.as_the_queue_says(q, &mut work_v);
+                if crate::attributes::hands_on(self.file) {
+                    work_v["trail"] = json!(self.trail_of(queue, &id));
+                }
                 let why = self.reason_of(reason.as_ref())?;
                 let now = self.clock();
                 // With its own queue forgotten it would be open in both, and
@@ -3787,7 +3896,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     owner: q.owner.clone().unwrap_or_default(),
                     own,
                 };
-                let taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
+                let mut taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
+                // What `received(job)` gives in the loop.
+                if crate::attributes::comes_with_items(self.file) {
+                    for t in taken.as_array_mut().into_iter().flatten() {
+                        let its = all.as_array().into_iter().flatten();
+                        if let Some(it) = its.into_iter().find(|i| i["id"] == t["id"]) {
+                            t["with"] = crate::attributes::of_item(self.file, queue, it);
+                        }
+                    }
+                }
+                self.bind_with(bind, &taken);
                 let mut data = json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def});
                 if !escalated.is_empty() {
                     data["escalated"] = json!(escalated);
@@ -5471,6 +5590,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let mut origin =
                         self.in_its_day(json!({"run": self.run_id, "step": a, "spawn": true}));
+                    if crate::attributes::hands_on(self.file) {
+                        origin["trail"] = self.trail_here();
+                    }
                     if let Some(line) = crate::deep::line(self.file, path, &line) {
                         origin["line"] = line;
                     }
@@ -5555,6 +5677,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.whom.push((role.clone(), who));
                     }
                     // A workflow run by name sees its arguments, not its caller's scope.
+                    if crate::attributes::hands_on(self.file) {
+                        scope.insert(crate::attributes::AROUND.into(), self.trail_here());
+                    }
                     let saved = std::mem::replace(&mut self.scopes, vec![scope]);
                     // Called for an item, all it is given is that item's.
                     let around = self.item_at;
@@ -6053,6 +6178,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let held = self.in_hand(&f.iter, &items);
+                    let with = self.came_with(f, &held);
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (wide.unwrap_or(1).max(1) as usize).min(items.len());
@@ -6129,7 +6255,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
-                        let held = &held;
+                        let (held, with) = (&held, &with);
                         // Every item reads the notes as the loop found them,
                         // whoever plays it: a worker's second item does not
                         // read what its first wrote.
@@ -6237,10 +6363,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         w.skew_ms = starts;
                                         w.notes_again(kept);
                                         w.begin_item(held, i);
-                                        w.scopes.push(HashMap::from([(
-                                            f.var.clone(),
-                                            items[i].clone(),
-                                        )]));
+                                        let mut scope =
+                                            HashMap::from([(f.var.clone(), items[i].clone())]);
+                                        scope.extend(with.get(i).cloned());
+                                        w.scopes.push(scope);
                                         w.item_at = Some(w.scopes.len() - 1);
                                         w.yields.push(vec![]);
                                         let whole = w.journal.clone();
@@ -6407,6 +6533,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             self.begin_item(&held, i);
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
+                            scope.extend(with.get(i).cloned());
                             self.scopes.push(scope);
                             let around = self.item_at.replace(self.scopes.len() - 1);
                             let had = self.yields.last().map_or(0, |y| y.len());
@@ -12797,7 +12924,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // What it is given: the call's arguments, held to its inputs, and
         // the defaults of those the call leaves out, worked out in turn.
-        let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let mut own = HashMap::new();
+        if crate::attributes::hands_on(self.file) {
+            own.insert(crate::attributes::AROUND.into(), self.trail_here());
+        }
+        let saved = std::mem::replace(&mut self.scopes, vec![own]);
         let around = self.item_at;
         self.item_at = around.map(|_| 0);
         let mut given: R<()> = Ok(());
@@ -15626,6 +15757,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             crate::inbox::signal_for(self.file, name, &v, &id, &self.run_id, self.clock())
                 .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
         sig.about = about;
+        if crate::attributes::hands_on(self.file) {
+            let its = sig.about.id.as_deref().unwrap_or(&id);
+            sig.about.trail = self.trail_of(name, its);
+        }
         let mut data = json!({"signal": name, "value": v, "def": def});
         sig.about.write(&mut data);
         if let Some(id) = &given {

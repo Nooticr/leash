@@ -3604,20 +3604,14 @@ fn begin_ready(
             let of = |k: &str| s[k].as_str().unwrap_or("");
             let (signal, id, by) = (of("signal"), of("id"), of("by"));
             let through = json!({"queue": s["queue"], "item": s["item"], "late": s["late"], "closed": s["closed"]});
-            let told = Signal::told(signal, &s["value"], id, now, &Default::default());
+            let about = crate::keep::comes_with(s);
+            let told = Signal::told(signal, &s["value"], id, now, &about);
             if let Err(m) = say_to_others(server, &told, &through) {
                 eprintln!("leash: signal `{signal}` of `{}`: {m}", of("queue"));
                 return false;
             }
-            let (code, said) = post_signal(
-                server,
-                signal,
-                &s["value"],
-                by,
-                Some(id),
-                Default::default(),
-                &through,
-            );
+            let (code, said) =
+                post_signal(server, signal, &s["value"], by, Some(id), about, &through);
             if code >= 400 {
                 let why = said["error"].as_str().unwrap_or("");
                 eprintln!("leash: signal `{signal}` of `{}`: {why}", of("queue"));

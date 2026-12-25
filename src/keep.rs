@@ -59,8 +59,16 @@ pub fn item_types(file: &mut File) {
         made.extend(status_types());
     }
     // What `received` holds of each signal that began a run.
-    if crate::attributes::is_named(file) {
-        made.push(crate::attributes::declared());
+    let (named, trail) = (
+        crate::attributes::is_named(file),
+        crate::attributes::has_trail(file),
+    );
+    if named {
+        made.push(crate::attributes::declared(trail));
+    }
+    let hop = crate::attributes::HOP;
+    if trail && (named || file.asked.contains(hop)) && file.type_decl(hop).is_none() {
+        made.push(crate::attributes::hop_declared());
     }
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
@@ -1032,8 +1040,22 @@ fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
     let key = json!([queue, it["id"], why, at]).to_string();
     let key = &crate::seen::sha256(key.as_bytes())[..16];
     let kind = if why == "closed" { why } else { "late" };
-    let unsaid = json!({"signal": signal["name"], "value": signal["value"],
-        "id": format!("{kind}-{key}"), kind: why});
+    let id = format!("{kind}-{key}");
+    let mut unsaid =
+        json!({"signal": signal["name"], "value": signal["value"], "id": id, kind: why});
+    if let Some(t) = it["trail"].as_array() {
+        let (name, item) = (signal["name"].as_str().unwrap_or(""), &it["id"]);
+        let own = crate::attributes::hop(
+            name,
+            &id,
+            "the engine",
+            None,
+            at,
+            std::slice::from_ref(item),
+        );
+        let all = t.iter().cloned().chain([own]).collect();
+        unsaid["trail"] = json!(crate::attributes::joined(all));
+    }
     it["unsaid"].as_array_mut().unwrap().push(unsaid);
 }
 
@@ -1064,6 +1086,9 @@ pub(crate) fn set_work(item: &mut Value, work: &Value, now: u64, run: &str) {
     }
     if let Some(then) = w.get("then") {
         item["then"] = then.clone();
+    }
+    if let Some(t) = w.get("trail") {
+        item["trail"] = t.clone();
     }
     if let Some(e) = w.get("evidence") {
         if !item["evidence"].is_array() {
@@ -1234,8 +1259,9 @@ fn settle(m: &mut Map<String, Value>, now: u64) {
 /// anybody.
 fn said_anew(it: &mut Value) {
     let o = it.as_object_mut().unwrap();
-    o.remove("expires");
-    o.remove("gone");
+    for of_before in ["expires", "gone", "trail"] {
+        o.remove(of_before);
+    }
 }
 
 /// A closed item is a new piece of work: its attempts start from none, and
@@ -1244,7 +1270,7 @@ fn reopened(it: &mut Value) {
     it["attempts"] = json!(0);
     it["reopened"] = json!(it["reopened"].as_u64().unwrap_or(0) + 1);
     let o = it.as_object_mut().unwrap();
-    for of_before in ["handoff", "expires", "gone"] {
+    for of_before in ["handoff", "expires", "gone", "trail"] {
         o.remove(of_before);
     }
 }
@@ -2194,7 +2220,12 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
     for (from, to, it) in on {
         let id = it["id"].as_str().unwrap_or("");
         let why = format!("expired in `{from}`");
-        let work = json!({"priority": it["priority"]});
+        let mut work = json!({"priority": it["priority"]});
+        if let Some(t) = it["trail"].as_array() {
+            let here = crate::attributes::hop(&to, id, "the engine", None, now, &[json!(id)]);
+            let all = t.iter().cloned().chain([here]).collect();
+            work["trail"] = json!(crate::attributes::joined(all));
+        }
         let _ = put(
             m,
             &to,
@@ -2773,6 +2804,14 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             ),
         ));
     }
+    let hop = f.type_decl(crate::attributes::HOP);
+    if hop.is_some_and(|t| t.line != 0)
+        && crate::attributes::is_read(f)
+        && f.asked.contains(crate::attributes::READS_TRAIL)
+    {
+        let line = hop.map_or(0, |t| t.line);
+        out.push((line, "type `Hop` is the language's own where a program reads `received(...).trail`: a line of it. Choose another name".into()));
+    }
     let asks = crate::memory::asks(f);
     let pressing = asks.iter().any(|a| a.press.priority.is_some());
     for (own, what) in [
@@ -2910,6 +2949,15 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
 pub fn escalate_now(board: &dyn crate::board::Board, now: u64) -> Result<Vec<Value>, String> {
     let got = crate::board::kept(board, "", &Op::Escalate, now)?;
     Ok(got.as_array().cloned().unwrap_or_default())
+}
+
+/// What comes with a signal that a queue says of one of its items: it goes on
+/// from where the item had been.
+pub fn comes_with(said: &Value) -> crate::inbox::About {
+    crate::inbox::About {
+        trail: said["trail"].as_array().cloned().unwrap_or_default(),
+        ..Default::default()
+    }
 }
 
 /// Says the signals of the times that have passed, each once: `say` gives

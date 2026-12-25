@@ -195,7 +195,7 @@ What to notice:
 | `race` | ways side by side, joined by `or`: the first to end counts, and the others are stopped | [race](#race) |
 | `refuse` | the receiver of a handed item says no: it goes back, reopened | [Work items](#work-items-mark-hand-refuse) |
 | `received` | in a workflow begun by signals: the id, moment and priority of each | [on signal](#on-signal) |
-| `received(x)` | what the signal of the value `x` says of itself: `id`, `subject`, `source`, `time`, `expires`, `attributes`; none where no signal gave it | [emit](#emit) |
+| `received(x)` | what the signal of the value `x` says of itself: `id`, `subject`, `source`, `time`, `expires`, `attributes`, and `trail`, all that led to it; none where no signal gave it. Of the item of a loop over `queue.ready` too | [emit](#emit) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |

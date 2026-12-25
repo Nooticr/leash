@@ -26,6 +26,9 @@ pub struct About {
     /// Whatever else its sender says of it, each a short text by its name:
     /// the attributes a CloudEvent may have beside those above.
     pub more: BTreeMap<String, String>,
+    /// Where it has been: every signal and item that led to it, and itself
+    /// last. The engine's own, and nobody's to say (`hops`).
+    pub trail: Vec<Value>,
 }
 
 /// The longest a subject or a source may be.
@@ -33,7 +36,11 @@ const LONGEST: usize = 1_000;
 
 impl About {
     pub fn none(&self) -> bool {
-        *self == About::default()
+        let own = About {
+            trail: self.trail.clone(),
+            ..About::default()
+        };
+        *self == own
     }
 
     /// Writes it beside the id of a signal.
@@ -52,6 +59,9 @@ impl About {
         if !self.more.is_empty() {
             v["attributes"] = json!(self.more);
         }
+        if !self.trail.is_empty() {
+            v["trail"] = json!(self.trail);
+        }
     }
 
     pub fn read(v: &Value) -> About {
@@ -63,6 +73,7 @@ impl About {
             time: v["time"].as_u64(),
             until: v["expires"].as_u64(),
             more: texts(&v["attributes"]).unwrap_or_default(),
+            trail: v["trail"].as_array().cloned().unwrap_or_default(),
         }
     }
 
@@ -98,6 +109,7 @@ impl About {
                 Value::Null => Default::default(),
                 a => texts(a).ok_or("`attributes` of a signal holds texts, each by its name")?,
             },
+            trail: vec![],
         };
         about.check()?;
         Ok(about)
@@ -114,6 +126,10 @@ impl About {
             time: self.time.or(other.time),
             until: self.until.or(other.until),
             more,
+            trail: match self.trail.is_empty() {
+                true => other.trail,
+                false => self.trail,
+            },
         }
     }
 
@@ -348,6 +364,61 @@ pub const READS: &str = "received of";
 pub const READS_ALL: &str = "received of each";
 pub const READS_SAID: &str = "said of a signal";
 
+/// Noted where a program reads `.trail`.
+pub const READS_TRAIL: &str = "the trail of a signal";
+
+/// The type of one line of a trail.
+pub const HOP: &str = "Hop";
+
+/// The most lines a trail has: of a longer one, the last.
+const HOPS: usize = 100;
+
+/// What a workflow played by another reads of the trail around it.
+pub const AROUND: &str = "the trail around";
+
+/// Whether runs of this program keep the trail of what they are given, and
+/// hand it on: where it is read, and in every member of a workspace that has
+/// to do with another, since that one may read it.
+pub fn hands_on(file: &File) -> bool {
+    file.asked.contains(READS_TRAIL) || !file.uses.is_empty() || !file.public.is_empty()
+}
+
+/// Whether `received(order)` has a `trail` in this program: not where a type
+/// of its own is called `Hop`, and it reads none.
+pub fn has_trail(file: &File) -> bool {
+    let own = || file.types.iter().any(|t| t.name == HOP && t.line != 0);
+    // An `fn` may be given one where nothing reads it yet.
+    let named = || file.asked.contains(HOP);
+    file.asked.contains(READS_TRAIL) || (hands_on(file) || named()) && !own()
+}
+
+/// Whether what came with an item is kept as it is taken.
+pub fn comes_with_items(file: &File) -> bool {
+    hands_on(file) || reads_one(file)
+}
+
+/// Several trails as one, in the order of their moments, each line once.
+pub fn joined(all: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = vec![];
+    for h in all {
+        if !out
+            .iter()
+            .any(|x| x["name"] == h["name"] && x["id"] == h["id"])
+        {
+            out.push(h);
+        }
+    }
+    // (Those of one moment stay as they came.)
+    out.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
+    let long = out.len().saturating_sub(HOPS);
+    out.split_off(long)
+}
+
+/// A line of a trail: a signal, or an item that was put on a queue.
+pub fn hop(name: &str, id: &str, by: &str, run: Option<&str>, at: u64, after: &[Value]) -> Value {
+    json!({"name": name, "id": id, "by": by, "run": run, "at": crate::keep::stamp(at), "after": after})
+}
+
 /// What of it the sender chose the words of, or whoever wrote to them.
 pub const OF_THE_SENDER: [&str; 3] = ["subject", "source", "attributes"];
 
@@ -393,6 +464,11 @@ pub fn ty(sure: bool) -> Type {
     }
 }
 
+/// Whether the program says `received(order)` anywhere.
+pub fn reads_one(file: &File) -> bool {
+    file.asked.contains(READS)
+}
+
 /// Whether the program reads what comes with a signal.
 pub fn is_read(file: &File) -> bool {
     file.asked.contains(READS) || file.workflows.iter().any(|w| !w.body.listens.is_empty())
@@ -404,6 +480,7 @@ pub fn is_read(file: &File) -> bool {
 pub fn from_senders(file: &File) -> bool {
     let has = |k: &str| file.asked.contains(k);
     has(READS)
+        || has(READS_TRAIL)
         || has(READS_ALL) && has(READS_SAID)
         || has(crate::ast::RECEIVED) && is_named(file) && has(READS_SAID)
 }
@@ -416,11 +493,42 @@ pub fn is_named(file: &File) -> bool {
             && file.type_decl(crate::ast::RECEIVED).is_none()
 }
 
-/// What `received`, and `received(order)`, hold of a signal.
-pub fn declared() -> TypeDecl {
-    let text = || Type::Text;
+/// The type of a line of a trail.
+pub fn hop_declared() -> TypeDecl {
     let maybe = || Type::Optional(Box::new(Type::Text));
     let fields: Vec<(&str, Type, &str)> = vec![
+        ("name", Type::Text, "the signal, or the queue it was put on"),
+        ("id", Type::Text, "its id, or what names the item"),
+        (
+            "by",
+            Type::Text,
+            "the workflow that said it, or put it there; from outside, the role",
+        ),
+        ("run", maybe(), "the run of that workflow"),
+        ("at", Type::Text, "the moment"),
+        (
+            "after",
+            Type::List(Box::new(Type::Text)),
+            "the ids of what that run had been given by then",
+        ),
+    ];
+    let own = |n: &&str| n.to_string();
+    TypeDecl {
+        name: HOP.into(),
+        docs: fields.iter().map(|(n, _, d)| (own(n), own(d))).collect(),
+        fields: fields.into_iter().map(|(n, t, _)| (own(&n), t)).collect(),
+        // An id may be words that whoever sent it chose.
+        untrusted: vec!["id".into(), "after".into()],
+        ..declared(false)
+    }
+}
+
+/// What `received`, and `received(order)`, hold of a signal. `trail`: whether
+/// the program reads where it has been.
+pub fn declared(trail: bool) -> TypeDecl {
+    let text = || Type::Text;
+    let maybe = || Type::Optional(Box::new(Type::Text));
+    let mut fields: Vec<(&str, Type, &str)> = vec![
         (
             "id",
             text(),
@@ -461,6 +569,11 @@ pub fn declared() -> TypeDecl {
             "what else its sender says of it, each by its name",
         ),
     ];
+    if trail {
+        let hops = Type::List(Box::new(Type::Named(HOP.into())));
+        let what = "every signal and item that led to it, the first one first, and itself last";
+        fields.push(("trail", hops, what));
+    }
     let own = |n: &&str| n.to_string();
     TypeDecl {
         guards: vec![],
@@ -486,7 +599,7 @@ pub fn record(file: &File, signal: &str, brief: &Value, urgent: bool) -> Value {
     let at = brief["at"].as_u64();
     let about = About::read(brief);
     let id = about.id.as_deref().or(brief["id"].as_str());
-    json!({
+    let mut it = json!({
         "id": id.unwrap_or(""), "signal": signal,
         "at": at.map(crate::keep::stamp).unwrap_or_default(),
         "by": brief["by"].as_str().unwrap_or(""),
@@ -495,7 +608,55 @@ pub fn record(file: &File, signal: &str, brief: &Value, urgent: bool) -> Value {
         "time": about.time.or(at).map(crate::keep::stamp).unwrap_or_default(),
         "expires": about.until.map(crate::keep::stamp),
         "attributes": about.more,
-    })
+    });
+    if hands_on(file) {
+        // What comes from outside begins a trail.
+        let by = brief["by"].as_str().unwrap_or("");
+        it["trail"] = match about.trail.is_empty() {
+            true => json!([hop(
+                signal,
+                id.unwrap_or(""),
+                by,
+                None,
+                at.unwrap_or(0),
+                &[]
+            )]),
+            false => json!(about.trail),
+        };
+    }
+    it
+}
+
+/// An item of a queue as `received(job)` gives it, in the loop that takes it:
+/// as a signal, whose name is the queue's.
+pub fn of_item(file: &File, queue: &str, item: &Value) -> Value {
+    let at = item["created"].as_u64().unwrap_or(0);
+    let by = item["put_by"].as_str().or(item["by"].as_str());
+    let (id, by) = (item["id"].as_str().unwrap_or(""), by.unwrap_or(""));
+    let mut it = json!({
+        "id": id, "signal": queue, "at": crate::keep::stamp(at), "by": by,
+        "priority": item["priority"].as_str().unwrap_or("normal"), "urgent": false,
+        "subject": null, "source": null, "time": crate::keep::stamp(at),
+        "expires": item["expires"].as_u64().map(crate::keep::stamp), "attributes": {},
+    });
+    if hands_on(file) {
+        it["trail"] = match item["trail"].as_array() {
+            Some(t) if !t.is_empty() => json!(t),
+            _ => json!([hop(queue, id, by, None, at, &[])]),
+        };
+    }
+    it
+}
+
+/// The queue that a loop takes its items from, if it does: what stands before
+/// `·ready` in the name they are taken under.
+pub fn queue_over(over: &Expr) -> Option<&str> {
+    let Expr::Var(name) = over else { return None };
+    name.split_once("\u{b7}ready").map(|(queue, _)| queue)
+}
+
+pub fn of_a_queue(over: &Expr) -> bool {
+    queue_over(over).is_some()
 }
 
 /// The input of a workflow that is a signal, where one begins it: what came
@@ -514,5 +675,5 @@ pub fn given(w: &crate::ast::Workflow) -> Vec<&str> {
 
 /// Why `received(name)` cannot be read where it stands.
 pub fn refused(name: &str) -> String {
-    format!("`received({name})` is what came with a signal (its id, who said it, what it is about): `{name}` is no signal here. It is read of the name after `->` in a `wait for signal`, in its `where` and after it; of the name that a `skip` or an `urgent` gives the signal; and of the input that is the signal, in a workflow that listens with `on signal`")
+    format!("`received({name})` is what came with a signal (its id, who said it, what it is about): `{name}` is no signal here. It is read of the name after `->` in a `wait for signal`, in its `where` and after it; of the name that a `skip` or an `urgent` gives the signal; of the input that is the signal, in a workflow that listens with `on signal`; and of the item of a loop over what is ready in a queue, `for {name} in jobs.ready`")
 }

@@ -321,6 +321,79 @@ condition holds. A server does the same at `GET /signals?name=paid&where=…`, `
 Another program can hear your signals, and you its, in a format that is not of Leash: see
 [events between programs](ch15-02-serving.md#events-between-programs-cloudevents).
 
+## Where a signal has been: `trail`
+
+An order is placed, checked, booked and packed by four runs, each begun by what the one before it said. The last of them may want to know
+how the order came to it. The engine keeps that: `received(…).trail` is every signal and item that led to this one, the first one first and this one last.
+
+*Listing 11-58: what led to a parcel (past/main.leash)*
+
+```leash
+use roles { warehouse }
+
+type Order { id: Text, what: Text }
+signal order_placed: Order
+signal order_checked: Order
+queue parcels: Order by id
+
+workflow check(o: Order) -> Text {
+  on signal order_placed as warehouse
+  emit order_checked(o) { id: "checked-{o.id}" }
+  return "checked"
+}
+
+workflow book(o: Order) -> Text {
+  on signal order_checked as warehouse
+  add parcels o
+  return "to be packed"
+}
+
+workflow pack() -> List<Text> {
+  access { run: [warehouse] }
+  packed = for p in parcels.ready {
+    let past = received(p).trail.map(h => "{h.name} ({h.by})").join(" > ")
+    close parcels p done
+    yield "{p.what}: {past}"
+  }
+  return packed
+}
+
+test "an item that a test puts there begins its own" {
+  given queue parcels has [Order { id: "A7", what: "a mug" }]
+  run pack() as warehouse
+  expect result == ["a mug: parcels (a test)"]
+}
+```
+
+```bash
+$ leash emit past order_placed --as warehouse --id A7 --value '{"id":"A7","what":"a mug"}' --runs past/runs
+$ leash run past pack --as warehouse --runs past/runs
+```
+
+```text
+[
+  "a mug: order_placed (warehouse) > order_checked (check) > parcels (book)"
+]
+```
+
+Neither `check` nor `book` passes anything on, and neither can forget to. A line of the trail is a `Hop`:
+
+| Field | What it is |
+|---|---|
+| `name` | the signal, or the queue it was put on |
+| `id` | its id, or what names the item |
+| `by` | the workflow that said it or put it there; from outside, the role |
+| `run` | the run of that workflow; none from outside |
+| `at` | the moment |
+| `after` | the ids of what that run had been given by then: two or more where it had waited for several |
+
+- **The item of a queue has one too.** In a loop over `parcels.ready`, `received(p)` is what came with the item: `signal` is the queue's name, `id` what names it, `by` who put it there.
+- It goes on **through every way** one run leads to another: a signal, a wait, an item, a `spawn`, a workflow run by name or used as a tool, `begin again`, and what a queue
+  says by itself when an item expires or is closed. In a [workspace](ch13-02-workspaces.md) it goes on from member to member.
+- **What comes from outside begins a trail.** Nobody can send one along, so the lines in it are the engine's. An `id` in it may still be a stranger's words, and is
+  [untrusted text](ch08-02-untrusted.md).
+- It is **kept only where it is read**: in a program that says `.trail` somewhere, and in the members of a workspace. Of a trail longer than 100 lines, the last 100 are kept.
+
 ## A run that several signals begin: `and`
 
 Goods leave once the order is there and has been paid, and the two are said by different services, in either order. A listener that

@@ -481,11 +481,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         idx: &str,
     ) -> R<Flow> {
         let held = self.in_hand(&f.iter, &items);
+        let with = self.came_with(f, &held);
         let lanes: Vec<Lane> = items
             .into_iter()
-            .map(|item| Lane {
+            .enumerate()
+            .map(|(i, item)| Lane {
                 steps: &f.steps,
-                scope: HashMap::from([(f.var.clone(), item)]),
+                scope: ([(f.var.clone(), item)].into_iter())
+                    .chain(with.get(i).cloned())
+                    .collect(),
                 starts: 0,
             })
             .collect();

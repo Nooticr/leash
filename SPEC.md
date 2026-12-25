@@ -9205,6 +9205,15 @@ needs to read no value, and no type has to make room for them.
   whichever run says it. Without one, the engine makes an id of the run and the step.
 - **`expires`** is of the signal: past that moment no workflow begins with it, and no wait takes it, though it may have been kept. It is on record as said, with
   `expired`. `kept 30d` in the declaration is how long the engine keeps one that nobody took.
+- **Where it has been: `received(o).trail`**, a `List<Hop>`: every signal and queue item that led to this one, in the order of their moments, itself last. The engine keeps
+  it; no program passes it on, and nobody outside can send one. A `Hop` is `name` (the signal, or the queue), `id` (its id, or the item's key), `by` (the
+  workflow that said it, or the role outside), `run: Text?`, `at`, and `after: List<Text>`: the ids of the last hop of each thing that run had been given when it spoke. What a step says goes on from
+  the signals that began its run, those it waited for and the items it holds, as far as their names can be read there, and from what stood around a workflow
+  that was run by name, spawned or called as a tool. `begin again` hands on what led to the run, not what it heard since. An item that expires into another queue, and what `else emit` and `then emit`
+  say, go on from the item, `by` `the engine`. The last 100 hops are kept. A hop's `id` and `after` are untrusted text. It is kept by a program that says `.trail`, and by every
+  member of a workspace that uses another or makes a name `public`; there `Hop` is a type of the language's own.
+- **`received(j)` of a queue's item**: in `for j in jobs.ready`, a `Received` as well, never none: `signal` is the queue's name, `id` the item's key, `at` and `time` when it was
+  put there, `by` the workflow that put it, `priority` and `expires` the item's, `attributes` empty, and `trail`. A loop inside may not give its items the same name.
 - **What a stranger may have written.** `subject`, `source` and every attribute are untrusted text: they may have come from another service.
   The rest is the engine's, save the `id` of an event from outside.
 - The name of an attribute is of small letters and digits, 40 at most; its text is a line of 1,000 characters at most.

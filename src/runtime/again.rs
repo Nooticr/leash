@@ -64,6 +64,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "run": self.run_id, "step": a, "again": nth, "first": whole,
             "since": since, "taken": taken, "quick": quick,
         }));
+        // What led to it led to the next: not all that it heard since.
+        if crate::attributes::hands_on(self.file) {
+            next.origin["trail"] = self.trail_among(&[&self.globals]);
+        }
         if mine["line"].is_object() {
             next.origin["line"] = mine["line"].clone();
         }

@@ -806,6 +806,9 @@ An item that a run holds is closed by the operator only once it is released, so 
 In a test, `expect fixes.first.state == "done"` reads the queue as a list of
 its items, each with its fields and `id`, `state`, `by`, `attempts`, `failed`, `aside` and `reason`.
 
+**How an item came here** is `received(j)`, in the loop that takes it: who put it on the queue, when, and by which signals and queues it came
+([Where a signal has been](ch11-01-signals.md#where-a-signal-has-been-trail)).
+
 ## Work shared by several workflows
 
 A desk that does one thing a day keeps its past in its notes and its

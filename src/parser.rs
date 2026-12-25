@@ -8664,7 +8664,8 @@ impl<'s> Parser<'s> {
                 apply(&name, args, &mut self.applied)
             }
             // What `work(...)` gives, for a value that holds it.
-            crate::work::CALL
+            crate::attributes::HOP
+            | crate::work::CALL
             | crate::work::WORK
             | crate::work::ANSWER
             | crate::failure::FAILURE
@@ -16520,6 +16521,10 @@ impl<'s> Parser<'s> {
                 if crate::attributes::OF_THE_SENDER.contains(&name.as_str()) {
                     let said = crate::attributes::READS_SAID.to_string();
                     self.asked.borrow_mut().insert(said);
+                }
+                if name == "trail" {
+                    let its = crate::attributes::READS_TRAIL.to_string();
+                    self.asked.borrow_mut().insert(its);
                 }
                 e = Expr::Field(Box::new(e), name);
             }

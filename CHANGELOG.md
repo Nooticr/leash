@@ -165,6 +165,10 @@ makes fails there. `leash check` refuses one written out that can never hold. Th
 **A type kept in a JSON Schema: `type Order from "schemas/order.json"`.** ([A type that others read too](docs/src/ch03-02-types.md#a-type-that-others-read-too)) The fields, what is said of each, and a `require` for each
 bound, length and pattern are read from the file, in JSON or YAML, with the files it refers to beside it. `leash doc` shows what was read, and `leash analyze` says what a type cannot hold a value to.
 
+**Where a signal has been: `received(order).trail`.** ([Where a signal has been](docs/src/ch11-01-signals.md#where-a-signal-has-been-trail)) Every signal and queue item that led to this one, by name, id,
+workflow, run and moment, and what each came after. The engine keeps it through signals, waits, queues, `spawn`, runs by name, workflows used as tools, `begin again`, and from member to member of a
+workspace: no program passes it on, and none can forget to. `received(job)` works for the item of a loop over `jobs.ready` too: who put it there, when, and by which way it came.
+
 **Text only you can read, or only you wrote: `let sealed = seal(text, key: BOX_KEY)`, `unseal`, `sign`, `signed`.** ([Text that only you can read](docs/src/ch12-04-locks.md#text-that-only-you-can-read-or-only-you-wrote)) Sealed
 text is a JWE (`A256GCM`) and a mark is HMAC-SHA256, or the signature of a private key, so programs in other languages read both. A step names the variable; no key is on a record, in an error or in a test. `key: [NEW_KEY, OLD_KEY]` reads
 with either while one is changed for the other. `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =` are the language's now, unless the program has an `fn` of that name.

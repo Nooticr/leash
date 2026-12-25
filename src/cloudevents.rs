@@ -155,6 +155,7 @@ fn came(mut said: HashMap<String, String>, data: Value) -> Result<Came, String> 
             .into_iter()
             .filter(|(k, _)| !OWN.contains(&k.as_str()))
             .collect(),
+        trail: vec![],
     };
     about.check()?;
     Ok(Came { kind, data, about })

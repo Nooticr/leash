@@ -3323,9 +3323,23 @@ impl<'a> Typer<'a> {
                 }
                 if name != "exists" && crate::members::typed(name, t, 0).is_none() {
                     let known: Vec<&str> = decl.fields.iter().map(|(f, _)| f.as_str()).collect();
+                    let its = decl.line == 0 && n == crate::ast::RECEIVED;
+                    let past = [
+                        "history", "hops", "path", "route", "lineage", "causes", "cause",
+                    ]
+                    .contains(&name)
+                        || name.starts_with("correlation")
+                        || name.starts_with("causation");
+                    let how = match its && past {
+                        true => ": `.trail` is every signal and item that led to it",
+                        false => "",
+                    };
                     self.err(
                         line,
-                        format!("{n} has no field `{name}` (it has: {})", known.join(", ")),
+                        format!(
+                            "{n} has no field `{name}` (it has: {}){how}",
+                            known.join(", ")
+                        ),
                     );
                     return None;
                 }
@@ -7115,6 +7129,10 @@ impl<'a> Typer<'a> {
                 let (made, yielded_mix) =
                     self.rounds(&f.steps, before, scopes, &mut |own, scopes| {
                         bind(scopes, &f.var, item.clone(), over_mix.clone());
+                        if crate::attributes::of_a_queue(&f.iter) {
+                            let ty = Some(crate::attributes::ty(true));
+                            bind(scopes, &crate::attributes::key(&f.var), ty, None);
+                        }
                         own.steps(&f.steps, scopes, out, wf);
                     });
                 if let Some(a) = &f.again {

@@ -303,6 +303,9 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             }
             Step::For(f) => {
                 out.insert(f.var.clone());
+                if crate::attributes::of_a_queue(&f.iter) {
+                    out.insert(crate::attributes::key(&f.var));
+                }
                 out.extend(f.bind.clone());
                 out.extend(f.isolated.clone());
                 out.extend(f.again.as_ref().and_then(|a| a.work.clone()));

@@ -3078,8 +3078,8 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             let of = |k: &str| s[k].as_str().unwrap_or("");
             let (signal, by, id) = (of("signal"), of("by"), Some(of("id")));
             let env = flags.get("env-file");
-            let no = Default::default();
-            let said = emit_into(&program, path, signal, by, &s["value"], runs, id, no, env);
+            let with = leash::keep::comes_with(s);
+            let said = emit_into(&program, path, signal, by, &s["value"], runs, id, with, env);
             let done = said.is_ok();
             failed = failed.take().or(said.err());
             done
