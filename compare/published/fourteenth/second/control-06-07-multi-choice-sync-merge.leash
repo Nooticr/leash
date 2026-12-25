@@ -1,0 +1,61 @@
+use roles { owner }
+
+type Call { crime: Bool, fire: Bool, hurt: Bool }
+
+api despatch {
+  url: "https://despatch.example"
+  tool police() -> Text once post "/police" "Sends the police."
+  tool fire_engine() -> Text once post "/fire" "Sends a fire engine."
+  tool ambulance() -> Text once post "/ambulance" "Sends an ambulance."
+  tool transfer() -> Text once post "/transfer" "Transfers the patient."
+}
+
+main(c: Call) -> Text {
+  parallel p if c.crime {
+    call police() -> a: Text
+  } and f if c.fire {
+    call fire_engine() -> b: Text
+  } and m if c.hurt || (!c.crime && !c.fire) {
+    call ambulance() -> d: Text
+  }
+  call transfer() -> out: Text
+  return "{a ?? "-"} {b ?? "-"} {d ?? "-"} {out}"
+}
+
+test "two of three, side by side; the transfer waits for both and for no other" {
+  run main(c: { crime: true, fire: false, hurt: true }) as owner
+  tool police takes 5m returns "police"
+  tool ambulance takes 20m returns "ambulance"
+  tool transfer returns "moved"
+  expect called police
+  expect called ambulance
+  expect !called fire_engine
+  later 6m
+  later 20m
+  expect called police then transfer
+  expect called ambulance then transfer
+  expect result == "police - ambulance moved"
+}
+
+test "one of them has come, and the transfer has not begun" {
+  run main(c: { crime: true, fire: false, hurt: true }) as owner
+  tool police takes 5m returns "police"
+  tool ambulance takes 20m returns "ambulance"
+  later 6m
+  expect !called transfer
+  expect waiting
+}
+
+test "only one is chosen" {
+  run main(c: { crime: false, fire: true, hurt: false }) as owner
+  tool fire_engine returns "fire"
+  tool transfer returns "moved"
+  expect result == "- fire - moved"
+}
+
+test "none of the three: the default branch" {
+  run main(c: { crime: false, fire: false, hurt: false }) as owner
+  tool ambulance returns "ambulance"
+  tool transfer returns "moved"
+  expect result == "- - ambulance moved"
+}

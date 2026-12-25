@@ -1,0 +1,23 @@
+// 14 Case to Case: the best price one case of Re-balance Portfolio finds goes to
+// the cases that are running, with no store in between.
+use roles { owner }
+type Price { security: Text, cents: Int, from: Text }
+signal best_price: Price
+
+workflow rebalance(name: Text, security: Text = "ACME") -> Text {
+  wait for signal best_price where p.security == security && p.from != name timeout 1d -> p
+  return "{name} buys at {p?.cents ?? 0}"
+}
+workflow find_price(name: Text, cents: Int) -> Text {
+  emit best_price(Price { security: "ACME", cents: cents, from: name })
+  return "said"
+}
+test "the price reaches the other case while it runs" {
+  run rebalance(name: "A") as owner
+  expect waiting
+  signal best_price(Price { security: "OTHER", cents: 5, from: "B" })
+  expect waiting
+  signal best_price(Price { security: "ACME", cents: 7, from: "B" })
+  expect result == "A buys at 7"
+}
+test "a case says it" { run find_price(name: "B", cents: 7) as owner  expect emitted best_price(cents: 7) }

@@ -1,0 +1,50 @@
+// 4 Multiple Instance Data: each Expert Assessment has its own working data.
+// 12 To Multiple Instance Task: each instance is given its section of the list, or all of it.
+// 13 From Multiple Instance Task: the lap times are gathered, once all have ended, for Prepare Grid.
+use roles { owner }
+agent expert { provider: http  url: "http://agent.invalid" }
+type Lap { driver: Text, ms: Int }
+
+task assess(claim: Text, all: List<Text>) -> score: Int {
+  goal: "Score {claim} out of 10, beside {all}"
+  ensure score >= 0 && score <= 10 else "out of 10"
+}
+
+main(claims: List<Text> = ["fire", "flood", "theft"]) -> Text {
+  agent: expert
+  scores = for claim in claims parallel 3 {
+    let own = "{claim}!"                    // one for each instance
+    run assess(claim: own, all: claims) -> score
+    yield "{own}{score}"
+  }
+  return scores.join(" ")
+}
+
+workflow qualifying(drivers: List<Text> = ["Ana", "Bo", "Cy"]) -> List<Text> {
+  agent: expert
+  laps = for d in drivers parallel 3 {
+    task time_lap -> ms: Int { goal: "Best lap of {d}, in ms"  ensure ms > 0 else "a time" }
+    yield Lap { driver: d, ms: ms }
+  }
+  let grid = laps.sort_by(l => l.ms).map(l => l.driver)
+  return grid
+}
+
+test "each instance has its own data, all reachable from the level above, in order" {
+  run main() as owner
+  task assess when claim == "fire!" && all.len == 3 takes 3m returns 1
+  task assess when claim == "flood!" takes 1m returns 2
+  task assess when claim == "theft!" takes 2m returns 3
+  expect waiting
+  later 5m
+  expect result == "fire!1 flood!2 theft!3"
+}
+test "the grid waits for the last lap" {
+  run qualifying() as owner
+  task time_lap when d == "Ana" returns 90
+  task time_lap when d == "Bo" takes 5m returns 80
+  task time_lap when d == "Cy" returns 85
+  expect waiting
+  later 5m
+  expect result == ["Bo", "Cy", "Ana"]
+}

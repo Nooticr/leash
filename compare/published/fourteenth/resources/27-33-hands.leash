@@ -1,0 +1,108 @@
+// 27 Delegation, 28 Escalation, 29 Deallocation, 30 Stateful reallocation, 31 Stateless reallocation, 32 Suspension, 33 Skip
+use roles { boss, clerk, manager }
+
+workflow accounts(id: Text, handler: Text = "clerk") -> Text {
+  access { run: [boss]  decide: [boss] }
+  ask clerk(handler) -> total: Int {
+    label: "Review these earnings: what is the total?"
+    show: id
+    else manager after 1d
+  }
+  return "{id}: {total} by {work(total).who} as {work(total).role}"
+}
+
+test "27: before going on leave, the chief passes on what is theirs and not begun" {
+  run accounts(id: "Q1", handler: "ana") as boss
+  answer total with pass "bo" as clerk who ana
+  answer total with provide 7 as clerk who ana refused "bo has this question in hand"
+  answer total with provide 7 as clerk who bo
+  expect result == "Q1: 7 by bo as clerk"
+}
+
+test "28: nobody has taken it after a day: the manager may, and could not before" {
+  run accounts(id: "Q1") as boss
+  answer total with claim as manager who mo refused
+  later 1d
+  answer total with provide 9 as manager who mo
+  expect result == "Q1: 9 by mo as manager"
+}
+
+test "28: ana has it in hand and does nothing: after a day the manager takes it out of ana's hands and answers" {
+  run accounts(id: "Q1") as boss
+  answer total with claim as clerk who ana
+  later 1d
+  answer total with provide 9 as manager who mo refused "ana has this question in hand"
+  answer total with release as manager who mo
+  answer total with provide 9 as manager who mo
+  expect result == "Q1: 9 by mo as manager"
+}
+
+// By itself, whatever its state: the first question is withdrawn, a second goes to the other role (the program's own code: a race).
+workflow strict(id: Text) -> Text {
+  access { run: [boss]  decide: [boss] }
+  var_total = race {
+    ask clerk -> first: Int { label: "Review: what is the total?"  show: id }
+    yield some_total(first)
+  } or {
+    wait 1d
+    yield some_total(0 - 1)
+  }
+  if var_total == 0 - 1 {
+    ask manager -> late: Int { label: "Late review: what is the total?"  show: id }
+    return "{id}: {late} by {work(late).who}, late"
+  }
+  return "{id}: {var_total}"
+}
+fn some_total(n: Int) -> Int { n }
+
+test "28: the deadline takes it from the clerk who has it in hand, and gives it to the manager alone" {
+  run strict(id: "Q1") as boss
+  answer first with claim as clerk who ana
+  later 1d
+  answer late with provide 9 as clerk who ana refused
+  answer late with provide 9 as manager who mo
+  expect result == "Q1: 9 by mo, late"
+}
+
+test "29: taken, given back, and there for another" {
+  run accounts(id: "Q1") as boss
+  answer total with claim as clerk who ana
+  answer total with release as clerk who ana
+  answer total with provide 7 as clerk who bo
+  expect result == "Q1: 7 by bo as clerk"
+}
+
+// 30 Stateful reallocation: what the holder found out goes with the item.
+test "30: the senior passes on an audit they had begun; their notes go with it" {
+  run accounts(id: "Building Society") as boss
+  answer total with claim as clerk who senior
+  answer total with note "cash checked: 40. Loans still to count" as clerk who senior
+  answer total with pass "junior" as clerk who senior
+  answer total with provide 52 as clerk who senior refused "junior has this question in hand, passed on by senior"
+  answer total with provide 52 as clerk who junior
+  expect result == "Building Society: 52 by junior as clerk"
+}
+
+// 33 Skip: a `T?` may be declined, the workflow goes on. A plain type and an Approval may not.
+type Rolled { minutes: Int }
+workflow pitch(day: Text) -> Text {
+  access { run: [boss]  decide: [boss] }
+  ask clerk -> rolled: Rolled? { label: "Roll the pitch"  show: day }
+  let how = if rolled == none { "skipped by {work(rolled).who}: {work(rolled).reason ?? ""}" } else { "rolled in {rolled.minutes} min" }
+  ask clerk -> painted: Text { label: "Paint the lines"  show: day }
+  return "{day}: {how}, {painted}"
+}
+
+test "33: the curator skips the rolling, and the next task comes" {
+  run pitch(day: "Monday") as boss
+  answer rolled with claim as clerk who cur
+  answer rolled with reject "it rained" as clerk who cur
+  answer painted with provide "white" as clerk who cur
+  expect result == "Monday: skipped by cur: it rained, white"
+}
+
+test "33: where the program says no `?`, to decline is to fail the run" {
+  run accounts(id: "Q1") as boss
+  answer total with reject as clerk who ana
+  expect failed "declined by clerk"
+}

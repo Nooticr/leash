@@ -246,6 +246,37 @@ ok    and one that does not end is stopped  (14 events)
   account(user) -> id`. The new one waits until the old one has wound up, a minute at most.
 - `report.status(id)` with the id that `spawn` gave is that very run, also once another has taken its place.
 
+Where it is not one run but all of them, `cancel every` needs no id:
+
+*Listing 11-47a: an office that closes (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+workflow claim(id: Text) -> Text {
+  ask clerk -> fine: Bool { label: "Is it in order?"  show: id }
+  return "{id}: {fine}"
+}
+
+workflow close_office(why: Text) -> Text {
+  cancel every claim why -> stopped
+  return "{stopped} claim(s) stopped"
+}
+
+test "each claim that goes on is stopped" {
+  given claim("c-1") waiting
+  given claim("c-2") running
+  given claim("c-3") done returns "c-3: true"
+  run close_office(why: "the river is in the cellar") as owner
+  expect result == "2 claim(s) stopped"
+  expect cancelled claim("c-1") "river"
+  expect !cancelled claim("c-3")
+}
+```
+
+It stops each run of that workflow that has not ended, as `cancel` does, and gives how many there were. Those are the runs of this
+program, and of this tenant. From outside, `leash cancel . --workflow claim --as owner` does the same.
+
 The tests say how the other run goes, and play nothing of it: `given report("r1") done after 15m returns
 "..."` runs for a quarter of an hour of the test's time, then has given that. Each `spawn report` takes the next
 `given report(...)`, in the order they are written. A second one with the same words in the brackets is the run that is begun once the
@@ -296,7 +327,7 @@ own word. (A goal may hold it, where it is marked as what somebody else wrote.)
   play it inside another with `run`, or as an agent's tool, where it would be no run of its own. For a part of a run, hold a
   [lock](ch12-04-locks.md).
 - `show` says what others see of a run; `w.status(x)` reads it at once, however busy the run is.
-- `tell w(x) "..."` speaks to its agents and `cancel w(x)` stops it. Both say whether somebody was there.
+- `tell w(x) "..."` speaks to its agents and `cancel w(x)` stops it. Both say whether somebody was there. `cancel every w` stops them all.
 - `leash notes main.leash 'account("ana")'` reads the notes of one.
 
 The last section of this chapter is about [the work that people do](ch11-08-people.md).

@@ -1,0 +1,72 @@
+// 24 order by the system, 28 escalation, 29 deallocation, 30/31 reallocation, 32 suspension, 33 skip: on a queue that people work
+use roles { shop, clerk, manager }
+
+type Fix { store: Text, problem: Text }
+type Proof { photo: Text, minutes: Int }
+
+queue fixes: Fix by store for clerk evidence Proof
+queue urgent: Fix by store for manager
+
+signal overdue: Fix
+
+workflow report(f: Fix, how: Text = "normal") -> Text {
+  match how {
+    "urgent" => { add fixes f "reported" priority urgent due in 2d else emit overdue(f) }
+    "low" => { add fixes f "reported" priority low due in 2d else emit overdue(f) }
+    _ => { add fixes f "reported" priority normal due in 2d else emit overdue(f) }
+  }
+  return "added"
+}
+
+workflow late(f: Fix) -> Text {
+  on signal overdue as shop
+  close fixes f blocked "late: gone to a manager"
+  add urgent f "late" priority urgent
+  return "to a manager"
+}
+
+// a run works the queue in the engine's own order
+workflow order() -> Text {
+  seen = for f in fixes.ready limit 10 {
+    close fixes f done "seen"
+    yield f.store
+  }
+  return seen.join(" ")
+}
+
+test "24: the engine's order for what a run takes: urgent first, then the first due, then the oldest" {
+  given queue fixes has [{ store: "n1", problem: "x" }]
+  run report(f: { store: "a", problem: "door" }, how: "low") as shop
+  run report(f: { store: "b", problem: "door" }) as shop
+  run report(f: { store: "c", problem: "door" }, how: "urgent") as shop
+  run order() as shop
+  expect result == "c b n1 a"
+}
+
+// A run begun by a signal is not played in a test: what `late` does was tried on a server (srv2). There the item nobody had taken
+// went to the manager; the one in ana's hands stayed with ana, the run of `late` failing with
+// "`close fixes`: item `north` of `fixes` is held by ana: it is not this run's to close".
+test "28 on a queue: when an item is due and open, taken or not, the program is told" {
+  run report(f: { store: "north", problem: "door" }) as shop
+  take fixes "north" as clerk who ana
+  later 3d
+  expect begun late
+  expect fixes.first.state == "taken"
+}
+
+test "29 and 31: given back, and another takes it" {
+  run report(f: { store: "north", problem: "door" }) as shop
+  take fixes "north" as clerk who ana
+  take fixes "north" as clerk who bo refused
+  release fixes "north" as clerk who ana
+  take fixes "north" as clerk who bo
+  close fixes "north" done "mended" evidence Proof { photo: "a.jpg", minutes: 3 } as clerk who bo
+  expect fixes.first.by == "bo"
+}
+
+test "33: closed without the work" {
+  run report(f: { store: "north", problem: "door" }) as shop
+  take fixes "north" as clerk who ana
+  close fixes "north" done "skipped: the store is being rebuilt" as clerk who ana
+  expect fixes.first.state == "done"
+}

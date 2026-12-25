@@ -1,0 +1,26 @@
+// 5 Case Data: the employee assessment results, for all of Performance Assessment.
+// What a workflow names is read by every step written in it, nested workflows too.
+// What the run is given at its start (`use context`) is read by every workflow it runs.
+// What the case makes itself does not reach a workflow that is `run`: refused/05-*.
+use roles { owner }
+use context { employee }
+
+workflow pay_review(results: Int) -> Text {
+  return "{employee}: raise {results / 10}%"
+}
+
+main(score: Int = 80) -> Text {
+  let results = score + 5
+  workflow feedback(tone: Text = "kind") -> said: Text {
+    return "{tone} words on {results} for {employee}"
+  }
+  parallel { say "on file: {results}" } and { let grade = if results > 80 { "A" } else { "B" } }
+  run pay_review(results: results) -> raise        // the case's own result has to be handed over
+  return "{said}; {grade}; {raise}"
+}
+
+test "all the parts of the case read its data" {
+  given employee = "Ana"
+  run main() as owner
+  expect result == "kind words on 85 for Ana; A; Ana: raise 8%"
+}

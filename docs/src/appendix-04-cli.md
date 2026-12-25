@@ -117,7 +117,7 @@ leash: a workflow language for agents
                                          the runs of a folder (runs/), the last written to first:
                                          where each stands, what it waits for or why it ended,
                                          and what it cost
-  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json]
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines] [--format text|json] [--values yes]
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends;
@@ -267,7 +267,7 @@ leash: a workflow language for agents
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
-  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl [--failed | --before STEP | --at EVENT] [--set STEP=JSON ...] [--instead yes] [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `leash run --journal NEW.jsonl` plays it on
   leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
@@ -424,7 +424,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash resume <program> [journal] --as <role>` | lets it go on, each run from where it was; `--workflow NAME`, `--runs DIR` |
 | `leash tell <program> <journal> TEXT --as <role>` | says something to the agents at work in a run, read before their next turn and kept in the journal; `--step NAME` for one task, `--by PERSON` for who speaks |
 | `leash runs [DIR]` | the runs of a folder (`runs/`), the last written to first; `--state`, `--workflow NAME`, `--since 7d`, `--last 50`, `--json yes` |
-| `leash status <journal> [program] [--format text\|json]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
+| `leash status <journal> [program] [--format text\|json] [--values yes]` | where a run stands, who is awaited, what it cost; `json`: the same as data, each step played with its `state`, `attempts`, `agent`, `model`, `turns`, tokens, `ms`, `ensures` with their verdicts, `output` (500 characters at most) and open `asks`; with the program, `graph`, the whole plan with each step's state (`done`, `running`, `waiting`, `failed`, `cancelled`, `skipped`, `not played`) |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash trial <program> [name] [--runs DIR] [--since DATE] [--format json]` | what each agent of a `trial` gave on the runs that drew it, and whether more than chance tells them apart; `leash run ... --trial name=agent` and `leash eval ... --trial name=agent` play the one named |
@@ -439,7 +439,7 @@ The NATS transport speaks TLS with `tls://host:4222`, and the server's certifica
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration; `token ID` issues a tenant's own token for `leash serve` (shown once), `tokens ID` lists them, `revoke ID --token TOKEN_ID` takes one back and `revoke ID --all` every one. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
-| `leash fork <program> <journal> --to NEW --before STEP` | a new run of the run as it stood before that step (`--at N`: after event N), with an input or a step's result changed by `--set NAME=JSON`; played on, it asks only what comes after. `--failed`: a failed run goes on, with every step that ended kept and those that failed tried again |
+| `leash fork <program> <journal> --to NEW --before STEP` | a new run of the run as it stood before that step (`--at N`: after event N), with an input or a step's result changed by `--set NAME=JSON`; played on, it asks only what comes after. `--failed`: a failed run goes on, with every step that ended kept and those that failed tried again. `--instead yes`: in the place of the old run, which [ends and puts right what it did after that point](ch15-01-runs.md#the-same-case-again---instead) |
 | `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |

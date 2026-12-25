@@ -703,6 +703,57 @@ ok is a question, and what a person answered is theirs alone to change: go back 
 Going back undoes nothing outside. A message sent after that point was sent, and is sent
 again if its step is played again.
 
+### The same case again: `--instead`
+
+A fork stands beside the old run, which goes on as if nothing had happened. That is what you want to try something out. It is not what you want when an order
+has the wrong address, and the packing and the label have to be done over: there is one order, and it should have one run.
+
+*Listing 15-2a: an order whose address may be wrong (main.leash)*
+
+```leash
+use roles { clerk }
+
+notes log { lines: List<Text> = [] }
+
+workflow put(line: Text) -> Text { note log.lines += [line]  return line }
+
+workflow order(id: Text) -> Text {
+  one per id
+  run put("reserve {id}") -> reserved
+  undo { run put("give {id} back") -> _ }
+  ask clerk -> address: Text { label: "Where to?" }
+  run put("label for {address}") -> labelled
+  undo { run put("void the label for {address}") -> _ }
+  ask clerk -> sent: Bool { label: "Is it on its way?" }
+  return "{address}: {sent}"
+}
+```
+
+The clerk has answered `Paris`, and it is Oslo:
+
+```bash
+leash fork . runs/a.jsonl --to runs/b.jsonl --before address --instead yes --as clerk
+leash notes . log
+```
+
+```text
+runs/b.jsonl: a new run, 7 event(s) of runs/a.jsonl kept, 9 to be played again
+runs/a.jsonl has ended: the new run goes on in its place
+play it on with: leash run . --journal runs/b.jsonl --as clerk
+```
+
+```text
+log  (shared: read by put)
+  lines            = ["reserve o1","label for Paris","void the label for Paris"]
+```
+
+The old run ends (`cancelled`, `goes on as: run b`), and first puts right what it did since that point, with its [`undo`](ch10-03-undo.md)s: the label
+is void. The reservation came before the point, so it stays, and is the new run's to give back should that one fail. Its open questions
+are gone from every worklist. `on cancel` and `on finalize` are not played, for the order is not off. If the workflow is `one per` something, the new run
+is now the one there is.
+
+It is for a run that is still under way and waits; one that has ended is forked without it. The new journal lies beside the old one.
+
 ### Going on from what failed: `--failed`
 
 A run has failed on its last step: the press was down. What came before it took an hour and

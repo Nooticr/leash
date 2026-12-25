@@ -1,0 +1,34 @@
+// Pattern 4, Authorization: "Only the Finance Director, Senior Loans Manager and Financial Accountant are authorised
+// to execute Finalise Loan" and "Only Senior Managers can suspend instances of the conduct audit task."
+use roles { finance_director, loans_manager, accountant, senior_manager, auditor, clerk }
+
+type Loan { id: Text, cents: Int }
+
+// Several roles may execute it: a queue names them, and that is its routing as well.
+queue loans: Loan by id for finance_director, loans_manager, accountant
+signal finalised: Loan
+
+workflow finalise(loan: Loan) -> Text {
+  access { run: [clerk]  watch: [clerk, senior_manager]  decide: [finance_director] }
+  add loans loan then emit finalised(loan)
+  wait for signal finalised where l.id == loan.id timeout 30d -> l
+  let s = loans.status(loan.id)
+  return "{s.state} by {s.by}"
+}
+
+workflow audit(what: Text) -> Text {
+  access { run: [clerk]  watch: [auditor, senior_manager]  decide: [senior_manager] }
+  ask auditor -> found: Text { label: "Conduct the audit"  show: what }
+  return found
+}
+
+test "only the three may" {
+  run finalise(loan: Loan { id: "L-1", cents: 100 }) as clerk who cy
+  take loans "L-1" as clerk who cy refused
+  take loans "L-1" as senior_manager who sam refused
+  take loans "L-1" as accountant who al
+  pass loans "L-1" to "sam" as accountant who al
+  close loans "L-1" done as senior_manager who sam refused
+  close loans "L-1" done as loans_manager who sam
+  expect done
+}

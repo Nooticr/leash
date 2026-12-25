@@ -1,0 +1,57 @@
+use roles { owner, clerk, student }
+
+type Enrol { name: Text }
+signal wants: Enrol
+
+// 18 Milestone: a student is enrolled only after enrolment is opened and before it is closed, as often as they come.
+// The branch that reaches the task ("prepare") may come before, during or after that.
+workflow enrolment(term: Text) -> List<Text> {
+  parallel open {
+    ask owner -> opened: Text { label: "Open the enrolment" show: term }
+  } and prepare {
+    ask clerk -> desk: Text { label: "Man the desk" show: term }
+  } and close after open {
+    ask owner -> closed: Text { label: "Close the enrolment" show: term }
+  } and enrol after open, prepare while close {
+    repeat until false {
+      ask clerk -> who: Text { label: "Enrol a student" show: term }
+      notify owner "enrolled {who}"
+    }
+  }
+  return [opened, closed]
+}
+test "18 not before it is opened" {
+  run enrolment(term: "S") as owner
+  answer desk with provide "ok"
+  expect waiting
+  expect event ask.waiting 2 times
+}
+test "18 while it is open, more than once; the test does not touch the state: close is still to be done" {
+  run enrolment(term: "S") as owner
+  answer desk with provide "ok"
+  answer opened with provide "open"
+  answer who with provide "Ana"
+  answer who with provide "Bo"
+  expect waiting
+  expect notified owner "enrolled Ana"
+  expect notified owner "enrolled Bo"
+  expect event ask.waiting 6 times
+}
+test "18 withdrawn once it is closed" {
+  run enrolment(term: "S") as owner
+  answer desk with provide "ok"
+  answer opened with provide "open"
+  answer who with provide "Ana"
+  later 1m
+  answer closed with provide "shut"
+  expect notified owner "enrolled" 1 times
+  expect result == ["open", "shut"]
+}
+test "18 the desk is ready only when it is over: never enabled" {
+  run enrolment(term: "S") as owner
+  answer opened with provide "open"
+  answer closed with provide "shut"
+  answer desk with provide "ok"
+  expect event ask.waiting 3 times
+  expect result == ["open", "shut"]
+}

@@ -1,0 +1,19 @@
+use roles { owner, clerk, manager }
+workflow plain(order: Text) -> Text {
+  ask clerk("ana", "bo") -> weight: Int { label: "What does it weigh?"  show: order  else manager after 1d }
+  return "{work(weight).who}: {weight}"
+}
+test "ana has it in hand and is away: the backup may not answer over her" {
+  run plain(order: "A-1") as owner
+  answer weight with claim as clerk who ana
+  later 2d
+  answer weight with provide 40 as manager who mo refused "in hand"
+  answer weight with release as manager who mo
+  answer weight with provide 40 as manager who mo
+  expect result == "mo: 40"
+}
+test "a person says that it cannot be done, of any question" {
+  run plain(order: "A-1") as owner
+  answer weight with reject "the scale is broken" as clerk who ana
+  expect failed "the scale is broken"
+}

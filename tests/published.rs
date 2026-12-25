@@ -92,9 +92,23 @@ fn the_twelfth_readers_programs_still_pass() {
 /// catalogue, a file for a few of them, and rated the language by its criteria.
 #[test]
 fn the_raters_programs_still_pass() {
+    rated("thirteenth", 64, 271);
+}
+
+/// And the fourteenth's, with those of a second reader of a quarter of them.
+#[test]
+fn the_next_raters_programs_still_pass() {
+    rated("fourteenth", 82, 311);
+}
+
+fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
-    for part in ["control", "data", "resources", "exceptions"] {
-        for file in folders(&format!("thirteenth/{part}")) {
+    for file in ["control", "data", "resources", "exceptions", "second"]
+        .iter()
+        .filter(|part| std::path::Path::new(&format!("compare/published/{round}/{part}")).is_dir())
+        .map(|part| format!("{round}/{part}"))
+    {
+        for file in folders(&file) {
             if !file.ends_with(".leash") {
                 continue;
             }
@@ -108,7 +122,7 @@ fn the_raters_programs_still_pass() {
             }
         }
     }
-    assert_eq!((programs, played), (64, 271));
+    assert_eq!((programs, played), (all, tests));
 }
 
 /// The page names each program that stands beside it, and no other.

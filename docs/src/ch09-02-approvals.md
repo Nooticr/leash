@@ -551,7 +551,8 @@ the context, the team's figures, the clock through `business_hours`.
 
 The **context** is a set of values given when a run starts, by the
 application that starts it (`leash run --context JSON`, or `context` in
-`POST /runs`), declared with `use context`. Listing 9-12 stops sending mail
+`POST /runs`), declared with `use context`. Every workflow reads them by name. With a type (`use context { quota: Int, plan: Plan, note: Text? }`)
+a value is held to it before the run begins, and the compiler knows what may be done with it; without one, its type is known only as it is read. Listing 9-12 stops sending mail
 once the week's quota is used:
 
 *Listing 9-12: a gate in a workflow, on a context value (main.leash)*

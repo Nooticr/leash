@@ -1,0 +1,86 @@
+// 15 Task to Environment, push: Calculate Mileage passes the mileage to the Corporate Logbook.
+// 16 Environment to Task, pull: Determine Cost asks the Cattle Market System for a price.
+// 19 Case to Environment, push: Perform Reconciliation gives its result to Corporate Audit at its end.
+// 20 Environment to Case, pull: Process Suspect asks the police records whenever it needs to.
+use roles { owner }
+agent clerk { provider: http  url: "http://127.0.0.1:18201/clerk" }
+type Trip { from: Text, km: Int }
+type Quote { cents_per_kg: Int }
+type Record { driver: Text, offences: Int }
+
+api world {
+  url: "http://127.0.0.1:18201"
+  tool logbook(trip: Trip) -> Text once post "/logbook" body trip "Write a trip into the corporate logbook."
+  tool cattle_price() -> Quote reads get "/cattle" "What cattle costs now, in cents a kilogram."
+  tool police(driver: Text) -> Record reads get "/police/{driver}" "What the police know of a driver."
+  tool archive(case_id: Text, off_by: Int) -> Text once post "/audit" "Keep the result of a reconciliation."
+}
+handlers audit { url: "http://127.0.0.1:18201/hooks"  use: [corporate_audit] }
+
+workflow mileage(from: Text = "Lyon", km: Int = 470) -> Int {
+  agent: clerk
+  task calculate_mileage -> total: Int {
+    goal: "Work out the mileage from {from} there and back, {km} km each way, and log it"
+    tools: [logbook]
+    requires: [logbook]
+    ensure total == 2 * km else "there and back"
+  }
+  return total
+}
+workflow cost(kg: Int = 100) -> Int {
+  agent: clerk
+  task determine_cost -> cents: Int {
+    goal: "What {kg} kg of cattle cost now"
+    tools: [cattle_price]
+    requires: [cattle_price]
+    ensure cents > 0 else "a price"
+    ensure worked_out.len > 0 else "from the market"
+  }
+  return cents
+}
+workflow reconcile(ledger: Int = 100, bank: Int = 97) -> Int {
+  on finalize { call corporate_audit }
+  let off_by = ledger - bank
+  call archive(case_id: "R-1", off_by: off_by)
+  say "off by {off_by}"
+  return off_by
+}
+workflow suspect(name: Text = "bo") -> Int {
+  call police(driver: name) -> first: Record
+  wait 1s
+  call police(driver: name) -> later_on: Record
+  return first.offences + later_on.offences
+}
+
+test "15 the task itself writes to the logbook" {
+  run mileage() as owner
+  task calculate_mileage calls logbook(trip: Trip { from: "Lyon", km: 940 }) returns 940
+  tool logbook returns "ok"
+  expect called logbook(trip: Trip { from: "Lyon", km: 940 })
+  expect result == 940
+}
+test "15 a task that does not write is refused" {
+  run mileage() as owner
+  task calculate_mileage returns 940
+  expect failed
+}
+test "16 the task asks and is answered" {
+  run cost() as owner
+  task determine_cost calls cattle_price() returns 41500
+  tool cattle_price returns Quote { cents_per_kg: 415 }
+  expect called cattle_price
+  expect result == 41500
+}
+test "19 the case gives its result away, in a step and at its end" {
+  run reconcile() as owner
+  tool archive returns "ok"
+  expect called archive(off_by: 3)
+  expect called corporate_audit
+}
+test "20 the case asks when it wants" {
+  run suspect() as owner
+  tool police returns Record { driver: "bo", offences: 2 }
+  later 1m
+  expect called police 2 times
+  expect result == 4
+}

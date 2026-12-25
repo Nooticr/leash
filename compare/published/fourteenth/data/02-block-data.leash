@@ -1,0 +1,29 @@
+// 2 Block Data: every component of Assess Investment Risk uses the security's
+// details; the block has inputs and one result, and its names stay in it.
+// 10 Block Task to Sub-workflow: the block is given the details it names, nothing else.
+// 11 Sub-workflow to Block Task: one nominated element comes back.
+use roles { owner }
+type Security { ticker: Text, beta: Number, debt: Int }
+type Claims { customer: Text, amount: Int, note: Text }
+
+workflow assess_investment_risk(security: Security) -> Text {
+  let volatility = if security.beta > 1.5 { 2 } else { 1 }
+  let leverage   = if security.debt > 100 { 2 } else { 1 }
+  let score      = volatility + leverage
+  return if score > 3 { "high" } else { "low" }
+}
+
+main(ticker: Text = "ACME", beta: Number = 1.8, debt: Int = 120) -> Text {
+  let secret_margin = 7
+  run assess_investment_risk(security: Security { ticker: ticker, beta: beta, debt: debt }) -> risk
+  return "{ticker}: {risk}, {secret_margin}"
+}
+
+test "every component of the block reads the security, the parent gets the nominated result" {
+  run main() as owner
+  expect result == "ACME: high, 7"
+}
+test "another instance has its own" {
+  run assess_investment_risk(security: Security { ticker: "B", beta: 1.0, debt: 120 }) as owner
+  expect result == "low"
+}

@@ -289,7 +289,7 @@ module.exports = grammar({
 
     assignment: $ => prec.dynamic(1, seq(
       field('left', $._expression),
-      field('operator', choice('=', '+=')),
+      field('operator', choice('=', '+=', '-=')),
       field('right', $._expression),
     )),
 
@@ -312,7 +312,7 @@ module.exports = grammar({
       $.arrow_binding,
       $.type_annotation,
       alias(choice('in', 'for', 'else', 'let', 'public', 'private', ...SOFT_KEYWORDS), $.identifier),
-      '=', '+=', '|', '=>', '!', '?', '*',
+      '=', '+=', '-=', '|', '=>', '!', '?', '*',
     ),
 
     type_annotation: $ => prec.right(seq(':', choice($._type, $._expression))),

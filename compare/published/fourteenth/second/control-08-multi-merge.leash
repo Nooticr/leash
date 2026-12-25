@@ -1,0 +1,88 @@
+use roles { owner }
+
+type Job = "lay_foundations" | "order_materials" | "book_labourer"
+
+api site {
+  url: "https://site.example"
+  tool lay() -> Text once post "/foundations" "Lays the foundations."
+  tool order() -> Text once post "/materials" "Orders the materials."
+  tool book() -> Text once post "/labour" "Books a labourer."
+  tool review(of: Text) -> Text once post "/reviews" "Reviews the quality of a piece of work."
+}
+
+// The merged part is written once, as the end of the loop's body: each item that comes to it goes on by itself.
+workflow build(jobs: List<Job>) -> Text {
+  reviews = for job in jobs parallel 3 {
+    did = match job {
+      "lay_foundations" => { call lay() -> a: Text  yield a }
+      "order_materials" => { call order() -> b: Text  yield b }
+      "book_labourer"   => { call book() -> c: Text  yield c }
+    }
+    call review(of: did) -> verdict: Text
+    yield verdict
+  }
+  return reviews.join(", ")
+}
+
+// Branches of their own kind: what follows the merge has to be called in each of them.
+workflow quality_review(of: Text) -> Text {
+  call review(of: of) -> verdict: Text
+  return verdict
+}
+workflow build_in_branches() -> Text {
+  parallel {
+    call lay() -> a: Text
+    run quality_review(a) -> x
+  } and {
+    call order() -> b: Text
+    run quality_review(b) -> y
+  } and {
+    call book() -> c: Text
+    run quality_review(c) -> z
+  }
+  return "{x}, {y}, {z}"
+}
+
+test "each is reviewed as it ends, the first before the last is done" {
+  run build(jobs: ["lay_foundations", "order_materials", "book_labourer"]) as owner
+  tool lay takes 3d returns "foundations"
+  tool order returns "materials"
+  tool book takes 1d returns "labour"
+  tool review when of == "foundations" returns "F ok"
+  tool review when of == "materials" returns "M ok"
+  tool review when of == "labour" returns "L ok"
+  later 3d
+  expect called review 3 times
+  expect result == "F ok, M ok, L ok"
+}
+
+test "after one day two are reviewed, while the foundations are still under way" {
+  run build(jobs: ["lay_foundations", "order_materials", "book_labourer"]) as owner
+  tool lay takes 3d returns "foundations"
+  tool order returns "materials"
+  tool book takes 1d returns "labour"
+  tool review returns "ok"
+  later 1d
+  expect called review 2 times
+  expect waiting
+}
+
+test "two at once are both kept" {
+  run build(jobs: ["lay_foundations", "order_materials"]) as owner
+  tool lay returns "foundations"
+  tool order returns "materials"
+  tool review takes 1h returns "ok"
+  expect called review 2 times
+  later 1h
+  expect result == "ok, ok"
+}
+
+test "the same with a branch each" {
+  run build_in_branches() as owner
+  tool lay takes 3d returns "foundations"
+  tool order returns "materials"
+  tool book returns "labour"
+  tool review returns "ok"
+  expect called review 2 times
+  expect waiting
+}

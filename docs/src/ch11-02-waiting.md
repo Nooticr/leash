@@ -288,7 +288,8 @@ the two are independent. What matters for a waiting run is that it takes a
 signal **once**, however often it is played:
 
 - Signals are kept in an inbox, the folder `signals/` beside the journals,
-  for seven days, one file per signal id.
+  for seven days, one file per signal id. `signal pallet: Pallet kept 30d` keeps those of one signal for longer, or less long
+  (from 1h to 3650d): a pallet may come weeks before the truck.
 - A run takes a signal by writing `signal.received`, with the signal whole,
   on its own journal. That line is the commit. A run killed before it takes
   the signal when played again; one killed after reads the signal from its

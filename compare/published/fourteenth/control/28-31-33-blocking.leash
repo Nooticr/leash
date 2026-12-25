@@ -1,0 +1,107 @@
+use roles { owner, clerk }
+
+type Came { what: Text, n: Int }
+signal arrived: Came
+signal cleared: Came
+signal vetted: Came
+
+lock door(site: Text)
+
+// 28 Blocking discriminator, in a loop: a delegation arrives or its security check is through -> check credentials.
+// What comes for the next one meanwhile is kept, and does nothing until this round is over.
+workflow delegations(rounds: Int) -> Text {
+  for r in range(1, rounds) {
+    parallel arrival { wait for signal arrived timeout 30d -> a  let who = a?.n ?? 0 }
+    and security { wait for signal cleared timeout 30d -> s  let sec = s?.n ?? 0 }
+    and credentials after 1 of arrival, security {
+      ask clerk -> ok: Text { label: "Check the credentials" show: r }
+    }
+    notify owner "round {r}: arrival {who}, security {sec}, {ok}"
+  }
+  return "over"
+}
+test "28 the first fires it; a second arrival is held back: nothing is fired twice" {
+  run delegations(rounds: 2) as owner
+  signal arrived(Came { what: "x", n: 1 })
+  signal arrived(Came { what: "x", n: 2 })
+  expect waiting
+  expect event ask.waiting 1 times
+  expect event signal.received 1 times
+}
+test "28 reset when both have come and the credentials are checked; then the one that was kept fires the next" {
+  run delegations(rounds: 2) as owner
+  signal arrived(Came { what: "x", n: 1 })
+  signal arrived(Came { what: "x", n: 2 })
+  answer ok with provide "ok1"
+  signal cleared(Came { what: "x", n: 11 })
+  expect waiting
+  expect notified owner "round 1: arrival 1, security 11, ok1" 1 times
+  expect event ask.waiting 2 times
+}
+
+// 28 and 31 where several threads of one run reach it: the join and its branches stand under a lock.
+workflow visits(site: Text, delegations: List<Text>) -> Text {
+  for d in delegations parallel 10 {
+    ask owner -> came: Text { label: "Delegation at the gate" show: d }
+    hold door(site) within 30d {
+      parallel x { ask clerk -> a: Text { label: "President arrived" show: d } }
+      and y { ask clerk -> b: Text { label: "Ambassador arrived" show: d } }
+      and z { ask clerk -> c: Text { label: "Security check" show: d } }
+      and credentials after 2 of x, y, z { notify owner "credentials of {d}" }
+    }
+  }
+  return "over"
+}
+test "31 two of three fire it once; the second delegation, which has come too, is blocked" {
+  run visits(site: "S", delegations: ["Nord", "Sud"]) as owner
+  answer came with provide "here"
+  answer came with provide "here"
+  answer c with provide "ok"
+  answer a with provide "ok"
+  expect waiting
+  expect notified owner "credentials of" 1 times
+  expect event ask.waiting 5 times
+}
+test "31 until all three of the first have come" {
+  run visits(site: "S", delegations: ["Nord", "Sud"]) as owner
+  answer came with provide "here"
+  answer came with provide "here"
+  answer c with provide "ok"
+  answer a with provide "ok"
+  answer b with provide "ok"
+  expect waiting
+  expect notified owner "credentials of" 1 times
+  expect event ask.waiting 8 times
+}
+
+// 33 Generalized AND-join: engines, chassis and bodies come at their own pace; one of each makes a car, what is over is kept.
+workflow cars(n: Int) -> Text {
+  for i in range(1, n) {
+    parallel { wait for signal arrived timeout 30d -> e }
+    and { wait for signal cleared timeout 30d -> c }
+    and { wait for signal vetted timeout 30d -> b }
+    notify owner "car {i} of engine {e?.n ?? 0}, chassis {c?.n ?? 0}, body {b?.n ?? 0}"
+  }
+  return "over"
+}
+test "33 two engines and one of the others: one car, and the second engine is kept" {
+  run cars(n: 2) as owner
+  signal arrived(Came { what: "engine", n: 1 })
+  signal arrived(Came { what: "engine", n: 2 })
+  signal cleared(Came { what: "chassis", n: 1 })
+  signal vetted(Came { what: "body", n: 1 })
+  expect waiting
+  expect notified owner "car 1 of engine 1, chassis 1, body 1" 1 times
+  expect !notified owner "car 2"
+}
+test "33 it is used for the next car" {
+  run cars(n: 2) as owner
+  signal arrived(Came { what: "engine", n: 1 })
+  signal arrived(Came { what: "engine", n: 2 })
+  signal cleared(Came { what: "chassis", n: 1 })
+  signal vetted(Came { what: "body", n: 1 })
+  signal vetted(Came { what: "body", n: 2 })
+  signal cleared(Came { what: "chassis", n: 2 })
+  expect notified owner "car 2 of engine 2, chassis 2, body 2" 1 times
+  expect result == "over"
+}

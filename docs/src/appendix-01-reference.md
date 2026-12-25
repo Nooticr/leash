@@ -114,7 +114,7 @@ What to notice:
 | `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
-| `else` | the other branch; the words of an `ensure` or a `require`; `else wait` after a limit | [if](#if), [ensure](#ensure), [Limits over time and by key](#limits-over-time-and-by-key) |
+| `else` | the other branch; the words of an `ensure` or a `require`; `else wait` after a limit, or a task's `require`; `else skip` | [if](#if), [ensure](#ensure), [Limits over time and by key](#limits-over-time-and-by-key) |
 | `emit` | say that a signal happened | [emit](#emit) |
 | `evidence` | what proves a work item done; after a queue, its type | [Work items](#work-items-mark-hand-refuse) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
@@ -151,7 +151,7 @@ What to notice:
 | `lessons` | what was refused, kept for the task that learns from it | [lessons](#lessons) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
-| `lock` | what one run holds at a time, or a few | [lock](#lock) |
+| `lock`, `guards` | what one run holds at a time, or a few; what nobody touches without it | [lock](#lock) |
 | `makes` | a task setting: how many tasks and workflows its agent may make | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
 | `mark` | change what a work item says (priority, due, stage, next, evidence…) without taking it | [Work items](#work-items-mark-hand-refuse) |
@@ -162,6 +162,7 @@ What to notice:
 | `notes` | declare the values a workflow keeps between runs; at the top, under a name, notes every workflow shares | [notes](#notes) |
 | `notify` | tell the people of a role, and go on; also an action of a hook or `on fail` | [notify](#notify), [Hook actions](#hook-actions) |
 | `on fail` | what happens when a task fails | [on fail](#on-fail) |
+| `on change` | begin a run each time something kept has changed | [when and on change](#when-and-on-change) |
 | `on error`, `on finalize`, `on cancel` | hooks at the end of a workflow | [on error, on finalize, on cancel](#on-error-on-finalize-on-cancel) |
 | `on event` | a hook on the run's events | [on event](#on-event) |
 | `on ready` | begin a run when a queue has work ready | [on ready](#on-ready) |
@@ -197,7 +198,7 @@ What to notice:
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
-| `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
+| `require` | a condition on a tool call's arguments, on the inputs of a workflow, before a task; inside a gate | [require](#require), [of a workflow](#require-of-a-workflow), [of a task](#require-of-a-task), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
 | `rubric` | named criteria, each judged on its own: `ensure judge by expert rubric brand_voice` | [rubric](#rubric) |
@@ -3214,7 +3215,7 @@ schedule ...
 expose ...
 route ...
 notes { ... }
-on signal ... / on ready ...
+on signal ... / on ready ... / on change ... / when ...
 ```
 
 **Meaning.** Settings and hooks may stand anywhere among the steps, and
@@ -3229,7 +3230,7 @@ usually come first.
 | `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
 | `access { … }` | see [access](#access) |
 | `person: clerk(handler)` | every question to a `clerk` in it is for this person, unless the question names somebody ([Who the people are](ch11-08-people.md#who-the-people-are)) |
-| `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready` | see their own entries |
+| `schedule`, `expose`, `route`, `notes`, `on signal`, `on ready`, `on change`, `when` | see their own entries |
 
 A task's system prompt is its agent's, then each workflow's around it
 (outermost first), then its own.
@@ -3465,6 +3466,7 @@ test "the producer has a tagline written" {
 task <name> -> <result>: <type> {
   goal: "<what to do, with {values}>"
   [<setting>: <value>]
+  [require <condition> else ("<plain words>" | skip | wait timeout <duration>)] ...
   ensure <condition> [else "<plain words>"]
   ...
   [on fail { ... }]
@@ -3508,6 +3510,43 @@ main(name: Text = "Ana") {
 
 [SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
 
+### require (of a task)
+
+```leash,fragment
+require <condition> else "<words>"
+require <condition> else skip
+require <condition> else wait timeout <duration>
+```
+
+**Meaning.** In a task: what must hold before it begins, looked at by the engine, with no model. Where it does not,
+the task fails in those words, with no attempt and no `retry`; or is left out, its result `none` (a `T?`);
+or the run waits until it holds, as [wait until](#wait-until--timeout) does, and fails after that time. What it settles
+(`order.wish.exists`) the goal and the checks of that task know.
+
+**Example.**
+
+```leash
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(wish: Text? = none) {
+  agent: writer
+  task gift -> idea: Text? {
+    require wish.exists  else skip
+    goal: "A present for somebody who wishes for: {wish}"
+    ensure idea.exists
+  }
+  return idea ?? "nothing asked for"
+}
+
+test "no wish, no model" {
+  run main()
+  expect event task.started 0 times
+  expect result == "nothing asked for"
+}
+```
+
+[What must hold before it](ch06-01-tasks.md#what-must-hold-before-it-require)
+
 ### Task settings
 
 | Setting | Meaning |
@@ -3526,6 +3565,7 @@ main(name: Text = "Ana") {
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
 | `learns: copy_lessons last 3` | the agent is shown what was refused before (and why), from a [lessons](#lessons) store; what this task refuses is kept for the next run |
+| `require <condition> else …` | what must hold before the task begins: see [require (of a task)](#require-of-a-task) |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
@@ -4224,6 +4264,7 @@ workflow import(file: Text, rows: List<Text>) -> Int {
 let <name> = <workflow>.status(<which>)
 tell <workflow>(<which>) <text> [-> <heard>]
 cancel <workflow>(<which>) [<why>] [-> <stopped>]
+cancel every <workflow> [<why>] [-> <n>]
 ```
 
 **Meaning.** `<which>` is what the run is `one per` of, or, for a workflow that is not `one
@@ -4231,7 +4272,8 @@ per` anything, the id `spawn` gave. `status` answers at once, from the journal, 
 run is busy with: `state` (`"none"` when there is no such run), `alive`, `run`, `shown`,
 `result`, `error`, `asks`, `began`, `ended`. `tell` says something to the agents at work in it, read at
 their next turn; with no `-> heard`, a word nobody hears fails the step. `cancel` stops it and plays its
-`undo`s; `stopped` is `false` when it was over already. Each is on record, and held to the `access`
+`undo`s; `stopped` is `false` when it was over already. `cancel every` stops all the runs of that workflow that have not ended,
+of this program and this tenant, and `n` is how many; it needs no `one per`. Each is on record, and held to the `access`
 of the other workflow. Untrusted text is refused in a `tell`.
 
 **Example.**
@@ -4924,9 +4966,10 @@ main(day: Text = "Monday", signups: Int = 120) {
 ```leash,fragment
 post <metric> = <value>
 post <metric> += <value>
+post <metric> -= <value>
 ```
 
-**Meaning.** Sets a team metric, or adds to it. Metrics live on a board
+**Meaning.** Sets a team metric, or adds to it, or takes from it. Metrics live on a board
 outside the runs, so every run of every workflow reads them as they stand. A
 post is applied once, whatever is retried, and posts made side by side add up
 exactly. The value must have the metric's type.
@@ -4952,7 +4995,7 @@ main(count: Int = 12) {
 
 ```leash,fragment
 note <name> = <value> [anyway]
-note <name> += <value>
+note <name> += <value>      // or -=
 note <set>.<name> = <value> [anyway]
 note <set>.<name> += <value>
 ```
@@ -4961,8 +5004,8 @@ note <set>.<name> += <value>
 its [notes](#notes) block (or, with `<set>.`, in the shared notes of that
 name). `=` writes only if no other run wrote the note
 since this run read it; otherwise the step fails and writes nothing.
-`anyway` writes over whatever is there. `+=` adds to a number, or appends to
-a list, and never fails for that. Each write is one transaction, on record.
+`anyway` writes over whatever is there. `+=` adds to a number or an amount of money, or appends to
+a list; `-=` takes from a number or an amount. Neither fails for that. Each write is one transaction, on record.
 
 **Example.**
 
@@ -5859,15 +5902,15 @@ main(to: Text = "ana@nord.example") {
 
 ```leash,fragment
 use roles { <role>, ... }
-use context { <name>, ... }
+use context { <name>[: <type>], ... }
 ```
 
 **Meaning.** `use roles` declares the kinds of people the program knows. A
 role that is not declared is refused wherever it is named. `use context`
 declares values given when a run starts (`leash run --context JSON`, or
-`context` in `POST /runs`), read by name. Their type is not known before the
-run; give one with `let x: Type = name`. A workflow that reads context
-cannot be scheduled or exposed.
+`context` in `POST /runs`), read by name. With a type (`use context { quota: Int, note: Text? }`), what is
+given is held to it before the run begins, one that is missing and is no `?` is refused by name, and the compiler
+knows the type. Without one it is not known before the run. A workflow that reads context cannot be scheduled or exposed.
 
 **Example.**
 
@@ -6547,7 +6590,7 @@ test "the model reads a placeholder and the file gets the address" {
 ### signal
 
 ```leash,fragment
-signal <name>: <type> [priority <urgent|high|normal|low>]
+signal <name>: <type> [priority <urgent|high|normal|low>] [kept <1h ... 3650d>]
 ```
 
 **Meaning.** Something that can happen, and the type of what is known when it
@@ -6555,7 +6598,8 @@ does. A signal is emitted by [emit](#emit), by
 `leash emit <program> <signal> --as <role> --value '{…}'`, or by `POST /signals`. It begins the workflows
 that listen ([on signal](#on-signal)) and wakes runs that
 [wait for it](#wait-for-signal). A signal nobody listens to is still on
-record. `priority urgent` is what the runs it begins read in `received`.
+record. `priority urgent` is what the runs it begins read in `received`. It is kept for seven days for a run that
+begins to wait only then, or as long as `kept` says.
 
 **Example.**
 
@@ -6992,7 +7036,7 @@ main(store: Text = "north") {
 ### lock
 
 ```leash,fragment
-[public] lock <name>[(<key>: <type>, ...)] [at most <N>]
+[public] lock <name>[(<key>: <type>, ...)] [at most <N>] [guards <what>, ...]
 ```
 
 **Meaning.** At the top of a file: what one run of the program holds at a
@@ -7001,6 +7045,10 @@ of a few texts) there is one for each value: `account("A")` and `account("B")`
 are two. A workflow holds it with [hold](#hold). Every process that shares the
 runs folder shares its locks, and each tenant has its own. `leash locks <program>`
 shows who holds what, and lets go of one whose run is gone.
+
+`guards shop, balances`: shared notes, a figure, a queue, a memory or a session that no workflow changes but inside a `hold` of this
+lock, nor reads but inside one, which may be `shared`. The compiler refuses any other. With a key, the lock held and the step name the
+same one: `balances(id)` inside `hold account(id)`. Not for a lock of `at most` more than one.
 
 `public`: a lock of the [workspace](#workspace). Another member takes it with
 `use finance { account }`, and one run of them all holds it at a time: over the
@@ -7457,6 +7505,44 @@ test "acme" {
 ```
 
 [SPEC §8, tenants](https://github.com/nooticr/leash/blob/main/SPEC.md#one-program-many-client-businesses-tenants)
+
+### when and on change
+
+```leash,fragment
+when <condition> as <role>
+on change <notes>.<note> | <figure> | <memory> as <role>
+```
+
+**Meaning.** In a workflow: a run of it begins, as the role, because something the program keeps has
+changed, whichever run or person changed it. `when` begins one as its condition comes to hold, and no other
+before it has stopped holding; it reads shared notes, figures, and `q.figures()` of a queue, and gives
+the run nothing, so every input needs a default. `on change` begins one at each change, and gives the first input what
+it has become, where that input is of its type; of a memory, one for each record that a run writes, and the record.
+The run that wrote looks right after its write; `leash serve` looks every second, and `leash tick` once. A run that is owed begins
+once, also after a crash. A workflow that begins itself that way through `on change` says how deep, `depth: 4`. On record: `when.began`.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+type Plan { id: Text, tier: Text }
+memory plans: Plan by id
+notes shop { mugs: Int = 5 }
+
+workflow order() -> Text {
+  when shop.mugs < 3 as clerk
+  note shop.mugs += 10
+  return "ordered"
+}
+
+workflow welcome(plan: Plan) -> Text {
+  on change plans as clerk
+  return "{plan.id} is on {plan.tier}"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried),
+[Something changed](ch12-03-notes.md#something-changed-when-and-on-change)
 
 ### on ready
 
@@ -8608,7 +8694,7 @@ no program, `leash run` uses the current directory.
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
 | `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, before anything runs; `json`: each workflow as a tree of steps (`addr`, `name`, `kind`, `file`, `line`, a task's `agent` and `ensure` count, an ask's `role`, an `if`'s two `branch`es, `children`) |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
-| `leash status <RUN.jsonl> [program] [--watch yes] [--format text\|json]` | the state of a run; `json`: each step's `state`, `attempts`, model, tokens, `ensures`, `output` and `asks`, and with the program, `graph`: the plan with each step's state, `skipped` and `not played` included |
+| `leash status <RUN.jsonl> [program] [--watch yes] [--format text\|json] [--values yes]` | the state of a run; `--values yes`, with `json`: what it was given and what each step gave, whole; `json`: each step's `state`, `attempts`, model, tokens, `ensures`, `output` and `asks`, and with the program, `graph`: the plan with each step's state, `skipped` and `not played` included |
 | `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--who NAME] [--value JSON]` | answers a run's question; `--who` names the person (`run` takes it too: who started the run) |
 | `leash policy show <program>` | what each agent may do with each tool: the program's policy and each `policy for` |
 | `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [run] [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on; `run`: for the rest of this run only |
@@ -8632,7 +8718,7 @@ no program, `leash run` uses the current directory.
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
-| `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept |
+| `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE] [--instead yes [--reason WHY]]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept; `--instead yes`: in the place of the old run, which ends and puts right what it did after that point |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said |
 | `leash serve <program> --trace URL [--trace-words yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |

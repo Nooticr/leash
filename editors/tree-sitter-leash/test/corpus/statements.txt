@@ -7,6 +7,7 @@ workflow main() -> Text {
   let (a, b) = pair
   tone = "long"
   signups += count
+  left -= 1
   verdict: Text = task check {
     goal: "Is this right? {text}"
     ensure verdict.lower.starts_with("yes")   else "not good enough yet"
@@ -52,6 +53,9 @@ workflow main() -> Text {
       (assignment
         (identifier)
         (identifier))
+      (assignment
+        (identifier)
+        (integer))
       (field
         (field_name
           (identifier))
@@ -672,3 +676,97 @@ main() {
             (clause
               (identifier)
               (identifier))))))))
+
+============================================================
+What begins a run, what a lock guards, what must hold before a task
+============================================================
+
+lock account(id: Text) guards balances
+signal pallet: Pallet kept 30d
+
+workflow order() -> Text {
+  when shop.mugs < 3 as clerk
+  on change shop.mugs as clerk
+  cancel every claim "closed" -> stopped
+  task t -> r: Text? {
+    require shop.mugs > 0 else wait timeout 3d
+    goal: "x"
+  }
+}
+
+------------------------------------------------------------
+
+(source_file
+  (clause
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (named_argument
+          (field_name
+            (identifier))
+          (type_identifier))))
+    (identifier)
+    (identifier))
+  (clause
+    (identifier)
+    (identifier)
+    (type_annotation
+      (type_identifier))
+    (identifier)
+    (duration))
+  (workflow_declaration
+    (identifier)
+    (parameters)
+    (arrow_binding
+      (type_identifier))
+    (block
+      (clause
+        (identifier)
+        (binary_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (integer))
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (field_expression
+          (identifier)
+          (field_identifier))
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content))
+        (arrow_binding
+          (identifier)))
+      (clause
+        (task_expression
+          (identifier)
+          (arrow_binding
+            (identifier)
+            (optional_type
+              (type_identifier)))
+          (block
+            (clause
+              (identifier)
+              (binary_expression
+                (field_expression
+                  (identifier)
+                  (field_identifier))
+                (integer))
+              (identifier)
+              (identifier)
+              (identifier)
+              (duration))
+            (field
+              (field_name
+                (identifier))
+              (string
+                (string_content)))))))))

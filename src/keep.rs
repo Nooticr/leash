@@ -2039,16 +2039,19 @@ pub(crate) fn closed(item: &Value) -> bool {
     matches!(item["state"].as_str(), Some("done" | "blocked"))
 }
 
-/// `+=`: a number is added to, a list is added to (an item, or the items of
-/// a list).
+/// `+=`: a number or an amount is added to, a list is added to (an item, or
+/// the items of a list). `-=` adds what it takes away with its sign turned.
 fn added(base: &Value, by: &Value) -> Result<Value, String> {
+    use crate::{money::Money, number::Num};
     match (base, by) {
-        (Value::Number(a), Value::Number(b)) => a
-            .as_i64()
-            .zip(b.as_i64())
-            .and_then(|(a, b)| a.checked_add(b))
-            .map(Value::from)
-            .ok_or_else(|| "the note is too large to add to".to_string()),
+        (Value::Number(a), Value::Number(b)) => match a.as_i64().zip(b.as_i64()) {
+            Some((a, b)) => (a.checked_add(b).map(Value::from))
+                .ok_or_else(|| "the note is too large to add to".to_string()),
+            None => Ok(Num::read(base)?.plus(&Num::read(by)?)?.value()),
+        },
+        (Value::Object(m), Value::Object(_)) if m.contains_key("money") => {
+            Ok(Money::read(base)?.plus(&Money::read(by)?)?.value())
+        }
         (Value::Array(a), Value::Array(b)) => {
             let mut a = a.clone();
             a.extend(b.iter().cloned());
@@ -2060,7 +2063,7 @@ fn added(base: &Value, by: &Value) -> Result<Value, String> {
             Ok(Value::Array(a))
         }
         (base, _) => Err(format!(
-            "`+=` adds to a number or a list, and the note holds {base}"
+            "`+=` adds to a number, an amount or a list, and the note holds {base}"
         )),
     }
 }
@@ -2072,6 +2075,21 @@ pub fn due(until: &Value, now: u64) -> Option<bool> {
         return Some(true);
     }
     until["at"].as_u64().map(|at| at <= now)
+}
+
+/// What `+=` and `-=` may be written on.
+fn adds(ty: &crate::ast::Type) -> bool {
+    use crate::ast::Type;
+    matches!(ty, Type::Int | Type::Number | Type::Money | Type::List(_))
+}
+
+/// `note seen -= name`, on a list.
+fn takes_out(ty: &crate::ast::Type, value: &crate::ast::Expr) -> bool {
+    matches!(ty, crate::ast::Type::List(_)) && matches!(value, crate::ast::Expr::Neg(_))
+}
+
+fn no_taking_out(note: &str) -> String {
+    format!("`note {note} -= ...`: only a number or an amount of money can be taken from. A list without one of its items is written anew: `note {note} = {note}.filter(x => x != gone)`")
 }
 
 /// What the compiler refuses of notes and queues: each with its line.
@@ -2199,6 +2217,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         set: Some(set),
                         name,
                         add,
+                        value,
                         ..
                     } => match f.shared(set) {
                         None => out.push((
@@ -2216,9 +2235,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                     sh.notes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(", ")
                                 ),
                             )),
-                            Some(d) if *add && !matches!(d.ty, Type::Int | Type::List(_)) => out.push((
+                            Some(d) if *add && takes_out(&d.ty, value) => {
+                                out.push((k.line, no_taking_out(&format!("{set}.{name}"))))
+                            }
+                            Some(d) if *add && !adds(&d.ty) => out.push((
                                 k.line,
-                                format!("`note {set}.{name} += ...`: only a number or a list can be added to"),
+                                format!("`note {set}.{name} += ...`: only a number, an amount of money or a list can be added to"),
                             )),
                             _ => {}
                         },
@@ -2258,7 +2280,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         )),
                         _ => {}
                     },
-                    KeepOp::Note { name, add, .. } => {
+                    KeepOp::Note {
+                        name, add, value, ..
+                    } => {
                         if !notes.contains(name) {
                             out.push((
                                 k.line,
@@ -2276,10 +2300,12 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                                 .workflow(w)
                                 .and_then(|wf| wf.body.notes.iter().find(|n| &n.name == name))
                             {
-                                if !matches!(d.ty, Type::Int | Type::List(_)) {
+                                if takes_out(&d.ty, value) {
+                                    out.push((k.line, no_taking_out(name)));
+                                } else if !adds(&d.ty) {
                                     out.push((
                                         k.line,
-                                        format!("`note {name} += ...`: only a number or a list can be added to"),
+                                        format!("`note {name} += ...`: only a number, an amount of money or a list can be added to"),
                                     ));
                                 }
                             }

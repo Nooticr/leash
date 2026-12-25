@@ -1,0 +1,171 @@
+// The fifteen ways to go on with a work item, for questions to people and tasks of agents.
+use roles { boss, clerk, manager }
+agent junior { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen_0_5b }
+
+// OCO, ACA: at the deadline somebody is told, and the question stays where it is
+workflow told(id: Text) -> Text {
+  ask clerk -> total: Int { label: "Total?"  show: id  timeout 1d then notify boss "Still open" }
+  return "{total} by {work(total).who}"
+}
+test "OCO: offered, over time, still offered" {
+  run told(id: "A") as boss
+  later 2d
+  expect notified boss "Still open"
+  answer total with provide 3 as clerk who bo
+  expect result == "3 by bo"
+}
+test "ACA, SCE for a person: in ana's hands, over time, still in ana's hands" {
+  run told(id: "A") as boss
+  answer total with claim as clerk who ana
+  later 2d
+  expect notified boss "Still open"
+  answer total with provide 3 as clerk who bo refused "ana has this question in hand"
+  answer total with provide 3 as clerk who ana
+  expect result == "3 by ana"
+}
+
+// ORO: offered to one more role, or withdrawn and offered anew
+workflow wider(id: Text) -> Text {
+  ask clerk -> total: Int { label: "Total?"  show: id  else manager after 1d }
+  return "{total} by {work(total).role}"
+}
+test "ORO: after a day it is offered to managers too; the clerks keep it" {
+  run wider(id: "A") as boss
+  later 1d
+  answer total with provide 3 as clerk who bo
+  expect result == "3 by clerk"
+}
+
+// OFF, AFF: withdrawn and failed, nothing after it is begun
+workflow failing(id: Text) -> Text {
+  ask clerk -> total: Int { label: "Total?"  show: id  timeout 1d then abort }
+  say "after it"
+  return "{total}"
+}
+test "OFF: offered, withdrawn as failed" {
+  run failing(id: "A") as boss
+  later 2d
+  expect failed "no answer after 1d"
+  expect !said "after it"
+}
+test "AFF: in hand, withdrawn as failed" {
+  run failing(id: "A") as boss
+  answer total with claim as clerk who ana
+  later 2d
+  expect failed "no answer after 1d"
+}
+
+// OFC, AFC: withdrawn, counted as done with a value, the next step begins
+workflow forced(id: Text) -> Text {
+  total = race {
+    ask clerk -> n: Int { label: "Total?"  show: id }
+    yield n
+  } or {
+    wait 1d
+    yield 0
+  }
+  ask manager -> seen: Text { label: "Next task"  show: "{total}" }
+  return "{total} {seen}"
+}
+test "OFC: offered, withdrawn as done, the next is triggered" {
+  run forced(id: "A") as boss
+  later 1d
+  answer seen with provide "ok" as manager who mo
+  expect result == "0 ok"
+}
+test "AFC: in hand, withdrawn as done, the next is triggered" {
+  run forced(id: "A") as boss
+  answer n with claim as clerk who ana
+  later 1d
+  answer seen with provide "ok" as manager who mo
+  expect result == "0 ok"
+}
+
+// ARA, ARO: taken out of ana's hands by the program
+workflow again(id: Text) -> Text {
+  total = race {
+    ask clerk -> n: Int { label: "Total?"  show: id }
+    yield "{n} by {work(n).who}"
+  } or {
+    wait 1d
+    yield ""
+  }
+  if total != "" { return total }
+  ask clerk(not "ana") -> m: Int { label: "Total, asked again?"  show: id }
+  return "{m} by {work(m).who}, asked again"
+}
+test "ARO: out of ana's hands and offered to the other clerks" {
+  run again(id: "A") as boss
+  answer n with claim as clerk who ana
+  later 1d
+  answer m with provide 4 as clerk who ana refused
+  answer m with provide 4 as clerk who bo
+  expect result == "4 by bo, asked again"
+}
+
+// SRS, SRA, SRO, SFF, SFC, SCE: a task an agent is at
+workflow agents(id: Text) -> Text {
+  task sum -> total: Text {
+    by: junior
+    goal: "Sum {id}"
+    ensure total.contains("EUR") else "an amount in EUR"
+    on fail { retry 1  escalate to senior  ask boss "The sum of {id}?" { retry | provide | abort } }
+  }
+  return total
+}
+test "SRS: begun again by the same agent" {
+  run agents(id: "A") as boss
+  task sum returns "12" then returns "12 EUR"
+  expect result == "12 EUR"
+  expect !event task.escalated
+}
+test "SRA: handed to another agent" {
+  run agents(id: "A") as boss
+  task sum returns "12" then returns "13" then returns "14 EUR"
+  expect result == "14 EUR"
+  expect event task.escalated
+}
+test "SRO, SFC: offered to people, one of whom does it" {
+  run agents(id: "A") as boss
+  task sum returns "12"
+  answer sum with provide "15 EUR" as boss who cy
+  expect result == "15 EUR"
+}
+test "SFF: failed for good" {
+  run agents(id: "A") as boss
+  task sum returns "12"
+  answer sum with abort as boss who cy
+  expect failed
+}
+
+workflow long(id: Text) -> Text {
+  parallel work {
+    task sum -> total: Text { by: junior  goal: "Sum {id}"  ensure total.exists  on fail { notify boss "x"  abort } }
+  } and watch while work {
+    wait 5m
+    notify boss "The sum of {id} takes long"
+  }
+  return total
+}
+test "SCE: over time, and let go on" {
+  run long(id: "A") as boss
+  task sum takes 10m returns "12"
+  later 11m
+  expect notified boss "takes long"
+  expect result == "12"
+}
+workflow cut(id: Text) -> Text {
+  race {
+    task sum -> total: Text { by: junior  goal: "Sum {id}"  ensure total.exists  on fail { notify boss "x"  abort } }
+  } or {
+    wait 5m
+  }
+  return work(sum).so_far
+}
+test "SFC: stopped while at work, counted as done with what there is" {
+  run cut(id: "A") as boss
+  task sum takes 10m so_far "half of it" returns "12"
+  later 11m
+  expect result == "half of it"
+}

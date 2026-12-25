@@ -335,8 +335,9 @@ fn a_run_goes_on_with_what_it_changed_itself() {
         let folder = dir.join(format!("cut{cut}"));
         std::fs::create_dir_all(&folder).unwrap();
         let had = lines[..cut].join("\n") + "\n";
-        // The note is kept beside the journal: there if the run wrote it.
-        if had.contains("note.written") {
+        // The note is kept beside the journal: there if the run wrote it, which
+        // the branch that waited for it may be the first to have on record.
+        if had.contains("note.written") || had.contains("until.held") {
             std::fs::copy(dir.join("whole/board.json"), folder.join("board.json")).unwrap();
         }
         std::fs::write(folder.join("r.jsonl"), had).unwrap();

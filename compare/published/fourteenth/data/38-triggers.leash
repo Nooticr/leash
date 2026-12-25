@@ -1,0 +1,100 @@
+// 38 Event-based Task Trigger: a Power Alarm begins Emergency Shutdown with the alarm's code.
+//    38a a new case; 38b a step in the middle of one; 38c a task apart from the case's flow.
+// 39 Data-based Task Trigger: Re-balance Portfolio when the loan margin falls below 85%.
+// 40 Data-based Routing: red goes to the fire crew; several ways at once where several hold.
+use roles { owner }
+type Alarm { site: Text, code: Int }
+signal power_alarm: Alarm
+team { metric margin: Int = 100 }
+notes loans { margins: Map<Text, Int> = Map { "L0": 100 } }
+
+workflow shutdown(alarm: Alarm) -> Text {                       // 38a
+  on signal power_alarm as owner
+  return "shut {alarm.site} for {alarm.code}"
+}
+workflow restart(site: Text) -> Text {                          // 38b
+  say "checked"
+  wait for signal power_alarm where a.site == site timeout 2d -> a
+  return "resumed {site} with {a?.code ?? 0}"
+}
+workflow production(site: Text) -> Text {                       // 38c
+  parallel work {
+    wait 2h
+    let made = 10
+  } and alarm while work {
+    wait for signal power_alarm where a.site == site -> a
+    run shutdown(alarm: a) -> closed
+    say "{closed}"
+  }
+  return "made {made}, {closed ?? "no alarm"}"
+}
+
+workflow watch_margin(loan: Text = "L1") -> Text {              // 39
+  wait until margin < 85 && (loans.margins.get(loan) ?? 100) < 85 timeout 30d
+  say "re-balance {loan} at {margin}"
+  return "re-balanced at {margin}"
+}
+workflow market_moves(to: Int, loan: Text) -> Int {
+  post margin = to
+  note loans.margins = loans.margins.with(loan, to) anyway
+  return to
+}
+
+workflow handle_alert(alert: Text, floors: Int = 1) -> Text {   // 40
+  let first = if alert == "red" { "fire crew" } else { "false trigger" }
+  if alert == "red" { say "inform the fire crew" } else { say "identify the false trigger" }
+  parallel a if alert == "red" { let police = "police" }
+  and b if floors > 3 { let ladder = "ladder" }
+  and c if alert == "red" && floors > 10 { let helicopter = "helicopter" }
+  return [first, police ?? "", ladder ?? "", helicopter ?? ""].filter(x => x != "").join(", ")
+}
+
+test "38a a case is begun with the code" { run shutdown(alarm: Alarm { site: "N", code: 7 }) as owner  expect result == "shut N for 7" }
+test "38b the right case resumes" {
+  run restart(site: "N") as owner
+  signal power_alarm(Alarm { site: "S", code: 1 })
+  expect waiting
+  signal power_alarm(Alarm { site: "N", code: 7 })
+  expect result == "resumed N with 7"
+}
+test "38c the task apart is begun by the alarm" {
+  run production(site: "N") as owner
+  later 1h
+  signal power_alarm(Alarm { site: "N", code: 7 })
+  expect said "shut N for 7"
+  later 1h
+  expect result == "made 10, shut N for 7"
+}
+test "38c and never without it" {
+  run production(site: "N") as owner
+  later 2h
+  expect result == "made 10, no alarm"
+}
+test "39 not at 90" {
+  run watch_margin() as owner
+  run market_moves(to: 90, loan: "L1") as owner
+  later 1h
+  expect !said "re-balance"
+}
+test "39 at 80, of the right loan" {
+  run watch_margin() as owner
+  run market_moves(to: 90, loan: "L1") as owner
+  run market_moves(to: 80, loan: "L1") as owner
+  later 1h
+  expect said "re-balance L1 at 80"
+}
+test "39 not for another loan" {
+  run watch_margin() as owner
+  run market_moves(to: 80, loan: "L2") as owner
+  later 1h
+  expect !said "re-balance"
+}
+test "40 one way or the other" {
+  run handle_alert(alert: "amber") as owner
+  expect result == "false trigger"
+  expect said "false trigger"
+}
+test "40 as many as hold" {
+  run handle_alert(alert: "red", floors: 5) as owner
+  expect result == "fire crew, police, ladder"
+}

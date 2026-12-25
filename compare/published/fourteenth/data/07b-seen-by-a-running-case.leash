@@ -1,0 +1,18 @@
+// 7 Workflow Data, seen by a case that is already running while another changes it.
+use roles { owner }
+notes tariff { high: Int = 300 }
+team { metric loading: Int = 10 }
+workflow look() -> Text { return "{tariff.high}" }
+main() -> Text {
+  let before = "{tariff.high}/{loading}"
+  wait 3s
+  run look() -> below
+  return "{before} then {tariff.high}/{loading}, sub-workflow {below}"
+}
+workflow revise(high: Int) -> Text { note tariff.high = high anyway  post loading = 50  return "ok" }
+test "a figure is live; a note stands as it was when the case began, but not for what it runs" {
+  run main() as owner
+  run revise(high: 400) as owner
+  later 1m
+  expect done
+}

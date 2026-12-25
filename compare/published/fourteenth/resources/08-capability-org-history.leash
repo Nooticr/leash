@@ -1,0 +1,122 @@
+// Pattern 8, Capability-Based: "Airframe Examination should be allocated to an Engineer with an aeronautics degree,
+//   an Airbus in-service accreditation and more than 10 years experience in Airbus servicing."
+// Pattern 9, History-Based: "Allocate Finalise heart bypass to the Surgeon who has completed the most of these tasks."
+// Pattern 10, Organisational: "Authorise Expenditure must be allocated to the Manager of the resource that undertook
+//   Claim Expenditure in a given case."
+// The language knows no staff: each is made of a list the program is given, and of a note the program keeps.
+use roles { engineer, surgeon, employee, clerk }
+
+type Person { name: Text, can: List<Text>, airbus_years: Int, manager: Text?, level: Text, department: Text }
+
+agent reader { provider: http  url: "http://agent.invalid"  can: ["airframe", "airbus"]  on fail { notify clerk "reader failed"  abort } }
+agent plain  { provider: http  url: "http://agent.invalid"  can: ["letters"]  on fail { notify clerk "plain failed"  abort } }
+
+fn able(staff: List<Person>) -> List<Text> {
+  staff.filter(p => p.can.contains("aeronautics") && p.can.contains("airbus") && p.airbus_years > 10).map(p => p.name)
+}
+
+workflow airframe(plane: Text, staff: List<Person>) -> Text {
+  access { run: [clerk] }
+  let who = able(staff)
+  if who.is_empty { fail "no engineer can examine {plane}" }
+  ask engineer(who) -> found: Text { label: "Examine the airframe"  show: plane }
+  return "{found} by {work(found).who}"
+}
+
+// The same for agents, which say in the program what they are good for (words, no figures).
+workflow airframe_by_agent(plane: Text) -> Text {
+  access { run: [clerk] }
+  let who = [plain, reader].filter(a => a.can.contains("airframe")).first ?? plain
+  task examine -> found: Text { by: who  goal: "Examine the airframe of {plane}"  ensure found.words <= 20 }
+  return "{found}"
+}
+
+// Who did one, once for each: `+=` adds, whatever other runs wrote meanwhile (a map written with `=` would fail the run).
+notes theatre { done: List<Text> = [] }
+
+workflow bypass(patient: Text, team: List<Text>) -> Text {
+  access { run: [clerk] }
+  let most = team.max_by(s => theatre.done.filter(d => d == s).len) ?? "nobody"
+  ask surgeon(most) -> out: Text { label: "Finalise the heart bypass"  show: patient }
+  note theatre.done += work(out).who
+  return "{most}: {out}"
+}
+
+workflow expense(what: Text, staff: List<Person>) -> Text {
+  access { run: [clerk] }
+  ask employee -> claim: Text { label: "Claim the expenditure"  show: what }
+  let boss = staff.find(p => p.name == work(claim).who)?.manager
+  if boss == none { fail "{work(claim).who} has no manager" }
+  ask employee(boss) -> ok: Approval { label: "Authorise this expenditure?"  show: claim }
+  return "claimed by {work(claim).who}, authorised by {work(ok).who}"
+}
+
+workflow review_audit(what: Text, staff: List<Person>) -> Text {
+  access { run: [clerk] }
+  ask employee(staff.filter(p => p.level == "partner").map(p => p.name)) -> ok: Approval { label: "Review the audit?"  show: what }
+  return work(ok).who
+}
+
+test "8: only who has the degree, the accreditation and the years" {
+  run airframe(plane: "A320", staff: [
+      Person { name: "ana", can: ["aeronautics", "airbus"], airbus_years: 12, manager: none, level: "senior", department: "hangar" },
+      Person { name: "bo", can: ["aeronautics", "airbus"], airbus_years: 3, manager: "ana", level: "junior", department: "hangar" },
+      Person { name: "cy", can: ["airbus"], airbus_years: 20, manager: "ana", level: "senior", department: "hangar" },
+  ]) as clerk
+  answer found with provide "fine" as engineer who bo refused "ana"
+  answer found with provide "fine" as engineer who cy refused "ana"
+  answer found with provide "fine" as engineer who ana
+  expect result == "fine by ana"
+}
+
+test "8: nobody" {
+  run airframe(plane: "A320", staff: []) as clerk
+  expect failed "no engineer"
+}
+
+test "8: the agent that can" {
+  run airframe_by_agent(plane: "A320") as clerk
+  task examine returns "No cracks."
+  expect asked reader
+  expect !asked plain
+}
+
+test "9: whoever has done the most" {
+  run bypass(patient: "P-1", team: ["ana", "bo"]) as clerk
+  given theatre.done = ["ana", "bo", "ana", "bo", "bo"]
+  answer out with provide "well" as surgeon who ana refused "bo"
+  answer out with provide "well" as surgeon who bo
+  expect result == "bo: well"
+  expect theatre.done == ["ana", "bo", "ana", "bo", "bo", "bo"]
+}
+
+test "9: and it changes with what is done" {
+  run bypass(patient: "P-1", team: ["ana", "bo"]) as clerk
+  answer out with pass "bo" as surgeon who ana
+  answer out with provide "well" as surgeon who bo
+  run bypass(patient: "P-2", team: ["ana", "bo"]) as clerk
+  answer out with provide "well" as surgeon who bo
+  expect result == "bo: well"
+}
+
+test "10: the manager of whoever claimed" {
+  run expense(what: "train", staff: [
+      Person { name: "ana", can: [], airbus_years: 0, manager: none, level: "partner", department: "audit" },
+      Person { name: "bo", can: [], airbus_years: 0, manager: "ana", level: "junior", department: "audit" },
+      Person { name: "cy", can: [], airbus_years: 0, manager: "bo", level: "junior", department: "audit" },
+  ]) as clerk
+  answer claim with provide "45.00" as employee who cy
+  answer ok with approve as employee who ana refused "bo"
+  answer ok with approve as employee who bo
+  expect result == "claimed by cy, authorised by bo"
+}
+
+test "10: a partner" {
+  run review_audit(what: "2026", staff: [
+      Person { name: "ana", can: [], airbus_years: 0, manager: none, level: "partner", department: "audit" },
+      Person { name: "bo", can: [], airbus_years: 0, manager: "ana", level: "junior", department: "audit" },
+  ]) as clerk
+  answer ok with approve as employee who bo refused
+  answer ok with approve as employee who ana
+  expect result == "ana"
+}

@@ -1,0 +1,46 @@
+// 32 Data Transformation, input: the voltage is in ISO units before Project Demand reads it.
+// 33 Data Transformation, output: the telemetry is summarised before it leaves Satellite Download.
+use roles { owner }
+agent engineer { provider: http  url: "http://agent.invalid" }
+type Volts { value: Int, unit: Text }
+type Point { at: Int, height: Int }
+type Summary { points: Int, top: Int, mean: Int }
+api grid { url: "http://127.0.0.1:18201"  tool plan(volts: Int) -> Text once post "/plan" "Plan the grid." }
+fn to_iso(v: Volts) -> Int = if v.unit == "kV" { v.value * 1000 } else { v.value }
+fn summary(ps: List<Point>) -> Summary = Summary { points: ps.len, top: ps.map(p => p.height).max ?? 0, mean: div_round(ps.sum_by(p => p.height), max(ps.len, 1)) }
+
+task project_demand(volts: Int) -> mw: Int {
+  goal: "The demand at {volts} volts, in MW"
+  ensure mw > 0 else "a figure"
+}
+workflow demand(v: Volts = Volts { value: 20, unit: "kV" }) -> Int {
+  agent: engineer
+  run project_demand(volts: to_iso(v)) -> mw          // a task
+  call plan(volts: to_iso(v)) -> done: Text           // a tool
+  return mw
+}
+test "32 the task and the tool are given ISO volts" {
+  run demand() as owner
+  task project_demand when volts == 20000 returns 12
+  tool plan when volts == 20000 returns "ok"
+  expect result == 12
+}
+
+workflow satellite_download(pass: Int) -> Summary {
+  agent: engineer
+  task download -> points: List<Point> {
+    goal: "The heights of pass {pass}"
+    fix: points.filter(p => p.height >= 0)            // the task's own result, same type
+    ensure points.len >= 2 else "at least two"
+  }
+  return summary(points)                              // another type, out of the component
+}
+workflow survey() -> Text {
+  run satellite_download(pass: 4) -> s
+  return "{s.points} points, top {s.top}, mean {s.mean}"
+}
+test "33 what leaves is the summary" {
+  run survey() as owner
+  task download returns [Point { at: 1, height: 10 }, Point { at: 2, height: -5 }, Point { at: 3, height: 20 }]
+  expect result == "2 points, top 20, mean 15"
+}

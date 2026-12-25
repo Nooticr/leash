@@ -1,0 +1,64 @@
+use roles { owner, clerk }
+
+// 37 Local synchronizing merge: branches that are not nested one in the other. A, then B if c1 and C if c2;
+//    D comes after B alone; E joins what is active of C and D; F joins B and C across the two.
+workflow net(c1: Bool, c2: Bool) -> Text {
+  ask clerk -> a: Text { label: "A" }
+  parallel bb if c1 { ask clerk -> b: Text { label: "B" } }
+  and cc if c2 { ask clerk -> c: Text { label: "C" } }
+  and dd after bb if b != none { ask clerk -> d: Text { label: "D" show: b } }
+  and ff after bb, cc { notify owner "F after {b ?? "-"} {c ?? "-"}" }
+  and ee after cc, dd { notify owner "E after {c ?? "-"} {d ?? "-"}" }
+  return "over"
+}
+test "37 both: E waits for both" {
+  run net(c1: true, c2: true) as owner
+  answer a with provide "a"
+  answer b with provide "b"
+  answer c with provide "c"
+  expect waiting
+  expect notified owner "F after b c" 1 times
+  expect !notified owner "E after"
+}
+test "37 one: E does not wait for the other, nor for what would have come after it" {
+  run net(c1: false, c2: true) as owner
+  answer a with provide "a"
+  answer c with provide "c"
+  expect notified owner "F after - c" 1 times
+  expect notified owner "E after c -" 1 times
+  expect result == "over"
+}
+
+// 38 General synchronizing merge, the example of the page: after B the control may go back by F to before B (cond3).
+//    Here the way back is a loop inside the branch, so that E knows.
+workflow with_loop(c1: Bool, c2: Bool) -> Text {
+  ask clerk -> a: Text { label: "A" }
+  parallel bb if c1 {
+    repeat until !again {
+      ask clerk -> b: Text { label: "B" }
+      ask clerk -> again: Bool { label: "Back by F?" show: b }
+    }
+  } and cc if c2 { ask clerk -> c: Text { label: "C" } }
+  and ee after bb, cc { notify owner "E" }
+  return "over"
+}
+test "38 E waits while B may still come back" {
+  run with_loop(c1: true, c2: true) as owner
+  answer a with provide "a"
+  answer c with provide "c"
+  answer b with provide "1"
+  answer again with provide true
+  answer b with provide "2"
+  expect waiting
+  expect !notified owner "E"
+}
+test "38 and fires once when it cannot" {
+  run with_loop(c1: true, c2: true) as owner
+  answer a with provide "a"
+  answer c with provide "c"
+  answer b with provide "1"
+  answer again with provide true
+  answer b with provide "2"
+  answer again with provide false
+  expect notified owner "E" 1 times
+}

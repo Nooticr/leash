@@ -1,0 +1,80 @@
+use roles { owner, clerk, manager }
+
+type Visit { order: Text, by: Text }
+signal postman: Visit
+signal courier: Visit
+
+// 16 Deferred choice: the first contact, or, 48 hours on, the manager. Whichever begins withdraws the other.
+enum Way { Contact  Escalate }
+workflow complaint(id: Text) -> Text {
+  way = race {
+    ask clerk -> taken: Approval { label: "Take the first contact with this customer?" show: id }
+    yield Contact
+  } or {
+    wait 48h
+    yield Escalate
+  }
+  done = match way {
+    Contact => {
+      ask clerk -> said: Text { label: "What did the customer say?" show: id }
+      yield "contact by {work(taken).who}: {said}"
+    }
+    Escalate => {
+      ask manager -> next: Text { label: "Escalated: what now?" show: id }
+      yield "manager: {next}"
+    }
+  }
+  return done
+}
+test "16 begun by a member of the team: no escalation after 48 hours" {
+  run complaint(id: "C") as owner
+  later 47h
+  answer taken with approve as clerk who ana
+  later 2h
+  answer said with provide "sorted"
+  expect result == "contact by ana: sorted"
+}
+
+test "16 nobody begins it: the manager, and the first contact is withdrawn" {
+  run complaint(id: "C") as owner
+  later 48h
+  answer next with provide "call them"
+  expect result == "manager: call them"
+}
+
+// 16 two events from outside: who comes first, the postman or the courier.
+workflow airbag(order: Text) -> Text {
+  got = race {
+    wait for signal postman where v.order == order timeout 30d -> v
+    yield "postman {v?.by ?? "-"}"
+  } or {
+    wait for signal courier where v.order == order -> v
+    yield "courier {v.by}"
+  }
+  return got
+}
+test "16 the courier" {
+  run airbag(order: "A") as owner
+  signal courier(Visit { order: "B", by: "Zed" })
+  signal courier(Visit { order: "A", by: "Kim" })
+  expect result == "courier Kim"
+  expect event race.won 1 times
+}
+
+// 16 among people: two work items, and starting one of them (`claim`) should withdraw the other.
+workflow two_offers(id: Text) -> Text {
+  got = race {
+    ask clerk -> a: Text { label: "Contact the customer" show: id }
+    yield "contact"
+  } or {
+    ask manager -> b: Text { label: "Escalate" show: id }
+    yield "escalate"
+  }
+  return got
+}
+test "16 LIMIT: taking one in hand does not withdraw the other; only its answer does" {
+  run two_offers(id: "C") as owner
+  answer a with claim as clerk who ana
+  answer b with provide "x" as manager who mo
+  expect result == "escalate"
+}

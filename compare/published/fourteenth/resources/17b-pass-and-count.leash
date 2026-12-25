@@ -1,0 +1,24 @@
+// Pattern 17: the count of `one of` is of the lock, not of what a person has to do. Ana passes her operation on to Bo,
+// who then has two of them and Ana none; the next still goes to Ana only if the count follows. It goes by the lock.
+use roles { surgeon, clerk }
+lock theatre(surgeon: Text) at most 1000
+workflow bypass(patient: Text, team: List<Text>) -> Text {
+  access { run: [clerk] }
+  let said = hold theatre(one of team) within 30d -> who {
+    ask surgeon(who) -> out: Text { label: "Heart bypass"  show: patient }
+    yield "{who} was chosen, {work(out).who} did it"
+  }
+  return said
+}
+test "ana passes both of hers to bo, and is still held to have two" {
+  run bypass(patient: "p1", team: ["ana"]) as clerk
+  answer out with pass "bo" as surgeon who ana
+  run bypass(patient: "p2", team: ["ana"]) as clerk
+  answer out with pass "bo" as surgeon who ana
+  run bypass(patient: "p3", team: ["bo"]) as clerk
+  run bypass(patient: "p4", team: ["ana", "bo"]) as clerk
+  // ana has nothing to do, bo has three: by the shortest queue it is ana's. The lock counts ana 2, bo 1.
+  answer out with provide "well" as surgeon who ana refused "bo"
+  answer out with provide "well" as surgeon who bo
+  expect result == "bo was chosen, bo did it"
+}

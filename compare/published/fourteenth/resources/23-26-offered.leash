@@ -1,0 +1,39 @@
+// 23 Resource-initiated execution (offered), 26 Selection autonomy, 42 Simultaneous execution
+// Several deliveries are on offer to every courier. A courier picks the one they like and has it in hand at once.
+use roles { dispatch, courier }
+
+type Delivery { id: Text, street: Text }
+
+workflow deliver(d: Delivery) -> Text {
+  access { run: [dispatch]  decide: [courier, dispatch] }
+  ask courier -> signed: Text { label: "Deliver this parcel: who signed?"  show: d }
+  return "{d.id}: signed by {signed}, brought by {work(signed).who}"
+}
+
+workflow round(all: List<Delivery>) -> List<Text> {
+  access { run: [dispatch]  decide: [courier, dispatch] }
+  done = for d in all parallel 10 {
+    run deliver(d) -> said
+    yield said
+  }
+  return done
+}
+
+test "a courier picks the second of three; no other courier may work on it" {
+  run round(all: [{ id: "P1", street: "North" }, { id: "P2", street: "Mill" }, { id: "P3", street: "Quay" }]) as dispatch
+  answer signed when d.id == "P2" with claim as courier who ana
+  answer signed when d.id == "P2" with provide "Mr Stone" as courier who bo refused "ana has this question in hand"
+  answer signed when d.id == "P2" with provide "Mrs Mill" as courier who ana
+  answer signed when d.id == "P1" with provide "Mr North" as courier who bo
+  answer signed when d.id == "P3" with provide "Mr Quay" as courier who bo
+  expect result == ["P1: signed by Mr North, brought by bo", "P2: signed by Mrs Mill, brought by ana", "P3: signed by Mr Quay, brought by bo"]
+}
+
+test "42: one courier has two in hand at once, and ends them in the other order" {
+  run round(all: [{ id: "P1", street: "North" }, { id: "P2", street: "Mill" }]) as dispatch
+  answer signed when d.id == "P1" with claim as courier who ana
+  answer signed when d.id == "P2" with claim as courier who ana
+  answer signed when d.id == "P2" with provide "Mrs Mill" as courier who ana
+  answer signed when d.id == "P1" with provide "Mr North" as courier who ana
+  expect result == ["P1: signed by Mr North, brought by ana", "P2: signed by Mrs Mill, brought by ana"]
+}

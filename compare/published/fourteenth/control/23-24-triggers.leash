@@ -1,0 +1,88 @@
+use roles { owner, clerk }
+
+type Alarm { id: Text }
+type Staff { name: Text }
+signal alarm: Alarm
+signal new_staff: Staff
+
+// 23 Transient trigger: heard only while the task stands waiting for it.
+workflow dam(rounds: Int = 1) -> List<Text> {
+  heard = for n in range(1, rounds) {
+    ask clerk -> ready: Text { label: "Ready to watch?" show: n }
+    wait for signal alarm from now timeout 1d -> a
+    let id = a?.id ?? "none"
+    yield id
+  }
+  return heard
+}
+test "23 an alarm before the task waits is lost" {
+  run dam() as owner
+  signal alarm(Alarm { id: "early" })
+  answer ready with provide "yes"
+  signal alarm(Alarm { id: "late" })
+  expect result == ["late"]
+}
+test "23 and with no other the task is not triggered" {
+  run dam() as owner
+  signal alarm(Alarm { id: "early" })
+  answer ready with provide "yes"
+  later 1d
+  expect result == ["none"]
+}
+test "23 one that is not taken in the first round does not trigger the second" {
+  run dam(rounds: 2) as owner
+  answer ready with provide "yes"
+  signal alarm(Alarm { id: "a" })
+  signal alarm(Alarm { id: "b" })
+  answer ready with provide "yes"
+  signal alarm(Alarm { id: "c" })
+  expect result == ["a", "c"]
+}
+
+// 24 Persistent trigger: kept until the task comes to its wait.
+workflow induct(rounds: Int = 1) -> List<Text> {
+  heard = for n in range(1, rounds) {
+    ask clerk -> ready: Text { label: "Room for one more?" show: n }
+    wait for signal new_staff timeout 30d -> s
+    let name = s?.name ?? "none"
+    yield name
+  }
+  return heard
+}
+test "24 three come before anybody waits: each is taken once, in order" {
+  run induct(rounds: 3) as owner
+  signal new_staff(Staff { name: "Ana" })
+  signal new_staff(Staff { name: "Bo" })
+  signal new_staff(Staff { name: "Bo" })
+  answer ready with provide "yes"
+  answer ready with provide "yes"
+  answer ready with provide "yes"
+  expect result == ["Ana", "Bo", "Bo"]
+}
+test "24 six days before: still there" {
+  run induct() as owner
+  signal new_staff(Staff { name: "Ana" })
+  later 6d
+  answer ready with provide "yes"
+  expect result == ["Ana"]
+}
+test "24 LIMIT: eight days before: gone, though the run was there all the time" {
+  run induct() as owner
+  signal new_staff(Staff { name: "Ana" })
+  later 8d
+  answer ready with provide "yes"
+  expect waiting
+}
+// 24, the second variant: a trigger that begins the task by itself.
+workflow induction(s: Staff) -> Text {
+  on signal new_staff as clerk
+  return "welcome {s.name}"
+}
+workflow hire(name: Text) -> Text {
+  emit new_staff(Staff { name: name })
+  return name
+}
+test "24 each event begins an induction" {
+  run hire(name: "Ana") as owner
+  expect begun induction 1 times
+}

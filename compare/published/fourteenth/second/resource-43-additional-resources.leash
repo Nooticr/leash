@@ -1,0 +1,38 @@
+use roles { owner, stores }
+use tools { new_task }
+
+agent operator { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "x"  abort } }
+agent chemist  { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "x"  abort } }
+
+lock furnace at most 1
+
+/// Asks the stores for more gas, and answers how much was sent.
+workflow more_gas(kilos: Int) -> Int {
+  ask stores -> sent: Int { label: "More propane for the furnace"  show: kilos }
+  return sent
+}
+
+workflow alloy(batch: Text) -> Text {
+  hold furnace {
+    task prepare -> said: Text {
+      by: operator
+      goal: "Prepare the alloy of {batch}. Ask for gas when it runs low, and have the chemist look at the melt."
+      tools: [more_gas, new_task]
+      delegates: [chemist]
+      ensure said.words >= 1
+    }
+  }
+  return said
+}
+
+test "in the middle of its work the operator asks for gas, and for another agent" {
+  run alloy(batch: "B7") as owner
+  task prepare calls more_gas(kilos: 40)
+    then calls new_task(goal: "Look at the melt of B7.", tools: [], checks: ["result.words <= 10"], agent: "chemist")
+    then returns "B7 is poured"
+  answer sent with provide 30 as stores
+  task subtask returns "it is clean"
+  expect begun more_gas
+  expect asked chemist
+  expect result == "B7 is poured"
+}

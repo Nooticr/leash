@@ -1,0 +1,55 @@
+use roles { owner, driver }
+
+agent ana { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "x"  abort } }
+agent ben { provider: http  url: "http://127.0.0.1:9"  on fail { notify owner "x"  abort } }
+lock desk(who: Agent) at most 1
+
+// 11: nobody's work.
+workflow end_of_day(sales: List<Int>) -> Int {
+  let total = sales.sum
+  say "closed at {total}"
+  return total
+}
+test "11: needs nobody" {
+  run end_of_day(sales: [3, 4]) as owner
+  expect result == 7
+  expect !event ask.waiting
+  expect !event task.started
+}
+
+// 19: the round is put to the drivers when it is its turn, not before.
+workflow delivery(parcels: Int) -> Text {
+  wait 2h
+  ask driver -> done: Text { label: "The round is ready"  show: parcels }
+  return done
+}
+test "19: not asked while it is not its turn" {
+  run delivery(parcels: 4) as owner
+  expect waiting
+  expect !event ask.waiting
+}
+test "19: asked as it comes" {
+  run delivery(parcels: 4) as owner
+  later 2h
+  expect waiting
+  expect event ask.waiting
+}
+
+// 36, 37, 39: made, given and begun at once; begun as soon as one of them is free; and the next as the last one ends.
+workflow drill() -> Text {
+  task month_end -> a: Text { by: ana  goal: "Close the month"  ensure a.words >= 1 }
+  let b = hold desk(one of [ana, ben]) -> who {
+    task practice -> t: Text { by: who  goal: "The drill, after {a}"  ensure t.words >= 1 }
+    yield "{who.name}"
+  }
+  task report -> c: Text { by: ben  goal: "Report on {b}"  ensure c.words >= 1 }
+  return "{a} {b} {c}"
+}
+test "36, 37, 39: one after the other with nobody to start them" {
+  given desk("ana") held
+  run drill() as owner
+  task month_end returns "closed"
+  task practice returns "drilled"
+  task report returns "reported"
+  expect result == "closed ben reported"
+}

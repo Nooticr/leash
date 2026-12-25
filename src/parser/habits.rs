@@ -484,7 +484,7 @@ impl Parser<'_> {
             _ if matches!(next, Tok::Sym("(")) && self.declared_as().is_some() => self.a_call(w),
             // `note seen push x`, `note left -= 1`
             "note" if matches!(next, Tok::Ident(_)) => {
-                "a note is written with `=` or `+=`: `note runs += 1`, `note seen += name` (one more in a list), `note left = left - 1`".into()
+                "a note is written with `=`, `+=` or `-=`: `note runs += 1`, `note left -= 1`, `note seen += name` (one more in a list)".into()
             }
             "while" | "until" | "loop" | "do" => format!(
                 "there is no `{w}`: `repeat until <condition> {{ ... }}` goes round until it holds, `for x in xs {{ ... }}` goes over a list"

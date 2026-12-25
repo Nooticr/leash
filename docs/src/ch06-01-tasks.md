@@ -330,6 +330,68 @@ The compiler holds the settings to each other: a `requires` tool must be in
 type (a record's fix rebuilds the record: `fix: Answer { ...answer, reply:
 answer.reply.trim }`), and an `answer` task may not use `check` or `judge`.
 
+## What must hold before it: `require`
+
+An `ensure` is what the result must meet. `require` is what must hold before the task begins, looked at with no model:
+
+*Listing 6-6a: three tasks that do not begin at any price (main.leash)*
+
+```leash
+use roles { owner }
+
+type Order { id: Text  lines: List<Text>  wish: Text? }
+
+notes desk { free: Int = 0 }
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow pack(order: Order) -> Text {
+  agent: clerk
+  task greet -> card: Text? {
+    require order.wish.exists else skip
+    goal: "Write a card that says: {order.wish}"
+    ensure card.exists
+  }
+  task list -> packed: Text {
+    require order.lines.len > 0 else "order {order.id} has nothing in it"
+    require desk.free > 0       else wait timeout 3d
+    goal: "Write the packing list of {order.lines.join(", ")}"
+    ensure packed.words > 0
+  }
+  return "{card ?? "no card"} / {packed}"
+}
+
+test "no wish: no card, and no model is asked for one" {
+  given desk.free = 1
+  task list returns "1 mug"
+  run pack(order: Order { id: "o1", lines: ["mug"] }) as owner
+  expect result == "no card / 1 mug"
+}
+
+test "nothing to pack" {
+  run pack(order: Order { id: "o1", lines: [] }) as owner
+  expect failed "order o1 has nothing in it"
+}
+
+test "it waits for a desk" {
+  run pack(order: Order { id: "o1", lines: ["mug"] }) as owner
+  expect waiting
+}
+```
+
+What follows `else` says what becomes of the task when it does not hold:
+
+| | |
+|---|---|
+| `else "why"` | the task fails, in these words. No attempt is made and no `on fail` retries it: nothing would be different |
+| `else skip` | it is left out, and its result is `none`: the type is a `Text?` |
+| `else wait timeout 3d` | the run waits until it holds, as with [`wait until`](ch11-02-waiting.md#waiting-until-something-holds-wait-until), and fails after three days |
+
+They are looked at in the order written. What one has settled the rest of the task knows: after `require order.wish.exists`, the goal may say
+`{order.wish}` where a text is wanted. It holds for this task alone, not for the steps after it.
+
+A `require` always says which of the three. `requires: [tool]`, with an `s`, is another thing: a tool to be called on the way.
+
 ## Sent as it is written: `prompt:`
 
 A `goal` is worked into a message: the engine adds what the task can read,

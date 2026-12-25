@@ -1,0 +1,38 @@
+// 17 Environment to Task, push: telemetry reaches Review Performance while it works:
+// POST /runs/{id}/tell, or a signal (`sensor`) that a workflow hands to the task by `tell`.
+// 18 Environment to Task, pull: what a running task has is asked for from outside
+// (GET /runs/{id}); played for real in real/17-18.sh, since a test has no line for it.
+use roles { owner, sensors }
+agent reviewer { provider: http  url: "http://127.0.0.1:18201/turn" }
+type Telemetry { car: Text, rpm: Int }
+signal sensor: Telemetry
+
+task review_performance(car: Text, lap: Int = 12) -> report: Text {
+  goal: "Review the performance of {car} in lap {lap}. Telemetry comes while you work."
+  ensure report.contains("rpm=") else "it uses telemetry that came while it worked"
+}
+workflow review(car: Text = "44") -> Text {
+  one per car
+  access { run: [owner]  watch: [owner, sensors]  decide: [owner, sensors] }
+  agent: reviewer
+  on fail { notify owner "no review"  abort }
+  run review_performance(car: car) -> report
+  return report
+}
+workflow relay(t: Telemetry) -> Bool {
+  on signal sensor as sensors
+  access { run: [owner, sensors]  decide: [owner] }
+  tell review(t.car) "rpm={t.rpm}" -> heard
+  return heard
+}
+test "a reading goes on to the review under way" {
+  given review("44") running
+  run relay(t: Telemetry { car: "44", rpm: 9100 }) as sensors
+  expect result == true
+  expect told review("44") "rpm=9100"
+}
+test "with no telemetry the report is refused" {
+  run review() as owner
+  task review_performance returns "all is well"
+  expect failed "telemetry"
+}

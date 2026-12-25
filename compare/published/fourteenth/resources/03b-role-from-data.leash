@@ -1,0 +1,24 @@
+// The page: "Each data element is assumed to hold either a resource or role name."
+// A role cannot come from data: `ask` wants a role written in the program. A `match` picks among those written.
+use roles { assessor, engineer, clerk }
+type Kind = "assessor" | "engineer"
+workflow damage(id: Text, next_role: Kind) -> Text {
+  access { run: [clerk] }
+  let said = match next_role {
+    "assessor" => {
+      ask assessor -> a: Text { label: "Assess the damage"  show: id }
+      yield a
+    }
+    "engineer" => {
+      ask engineer -> e: Text { label: "Assess the damage"  show: id }
+      yield e
+    }
+  }
+  return said
+}
+test "by role" {
+  run damage(id: "D-1", next_role: "engineer") as clerk
+  answer e with provide "a dent" as assessor who ana refused
+  answer e with provide "a dent" as engineer who ed
+  expect result == "a dent"
+}

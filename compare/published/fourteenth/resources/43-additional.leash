@@ -1,0 +1,63 @@
+// 43 Additional Resources: an agent asks for more while it works; a person, only through steps the program wrote
+use roles { foreman, store }
+use tools { new_task }
+
+agent operator { provider: local  model: hub::text::qwen_0_5b }
+agent helper { provider: local  model: hub::text::qwen_0_5b }
+
+/// More propane gas for the furnace, as many litres as needed
+workflow propane(litres: Int) -> Text {
+  ask store -> given_l: Int { label: "The furnace asks for propane: how many litres can it have?"  show: litres }
+  return "{given_l} litres"
+}
+
+workflow alloy(batch: Text) -> Text {
+  access { run: [foreman]  watch: [foreman, store]  decide: [foreman] }
+  task prepare -> made: Text {
+    by: operator
+    goal: "Prepare the alloy of batch {batch}. Ask for propane when there is not enough."
+    tools: [propane, new_task]
+    delegates: [helper]
+    ensure made.contains(batch)
+    on fail { notify foreman "No alloy"  abort }
+  }
+  return made
+}
+
+test "43: in the middle of its task the operator asks for propane, and goes on with what it is given" {
+  run alloy(batch: "A7") as foreman
+  task prepare calls propane(litres: 200) then returns "A7 made with 150 litres"
+  answer given_l with provide 150 as store who sam
+  expect event workflow.called
+  expect result == "A7 made with 150 litres"
+}
+
+test "43: it asks a second agent to help with a part" {
+  run alloy(batch: "A7") as foreman
+  task prepare calls new_task(goal: "Weigh the nickel", tools: [], checks: ["result.words <= 6"], agent: "helper") then returns "A7 made"
+  task subtask returns "40 kg"
+  expect event task.made
+  expect result == "A7 made"
+}
+
+// a person in the middle of their work: the program has to ask them, round after round, what more they need
+workflow by_hand(batch: Text) -> Text {
+  access { run: [foreman]  watch: [foreman, store]  decide: [foreman] }
+  made = repeat up to 5 until said.starts_with("done") {
+    ask foreman -> said: Text { label: "Prepare the alloy: `done …`, or what more you need"  show: "{batch} {(previous(got) ?? []).join(", ")}" }
+    let more = !said.starts_with("done")
+    got = for x in (if more { [said] } else { [] }) {
+      ask store -> sent: Text { label: "The furnace needs more: what do you send?"  show: x }
+      yield sent
+    }
+    yield said
+  }
+  return made
+}
+test "43: a person asks for more, by a loop of the program's own" {
+  run by_hand(batch: "A7") as foreman
+  answer said with provide "200 l of propane" as foreman who fay
+  answer sent with provide "150 l" as store who sam
+  answer said with provide "done with 150 l" as foreman who fay
+  expect result == "done with 150 l"
+}

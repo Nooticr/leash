@@ -329,6 +329,10 @@ pub fn fork(file: &File, from: &str, to: &str, back: &Back, by: &str) -> Result<
     fork_if(file, from, to, back, by, None, &mut |_, _| Ok(()))
 }
 
+/// Whether a run may be gone back in: asked with the events that are kept and
+/// the point, once both are known.
+type May<'a> = dyn FnMut(&[Value], usize) -> Result<(), String> + 'a;
+
 /// As `fork`, for a server: under the `id` it gives the run, and once `may`,
 /// asked with what the new run begins with and how many events of the old one
 /// that is, when all else is right, lets it begin.
@@ -339,7 +343,7 @@ pub fn fork_if(
     back: &Back,
     by: &str,
     id: Option<&str>,
-    may: &mut dyn FnMut(&[Value], usize) -> Result<(), String>,
+    may: &mut May<'_>,
 ) -> Result<Forked, String> {
     if std::path::Path::new(to)
         .metadata()

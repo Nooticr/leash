@@ -1,0 +1,44 @@
+// 34 Redo, 35 Pre-Do
+use roles { chief, inspector }
+
+signal charged: Text
+
+workflow crime(id: Text) -> Text {
+  access { run: [chief, inspector]  watch: [chief, inspector]  decide: [chief] }
+  ask inspector -> witness: Text { label: "Interview the key witness"  show: id }
+  ask inspector -> suspect: Text { label: "Interview the suspect"  show: "{id} {witness}" }
+  ask inspector -> charge: Text { label: "Charge the suspect"  show: id }
+  return "{witness}/{suspect}/{charge}"
+}
+
+test "34: the witness is heard again, and what came after is done again" {
+  run crime(id: "C1") as chief
+  answer witness with provide "saw nothing" as inspector who ana
+  answer suspect with provide "denies" as inspector who ana
+  answer charge with provide "theft" as inspector who ana
+  expect result == "saw nothing/denies/theft"
+  fork before witness
+  answer witness with provide "saw a car" as inspector who ana
+  answer suspect with provide "admits" as inspector who ana
+  answer charge with provide "robbery" as inspector who ana
+  expect result == "saw a car/admits/robbery"
+}
+
+// 35: only where the program was written for it: the charge may come by a signal, from the first moment on
+workflow free(id: Text) -> Text {
+  ask inspector -> witness: Text { label: "Interview the witness"  show: id }
+  wait for signal charged timeout 30d -> charge
+  return "{witness}/{charge ?? "never"}"
+}
+
+test "35: the charge comes before the interview is over, and is not waited for after it" {
+  run free(id: "C1") as chief
+  signal charged("theft")
+  expect waiting
+  answer witness with provide "saw it" as inspector who ana
+  expect result == "saw it/theft"
+}
+
+// By itself no later question can be answered first. On a server (srv3), the third question while the first is open:
+//   POST /runs/ID/answers {"ask":"1.3","answer":"provide","value":"charged","as":"inspector","who":"ana"}
+//   {"error":"nothing is waiting under `1.3`. Waiting now: 1.1"}

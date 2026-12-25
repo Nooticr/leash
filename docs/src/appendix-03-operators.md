@@ -136,6 +136,7 @@ declaration or a step is written.
 | `\|` | choice types; patterns | one or the other | `type Kind = "bug" \| "billing"`, `"bug" \| "question" => 5` |
 | `...` | a record | every field of another value, then more | `Lead { ...lead, size: 50 }` |
 | `+=` | `post`, `note` | adds to a team metric or a note | `post refunds += 1` |
+| `-=` | `post`, `note` | takes from it, where it is a number or an amount | `note shop.mugs -= 1` |
 | `::` | a module's name; a model's name | a path: a declaration of another module, or a model of the engine's catalogue | `billing::invoice`, `hub::text::qwen_0_5b` |
 | `<` `>` | types | the types a type is given | `List<Text>`, `Page<Lead>` |
 | `{` `}` | blocks; records; inside a text | a block of steps; a record; a value written into a text | `"Hello, {name}"` |

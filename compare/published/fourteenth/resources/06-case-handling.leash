@@ -1,0 +1,79 @@
+// Pattern 6, Case Handling: "All tasks in a given case of Prepare defence are allocated to the same Legal Advisor."
+// Pattern 7, Retain Familiar: "Prepare Match Report should be allocated to the one who undertook Umpire Match."
+use roles { advisor, referee, clerk }
+
+agent ana { provider: http  url: "http://agent.invalid"  on fail { notify clerk "ana failed"  abort } }
+agent ben { provider: http  url: "http://agent.invalid"  on fail { notify clerk "ben failed"  abort } }
+
+// People: chosen as the case begins, and then named by hand in each question.
+workflow defence(matter: Text, team: List<Text>) -> Text {
+  access { run: [clerk] }
+  let who = in_turn(team)
+  ask advisor(who) -> facts: Text { label: "What are the facts?"  show: matter }
+  ask advisor(who) -> law: Text { label: "Which law applies?"  show: facts }
+  ask advisor(who) -> plea: Text { label: "The plea?"  show: law }
+  return "{work(facts).who} {work(law).who} {work(plea).who}"
+}
+
+// Agents: said once, for the whole workflow.
+workflow defence_by_agent(matter: Text, who: Agent) -> Text {
+  access { run: [clerk] }
+  agent: who
+  task facts -> f: Text { goal: "The facts of {matter}"  ensure f.words <= 30 }
+  task plea -> p: Text { goal: "The plea, from {f}"  ensure p.words <= 30 }
+  return p
+}
+
+workflow match_day(game: Text) -> Text {
+  access { run: [clerk] }
+  ask referee -> score: Text { label: "Umpire the match: the score?"  show: game }
+  ask referee(work(score).who) -> report: Text { label: "Prepare the match report"  show: score }
+  return "{work(score).who} and {work(report).who}"
+}
+
+workflow match_by_agent(game: Text, who: Agent) -> Text {
+  access { run: [clerk] }
+  task umpire -> score: Text { by: who  goal: "Umpire {game}"  ensure score.words <= 30 }
+  let same = work(umpire).by ?? ana
+  task report -> text: Text { by: same  goal: "Report on {score}"  ensure text.words <= 30 }
+  return text
+}
+
+test "the whole case goes to one advisor, and to nobody else" {
+  run defence(matter: "M-1", team: ["ana", "bo"]) as clerk
+  answer facts with provide "f" as advisor who bo refused "ana"
+  answer facts with provide "f" as advisor who ana
+  answer law with provide "l" as advisor who bo refused "ana"
+  answer law with provide "l" as advisor who ana
+  answer plea with provide "p" as advisor who bo refused "ana"
+  answer plea with provide "p" as advisor who ana
+  expect result == "ana ana ana"
+  run defence(matter: "M-2", team: ["ana", "bo"]) as clerk
+  answer facts with provide "f" as advisor who bo
+  answer law with provide "l" as advisor who bo
+  answer plea with provide "p" as advisor who bo
+  expect result == "bo bo bo"
+}
+
+test "the whole case goes to one agent" {
+  run defence_by_agent(matter: "M-1", who: ben) as clerk
+  task facts returns "He was at home."
+  task plea returns "Not guilty."
+  expect asked ben 2 times
+  expect !asked ana
+}
+
+test "the report is for whoever umpired" {
+  run match_day(game: "Oslo-Bergen") as clerk
+  answer score with provide "2-1" as referee who bo
+  answer report with provide "Fine" as referee who ana refused "bo"
+  answer report with provide "Fine" as referee who bo
+  expect result == "bo and bo"
+}
+
+test "and for the agent that did" {
+  run match_by_agent(game: "Oslo-Bergen", who: ben) as clerk
+  task umpire returns "2-1"
+  task report returns "Oslo won."
+  expect asked ben in report
+}

@@ -1,0 +1,53 @@
+use roles { owner }
+
+agent nav { provider: local  model: hub::text::qwen_0_5b }
+
+// 1: `trajectory` lives in this piece of work only; `wind` and `from` are its parameters.
+workflow calculate_flight_path(from: Text, wind: Int) -> Text {
+  let trajectory = "{from}:{wind * 2}"
+  let smoothed = "{trajectory}~"
+  return smoothed.upper
+}
+
+// An agent's task with parameters of its own.
+task describe(path: Text, tone: Text) -> line: Text {
+  goal: "Describe the path {path} in a {tone} tone"
+  ensure line.contains(path)
+}
+
+// 10: the claims go to the block; the salary the block task has beside it does not.
+type Claims { travel: Int, books: Int }
+workflow calculate_likely_tax_return(claims: Claims) -> Int {
+  let deductible = claims.travel + claims.books
+  let back = deductible * 30 / 100
+  return back
+}
+
+main(from: Text = "LYS", wind: Int = 4, claims: Claims = { travel: 100, books: 50 }, salary: Int = 90000) -> Text {
+  agent: nav
+  let trajectory = "the caller's own"
+  run calculate_flight_path(from: from, wind: wind) -> a
+  run calculate_flight_path(from: "CDG", wind: wind + 1) -> b
+  run describe(path: a, tone: "dry") -> said
+  run calculate_likely_tax_return(claims: claims) -> refund
+  return "{a} {b} {trajectory} {said} {refund}"
+}
+
+test "each instance has its own, and the caller's of the same name is untouched" {
+  run main() as owner
+  task describe returns "LYS:8~ is flown"
+  expect result == "LYS:8~ CDG:10~ the caller's own LYS:8~ is flown 45"
+}
+
+// 27: values under names of its own.
+workflow identify_successful_applicant(required_role: Text, pay: Int) -> Text {
+  return "{required_role} at {pay}"
+}
+workflow hire(job: Text, salary: Int) -> Text {
+  run identify_successful_applicant(required_role: job, pay: salary) -> who
+  return who
+}
+test "by value, under other names" {
+  run hire(job: "clerk", salary: 100) as owner
+  expect result == "clerk at 100"
+}

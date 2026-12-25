@@ -1,10 +1,10 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In thirteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In fourteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 146 in which nine others wrote the patterns of a published catalogue.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
@@ -375,6 +375,38 @@ items while others are under way; a `return` that ends the workflow from anywher
 ([Side by side](../../docs/src/ch11-05-side-by-side.md)); a wait until something the program keeps is as it says, and one that hears only what is
 said from now on ([Waiting](../../docs/src/ch11-02-waiting.md)). That is meant for 6, 9, 15, 18, 23, 25, 26, 28, 30, 31, 34, 36, 37, 38, 41 and 43, and for 39 of the data. The 19 faults the four found are mended too, and most of what they said of messages and pages; six tests that showed a fault say the contrary now, each marked in its file. Nobody has rated
 any of it again: the figures above are those of the day.
+
+### The fourteenth: the same list again, by others
+
+Five more readers, none of whom had seen Leash or was told that it had been rated before. Four took the 152 patterns between them, as in the
+thirteenth. The fifth rated again a quarter of them, drawn at random before anybody had begun, without knowing what the others had said. Their words are in
+[`control`](fourteenth/control/RATINGS.md), [`data`](fourteenth/data/RATINGS.md), resources [1 to 22](fourteenth/resources/RATINGS-1-22.md) and
+[23 to 43, with the exceptions](fourteenth/resources/RATINGS-23-43.md), and the [second reading](fourteenth/second/RATINGS.md), beside 82 programs.
+
+| | Patterns | `+` | `+/-` | `-` | `+` in the thirteenth |
+|---|---|---|---|---|---|
+| Control | 43 | 34 | 9 | 0 | 23 |
+| Data | 40 | 32 | 8 | 0 | 31 |
+| Resources | 43 | 23 | 19 | 1 | 17 |
+| Exceptions | 26 | 19 | 7 | 0 | 17 |
+| **All** | **152** | **108** | **43** | **1** | **88** |
+
+**The second reader gave the same rating to 37 of the 38**, and a higher one to the other (resource 18, early distribution). So the figures are not one reader's
+mood; both are AI agents all the same, and may be wrong alike. The draw named two exceptions by codes that the pages do not have, a mistake of ours: the reader took the ones
+they stood nearest to, and the comparison is with those.
+
+What had no support is the resources' 35, *pre-do*: work done ahead of its turn, before it is anybody's. In the thirteenth it was the control's 38, which has partial
+support now.
+
+What they found partly met, and why: Leash has blocks and no arrows, so branches of a `parallel` cannot run into one again and again (control 8), nothing is entered from
+two sides (10), what a `stop` ends is a branch with a name (25), and a merge cannot be come back to (38). People stood in no list, so a name mistyped waited for ever; nobody but
+who holds a piece of work could give it to another; time took nothing away; a person's list was in the order of arrival, and all of it was seen by all of a role; half an answer was lost.
+A task had no condition of its own, nothing the program kept could begin a run, a lock was not tied to what it is for, and to do a step over took a second run beside the first.
+
+**Since:** all of the last two sentences ([Work given to people](../../docs/src/ch11-08-people.md), [`require`](../../docs/src/ch06-01-tasks.md#what-must-hold-before-it-require),
+[`when` and `on change`](../../docs/src/ch12-03-notes.md#something-changed-when-and-on-change), [`guards`](../../docs/src/ch12-04-locks.md#what-a-lock-is-for-guards),
+[`--instead`](../../docs/src/ch15-01-runs.md#the-same-case-again---instead)), and `cancel every`, a typed `use context` and signals `kept` as long as a program says. The control's 8, 10, 25 and
+38 are as they were. The faults the five found are mended.
 
 ## What it was worth
 

@@ -1,0 +1,154 @@
+use roles { owner, clerk }
+
+type Load { rig: Text, what: Text }
+signal more: Load
+signal enough: Text
+signal give_up: Text
+notes lab { enough: Bool = false }
+
+// 26 Cancel a multiple instance task: at any time, on a word, or after an hour. Nothing follows from it.
+workflow proteins_cancel(run_of: Text, samples: List<Text>) -> Text {
+  parallel tests {
+    for s in samples parallel 500 {
+      ask clerk -> found: Text { label: "Protein test" show: s }
+      notify clerk "tested {s}"
+    }
+    notify owner "all of {run_of} are tested"
+  } and cancelled while tests {
+    race { wait for signal give_up where w == run_of -> w } or { wait 2h }
+    stop tests
+  }
+  return "over"
+}
+test "26 cancelled by a word: what is done stands, the rest is withdrawn, and what follows the task is not begun" {
+  run proteins_cancel(run_of: "R", samples: ["a", "b", "c"]) as owner
+  answer found when s == "b" with provide "ok"
+  signal give_up("R")
+  expect notified clerk "tested b"
+  expect !notified clerk "tested a"
+  expect !notified owner "all of R"
+  expect result == "over"
+}
+test "26 cancelled by the clock" {
+  run proteins_cancel(run_of: "R", samples: ["a", "b", "c"]) as owner
+  answer found when s == "b" with provide "ok"
+  later 2h
+  expect !notified owner "all of R"
+  expect result == "over"
+}
+
+// 27 Complete it: the same, but the next task has what there is.
+workflow proteins(samples: List<Text>) -> Text {
+  let begun = now()
+  let end = begun.add_hours(1)
+  found = for s in samples parallel 500 {
+    race {
+      ask clerk -> f: Text { label: "Protein test" show: s }
+      yield "{s} {f}"
+    } or { wait until end }
+  }
+  ask owner -> next: Text { label: "The next task" show: found }
+  return "{found.join(", ")}; {next}"
+}
+test "27 after an hour the rest are withdrawn, the next task begins with the results there are" {
+  run proteins(samples: ["a", "b", "c"]) as owner
+  answer f when s == "b" with provide "ok"
+  later 1h
+  answer next with provide "written"
+  expect result == "b ok; written"
+}
+// 27 on a word, at any time
+workflow proteins_word(run_of: Text, samples: List<Text>) -> Text {
+  parallel tests {
+    for s in samples parallel 500 {
+      ask clerk -> f: Text { label: "Protein test" show: s }
+      notify clerk "tested {s}"
+    }
+  } and complete while tests {
+    wait for signal enough where w == run_of -> w
+    stop tests
+  } and next after tests {
+    ask owner -> n: Text { label: "The next task" }
+  }
+  return n
+}
+test "27 completed by a word" {
+  run proteins_word(run_of: "R", samples: ["a", "b", "c"]) as owner
+  answer f when s == "b" with provide "ok"
+  signal enough("R")
+  answer n with provide "written"
+  expect result == "written"
+}
+test "27 not completed: the next task waits for all" {
+  run proteins_word(run_of: "R", samples: ["a", "b"]) as owner
+  answer f with provide "ok"
+  expect waiting
+  expect event ask.waiting 2 times
+}
+
+// 34 Static partial join: seven samples of ten, then the next task; the other three are finished.
+workflow line(samples: List<Text>) -> Text {
+  seen = for s in samples parallel 10 {
+    ask clerk -> f: Text { label: "Examine" show: s }
+    yield s
+  } once 2 as early {
+    ask owner -> n: Text { label: "Continue" show: early }
+    notify owner "went on with {early.join(", ")}: {n}"
+  }
+  return seen.join(", ")
+}
+test "34 the next task is there after two of three, once" {
+  run line(samples: ["a", "b", "c"]) as owner
+  answer f when s == "c" with provide "x"
+  answer f when s == "a" with provide "x"
+  answer n with provide "yes"
+  expect waiting
+  expect notified owner "went on with c, a: yes" 1 times
+}
+test "34 the third begins nothing" {
+  run line(samples: ["a", "b", "c"]) as owner
+  answer f when s == "c" with provide "x"
+  answer f when s == "a" with provide "x"
+  answer f when s == "b" with provide "x"
+  answer n with provide "yes"
+  expect notified owner "went on with" 1 times
+  expect result == "a, b, c"
+}
+
+// 35 Cancelling partial join: as many as asked, and the others are withdrawn.
+workflow proteins_first(samples: List<Text>, needed: Int) -> Text {
+  found = for s in samples parallel 500 first needed {
+    ask clerk -> f: Text { label: "Protein test" show: s }
+    yield s
+  }
+  ask owner -> n: Text { label: "The next task" show: found }
+  return "{found.join(", ")}: {n}"
+}
+test "35 two of four" {
+  run proteins_first(samples: ["a", "b", "c", "d"], needed: 2) as owner
+  answer f when s == "d" with provide "x"
+  answer f when s == "a" with provide "x"
+  answer n with provide "yes"
+  expect result == "a, d: yes"
+}
+
+// 27 on a word, at any time, and the results there are go on to the next task.
+workflow proteins_word_kept(samples: List<Text>) -> Text {
+  parallel tests {
+    got = for s in samples parallel 500 {
+      race { ask clerk -> f: Text { label: "Protein test" show: s }  yield "{s} {f}" } or { wait until lab.enough == true }
+    }
+  } and complete while tests {
+    ask owner -> stop_now: Text { label: "Complete it now?" }
+    note lab.enough = true
+  }
+  ask owner -> n: Text { label: "The next task" show: got }
+  return "{got.join(",")}; {n}"
+}
+test "27 completed by a person, with the results there are" {
+  run proteins_word_kept(samples: ["a", "b", "c"]) as owner
+  answer f when s == "b" with provide "ok"
+  answer stop_now with provide "y"
+  answer n with provide "written"
+  expect result == "b ok; written"
+}

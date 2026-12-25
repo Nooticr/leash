@@ -209,6 +209,27 @@ no later step of theirs begins.
 - `leash test --from` leaves out, and says so, what came only of the order in which things side by side ended.
 - `leash run` said "waiting: waiting for signal …".
 
+**What the program keeps begins work, and is kept from being touched.** ([Something changed](docs/src/ch12-03-notes.md#something-changed-when-and-on-change),
+[What a lock is for](docs/src/ch12-04-locks.md#what-a-lock-is-for-guards))
+- `when shop.mugs < 3 as clerk`, in a workflow, begins one run as the condition comes to hold, of shared notes, figures and queues.
+  `on change shop.mugs as clerk` begins one at each change, with what it has become; `on change customers as clerk` for each record of a memory that a run writes.
+- `lock account(id: Text) guards balances`: a step that changes the balances without the lock, or reads them without so much as sharing it, is
+  refused by the compiler. So are shared notes, a figure, a queue or a session that a lock guards.
+- `note shop.mugs -= 1` and `post margin -= 2` take away what `+=` adds, on what is there at that moment. Both work on a `Money` and a `Number` too.
+
+**What must hold before a task: `require order.lines.len > 0 else "nothing in it"`.** Looked at with no model. `else skip` leaves the task out, and
+its result is `none`; `else wait timeout 3d` waits until it holds. ([Tasks](docs/src/ch06-01-tasks.md#what-must-hold-before-it-require))
+
+**A step is done over in the same case: `leash fork … --before address --instead yes`**, and `"instead": true` on `POST /runs/{id}/fork`. A fork stood beside the
+run it came from, which went on: an order had two. The new run takes the old one's place, its `one per` place too; the old one ends, and first puts right with its
+`undo`s what it did after that point. ([The same case again](docs/src/ch15-01-runs.md#the-same-case-again---instead))
+
+**Smaller, for whoever looks after the runs.**
+- `cancel every claim "The office is closed" -> stopped` is a step: every run of a workflow, as `leash cancel . --workflow claim` stops them.
+- `leash status RUN --format json --values yes`, and `GET /runs/{id}?values=yes`: what the run was given, and what each step gave, whole.
+- `use context { quota: Int, note: Text? }`: what the application gives a run is held to its type before the run begins, and the compiler knows it.
+- `signal pallet: Pallet kept 30d`: how long a signal waits for a run that is not there to hear it yet. It was seven days for all, and is where nothing is said.
+
 **What the thirteenth readers met.** They rated Leash by the [Workflow Patterns Initiative](http://www.workflowpatterns.com)'s list, 152 patterns of control, data, resources and
 exceptions: 88 with direct support, 63 with partial support, 1 with none ([what they said](compare/published/README.md#the-thirteenth-by-somebody-elses-list)). Mended since:
 - **`not starter` and `quorum` were passed by giving no name**, or another spelling of it (`Ana`, `ana`). A yes with no name is refused where it could be that of the one left

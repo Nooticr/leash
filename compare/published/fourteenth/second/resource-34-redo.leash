@@ -1,0 +1,21 @@
+use roles { owner, inspector, clerk }
+
+workflow investigate(case_no: Text) -> Text {
+  access { run: [inspector, owner]  decide: [owner, inspector] }
+  ask inspector -> interview: Text { label: "Interview the key witness"  show: case_no }
+  ask clerk -> report: Text { label: "Write the report"  show: interview }
+  ask clerk -> filed: Text { label: "File it"  show: report }
+  return "{interview} / {report} / {filed}"
+}
+
+test "the interview is done again, and what came after it too" {
+  run investigate(case_no: "7") as inspector who ida
+  answer interview with provide "saw nothing" as inspector who ida
+  answer report with provide "nothing seen" as clerk who bo
+  expect waiting
+  fork before interview
+  answer interview with provide "saw a red van" as inspector who ida
+  answer report with provide "a red van" as clerk who bo
+  answer filed with provide "in 7" as clerk who bo
+  expect result == "saw a red van / a red van / in 7"
+}

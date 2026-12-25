@@ -18,7 +18,7 @@
 ; Operators and punctuation
 [
   "||" "&&" "==" "!=" "<" ">" "<=" ">=" "??" "+" "-" "*" "/" "%" "!"
-  "=" "+=" "->" "=>" "|" "..." "?" "?."
+  "=" "+=" "-=" "->" "=>" "|" "..." "?" "?."
 ] @operator
 
 ; ---------------------------------------------------------------------------
@@ -132,6 +132,13 @@
   (identifier) @_from
   (#any-of? @_from "before" "with")
   (#eq? @keyword "fork"))
+; `lock account(id: Text) guards balances`, `signal pallet: Pallet kept 30d`.
+(clause
+  .
+  (identifier) @_lock
+  (identifier) @keyword
+  (#any-of? @_lock "lock" "signal")
+  (#any-of? @keyword "guards" "kept"))
 ; `one per user`, `shows State`, `show value`, `tell account(user) "..."`.
 (clause
   .

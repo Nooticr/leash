@@ -1,0 +1,60 @@
+// Pattern 3, Deferred Distribution: "the next_resource field will hold the identity of the resource
+// to whom instances of the task should be allocated."
+use roles { assessor, clerk }
+
+agent small { provider: http  url: "http://agent.invalid"  on fail { notify clerk "small failed"  abort } }
+agent large { provider: http  url: "http://agent.invalid"  on fail { notify clerk "large failed"  abort } }
+
+type Case { id: Text, next_resource: Text }
+type Group { id: Text, next_resources: List<Text> }
+
+workflow damage(c: Case) -> Text {
+  access { run: [clerk] }
+  ask assessor(c.next_resource) -> found: Text { label: "Assess the damage"  show: c.id }
+  // The field is written by the one who has done this part, and the next part goes there.
+  ask assessor(work(found).who) -> next_resource: Text { label: "Who assesses the rest?" }
+  ask assessor(next_resource) -> rest: Text { label: "Assess the rest"  show: c.id }
+  return "{found} by {work(found).who}, {rest} by {work(rest).who}"
+}
+
+workflow damage_group(g: Group) -> Text {
+  access { run: [clerk] }
+  ask assessor(g.next_resources) -> found: Text { label: "Assess the damage"  show: g.id }
+  return "{found} by {work(found).who}"
+}
+
+workflow damage_agent(id: Text, next_resource: Agent) -> Text {
+  access { run: [clerk] }
+  task assess -> found: Text { by: next_resource  goal: "Assess the damage of {id}"  ensure found.words <= 20 }
+  return "{found}"
+}
+
+test "a person, from a field, and the field changed on the way" {
+  run damage(c: Case { id: "D-1", next_resource: "ana" }) as clerk
+  answer found with provide "a dent" as assessor who bo refused "ana"
+  answer found with provide "a dent" as assessor who ana
+  answer next_resource with provide "cy" as assessor who ana
+  answer rest with provide "a scratch" as assessor who ana refused "cy"
+  answer rest with provide "a scratch" as assessor who cy
+  expect result == "a dent by ana, a scratch by cy"
+}
+
+test "a group, from a field" {
+  run damage_group(g: Group { id: "D-1", next_resources: ["ana", "bo"] }) as clerk
+  answer found with provide "a dent" as assessor who cy refused
+  answer found with provide "a dent" as assessor who bo
+  expect result == "a dent by bo"
+}
+
+test "the role itself, from a field: anyone of it" {
+  run damage_group(g: Group { id: "D-1", next_resources: ["assessor"] }) as clerk
+  answer found with provide "a dent" as assessor who cy
+  expect result == "a dent by cy"
+}
+
+test "an agent, from an input" {
+  run damage_agent(id: "D-1", next_resource: large) as clerk
+  task assess returns "A dent."
+  expect asked large 1 times
+  expect !asked small
+}

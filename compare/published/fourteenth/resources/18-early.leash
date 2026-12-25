@@ -1,0 +1,56 @@
+// Pattern 18, Early Distribution: "The Captain BA12 London - Bangkok work item is offered to potential Chief Pilots
+// at least two weeks ahead of the time that it will commence."
+use roles { pilot, clerk }
+
+type Flight { id: Text, day: Text }
+
+queue flights: Flight by id for pilot
+signal flown: Flight
+
+// The item is there from the start of the case, `deferred` until its day. A pilot can take it before that.
+workflow fly(f: Flight) -> Text {
+  access { run: [clerk] }
+  defer flights f until f.day "it leaves then" then emit flown(f)
+  let before = flights.status(f.id)
+  wait for signal flown where x.id == f.id timeout 60d -> x
+  let s = flights.status(f.id)
+  return "{before.state}, then {s.state} by {s.by}"
+}
+
+// The same with two questions: one for the promise, one for the work, which exists only on the day.
+workflow fly_asked(f: Flight, pilots: List<Text>) -> Text {
+  access { run: [clerk] }
+  ask pilot(pilots) -> mine: Approval { label: "Will you captain this flight?"  show: f }
+  wait until f.day
+  ask pilot(work(mine).who) -> log: Text { label: "Captain this flight, and hand in the log"  show: f }
+  return "{log} by {work(log).who}"
+}
+
+test "a pilot commits two weeks ahead, and nobody else can then" {
+  run fly(f: Flight { id: "BA12", day: "2027-01-08" }) as clerk
+  clock "2026-12-24T10:00:00Z"
+  take flights "BA12" as pilot who ann
+  take flights "BA12" as pilot who ben refused "ann"
+  later 15d
+  close flights "BA12" done as pilot who ann
+  expect result == "deferred, then done by ann"
+}
+
+// What it does not hold: once taken, it is open to be done at once, two weeks before it is enabled.
+test "taken ahead, it can be closed ahead as well" {
+  run fly(f: Flight { id: "BA12", day: "2027-01-08" }) as clerk
+  clock "2026-12-24T10:00:00Z"
+  take flights "BA12" as pilot who ann
+  close flights "BA12" done as pilot who ann
+  expect result == "deferred, then done by ann"
+}
+
+test "two questions: promised ahead, done on the day by whoever promised" {
+  run fly_asked(f: Flight { id: "BA12", day: "2027-01-08" }, pilots: ["ann", "ben"]) as clerk
+  clock "2026-12-24T10:00:00Z"
+  answer mine with approve as pilot who ann
+  later 15d
+  answer log with provide "smooth" as pilot who ben refused "ann"
+  answer log with provide "smooth" as pilot who ann
+  expect result == "smooth by ann"
+}

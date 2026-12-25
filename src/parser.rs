@@ -10351,9 +10351,7 @@ impl<'s> Parser<'s> {
         if self.is_kw("task") {
             self.step_task(n, line)
         } else if self.is_kw("workflow") {
-            let mut w = self.workflow(false)?;
-            w.num = next_num(n);
-            Ok(Step::Workflow(w))
+            self.step_workflow(n)
         } else if self.is_kw("run")
             || (self.is_kw("spawn") && matches!(self.peek_n(1), Tok::Ident(_)))
         {
@@ -10393,9 +10391,7 @@ impl<'s> Parser<'s> {
         } else if self.is_kw("wait") && self.waits() {
             self.step_nap(n, line)
         } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_)) {
-            self.bump();
-            let raw = self.raw_string()?;
-            Ok(Step::Fail(self.parts(&raw, line)?, line))
+            self.step_fail(line)
         } else if self.is_kw("emit") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_emit(n, line)
         } else if self.is_kw("post") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -10410,10 +10406,10 @@ impl<'s> Parser<'s> {
             self.step_propose(n, line)
         } else if self.is_kw("note")
             && matches!(self.peek_n(1), Tok::Ident(_))
-            && (matches!(self.peek_n(2), Tok::Sym("=" | "+="))
+            && (self.is_written(2)
                 || (matches!(self.peek_n(2), Tok::Sym("."))
                     && matches!(self.peek_n(3), Tok::Ident(_))
-                    && matches!(self.peek_n(4), Tok::Sym("=" | "+="))))
+                    && self.is_written(4)))
         {
             self.step_note(n, line)
         } else if self.is_kw("show")
@@ -10422,15 +10418,7 @@ impl<'s> Parser<'s> {
                 Tok::Sym("=" | ":" | "." | "->" | "," | "+=") | Tok::Eof
             )
         {
-            let start = self.pos;
-            self.bump();
-            let value = self.expr()?;
-            Ok(Step::Keep(Keep {
-                op: KeepOp::Show { value },
-                line,
-                num: next_num(n),
-                def: self.fingerprint(start),
-            }))
+            self.step_show(n, line)
         } else if self.is_memory_step() {
             self.step_memory(n, line)
         } else if (self.is_kw("cancel") || self.is_kw("tell"))
@@ -10461,13 +10449,11 @@ impl<'s> Parser<'s> {
                 "line {line}: {AWAITS_NONE}: `start name(...) -> job` comes first, in the same block"
             ))
         } else if self.is_kw("ask") {
-            let mut a = self.ask_step()?;
-            a.num = next_num(n);
-            Ok(Step::Ask(a))
+            self.step_ask(n)
         } else if self.is_kw("for") {
             self.for_loop(None, n)
         } else if self.is_kw("if") {
-            Ok(Step::If(self.if_step(None, n)?))
+            self.step_if(None, n)
         } else if self.is_kw("match")
             && matches!(
                 self.peek_n(1),
@@ -10476,7 +10462,7 @@ impl<'s> Parser<'s> {
         {
             self.match_step(None, n)
         } else if self.is_kw("repeat") {
-            Ok(Step::Repeat(self.repeat(None, n)?))
+            self.step_repeat(None, n)
         } else if self.races(self.pos) {
             self.race(None, n)
         } else if self.is_kw("parallel") && self.a_branch_follows() {
@@ -10487,42 +10473,108 @@ impl<'s> Parser<'s> {
                 || matches!((self.peek_n(2), self.peek_n(3)), (Tok::Ident(k), Tok::Ident(_)) if k == "hold")
                 || self.races(self.pos + 2))
         {
-            let bind = self.ident()?;
-            self.bump();
-            if self.is_kw("race") {
-                return self.race(Some(bind), n);
-            }
-            if self.is_kw("hold") {
-                return self.step_hold(Some(bind), n, line);
-            }
-            if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
-                return Ok(Step::Let(bind, self.expr()?, line, None));
-            }
-            if self.is_kw("match") {
-                return self.match_step(Some(bind), n);
-            }
-            if self.is_kw("for") {
-                self.for_loop(Some(bind), n)
-            } else if self.is_kw("if") {
-                Ok(Step::If(self.if_step(Some(bind), n)?))
-            } else {
-                Ok(Step::Repeat(self.repeat(Some(bind), n)?))
-            }
+            self.step_bound(n, line)
         } else if self.is_kw("ensure") {
-            let (seq, at) = (self.next_block(), self.pos);
-            let en = self.ensure()?;
-            Ok(Step::Ensure(en, line, seq, self.fingerprint(at)))
-        } else if self.eat_kw("return") {
-            self.a_name_first()?;
-            Ok(Step::Return(self.expr()?, line))
-        } else if self.eat_kw("yield") {
-            Ok(Step::Yield(self.expr()?, line))
+            self.step_ensure(line)
+        } else if self.is_kw("return") || self.is_kw("yield") {
+            self.step_gives(line)
         } else if self.eat_kw("break") {
             Ok(Step::Break(line))
         } else if self.eat_kw("continue") {
             Ok(Step::Continue(line))
         } else {
             self.no_step()
+        }
+    }
+
+    // The arms of `step_whole` that make a step, each out of line: a step is
+    // large, and a frame with room for one of each overflows a small stack in
+    // a debug build.
+    #[inline(never)]
+    fn step_workflow(&mut self, n: &mut usize) -> PResult<Step> {
+        let mut w = self.workflow(false)?;
+        w.num = next_num(n);
+        Ok(Step::Workflow(w))
+    }
+
+    #[inline(never)]
+    fn step_fail(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        let raw = self.raw_string()?;
+        Ok(Step::Fail(self.parts(&raw, line)?, line))
+    }
+
+    #[inline(never)]
+    fn step_show(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let value = self.expr()?;
+        Ok(Step::Keep(Keep {
+            op: KeepOp::Show { value },
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    #[inline(never)]
+    fn step_ask(&mut self, n: &mut usize) -> PResult<Step> {
+        let mut a = self.ask_step()?;
+        a.num = next_num(n);
+        Ok(Step::Ask(a))
+    }
+
+    #[inline(never)]
+    fn step_if(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        Ok(Step::If(self.if_step(bind, n)?))
+    }
+
+    #[inline(never)]
+    fn step_repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        Ok(Step::Repeat(self.repeat(bind, n)?))
+    }
+
+    #[inline(never)]
+    fn step_ensure(&mut self, line: usize) -> PResult<Step> {
+        let (seq, at) = (self.next_block(), self.pos);
+        let en = self.ensure()?;
+        Ok(Step::Ensure(en, line, seq, self.fingerprint(at)))
+    }
+
+    /// `return x`, `yield x`.
+    #[inline(never)]
+    fn step_gives(&mut self, line: usize) -> PResult<Step> {
+        if self.eat_kw("return") {
+            self.a_name_first()?;
+            return Ok(Step::Return(self.expr()?, line));
+        }
+        self.bump();
+        Ok(Step::Yield(self.expr()?, line))
+    }
+
+    /// `left = hold ...`, `x = for ...`: a name for what a block hands out.
+    #[inline(never)]
+    fn step_bound(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let bind = self.ident()?;
+        self.bump();
+        if self.is_kw("race") {
+            return self.race(Some(bind), n);
+        }
+        if self.is_kw("hold") {
+            return self.step_hold(Some(bind), n, line);
+        }
+        if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
+            return Ok(Step::Let(bind, self.expr()?, line, None));
+        }
+        if self.is_kw("match") {
+            return self.match_step(Some(bind), n);
+        }
+        if self.is_kw("for") {
+            self.for_loop(Some(bind), n)
+        } else if self.is_kw("if") {
+            self.step_if(Some(bind), n)
+        } else {
+            self.step_repeat(Some(bind), n)
         }
     }
 
@@ -10820,6 +10872,27 @@ impl<'s> Parser<'s> {
         }))
     }
 
+    /// Whether `+=` or `-=` stands at the token `n` from here, or `=`.
+    fn is_written(&self, n: usize) -> bool {
+        matches!(self.peek_n(n), Tok::Sym("=" | "+="))
+            || (matches!(self.peek_n(n), Tok::Sym("-"))
+                && matches!(self.peek_n(n + 1), Tok::Sym("=")))
+    }
+
+    /// What a note or a figure becomes: `= 3`, or `+= 1` and `-= 1` on what is
+    /// there when it is written. Answers whether it is added.
+    fn new_value(&mut self) -> PResult<(bool, Expr)> {
+        if self.eat_sym("+=") {
+            return Ok((true, self.expr()?));
+        }
+        if self.eat_sym("-") {
+            self.expect_sym("=")?;
+            return Ok((true, Expr::Neg(Box::new(self.expr()?))));
+        }
+        self.expect_sym("=")?;
+        Ok((false, self.expr()?))
+    }
+
     /// A branch of `step`, out of line: each arm inlined there made the
     /// one frame of `step` large enough to overflow a small stack in a debug build.
     #[inline(never)]
@@ -10827,13 +10900,7 @@ impl<'s> Parser<'s> {
         let start = self.pos;
         self.bump();
         let metric = self.ident()?;
-        let add = if self.eat_sym("+=") {
-            true
-        } else {
-            self.expect_sym("=")?;
-            false
-        };
-        let value = self.expr()?;
+        let (add, value) = self.new_value()?;
         Ok(Step::Post(Post {
             metric,
             add,
@@ -11845,11 +11912,7 @@ impl<'s> Parser<'s> {
         } else {
             (None, first)
         };
-        let add = self.eat_sym("+=");
-        if !add {
-            self.expect_sym("=")?;
-        }
-        let value = self.expr()?;
+        let (add, value) = self.new_value()?;
         let anyway = self.eat_kw("anyway");
         Ok(Step::Keep(Keep {
             op: KeepOp::Note {

@@ -64,6 +64,11 @@ syn keyword leashKeyword     run call start spawn ask expose ensure forbid discl
 " `one per user`, `shows State`, `show value`, `tell account(user) "..."`,
 " `recall people(id) -> found`, `remember people(id) { ... }`, `forget people(id)`.
 syn match   leashKeyword     "\<one\>\ze\s\+per\>"
+" `lock account(id: Text) guards balances`, `signal pallet: Pallet kept 30d`,
+" `on change shop.mugs as clerk`.
+syn match   leashKeyword     "\<guards\>\ze\s\+\w"
+syn match   leashKeyword     "\<kept\>\ze\s\+\d"
+syn match   leashKeyword     "\%(\<on\s\+\)\@<=change\>\ze\s\+\w"
 syn match   leashKeyword     "^\s*\zsfork\>\ze\s\+\%(before\|with\|failed\)\>"
 syn match   leashKeyword     "^\s*\zs\%(shows\?\|tell\|recall\|remember\|forget\)\>\ze\s\+[^=[:space:]]"
 syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
@@ -94,7 +99,7 @@ syn match   leashFloat       "\<\d\+\.\d\+\>"
 syn match   leashDuration    "\<\d\+\a\+\>"
 
 " Operators.
-syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|+=\|[<>!+\-*/%=?|]"
+syn match   leashOperator    "->\|=>\|==\|!=\|>=\|<=\|&&\|||\|??\|?\.\|[+-]=\|[<>!+\-*/%=?|]"
 syn match   leashOperator    "::"
 
 " Strings, with `{value}` inside them read as code.

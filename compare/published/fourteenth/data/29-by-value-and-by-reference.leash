@@ -1,0 +1,91 @@
+// 29 Copy in/copy out: Review Witness Statements copies the statement in as it
+//    begins and copies the changed one back at its end, for a `memory` only.
+// 30 By reference, unlocked: Finalise Interviewees passes on where the shortlist is.
+// 31 By reference, with a lock: Prepare Insurance Document has the new client to itself.
+use roles { owner }
+agent clerk { provider: http  url: "http://agent.invalid" }
+type Statement { id: Text, words: Text, reviewed: Int }
+memory statement: Statement by id { keep 365d }
+
+type Shortlist { place: Text, names: List<Text> }
+memory shortlist: Shortlist by place { keep 90d }
+
+type Client { number: Text, address: Text, documents: Int }
+memory client: Client by number { keep 365d }
+lock one_client(number: Text)
+
+workflow review(id: Text = "w1") -> Text {
+  agent: clerk
+  task review_statement -> clean: Text {
+    goal:      "Put in order the statement {statement.words}, reviewed {statement.reviewed} times"
+    reads:     [statement(id)]
+    remembers: statement(id) { words: clean  reviewed: statement.reviewed + 1 }
+    ensure clean.contains("red van") else "it keeps what was seen"
+  }
+  return clean
+}
+test "29 copied in, copied back" {
+  given statement("w1") = Statement { id: "w1", words: "uh a red van", reviewed: 1 }
+  run review() as owner
+  task review_statement when statement.words == "uh a red van" returns "I saw a red van."
+  expect statement.first.words == "I saw a red van."
+  expect statement.first.reviewed == 2
+}
+test "29 nothing is copied back when the task fails" {
+  given statement("w1") = Statement { id: "w1", words: "uh a red van", reviewed: 1 }
+  run review() as owner
+  task review_statement returns "Nothing."
+  expect failed
+  expect statement.first.words == "uh a red van"
+}
+
+workflow send_letters(place: Text) -> Text {
+  recall shortlist(place) -> s
+  return "letters to {(s?.names ?? []).join(", ")}"
+}
+workflow add_late(place: Text) -> Text {
+  remember shortlist(place) { names: shortlist.names + ["Cy"] }
+  return place
+}
+workflow hire(place: Text = "hire-7") -> Text {
+  remember shortlist(place) { names: ["Ana", "Bo"] }
+  run add_late(place: place) -> same            // what is passed is where it is, not what it holds
+  run send_letters(place: same) -> letters
+  return letters
+}
+test "30 the parts share one shortlist by its place" {
+  run hire() as owner
+  expect result == "letters to Ana, Bo, Cy"
+}
+
+workflow prepare_document(number: Text) -> Int {
+  let n = hold one_client(number) within 10m {
+    recall client(number) -> c
+    wait 3s
+    let made = (c?.documents ?? 0) + 1
+    remember client(number) { documents: made }
+    yield made
+  }
+  return n
+}
+workflow read_client(number: Text) -> Text {
+  let a = hold one_client(number) shared within 0s {
+    recall client(number) -> c
+    yield "documents: {c?.documents ?? 0}"
+  } else { yield "somebody has it" }
+  return a
+}
+test "31 one has it to itself, the others wait or are told" {
+  given client("C1") = Client { number: "C1", address: "x", documents: 0 }
+  run prepare_document(number: "C1") as owner
+  expect waiting
+  run read_client(number: "C1") as owner
+  expect result == "somebody has it"
+  run read_client(number: "C2") as owner
+  expect result == "documents: 0"
+  run prepare_document(number: "C1") as owner
+  later 1m
+  later 1m
+  expect result == 2
+  expect client.first.documents == 2
+}

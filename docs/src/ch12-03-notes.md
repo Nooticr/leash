@@ -102,11 +102,13 @@ main.leash:8:3: `run step`: it keeps notes, which belong to the runs it begins i
 ```leash,fragment
 note <name> = <value> [anyway]
 note <name> += <value>
+note <name> -= <value>
 ```
 
 - `note last_run = "{today}"` sets the note.
-- `note runs += 1` adds to a number; `note seen += store` appends to a list
-  (an item, or a whole list).
+- `note runs += 1` adds to a number, or an amount of money, and `note mugs -= 1` takes from it, on
+  what is there at that moment: of two runs that each take one, both count. `note seen += store`
+  appends to a list (an item, or a whole list).
 
 What is written is held to the note's type:
 
@@ -658,6 +660,72 @@ workflow desk(day: Text) -> Text {
 ```text
 main.leash:5:3: `on ready fixes`: a run begun by ready work is given no inputs, so every input of `desk` needs a default
 ```
+
+### Something changed: `when` and `on change`
+
+Ready work begins a run. So may anything else the program keeps: a shared note, a figure of the
+team, how many items a queue holds.
+
+*Listing 12-16a: an order as the shelf runs low, and a word at each change (main.leash)*
+
+```leash
+use roles { owner, ops }
+
+notes shop { mugs: Int = 5 }
+
+workflow sell(mugs: Int) -> Int {
+  note shop.mugs -= mugs
+  return shop.mugs
+}
+
+workflow restock() -> Text {
+  when shop.mugs < 3 as ops
+  return "ordered at {shop.mugs}"
+}
+
+workflow shelf(mugs: Int) -> Text {
+  on change shop.mugs as ops
+  return "{mugs} on the shelf"
+}
+
+test "one order as it runs low, and the shelf told each time" {
+  run sell(mugs: 1) as owner
+  expect begun restock 0 times
+  expect begun shelf(mugs: 4)
+  run sell(mugs: 2) as owner
+  expect begun restock 1 times
+  run sell(mugs: 1) as owner
+  expect begun restock 0 times
+  expect begun shelf(mugs: 1)
+}
+```
+
+```text
+ok    one order as it runs low, and the shelf told each time  (19 events)
+```
+
+- **`when <condition> as <role>`** begins one run as the condition comes to hold. While it goes on holding, no other
+  begins; once it has stopped holding, the next time counts again. The run is given nothing: every input needs a default.
+- **`on change <what> as <role>`** begins one at each change, and hands the first input what it has become, if that input is of its
+  type. (An input of another type needs a default, like the rest.)
+- **`on change customers as <role>`**, of a [memory](ch12-01-memory.md), begins a run for each record that a run writes, with the
+  whole record: `workflow greet(who: Customer) { on change customers as clerk ... }`. A record forgotten, and one written as it was, begin nothing.
+
+What the condition reads is what outlives a run: `shop.mugs < 3`, `margin > 85`, `jobs.figures().ready > 20`. It is looked at when one of
+these is written, so a new day alone begins nothing: that is a [`schedule`](ch11-03-watchers.md). The run
+that writes looks right after it, and begins what there is to begin. What a person changed (`leash notes . shop set mugs 2`) is seen by
+`leash serve` within a second, or by the next `leash tick`. If the machine stops between the write and the run, the run
+is owed and begins later, once.
+
+A run that `on change` begins may change something in turn. Where that comes round to the first again, the compiler refuses it, unless the
+workflow says how deep it may go, with [`depth:`](ch11-01-signals.md#what-the-compiler-refuses):
+
+```text
+main.leash:4:10: workflow `a` begins itself by what it changes (`on change`): it would never end (a -> a). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when nothing is written. What only goes on when something is not as it should be is a condition, `when shop.mugs < 3 as owner`
+```
+
+A `when` that puts right what it waits for is no such ring: it restocks, and the condition holds no more. One that does not is
+stopped after 32 in a row.
 
 ### Hands on the queue
 

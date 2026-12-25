@@ -930,6 +930,38 @@ fn what_a_lock_may_guard_is_checked() {
     }
 }
 
+// ---- `-=`
+
+const TILL: &str = r#"
+use roles { owner }
+team { goal: "x"  metric margin: Int = 50 }
+notes shop { mugs: Int = 5, till: Money = 10.00 EUR, rate: Number = 1.5, names: List<Text> = ["a"] }
+main(n: Int) -> Text {
+  notes { runs: Int = 3 }
+  note shop.mugs -= n + 1
+  note shop.till -= 2.50 EUR
+  note shop.till += 0.10 EUR
+  note shop.rate -= 0.25
+  note runs -= 1
+  post margin -= n * 2
+  return "{shop.mugs} {shop.till} {shop.rate} {runs} {margin}"
+}
+test "less" { run main(n: 1) as owner  expect result == "3 7.60 EUR 1.25 2 48" }
+"#;
+
+#[test]
+fn a_note_goes_down_as_it_goes_up() {
+    all_pass(TILL);
+    refused(
+        &TILL.replace("shop.rate -= 0.25", "shop.names -= \"a\""),
+        "is written anew: `note shop.names = shop.names.filter(x => x != gone)`",
+    );
+    accepted(&TILL.replace(
+        "shop.rate -= 0.25",
+        "shop.names = shop.names.filter(x => x != \"a\")",
+    ));
+}
+
 // ---- What a run has so far
 
 const ORDER: &str = r#"

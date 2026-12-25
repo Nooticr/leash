@@ -1,0 +1,96 @@
+use roles { owner, clerk }
+
+api back {
+  url: "http://127.0.0.1:18100"
+  tool issue(ticket: Text) -> Text once post "/tickets/{ticket}" "Issues a ticket."
+  tool receipt(ticket: Text) -> Text once post "/receipts/{ticket}" "Prints a receipt."
+}
+
+// 1 Sequence: a receipt is printed after the ticket is issued.
+workflow ticket(id: Text) -> Text {
+  call issue(ticket: id) -> issued: Text
+  call receipt(ticket: id) -> printed: Text
+  return "{issued}, {printed}"
+}
+
+test "1 the receipt waits for the ticket" {
+  run ticket(id: "T1") as owner
+  tool issue takes 10m returns "issued"
+  tool receipt returns "printed"
+  expect waiting
+  expect !called receipt
+}
+test "1 and is printed once the ticket is there" {
+  run ticket(id: "T1") as owner
+  tool issue takes 10m returns "issued"
+  tool receipt returns "printed"
+  later 10m
+  expect called issue then receipt
+  expect result == "issued, printed"
+}
+
+// 2 Parallel split and 3 Synchronization: check-invoice and produce-invoice side by side, then despatch-goods.
+workflow order(id: Text) -> Text {
+  parallel {
+    ask clerk -> checked: Approval { label: "Check the invoice" show: id }
+    say "invoice checked"
+  } and {
+    ask owner -> produced: Text { label: "Produce the invoice" show: id }
+    say "invoice produced"
+  }
+  notify clerk "despatch {id}"
+  return "despatched {id}"
+}
+
+test "2 both branches are open at once, 3 despatch waits for both (second first)" {
+  run order(id: "A") as owner
+  expect event ask.waiting 2 times
+  answer produced with provide "inv-1"
+  expect waiting
+  expect said "invoice produced"
+  expect !said "invoice checked"
+  expect !notified clerk "despatch"
+}
+
+test "3 and when both have ended it goes on, once" {
+  run order(id: "A") as owner
+  answer produced with provide "inv-1"
+  answer checked with approve
+  expect notified clerk "despatch A" 1 times
+  expect result == "despatched A"
+}
+
+// 4 Exclusive choice and 5 Simple merge: which digger, then the estimate for the bill.
+workflow dig(volume: Int) -> Text {
+  digger = if volume > 1000 {
+    ask clerk -> d9: Text { label: "Excavate with the D9" show: volume }
+    yield "D9 {d9}"
+  } else if volume > 100 {
+    ask clerk -> bobcat: Text { label: "Excavate with the bobcat" show: volume }
+    yield "bobcat {bobcat}"
+  } else {
+    ask clerk -> backhoe: Text { label: "Excavate with the backhoe" show: volume }
+    yield "backhoe {backhoe}"
+  }
+  ask owner -> estimate: Int { label: "How much earth was moved, for the bill?" show: digger }
+  return "{digger}: {estimate}"
+}
+
+test "4 exactly one, though two conditions hold; 5 the estimate follows whichever" {
+  run dig(volume: 5000) as owner
+  answer d9 with provide "done"
+  answer estimate with provide 4900
+  expect event ask.waiting 2 times
+  expect result == "D9 done: 4900"
+}
+test "4 only one digger is asked for" {
+  run dig(volume: 5000) as owner
+  expect event ask.waiting 1 times
+  expect waiting
+}
+test "4 none of the conditions: the default, 5 same estimate step" {
+  run dig(volume: 5) as owner
+  answer backhoe with provide "done"
+  answer estimate with provide 5
+  expect result == "backhoe done: 5"
+}

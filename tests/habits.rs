@@ -61,9 +61,9 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
         (
             "note-push",
             "§note§ seen push n",
-            "a note is written with `=` or `+=`",
+            "a note is written with `=`, `+=` or `-=`",
         ),
-        ("note-less", "§note§ left -= 1", "`note left = left - 1`"),
+        ("note-less", "§note§ left *= 2", "`note left -= 1`"),
         (
             "unwrap",
             "let m = xs.first§!§ + 1",

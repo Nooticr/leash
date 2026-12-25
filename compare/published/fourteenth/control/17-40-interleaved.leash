@@ -1,0 +1,72 @@
+use roles { owner, clerk }
+
+lock one_task(order: Text)
+
+// 17 Interleaved parallel routing: pick before pack, the invoice at any time, never two of them at once.
+workflow despatch(order: Text) -> Text {
+  parallel pick {
+    hold one_task(order) within 30d { ask clerk -> picked: Text { label: "Pick the goods" show: order } }
+  } and pack after pick {
+    hold one_task(order) within 30d { ask clerk -> packed: Text { label: "Pack the goods" show: order } }
+  } and invoice {
+    hold one_task(order) within 30d { ask clerk -> billed: Text { label: "Prepare the invoice" show: order } }
+  }
+  notify owner "ship {order}"
+  return "{picked} {packed} {billed}"
+}
+test "17 never two at a time: at the start only pick is offered" {
+  run despatch(order: "A") as owner
+  expect event ask.waiting 1 times
+  expect waiting
+}
+test "17 the invoice, which waited first, comes before pack; and pack is not offered beside it" {
+  run despatch(order: "A") as owner
+  answer picked with provide "1"
+  expect event ask.waiting 2 times
+  expect waiting
+}
+test "17 pick, invoice, pack: each once" {
+  run despatch(order: "A") as owner
+  answer picked with provide "1"
+  answer billed with provide "2"
+  answer packed with provide "3"
+  expect event ask.waiting 3 times
+  expect result == "1 3 2"
+}
+
+// 40 Interleaved routing: four tasks of a machine service, any order, one at a time.
+workflow service(machine: Text) -> Text {
+  done = for job in ["check oil", "test feeder", "examine main unit", "review warranty"] parallel 4 {
+    hold one_task(machine) within 30d { ask clerk -> did: Text { label: "Do it" show: job } }
+    yield "{job}: {did}"
+  }
+  return done.join(", ")
+}
+test "40 one at a time" {
+  run service(machine: "M") as owner
+  answer did with provide "ok"
+  expect event ask.waiting 2 times
+  expect waiting
+}
+test "40 all once" {
+  run service(machine: "M") as owner
+  answer did with provide "ok"
+  answer did with provide "ok"
+  answer did with provide "ok"
+  answer did with provide "ok"
+  expect event ask.waiting 4 times
+  expect result == "check oil: ok, test feeder: ok, examine main unit: ok, review warranty: ok"
+}
+// 40 in the order the people choose: they say what they do next, until nothing is left.
+workflow service_chosen(jobs: List<Text>) -> Text {
+  order = repeat until left.len == 0 {
+    let before = previous(left) ?? jobs
+    ask clerk -> next: Text { label: "Which one now?" show: before }
+    let known = before.contains(next)
+    if known { ask clerk -> did: Text { label: "Do it, and say so" show: next } }
+    let left = before.filter(j => j != next)
+    yield (previous(so_far) ?? "") + next + " "
+    let so_far = (previous(so_far) ?? "") + next + " "
+  }
+  return order
+}

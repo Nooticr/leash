@@ -1,0 +1,78 @@
+use roles { owner, clerk, reviewer }
+
+type Car { plate: Text }
+signal vehicle: Car
+
+// 42 Thread split: three threads of the same steps after the paper is received. 41 Thread merge: the three into one.
+workflow paper(title: Text) -> Text {
+  ask clerk -> received: Text { label: "Confirm that the paper is received" show: title }
+  verdicts = for n in range(1, 3) parallel 3 {
+    ask reviewer -> note: Text { label: "Review it" show: n }
+    ask reviewer -> grade: Int { label: "Grade it" show: note }
+    yield grade
+  }
+  notify owner "the grades of {title}: {verdicts}"
+  return "{verdicts.sum}"
+}
+test "42 three threads, each at a step of its own" {
+  run paper(title: "P") as owner
+  answer received with provide "yes"
+  answer note when n == 2 with provide "fine"
+  expect waiting
+  expect event ask.waiting 5 times
+}
+test "41 merged into one: what follows is played once" {
+  run paper(title: "P") as owner
+  answer received with provide "yes"
+  answer note with provide "x"
+  answer note with provide "x"
+  answer note with provide "x"
+  answer grade with provide 1
+  answer grade with provide 2
+  answer grade with provide 3
+  expect notified owner "the grades of P" 1 times
+  expect result == "6"
+}
+
+// 41 as on the page: vehicles are registered as they come, one independent of the other; each two of them make a batch.
+workflow registry(batches: Int, size: Int) -> Text {
+  for b in range(1, batches) {
+    batch = for n in range(1, size) parallel size {
+      wait for signal vehicle timeout 30d -> v
+      let plate = v?.plate ?? "-"
+      ask clerk -> ok: Text { label: "Register the vehicle" show: plate }
+      yield plate
+    }
+    notify owner "batch {b}: {batch.join(" ")}"
+  }
+  return "over"
+}
+test "41 a batch when two are registered, once" {
+  run registry(batches: 2, size: 2) as owner
+  signal vehicle(Car { plate: "A" })
+  signal vehicle(Car { plate: "B" })
+  answer ok with provide "ok"
+  answer ok with provide "ok"
+  expect waiting
+  expect notified owner "batch 1: A B" 1 times
+}
+
+// 41 where more threads are under way than are merged at a time: the merge of the first two that end, then of the next two...
+workflow registry2(cars: List<Text>) -> Text {
+  all = for c in cars parallel 10 {
+    ask clerk -> ok: Text { label: "Register the vehicle" show: c }
+    yield c
+  } once early.len % 2 == 0 as early {
+    notify owner "batch: {early.join(" ")}"
+  }
+  return all.join(" ")
+}
+test "41 LIMIT: `once` merges the first two; the next two are not merged" {
+  run registry2(cars: ["A", "B", "C", "D"]) as owner
+  answer ok with provide "ok"
+  answer ok with provide "ok"
+  answer ok with provide "ok"
+  answer ok with provide "ok"
+  expect notified owner "batch" 1 times
+  expect result == "A B C D"
+}

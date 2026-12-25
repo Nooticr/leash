@@ -562,7 +562,7 @@ A wait until an hour of the day (`wait until begun.next_at("18:00", "Europe/Pari
 test begins at the moment you play it, so the same test sleeps through that wait at half past five and stands still in the
 morning. Give such a test its `clock`.
 
-A signal is kept for [seven days](ch11-02-waiting.md#exactly-once) for a run that has not come to its wait, and then let go of. So
+A signal is kept for [seven days](ch11-02-waiting.md#exactly-once), or for as long as it says (`kept 30d`), for a run that has not come to its wait, and then let go of. So
 it is in a test: a `signal` line, `later 8d`, and a run that asks for it only then does not have it.
 
 ## How a run can end

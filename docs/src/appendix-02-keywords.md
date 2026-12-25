@@ -182,7 +182,7 @@ anywhere else: a value may be called `note` or `limit`.
 | Word | Where, and what it does | Chapter |
 |---|---|---|
 | `tool` | a tool contract inside `tools` or `api` | [Declaring tools](ch08-01-declaring.md) |
-| `require` | a condition on a tool call's arguments, or on the inputs of a workflow | [Declaring tools](ch08-01-declaring.md), [What the inputs must meet](ch04-01-declaring.md#what-the-inputs-must-meet-require) |
+| `require` | a condition on a tool call's arguments, on the inputs of a workflow, or before a task | [Declaring tools](ch08-01-declaring.md), [Tasks](ch06-01-tasks.md#what-must-hold-before-it-require), [What the inputs must meet](ch04-01-declaring.md#what-the-inputs-must-meet-require) |
 | `fails` | in a tool contract: how a failure is classed | [Kinds of failure](ch10-02-kinds.md) |
 | `untrusted` | text written by someone outside the program; in a `tools` set, the tools that answer it | [Untrusted text and acting tools](ch08-02-untrusted.md) |
 | `as` | in `use:` of a `tools` set: the program's name for a tool its server names otherwise | [Declaring tools](ch08-01-declaring.md) |
@@ -230,7 +230,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `begin again` | ends the run and begins a fresh one of the same workflow in its place | [A run that lives for years](ch11-06-long-lives.md) |
 | `one per` | one run at a time for each account, file or conversation | [One run for each](ch11-07-one-for-each.md) |
 | `shows`, `show` | what others see of a run while it goes on | [One run for each](ch11-07-one-for-each.md) |
-| `status`, `tell`, `cancel` | how another run stands; a word to its agents; stopping it | [One run for each](ch11-07-one-for-each.md) |
+| `status`, `tell`, `cancel`, `cancel every` | how another run stands; a word to its agents; stopping it, or all of a workflow | [One run for each](ch11-07-one-for-each.md) |
 | `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
 | `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
@@ -255,6 +255,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `priority`, `due`, `assign`, `stage`, `next`, `evidence`, `comment` | on `add`, `defer`, `close`, `mark`: what a work item says | [Notes and carried work](ch12-03-notes.md) |
 | `mark`, `hand`, `refuse`, `figures()` | change a work item; give it to another queue with terms; say no to one handed; the work figures | [Notes and carried work](ch12-03-notes.md) |
 | `lock`, `at most N` | at the top: what one run holds at a time, or a few | [Locks and unique ids](ch12-04-locks.md) |
+| `guards` | after a lock: what nobody touches without holding it | [Locks and unique ids](ch12-04-locks.md#what-a-lock-is-for-guards) |
+| `when … as`, `on change … as` | in a workflow: a run begins as a condition comes to hold, or at each change of something kept | [Notes and carried work](ch12-03-notes.md#something-changed-when-and-on-change) |
+| `kept` | after a signal: how long it is kept for a run that is not waiting yet | [Waiting](ch11-02-waiting.md#exactly-once) |
 | `first N` | on a `for`: enough items are enough, and the rest are stopped | [Side by side](ch11-05-side-by-side.md) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |

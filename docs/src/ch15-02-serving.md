@@ -236,7 +236,9 @@ money); `output` is its result once done, `reason` why it failed, and
 ends and which signals the run waits for, `waits_until` what has to hold before it goes on; `origin` says what began it (a
 signal, a schedule, a `spawn`). `newest`
 says whether the run is on the program the server now holds
-([Versions and migration](ch15-03-versions.md)). `GET /runs?as=owner&state=waiting`
+([Versions and migration](ch15-03-versions.md)). With `&values=yes` the answer has the values themselves too: `inputs`, what the run was
+given, and on each step that ended a `value`, what it gave, whole. They are for whoever may watch the run, and may be long, so they are
+sent only where they are asked for. `GET /runs?as=owner&state=waiting`
 lists the runs a role may watch, with the same summary for each; `&last=50`
 gives only the fifty written to last, without reading the others.
 
@@ -361,7 +363,7 @@ emit . refund_asked --as shop --value '{...}'` does the same from the command
 line.
 
 With `begun`, `woke` and `lives` all empty, nobody has heard it yet: the run it was meant for has ended, or
-never was, or comes later (a signal is kept for seven days). Where a caller should be told, give them a
+never was, or comes later (a signal is kept for seven days, or as long as it says: `kept 30d`). Where a caller should be told, give them a
 [`route`](#pages-and-calls-of-your-own-route) that asks first, and says the signal itself:
 `let asked = approval.status(got.request)`, `if !asked.alive { return HttpReply { status: 404  body: "no such request" } }`, then `emit decided(got)`. A `503` means that a run of
 the same thing was busy ending or beginning: nothing was kept, and the same signal is to be sent again.
@@ -612,6 +614,10 @@ may go back in a run of it. Changing something on the way takes a role that deci
 `{"failed": true, "as": "owner"}` [goes on from what failed](ch15-01-runs.md#going-on-from-what-failed---failed):
 no step is named, all that ended is kept, and `again` in the answer names the steps that are tried again.
 
+`{"before": "ok", "instead": true, "as": "owner"}` [redoes the step in the place of the old run](ch15-01-runs.md#the-same-case-again---instead),
+which ends. The answer comes once what came after the point has been put right, and `not_undone` lists what could not be. It takes a role that may
+stop the run too. A `503` says that it is still at it: ask again, and it goes on where it was. A run that has ended is a `409`.
+
 ## Who holds what: `/locks`
 
 A program whose runs [take turns](ch12-04-locks.md) has one more thing to
@@ -738,12 +744,12 @@ the collector asks for.
 |---|---|
 | `GET /workflows` | what the program can start, and its roles |
 | `GET /schedules` | the scheduled workflows and when each begins next |
-| `GET /listeners` | the workflows that begin when work is ready (`on ready`): each queue, whether work is ready now, how many runs begun for it failed in a row, and until when it is held back after them |
+| `GET /listeners` | the workflows that begin when work is ready (`on ready`): each queue, whether work is ready now, how many runs begun for it failed in a row, and until when it is held back after them; `changes`: the workflows that begin [when something changes](ch12-03-notes.md#something-changed-when-and-on-change) |
 | `GET /team` | the team's goal, figures, targets, spending and runs |
 | `POST /signals` | `{signal, value, as}`: begins what listens, wakes what waits |
 | `GET /runs?as=role&state=&last=` | the runs this role may watch: in one state, or the last so many |
 | `POST /runs` | `{workflow, inputs, context, as}`: begins a run, answers its id |
-| `GET /runs/{id}?as=role` | the state, every step, the open questions, the cost |
+| `GET /runs/{id}?as=role&values=` | the state, every step, the open questions, the cost; with `values=yes`, what it was given and what each step gave |
 | `GET /runs/{id}/events?as=role` | the live feed (server-sent events) |
 | `POST /runs/{id}/answers` | `{ask, answer, value, reason, edits, as, who, always, when}`; `answer` may be what a person [does with a question](ch11-08-people.md#in-whose-hands-it-is) besides answering it: `claim`, `begin`, `pass` and `share` (with `to`), `release`, `note` (with `note`), `draft` (with `value`), `suspend`, `resume` |
 | `POST /runs/{id}/cancel` | `{as, reason, spawned}`; `DELETE /runs/{id}` does the same |
@@ -753,7 +759,7 @@ the collector asks for.
 | `GET /pause` | what is paused: by whom, why, since when |
 | `POST /runs/{id}/tell` | `{as, text, step, who}`: says something to the agents at work in it |
 | `GET /runs/{id}/history?as=role` | the points of the run worth going back to |
-| `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed |
+| `POST /runs/{id}/fork` | `{before or at, set, as}`: a new run from that point; `{failed: true, as}`: one that goes on from what failed; `instead: true`: in the place of this one, which ends |
 | `POST /runs/{id}/migrate` | `{as, dry_run}`: carries a parked run to the newest version |
 | `GET /worklist?as=&who=` | [what waits for a person](ch11-08-people.md#what-waits-for-me): the open questions of every run, the items of the queues people work; `workflow`, `run`, `queue`, `state`, `sort` and `limit` too |
 | `POST /worklist/next` | `{as, who}`, and the same words: the first of them that nobody has, theirs from now on |

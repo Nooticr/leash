@@ -1,0 +1,42 @@
+use roles { owner, clerk }
+
+lock card_machine(booking: Text)
+
+// 39 Critical section: take-deposit and insurance-payment both need the card machine of the booking.
+workflow holiday(id: Text) -> Text {
+  parallel deposit {
+    hold card_machine(id) within 30d {
+      ask clerk -> taken: Text { label: "Take the deposit" show: id }
+      ask clerk -> slip: Text { label: "Sign the slip" show: id }
+    }
+  } and insurance {
+    hold card_machine(id) within 30d {
+      ask clerk -> insured: Text { label: "Take the insurance payment" show: id }
+    }
+  } and brochure {
+    ask clerk -> sent: Text { label: "Send the brochure" show: id }
+  }
+  return "{taken} {slip} {insured} {sent}"
+}
+
+test "39 one section at a time: the other is not even offered" {
+  run holiday(id: "H1") as owner
+  expect waiting
+  expect event lock.waiting 1 times
+  expect event ask.waiting 2 times
+}
+test "39 not between two tasks of the one that has begun" {
+  run holiday(id: "H1") as owner
+  answer taken with provide "deposit"
+  expect waiting
+  expect event lock.taken 1 times
+}
+test "39 and once it is through, the other" {
+  run holiday(id: "H1") as owner
+  answer taken with provide "deposit"
+  answer slip with provide "signed"
+  answer sent with provide "sent"
+  answer insured with provide "insured"
+  expect event lock.taken 2 times
+  expect result == "deposit signed insured sent"
+}

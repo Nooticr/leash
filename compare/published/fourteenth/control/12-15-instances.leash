@@ -1,0 +1,120 @@
+use roles { owner, clerk, director }
+
+type Ship { rig: Text, load: Text }
+signal more: Ship
+
+// 12 Instances that nobody waits for, in this run: a notice for each infringement, while the process goes on.
+workflow infringements(found: List<Text>, office: Text = "North") -> Text {
+  parallel notices {
+    for i in found parallel 100 {
+      ask clerk -> sent: Text { label: "Issue the notice" show: "{office}: {i}" }
+    }
+  } and rest {
+    ask owner -> filed: Text { label: "File the list" }
+    notify owner "the list of {office} is filed: {filed}"
+  }
+  return "over"
+}
+test "12 all three at once, beside the process that goes on past them" {
+  run infringements(found: ["a", "b", "c"]) as owner
+  answer filed with provide "yes"
+  expect waiting
+  expect event ask.waiting 4 times
+  expect notified owner "the list of North is filed"
+}
+test "12 the case is over with the last of them" {
+  run infringements(found: ["a", "b", "c"]) as owner
+  answer sent when i == "b" with provide "x"
+  answer filed with provide "yes"
+  answer sent when i == "c" with provide "x"
+  answer sent when i == "a" with provide "x"
+  expect result == "over"
+}
+
+// 13 A number known when the program is written: all six directors sign, then the report is issued.
+workflow report(year: Int) -> Text {
+  signed = for d in ["Ana", "Bo", "Cy", "Di", "Ed", "Flo"] parallel 6 {
+    ask director(d) -> yes: Approval { label: "Sign the report" show: year }
+    yield d
+  }
+  notify owner "issue the report {year}"
+  return "signed by {signed.len}"
+}
+test "13 five of six are not enough" {
+  run report(year: 2026) as owner
+  answer yes with approve as director who Ana
+  answer yes with approve as director who Bo
+  answer yes with approve as director who Cy
+  answer yes with approve as director who Di
+  answer yes with approve as director who Ed
+  expect waiting
+  expect event ask.waiting 6 times
+  expect !notified owner "issue"
+}
+test "13 all six" {
+  run report(year: 2026) as owner
+  answer yes with approve as director who Ana
+  answer yes with approve as director who Bo
+  answer yes with approve as director who Cy
+  answer yes with approve as director who Di
+  answer yes with approve as director who Ed
+  answer yes with approve as director who Flo
+  expect notified owner "issue the report 2026" 1 times
+  expect result == "signed by 6"
+}
+
+// 14 A number known when the loop begins: a sensor check for each error message.
+workflow fault(errors: List<Text>) -> Text {
+  let n = errors.len
+  checks = for e in errors parallel n {
+    ask clerk -> found: Text { label: "Check the sensor" show: e }
+    yield found
+  }
+  ask owner -> fault: Text { label: "Identify the fault" show: checks }
+  return fault
+}
+test "14 as many as there are, and the next step after all" {
+  run fault(errors: ["e1", "e2", "e3", "e4"]) as owner
+  answer found when e == "e3" with provide "3"
+  answer found when e == "e1" with provide "1"
+  answer found when e == "e2" with provide "2"
+  expect waiting
+  expect event ask.waiting 4 times
+}
+test "14 then the fault" {
+  run fault(errors: ["e1", "e2"]) as owner
+  answer found with provide "1"
+  answer found with provide "2"
+  answer fault with provide "loose wire"
+  expect result == "loose wire"
+}
+
+// 15 More of them while they are under way: transports of an oil rig.
+workflow rig(id: Text, loads: List<Text>) -> Text {
+  let first = loads.map(l => Ship { rig: id, load: l })
+  moved = for s in first and each signal more where s.rig == id parallel 50 {
+    ask clerk -> there: Text { label: "Ship it" show: s.load }
+    yield s.load
+  }
+  ask owner -> built: Text { label: "Assemble the rig" show: moved }
+  return "{moved.join("+")}: {built}"
+}
+test "15 one more is begun beside those under way, and the assembly waits for it too" {
+  run rig(id: "R", loads: ["legs", "deck"]) as owner
+  answer there when s.load == "legs" with provide "x"
+  signal more(Ship { rig: "R", load: "crane" })
+  signal more(Ship { rig: "Q", load: "other" })
+  answer there when s.load == "deck" with provide "x"
+  expect waiting
+  expect event ask.waiting 3 times
+}
+test "15 and yet one more, from the last one under way" {
+  run rig(id: "R", loads: ["legs"]) as owner
+  signal more(Ship { rig: "R", load: "deck" })
+  answer there when s.load == "legs" with provide "x"
+  signal more(Ship { rig: "R", load: "crane" })
+  answer there when s.load == "deck" with provide "x"
+  answer there when s.load == "crane" with provide "x"
+  answer built with provide "built"
+  expect result == "legs+deck+crane: built"
+}

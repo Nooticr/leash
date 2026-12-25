@@ -940,7 +940,7 @@ fn the_compiler_refuses_what_it_cannot_keep() {
     );
     refused(
         &base("workflow w() -> Text { notes { x: Text = \"\" }\n note x += \"s\"\n return \"x\" }"),
-        "only a number or a list",
+        "only a number, an amount of money or a list",
     );
     refused(&base("queue q: Fix by store\nworkflow w() -> Text { close q Fix { store: \"a\", n: 1 } blocked\n return \"x\" }"), "says why");
     refused(&base("queue q: Fix by store\nworkflow w() -> Text { defer q Fix { store: \"a\", n: 1 } until 2027-01-04 for 1d\n return \"x\" }"), "");

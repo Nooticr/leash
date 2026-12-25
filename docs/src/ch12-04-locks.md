@@ -206,6 +206,56 @@ in one second, the third may reach the `hold` first. Where the order of what com
 (the messages of one chat, the commands of one account), let one run hear it all, in order:
 [One for each](ch11-07-one-for-each.md).
 
+## What a lock is for: `guards`
+
+A lock keeps apart the runs that take it. A step that writes the balance and forgot the lock is kept from nothing. `guards`
+says what the lock is for, and the compiler finds that step:
+
+*Listing 12-23a: balances that nobody touches without their lock (main.leash)*
+
+```leash
+use roles { owner }
+
+type Balance { id: Text  cents: Int }
+memory balances: Balance by id
+
+lock account(id: Text) guards balances
+
+workflow pay(from: Text, to: Text, cents: Int) -> Int {
+  left = hold account(from), account(to) {
+    recall balances(from) -> a
+    recall balances(to) -> b
+    remember balances(from) { cents: (a?.cents ?? 0) - cents }
+    remember balances(to) { cents: (b?.cents ?? 0) + cents }
+    yield (a?.cents ?? 0) - cents
+  }
+  return left
+}
+
+test "what one gives the other has" {
+  given balances("ana") = { id: "ana", cents: 1000 }
+  run pay(from: "ana", to: "bo", cents: 400) as owner
+  expect result == 600
+}
+```
+
+Read one ahead of the lock, as one easily does, and it is refused:
+
+```text
+main.leash:9:3: `recall balances(from)`: `balances` is guarded by the lock `account`: read it inside `hold account(from) shared { ... }`, or where it is held to be changed. What the steps after it need is handed out: `seen = hold account(from) shared { yield ... }`
+       9 |   recall balances(from) -> seen
+         |   ^^^^^^^^^^^^^^^^^^^^^
+```
+
+- A lock guards [shared notes](ch12-03-notes.md#notes-several-workflows-keep) (`lock desk guards shop`), a figure, a queue, a
+  [memory](ch12-01-memory.md) or a session; several with commas. A thing has one lock that guards it.
+- To change it takes the lock alone. To read it, `shared` will do.
+- With a key, the lock held and the step name the same one, written the same way: inside `hold account(from)`, `balances(from)` is
+  covered and `balances(to)` is not.
+- The `hold` is in the workflow of the step. A workflow that is run inside a `hold` of another takes its own.
+- Three things read without the lock: a condition that waits or begins a run (`wait until`, `when`), a search in a memory, which knows
+  no key before it has found one, and a person at the command line.
+
 ## Two locks at once
 
 A transfer touches two accounts. Both are taken in one step:
@@ -544,6 +594,7 @@ If you know these from another language, this is what each is called here:
 | Elsewhere | In Leash |
 |---|---|
 | mutex | `lock account(id: Text)` and `hold account(id) { ... }` |
+| data behind a mutex (`Mutex<T>`), a monitor | `lock account(id: Text) guards balances` |
 | read-write lock | the same `lock`, held `shared` by those who read |
 | semaphore | `lock gpu at most 2` |
 | try-lock | `hold deploy within 0s { ... } else { ... }` |

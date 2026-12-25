@@ -1,0 +1,113 @@
+use roles { owner, clerk }
+
+// 21 Structured loop, tested after: select a player until the team is complete.
+workflow team(size: Int) -> List<Text> {
+  picked = repeat until all.len == size {
+    ask owner -> p: Text { label: "Select a player" show: round }
+    let all = (previous(all) ?? []) + [p]
+    yield all
+  }
+  return picked
+}
+test "21 tested after each round" {
+  run team(size: 2) as owner
+  answer p with provide "Ana"
+  answer p with provide "Bo"
+  expect result == ["Ana", "Bo"]
+}
+// 21 tested before: while there is fuel, produce. There is no `while`: the first step of the round leaves the loop.
+workflow produce(fuel: Int) -> Int {
+  made = repeat until false {
+    let left = previous(after) ?? fuel
+    yield round - 1
+    if left <= 0 { break }
+    ask clerk -> used: Int { label: "Produce one; how much fuel did it take?" show: left }
+    let after = left - used
+  }
+  return made
+}
+test "21 tested before: no fuel, nothing is produced" {
+  run produce(fuel: 0) as owner
+  expect event ask.waiting 0 times
+  expect result == 0
+}
+test "21 tested before: twice" {
+  run produce(fuel: 3) as owner
+  answer used with provide 2
+  answer used with provide 1
+  expect result == 2
+}
+
+// 22 Recursion: a defect found while a defect is resolved.
+workflow resolve(defect: Text) -> Text {
+  depth: 32
+  ask clerk -> found: List<Text> { label: "Resolve it. Which others did you find?" show: defect }
+  children = for f in found parallel 5 {
+    run resolve(f) -> r
+    yield r
+  }
+  return "{defect}({children.join(" ")})"
+}
+test "22 a child of a child; the parent ends after them" {
+  run resolve(defect: "pump") as owner
+  answer found when defect == "pump" with provide ["valve", "seal"]
+  answer found when defect == "valve" with provide ["spring"]
+  answer found when defect == "spring" with provide []
+  answer found when defect == "seal" with provide []
+  expect result == "pump(valve(spring()) seal())"
+}
+
+// 10 Arbitrary cycles: two ways in (at B and at C) and two ways out (after B, after C), each with a branch of its own.
+//    A -> B or C;  B -> C or out by D;  C -> B or out by E.
+enum At { B  C  D  E }
+workflow cycle(begin_at_c: Bool) -> Text {
+  last = repeat until to == D || to == E {
+    let here = previous(to) ?? if begin_at_c { C } else { B }
+    let to = match here {
+      B => {
+        ask clerk -> b: Bool { label: "B: on to C?" }
+        yield if b { C } else { D }
+      }
+      _ => {
+        ask clerk -> c: Bool { label: "C: back to B?" }
+        yield if c { B } else { E }
+      }
+    }
+    yield to
+  }
+  match last {
+    D => { notify owner "D" }
+    _ => { notify owner "E" }
+  }
+  return "{last}"
+}
+test "10 in at C, round by B, out after C" {
+  run cycle(begin_at_c: true) as owner
+  answer c with provide true
+  answer b with provide true
+  answer c with provide false
+  expect notified owner "E" 1 times
+  expect event ask.waiting 3 times
+}
+test "10 in at B, out after B" {
+  run cycle(begin_at_c: false) as owner
+  answer b with provide false
+  expect notified owner "D" 1 times
+}
+// 10 the part that a structured loop does by itself: more than one way out, each to a branch of its own.
+workflow two_exits(tries: Int) -> Text {
+  repeat until round == tries {
+    ask clerk -> b: Bool { label: "Go on after the first half?" }
+    if !b { notify owner "left in the middle"  return "middle" }
+    ask clerk -> c: Bool { label: "Go on after the second half?" }
+    if !c { break }
+  }
+  return "end"
+}
+test "10 left in the middle" {
+  run two_exits(tries: 5) as owner
+  answer b with provide true
+  answer c with provide true
+  answer b with provide false
+  expect result == "middle"
+}

@@ -1,0 +1,45 @@
+use roles { owner }
+
+type Trip { km: Int, driver: Text }
+
+api logbook {
+  url: "http://127.0.0.1:18500"
+  tool record(driver: Text, km: Int) -> Text once post "/logbook" "Keeps a mileage."
+}
+handlers audit { url: "http://127.0.0.1:18500/audit"  use: [case_begun, task_ended, case_ended] }
+
+// 15: the task passes its own data on.
+workflow calculate_mileage(legs: List<Int>, driver: Text) -> Text {
+  let km = legs.sum
+  call record(driver: driver, km: km) -> receipt: Text
+  return receipt
+}
+
+// 19: the case says it, whichever step it is at: as it begins, at each event, as it ends however it ends.
+workflow reconciliation(legs: List<Int>, driver: Text, cap: Int = 100) -> Int {
+  before workflow      { call case_begun }
+  on event branch.taken { call task_ended }
+  on finalize          { call case_ended }
+  let total = legs.sum
+  if total > cap { fail "{total} is over {cap}" }
+  return total
+}
+
+test "mileage is recorded" {
+  run calculate_mileage(legs: [10, 32], driver: "ana") as owner
+  tool record returns "kept"
+  expect called record(driver: "ana", km: 42)
+  expect result == "kept"
+}
+test "at its conclusion each case passes its results on" {
+  run reconciliation(legs: [10, 32], driver: "ana") as owner
+  expect done
+  expect called case_begun
+  expect called task_ended
+  expect called case_ended
+}
+test "also when it fails" {
+  run reconciliation(legs: [500], driver: "bo") as owner
+  expect failed "over 100"
+  expect called case_ended
+}

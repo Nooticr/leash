@@ -1,0 +1,78 @@
+use roles { owner, clerk, manager }
+
+type Recall { why: Text }
+signal recall: Recall
+
+api shop {
+  url: "http://127.0.0.1:18500"
+  tool reserve(order: Text) -> Text once post "/reserve" "Reserves the stock."
+  tool unreserve(order: Text) -> Text once post "/unreserve" "Lets go of the stock."
+  tool charge(order: Text, cents: Int) -> Text once post "/charge" "Takes the money."
+}
+
+// ---- RAC remove all cases -------------------------------------------------------------------------------------
+// The program does it itself: each case listens for the word, and ends on it.
+workflow refund(order: Text) -> Text {
+  end = race {
+    ask clerk -> ok: Text { label: "Refund it?"  show: order }
+    yield ok
+  } or {
+    wait for signal recall -> r
+    yield "removed: {r.why}"
+  }
+  return end
+}
+// The one that finds the exception takes its own case away and all the others.
+workflow find(why: Text) -> Text {
+  emit recall(Recall { why: why })
+  return "told"
+}
+test "RAC: every case that listens ends" {
+  run refund(order: "A-1") as owner
+  run refund(order: "A-2") as owner
+  run find(why: "the price list is wrong") as owner
+  expect result == "told"
+  expect emitted recall
+  expect !event ask.done
+}
+
+// By name of its case, one at a time.
+workflow parcel(order: Text) -> Text { one per order  ask clerk -> ok: Text { label: "Pack it" }  return ok }
+workflow remove_some(orders: List<Text>, why: Text) -> Int {
+  gone = for o in orders { cancel parcel(o) why -> stopped  if stopped { yield o } }
+  return gone.len
+}
+test "RAC: those the program can name" {
+  given parcel("A-1") running
+  given parcel("A-2") waiting
+  run remove_some(orders: ["A-1", "A-2", "A-3"], why: "recalled") as owner
+  expect cancelled parcel("A-1") "recalled"
+  expect cancelled parcel("A-2") "recalled"
+  expect result == 2
+}
+
+// ---- RBK rollback ---------------------------------------------------------------------------------------------
+// The point to go back to is where a workflow of its own begins: what it did is taken back, last first, as each step's
+// own `undo` says, and the loop plays it again from there. What came before it stands.
+workflow from_stock(order: Text, cents: Int) -> Text {
+  call reserve(order: order) -> r: Text undo { call unreserve(order: order) }
+  call charge(order: order, cents: cents) -> c: Text
+  return c
+}
+workflow sell(order: Text) -> Text {
+  say "opened {order}"
+  paid = repeat up to 3 until p != none {
+    run from_stock(order: order, cents: 100 * round) -> p { on fail { skip } }
+    yield p
+  }
+  return paid ?? "never"
+}
+test "RBK: undone as far as the block's beginning, then done again" {
+  run sell(order: "A-1") as owner
+  tool reserve returns "held"
+  tool unreserve returns "let go"
+  tool charge when cents == 100 fails "422 wrong amount"
+  tool charge when cents == 200 returns "paid"
+  expect called reserve then charge then unreserve then reserve then charge
+  expect result == "paid"
+}

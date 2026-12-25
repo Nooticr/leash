@@ -1375,8 +1375,12 @@ handlers app {
 }
 
 use roles   { owner, admin, member }  // who exists
-use context { quota }                 // values given when a run starts
+use context { quota: Int }            // values given when a run starts
 ```
+
+`use context` names what the application gives a run, and may say of which type: `use context { quota: Int, note: Text? }`. What is given is held to
+it before the run begins (a `400`, or the command's refusal; a name that is missing and is no `?` is one too), and the compiler knows it. A name
+with no type is known only as it is read.
 
 A `call` to an `api` tool is checked before anything runs: every input the
 tool declares, of its type, and nothing else.
@@ -3896,6 +3900,16 @@ task research -> fact: Fact {
   ensure fact.source.host == lead.company_domain
 }
 ```
+
+**What must hold before it.** `require <condition> else …` in a task is looked at before the task begins, by the engine:
+
+- `else "words"`: the task fails, in these words, with no attempt made. `retry` and `escalate` are not for it, since nothing would be different;
+  the failure goes where a failed `ensure` of the workflow goes.
+- `else skip`: the task is left out (`task.done`, with `skipped` and why), and its result is `none`: its type is a `T?`.
+- `else wait timeout 3d`: the run waits until it holds, as `wait until` does (§6), parked where the wait is long, and fails after that time.
+
+Several are looked at in order. What a condition settles (`order.wish.exists`, `n != none`) holds in the goal, the settings and the
+checks of that task, and not after it. A condition is a computed one: no `judge`, no tool.
 
 | Kind of workflow | Written | What it reads |
 |---|---|---|
@@ -6719,6 +6733,9 @@ workflow support(user: Text) -> Text {
   showed it (§3).
 - **`cancel account(which) "why" -> stopped`** stops it as `leash cancel` does (§11): its `undo`s are
   played. `stopped` is `false` when nothing was going on. Reason and name may be left out.
+- **`cancel every claim "why" -> n`** stops every run of that workflow which has not ended, of this program and this tenant,
+  whatever began it, and gives how many. The workflow need not be `one per` anything. The run that says so, and those it is itself
+  part of, are not among them.
 - **`tell account(which) "text" -> heard`** says something to the agents at work in it, as `leash tell`
   does (§11): read at their next turn. `heard` is `false` when no agent was at work. With no name for it, a
   word nobody hears fails the step. Untrusted text is refused here, as it is in a goal.
@@ -7007,7 +7024,7 @@ can do both.
   played, never who takes: a wait with a `where` of any other shape still
   works, it is played for every signal of that name.
 - **Exactly once.** Signals are kept in the inbox, the folder `signals/`
-  beside the journals (7 days), one file for each id; the sender's own id
+  beside the journals (7 days, or as long as the declaration says: `signal pallet: Pallet kept 30d`, 1h to 3650d), one file for each id; the sender's own id
   (`--id`, the `id` of the body, or `Idempotency-Key`) makes a retried
   delivery one signal. A run takes a signal by writing `signal.received` on
   its own journal, with the signal whole: that line is the commit. A run
@@ -8634,7 +8651,7 @@ them a team is three things, and none of them is agents talking to each other.
 - **Figures.** The `team` block declares `metric`s: an `Int`, a `Text` or a
   `Bool`, with what it is before anyone moves it. Any workflow reads one by
   its name, in a goal, an `ensure`, an `if`, a gate. `post name = value` sets
-  it and `post name += value` adds to it. They live on a board outside the
+  it, `post name += value` adds to it and `post name -= value` takes from it. They live on a board outside the
   runs (a file beside the journals for `leash run` and `leash serve`, whatever
   `Engine::board` is given in a Rust program). A run reads them as they stand
   at each step, at the start of each attempt and at each gate: what another
@@ -9109,8 +9126,8 @@ workflow desk(scan: List<Fix> = []) -> Text {
 one another `run`s: that one is `spawn`ed, scheduled or started by a signal)
 may declare `notes { name: Type = start }`. Each is a value of any type, read
 by its name like an input and written with `note name = value`, or, for a
-number or a list, `note name += value` (a number is added; an item or a list
-is appended). A note is typed: what is written is held to it, and what is
+number, an amount of money or a list, `note name += value` (a number is added; an item or a list
+is appended). `note name -= value` takes from a number or an amount. A note is typed: what is written is held to it, and what is
 kept is held to it again when it is read.
 
 - *Read at the start, and recorded.* As a run begins, it reads the notes of
@@ -9415,6 +9432,24 @@ queue: its runs are not refused by a window of the tenant's quota shorter than
 a day, and go before the tenant's other runs that wait for a place (*Quotas
 and fairness*, below).
 
+**Something changed.** A run may begin on whatever else outlives a run:
+
+- **`when shop.mugs < 3 as clerk`** in a workflow (every input needs a default) begins one run as the condition comes to hold. It is
+  remembered as holding, on the board, until it is looked at and holds no more; only then may it begin another. It reads shared notes,
+  figures and `q.figures()` of a queue, and none of a run's own values, for it is looked at as one of those three is written. It may read the day
+  beside them; a new day alone begins nothing (that is a `schedule`).
+- **`on change shop.mugs as clerk`**, or of a figure, begins one at each change, with what it has become as the first input, if that is of
+  its type. Written as it was, it has not changed. **`on change customers as clerk`**, of a memory, begins one for each record a run
+  writes that is not what it was, with the record; one forgotten, or written by hand (`leash memory`), begins none.
+- *Who looks.* The run that wrote, right after its line is on the journal: what is to begin is put down on the board in the transaction of
+  the write, and begun after. So a machine that stops in between owes the run, and `leash serve` (every second) or `leash tick` begins it,
+  under the id it would have had. What a person wrote with `leash notes … set` is seen by these two.
+- *No ring.* A workflow that changes, itself or through what it runs or begins, what it `on change` listens to, begins itself: refused, unless
+  one of the ring says `depth: 4` (§6). A `when` may change what it reads, for that is mostly its purpose; its runs may begin
+  one another 32 times, and the next is refused, on record.
+- `GET /listeners` lists them under `changes`. On the journal of the run that wrote: `when.began`, with the workflow and the run.
+  In a test: `expect begun order() 1 times`; the run it would begin is not played.
+
 A run begun that way that fails before it takes the item (a tool refused, the
 role paused by its application) leaves the item ready, and nothing counts it
 as taken. So the server holds the workflow back after each such failure: the
@@ -9520,6 +9555,12 @@ workflow transfer(from: Text, to: Text, cents: Int) -> Text {
   `Text`, an `Int`, an `Agent` or a type of a few texts: `account("A-17")` and
   `account("B-02")` are two locks, and two runs may hold one each. `at most
   2` lets that many hold it at once (a lock that says nothing: one).
+- **`guards`** says what a lock is for: `lock account(id: Text) guards balances`. It may name shared notes, a figure, a queue, a memory or a session,
+  each guarded by one lock. A step that changes it outside a `hold` of that lock is refused by the compiler, and so is one that reads it
+  outside one, which may be `shared`. The `hold` is in the workflow of the step (what a workflow is run inside of is not seen from it). With
+  a key, only a memory or a session is guarded, and the step names the key the lock was held with, written alike: `balances(from)` inside `hold
+  account(from)`. A lock of `at most` more than one guards nothing. Not held to it: `wait until`, `when` and `on change`, a search
+  in a memory, and people at the command line.
 - **`hold account(id) { ... }`** waits until nobody else holds the lock, plays
   the block, and lets go as it ends, whichever way: its last step, a `break`,
   a `yield`, a step that fails, a run that is cancelled or stopped. A name the
@@ -12595,9 +12636,20 @@ same inputs, role and plan, and an event `run.forked` that says where it
 came from, at which event, by whom, and what each step was and is now. The run
 it came from is not touched, and is not forked while a process plays it.
 
+**In its place: `--instead yes`.** The new run takes the place of the old one, which has not ended and waits: the same case, with one step done over.
+
+- The old run is cancelled (`run.cancelled`, with `goes_on`: the new run, and by whom). What it did after the point is put right by its `undo`s; what it did
+  before stays, and is the new run's to put right should it fail. `on cancel` and `on finalize` are not played, for the case goes on.
+- Its questions leave every worklist. Where the workflow is `one per` something, the new run holds that place, with nobody in between.
+- Runs that it `spawn`ed after the point are not stopped: they are runs of their own.
+- It is for who may fork and may cancel. A run that has ended, or that was replaced already, is refused, and which run goes on in its place is said.
+- It is one move. Where the machine stops in the middle, the same command goes on with it, under the same id.
+- `not_undone` in the answer, and lines of the command, name the steps after the point whose `undo` failed, or that acted and have none.
+
 Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
 `{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}`, or `{"failed": true, "as": "owner"}`, writes the
-fork beside the run and plays it. Who may run the workflow may go back in a run
+fork beside the run and plays it. `"instead": true` puts it in the old one's place; it answers once that one has put right
+what it did, or `503` if that takes over 30 seconds (ask again). Who may run the workflow may go back in a run
 of it; changing what a step gave is for who `decide`s in it. A fork is a start:
 the tenant's quota counts it, and a workflow that is `one per` something keeps
 to one (409 while a run lives for it).
@@ -12640,7 +12692,7 @@ POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 GET  /runs/{id}/history?as=role the points of the run worth going back to (§11, *Going back*): `{id, points}`,
                                 each `{n, step, addr, path, kind, what}`; for who may watch it
-POST /runs/{id}/fork            {failed: true | before | at, set: {step or input: value}, as}   a new run that goes on
+POST /runs/{id}/fork            {failed: true | before | at, set: {step or input: value}, instead, as}   a new run that goes on
                                 from there: 201 `{id, from, workflow, kept, dropped, changed, again}`, and it is played
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
