@@ -21,13 +21,13 @@
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
 as they are: tried with a server of 2.8.0 that was stopped and one of this version begun on its folder.
 
-**Most programs play as they did.** Of the 64 programs with tests published with 2.8.0, 58 pass unchanged, and of the 87 such listings in its book, 84.
+**Most programs play as they did.** Of the 56 examples of 2.8.0 whose tests pass with it, 51 pass unchanged with this version, and of the 276 such listings in its book, 273.
 What stopped the others, and what else a program may meet:
 
 - *In a program.* `?.` and `??` on what an earlier line shows is there are refused, as they were on what is never `none`: take them out. Names in `use roles { … }` stand
   apart by a comma. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
   The condition of a listener (`on signal order as clerk skip o when …`) is held to the types like any other: ask what may be none before you compare it. A set of the machine's programs (`allow: [...]`) that is given untrusted text
-  names those that only read, `reads: [...]`.
+  names those that only read, `reads: [...]`. `+` joins a text to a text and nothing else: `"n=" + 3` is `"n={3}"`.
 - *Words that are the language's now.* `together` where a `{` follows; `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =`, unless the program has an `fn` of that name; a line `require …` in a type, unless a `:` follows; a type
   `Hop` in a program that reads `received(…).trail`.
 - *In a request.* A list of plain values in a query is sent once for each value, `status=open&status=held`, where it was the text `["open","held"]`. An input
