@@ -358,6 +358,11 @@ fn the_servers_own_addresses_are_kept_free() {
             &format!("workflow {}", door(path)),
             "is the server's own in a program where people sign in",
         );
+        // A route, too, which any method may be asked of.
+        refused(
+            &format!("workflow two() -> Int {{ access {{ run: [desk] }} route get \"{path}\" as desk {{ key: K }} return 1 }}"),
+            "is the server's own in a program where people sign in",
+        );
         let alone = format!("use roles {{ desk }}\nworkflow {}", door(path));
         Program::parse(&alone).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     }

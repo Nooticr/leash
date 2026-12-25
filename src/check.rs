@@ -3135,7 +3135,8 @@ impl<'a> Checker<'a> {
                         .join("`, `")
                 ),
             };
-            if let Err(m) = crate::endpoint::route_path_ok(r) {
+            let own = crate::accounts::path_ok(self.f, &r.door.path);
+            if let Err(m) = crate::endpoint::route_path_ok(r).and(own) {
                 self.err(line, format!("{what}: {m}"));
                 continue;
             }

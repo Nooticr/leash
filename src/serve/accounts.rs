@@ -423,7 +423,7 @@ fn asked_back(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No
 
 /// `/accounts`: who is signed in where, a link for somebody, and an account
 /// taken away.
-pub(super) fn route(server: &Arc<Server>, req: &Request, rest: &[&str]) -> (u16, Value) {
+pub(super) fn route(server: &Arc<Server>, req: &Request, segments: &[&str]) -> (u16, Value) {
     let runs = std::path::Path::new(&server.runs);
     let file = &server.program.file;
     let sets: Vec<&str> = accounts::sets(file).map(|(e, _)| e.name.as_str()).collect();
@@ -440,9 +440,9 @@ pub(super) fn route(server: &Arc<Server>, req: &Request, rest: &[&str]) -> (u16,
             json!({"error": format!("no tools `{set}` here: {has}")}),
         )
     };
-    match (req.method.as_str(), rest) {
-        ("GET", []) => (200, json!({"accounts": listed(file, runs), "tools": sets})),
-        ("POST", [set]) => {
+    match (req.method.as_str(), segments) {
+        ("GET", ["accounts"]) => (200, json!({"accounts": listed(file, runs), "tools": sets})),
+        ("POST", ["accounts", set]) => {
             if !sets.contains(set) {
                 return none(set);
             }
@@ -478,20 +478,22 @@ pub(super) fn route(server: &Arc<Server>, req: &Request, rest: &[&str]) -> (u16,
                 ),
             }
         }
-        ("DELETE", [set, whose]) => match host_of(server).leaves(set, &decoded(whose), runs) {
-            Ok(None) => (
-                404,
-                json!({"error": "nobody of that name is signed in there"}),
-            ),
-            Ok(Some(told)) => {
-                look_at_data(server);
-                (
-                    200,
-                    json!({"set": set, "for": decoded(whose), "told": told}),
-                )
+        ("DELETE", ["accounts", set, whose]) => {
+            match host_of(server).leaves(set, &decoded(whose), runs) {
+                Ok(None) => (
+                    404,
+                    json!({"error": "nobody of that name is signed in there"}),
+                ),
+                Ok(Some(told)) => {
+                    look_at_data(server);
+                    (
+                        200,
+                        json!({"set": set, "for": decoded(whose), "told": told}),
+                    )
+                }
+                Err(why) => (500, json!({"error": why})),
             }
-            Err(why) => (500, json!({"error": why})),
-        },
+        }
         _ => (404, json!({"error": "no such route"})),
     }
 }

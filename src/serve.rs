@@ -4779,8 +4779,8 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
             }
             respond(&stream, status, &body)
         }
-        (_, ["accounts", rest @ ..]) if accounts::has(&server.program.file) => {
-            let (status, body) = accounts::route(server, &req, rest);
+        (_, ["accounts", ..]) if accounts::has(&server.program.file) => {
+            let (status, body) = accounts::route(server, &req, &segments);
             respond(&stream, status, &body)
         }
         (_, ["once", ..]) => {

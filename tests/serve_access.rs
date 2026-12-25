@@ -286,10 +286,11 @@ fn source(file: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap()
 }
 
-/// The modules `handle_request` hands a path to (`crate::<module>::route(`),
-/// found in its source and not listed here.
+/// The modules `handle_request` hands a path to (`crate::<module>::route(`,
+/// or `<module>::route(` for one of the server's own), found in its source
+/// and not listed here.
 fn route_modules() -> Vec<String> {
-    let re = regex::Regex::new(r"crate::(\w+)::route\(").unwrap();
+    let re = regex::Regex::new(r"\b(\w+)::route\(").unwrap();
     let mut out: Vec<String> = re
         .captures_iter(body_of(&source("serve.rs"), "handle_request"))
         .map(|c| c[1].to_string())
@@ -343,7 +344,13 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 fn tenant_routes() -> Vec<(String, String)> {
     let mut all = arms(body_of(&source("serve.rs"), "handle_request"), "x1");
     for m in route_modules() {
-        all.extend(arms(body_of(&source(&format!("{m}.rs")), "route"), "x1"));
+        // The server's own are in its folder, and may have a namesake beside.
+        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/serve/{m}.rs"));
+        let file = match own.is_file() {
+            true => format!("serve/{m}.rs"),
+            false => format!("{m}.rs"),
+        };
+        all.extend(arms(body_of(&source(&file), "route"), "x1"));
     }
     assert!(all.len() > 30, "too few routes read: {all:?}");
     for must in [
@@ -1218,9 +1225,12 @@ fn a_route_takes_no_path_of_the_servers() {
     words.sort();
     words.dedup();
     assert!(words.len() > 15, "{words:?}");
+    // One where people sign in to a service: a server has pages of its own
+    // for that, and only then.
+    let signs_in = "api calendar {\n  url: \"https://cal.example.com\"\n  oauth { account: per person  issuer: \"https://id.example.com\"  client: CAL_CLIENT  secret: CAL_SECRET }\n  tool events() -> Json reads get \"/events\" \"What is on.\"\n}\n";
     for w in words {
         let src = format!(
-            "use roles {{ owner, visitor }}\nworkflow w() -> Text {{\n  route get \"/{w}\" as visitor {{ open: yes }}\n  access {{ run: [owner, visitor] }}\n  return \"x\"\n}}\n"
+            "use roles {{ owner, visitor }}\n{signs_in}workflow w() -> Text {{\n  route get \"/{w}\" as visitor {{ open: yes }}\n  access {{ run: [owner, visitor] }}\n  return \"x\"\n}}\n"
         );
         let said = match leash::Program::parse(&src) {
             Ok(_) => panic!("`/{w}` is the server's, and a program may take it"),
