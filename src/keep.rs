@@ -399,6 +399,8 @@ pub enum Op {
         run: String,
         by: String,
         work: Value,
+        /// `anyway`: though somebody has it in hand.
+        anyway: bool,
     },
     /// `mark q f ...`: what an item is as work, changed; it is not taken.
     Mark {
@@ -672,7 +674,8 @@ impl Op {
                 all
             }
             Op::Escalate | Op::Terms => {
-                such(&|_, it| it["handoff"].is_object() || it["late"].is_object())
+                let lapses = |it: &Value| it["person"]["lasts"].is_u64();
+                such(&|_, it| it["handoff"].is_object() || it["late"].is_object() || lapses(it))
             }
             Op::Unsaid => such(&|_, it| it["unsaid"].is_array()),
             Op::Said { queue, id, .. } => item(queue, id),
@@ -1488,11 +1491,15 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             run,
             by,
             work,
+            anyway,
         } => {
             let Some(it) = items(m, queue).get_mut(id) else {
                 return Err(format!("`{queue}` has no item `{id}` to close"));
             };
-            its_own(it, queue, run, "close")?;
+            match *anyway && it["state"] == "taken" && it["person"].is_object() {
+                true => its_still(it, queue, run, "close")?,
+                false => its_own(it, queue, run, "close")?,
+            }
             set_work(it, work, now, run);
             let to = if *done { "done" } else { "blocked" };
             forgiven(it);
@@ -1892,9 +1899,18 @@ fn terms(it: &Value) -> Vec<(&'static str, u64)> {
     let stands = it["late"].is_object() && it["late"]["said"] != true;
     let due = it["due"].as_u64().filter(|_| stands);
     let due = due.map(|at| ("due", at));
+    // `release after 2h`: whoever has it, but where they laid it aside.
+    let p = &it["person"];
+    let has = it["state"] == "taken" && p["suspended"].is_null();
+    let until = p["lasts"].as_u64().filter(|_| has).map(|ms| {
+        let still = p["still"].as_u64().unwrap_or(0);
+        let since = p["at"].as_u64().unwrap_or(0);
+        ("release", since.saturating_add(ms).saturating_add(still))
+    });
+    let due = due.into_iter().chain(until);
     let h = &it["handoff"];
     if !h.is_object() || h["refused"].is_object() {
-        return due.into_iter().collect();
+        return due.collect();
     }
     let said = |what: &str| {
         let all = h["escalated"].as_array().into_iter().flatten();
@@ -1960,6 +1976,25 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
             let mut late = terms(it);
             late.retain(|(_, at)| *at <= now);
             for (what, at) in late {
+                if what == "release" {
+                    let holder = it["taken_by"].clone();
+                    if it["person"]["fresh"] == true {
+                        it["draft"] = Value::Null;
+                    }
+                    let had = it["person"]["lasts"].as_u64().unwrap_or(0);
+                    crate::people::let_go(it, "the engine", now);
+                    let line = format!(
+                        "not done {} after {} took it",
+                        crate::recorded::duration(had),
+                        holder.as_str().unwrap_or("")
+                    );
+                    log(it, now, "the engine", "released", &line);
+                    out.push(
+                        json!({"queue": q, "id": it["id"], "late": what, "from": holder,
+                        "message": line, "at": now}),
+                    );
+                    continue;
+                }
                 let words = match what {
                     "accept" => "not taken in time",
                     _ => "not done in time",
@@ -2201,6 +2236,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     KeepOp::Take { queue, .. } => (Some(queue), "takes"),
                     KeepOp::Close { queue, .. } => (Some(queue), "closes"),
                     KeepOp::Refuse { queue, .. } => (Some(queue), "refuses"),
+                    KeepOp::Move(m) => (m.queue(), "moves"),
                     KeepOp::Hand {
                         from: Some(queue), ..
                     } => (Some(queue), "closes, as handed,"),
@@ -2297,6 +2333,21 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         k.line,
                         format!("`{queue}.figures()`: no queue of that name"),
                     )),
+                    KeepOp::Move(m) => {
+                        let q = m.queue().and_then(|q| f.queue(q));
+                        if let Some(q) = q.filter(|q| q.people.is_empty()) {
+                            out.push((
+                                k.line,
+                                format!(
+                                    "`{}`: `{}` is worked by the program alone, and is in nobody's hands: a queue whose items people take says so, `queue {}: ... for {}`",
+                                    k.label(),
+                                    q.name,
+                                    q.name,
+                                    f.roles.first().map_or("clerk", String::as_str)
+                                ),
+                            ));
+                        }
+                    }
                     KeepOp::Mark { queue, .. } | KeepOp::Refuse { queue, .. } | KeepOp::Hand { queue, .. }
                         if f.queue(queue).is_none() =>
                     {
@@ -2749,6 +2800,14 @@ pub const FIGURE_FIELDS: [(&str, &str); 17] = [
 
 /// An escalation, in words.
 pub fn escalation_line(e: &Value) -> String {
+    if e["late"] == "release" {
+        return format!(
+            "given back: `{}` of `{}`, {}",
+            e["id"].as_str().unwrap_or(""),
+            e["queue"].as_str().unwrap_or(""),
+            e["message"].as_str().unwrap_or("")
+        );
+    }
     format!(
         "escalated: `{}` of `{}`, {} by {}, {}{}{}",
         e["id"].as_str().unwrap_or(""),

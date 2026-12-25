@@ -346,6 +346,13 @@ fn read(file: &File, from: &str, call: bool) -> Result<(Named, Named), String> {
     Ok((all, under))
 }
 
+/// As which of these roles somebody does a thing: the first that is theirs.
+pub fn role_of(file: &File, roles: &[String], who: &str) -> String {
+    let theirs = |r: &&String| file.people.is_some() && known(file, r, who).is_ok();
+    let first = roles.iter().find(theirs).or(roles.first());
+    first.cloned().unwrap_or_default()
+}
+
 /// Whether that name is one of the program's people, and of that role. The
 /// name as the list writes it.
 pub fn known(file: &File, role: &str, who: &str) -> Result<String, String> {

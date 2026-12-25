@@ -283,6 +283,7 @@ fn uses<'s>(f: &'s File, s: &'s Step) -> Vec<Use<'s>> {
             }),
             op => {
                 let (queues, writes): (Vec<&String>, bool) = match op {
+                    KeepOp::Move(m) => (m.queue().into_iter().collect(), true),
                     KeepOp::Put { queue, .. }
                     | KeepOp::Close { queue, .. }
                     | KeepOp::Mark { queue, .. }

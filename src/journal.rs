@@ -2683,6 +2683,39 @@ pub fn fmt_event(ev: &Value) -> String {
             s(&d["after"]),
             s(&d["to"])
         ),
+        "work.moved" => format!(
+            "{}{}{}{}",
+            s(&d["what"]),
+            match d["to"].as_str() {
+                Some(to) => format!(" to {to}"),
+                None => String::new(),
+            },
+            match d["moved"] == true {
+                true => "",
+                false => ": it was not there to be moved",
+            },
+            match d["reason"].as_str() {
+                Some(why) => format!(" ({})", short(&json!(why), 60)),
+                None => String::new(),
+            }
+        ),
+        "ask.moved" if d["step"] == true => format!(
+            "passed on by the program: {} to answer now",
+            match d["only"].as_array().is_some_and(|o| !o.is_empty()) {
+                true => format!("{}'s, as {},", list(&d["only"]), s(&d["to"])),
+                false => format!("{}'s", s(&d["to"])),
+            }
+        ),
+        "ask.passed" if d["step"] == true => {
+            format!(
+                "passed on by the program: in the hands of {} now",
+                s(&d["to"])
+            )
+        }
+        "ask.begun" if d["again"] == true => {
+            format!("{} is to begin again, from the start", s(&d["who"]))
+        }
+        "ask.released" if d["step"] == true => "given back by the program: to all it is for".into(),
         "ask.moved" => format!(
             "no answer after {}: {} to answer now{}",
             s(&d["after"]),

@@ -157,7 +157,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 176] = [
+pub const EVENT_KINDS: [&str; 177] = [
     "tool.resent",
     "run.shown",
     "run.looked",
@@ -242,6 +242,7 @@ pub const EVENT_KINDS: [&str; 176] = [
     "ask.timeout",
     "ask.escalated",
     "ask.moved",
+    "work.moved",
     "ask.reached",
     "ask.claimed",
     "ask.begun",
@@ -3916,6 +3917,9 @@ impl<'a> Checker<'a> {
                     {
                         out.insert(bind.clone());
                     }
+                    if let crate::ast::KeepOp::Move(m) = &k.op {
+                        out.extend(m.bind.clone());
+                    }
                 }
                 Step::Let(name, ..) => {
                     out.insert(name.clone());
@@ -7281,6 +7285,12 @@ impl<'a> Checker<'a> {
                                 self.bind(scopes, b, k.line);
                             }
                         }
+                        KeepOp::Move(m) => {
+                            self.moves_work(m, k, scopes);
+                            if let Some(b) = &m.bind {
+                                self.bind(scopes, b, k.line);
+                            }
+                        }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
                         KeepOp::Recall { read, bind } => {
                             self.recalled(read, scopes);
@@ -9372,6 +9382,61 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// `pass fine to manager`: whom it goes to is a role, or is worked out.
+    fn moves_work(&mut self, m: &crate::ast::Moves, k: &Keep, scopes: &mut Vec<HashSet<String>>) {
+        use crate::ast::MoveTo;
+        let label = k.label();
+        let known = |scopes: &[HashSet<String>], w: &str| scopes.iter().any(|s| s.contains(w));
+        let role = m.to.as_ref().and_then(|t| t.role(&self.f.roles));
+        match &m.to {
+            Some(MoveTo::One(Expr::Var(w))) if role.is_some() => {
+                if known(scopes, w) {
+                    self.err(
+                        k.line,
+                        format!("`{label} to {w}`: `{w}` is a role, and a name here too: the person it holds is `\"{{{w}}}\"`"),
+                    );
+                }
+            }
+            Some(MoveTo::One(Expr::Var(w)))
+                if !known(scopes, w)
+                    && self.f.texts.iter().all(|t| t.name != *w)
+                    && !self.f.context.contains(w) =>
+            {
+                let hint = near(w, self.f.roles.iter().map(String::as_str));
+                self.err(
+                    k.line,
+                    format!("`{label} to {w}`: there is no role `{w}`{hint}, and nothing here is called so: a person is named by a text, `to \"{w}\"`"),
+                );
+                return;
+            }
+            Some(MoveTo::Role(r, _)) => self.role(r, k.line),
+            _ => {}
+        }
+        if let (Some((r, people)), Some(q)) = (role, m.queue().and_then(|q| self.f.queue(q))) {
+            if !people.is_empty() {
+                self.err(
+                    k.line,
+                    format!("`{label} ... to {r}(...)`: an item goes to one person, `to \"ana\"`, or to a role of `{}` for any of them to take, `to {r}`", q.name),
+                );
+            } else if !q.people.is_empty() && !q.people.iter().any(|x| x == r) {
+                self.err(
+                    k.line,
+                    format!(
+                        "`{label} ... to {r}`: `{}` is for {}",
+                        q.name,
+                        q.people.join(", ")
+                    ),
+                );
+            }
+        }
+        for e in m.exprs() {
+            if matches!((&m.to, role), (Some(MoveTo::One(to)), Some(_)) if std::ptr::eq(to, e)) {
+                continue;
+            }
+            self.names(e, scopes, &mut vec![], k.line);
         }
     }
 

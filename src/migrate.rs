@@ -1204,7 +1204,7 @@ pub fn prove(
             | "queue.looked" | "queue.marked" | "queue.handed" | "queue.refused"
             | "queue.counted" | "memory.recalled" | "memory.read" | "memory.written"
             | "memory.forgotten" | "rule.proposed" | "run.shown" | "run.looked" | "run.stopped"
-            | "runs.stopped" | "run.spoken" | "metric.posted" | "signal.emitted"
+            | "runs.stopped" | "work.moved" | "run.spoken" | "metric.posted" | "signal.emitted"
             | "signal.received" | "signal.timeout" | "follow.done" | "watch.done"
             | "undo.ready" | "branch.stopped"
                 if d["def"].is_u64() =>

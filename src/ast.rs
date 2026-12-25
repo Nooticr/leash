@@ -949,6 +949,7 @@ impl Step {
                     out.extend(reason.iter_mut());
                 }
                 KeepOp::StopEvery { reason, .. } => out.extend(reason.iter_mut()),
+                KeepOp::Move(m) => out.extend(m.exprs_mut()),
                 KeepOp::Tell { which, text, .. } => out.extend([which, text]),
                 KeepOp::Take { .. } | KeepOp::Count { .. } => {}
             },
@@ -1971,6 +1972,9 @@ pub struct QueueDecl {
     pub seen: Vec<String>,
     /// `begin at once`: whoever takes an item is at it from then on.
     pub at_once: bool,
+    /// `release after 2h`: whoever has had an item in hand for so long has
+    /// it no more.
+    pub release: Option<Lapse>,
     pub line: usize,
 }
 
@@ -2181,7 +2185,12 @@ pub enum KeepOp {
         done: bool,
         reason: Option<Expr>,
         work: Box<Work>,
+        /// `anyway`: though somebody has it in hand.
+        anyway: bool,
     },
+    /// `release fine "the case has changed"`, `pass fixes f to "ben"`: the
+    /// program moves work that people have.
+    Move(Box<Moves>),
     /// `mark fixes f stage "waiting for approval" next "ask finance"`: what
     /// an open item is as work changes, and it is not taken.
     Mark {
@@ -2283,6 +2292,123 @@ pub enum KeepOp {
     },
 }
 
+/// What the program does with work that is in somebody's hands, or is put to
+/// them: a question that is open beside the step, or an item of a queue.
+#[derive(Debug, Clone)]
+pub struct Moves {
+    pub how: Moving,
+    pub of: Moved,
+    pub to: Option<MoveTo>,
+    /// As it was at first: with no draft of whoever had it.
+    pub fresh: bool,
+    pub reason: Option<Expr>,
+    /// Whether it was there to be moved.
+    pub bind: Option<String>,
+    /// The questions it may be, by the number of their step, and how many
+    /// loops each shares with this one (`moves::aim`).
+    pub aims: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Moving {
+    /// Back to all it is for.
+    Release,
+    /// To somebody else.
+    Pass,
+    /// Whoever has it begins it again, from the start.
+    Restart,
+}
+
+impl Moving {
+    pub const ALL: [(&'static str, Moving); 3] = [
+        ("release", Moving::Release),
+        ("pass", Moving::Pass),
+        ("restart", Moving::Restart),
+    ];
+    pub fn word(self) -> &'static str {
+        let own = Moving::ALL.iter().find(|(_, m)| *m == self);
+        own.expect("each has its word").0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Moved {
+    /// The question that gives this name.
+    Ask(String),
+    Item {
+        queue: String,
+        item: Expr,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum MoveTo {
+    /// Somebody of whom it is for; or, where it is a word and the program
+    /// has a role called so, that role.
+    One(Expr),
+    /// `manager(case.lead)`.
+    Role(String, Vec<AskedOf>),
+}
+
+impl MoveTo {
+    /// The role it goes to, and who of it: none where it goes to a person.
+    pub fn role<'a>(&'a self, roles: &[String]) -> Option<(&'a str, &'a [AskedOf])> {
+        match self {
+            MoveTo::Role(role, people) => Some((role, people)),
+            MoveTo::One(Expr::Var(w)) if roles.contains(w) => Some((w, &[])),
+            MoveTo::One(_) => None,
+        }
+    }
+}
+
+impl Moves {
+    pub fn exprs(&self) -> Vec<&Expr> {
+        let mut out: Vec<&Expr> = vec![];
+        if let Moved::Item { item, .. } = &self.of {
+            out.push(item);
+        }
+        match &self.to {
+            Some(MoveTo::One(e)) => out.push(e),
+            Some(MoveTo::Role(_, people)) => {
+                out.extend(people.iter().filter_map(|p| p.who.as_ref()))
+            }
+            None => {}
+        }
+        out.extend(&self.reason);
+        out
+    }
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out: Vec<&mut Expr> = vec![];
+        if let Moved::Item { item, .. } = &mut self.of {
+            out.push(item);
+        }
+        match &mut self.to {
+            Some(MoveTo::One(e)) => out.push(e),
+            Some(MoveTo::Role(_, people)) => {
+                out.extend(people.iter_mut().filter_map(|p| p.who.as_mut()))
+            }
+            None => {}
+        }
+        out.extend(&mut self.reason);
+        out
+    }
+    /// The queue, where it is an item of one.
+    pub fn queue(&self) -> Option<&String> {
+        match &self.of {
+            Moved::Item { queue, .. } => Some(queue),
+            Moved::Ask(_) => None,
+        }
+    }
+    /// `release fine`, `pass fixes`.
+    pub fn said(&self) -> String {
+        let of = match &self.of {
+            Moved::Item { queue, .. } => queue,
+            Moved::Ask(name) => name,
+        };
+        format!("{} {of}", self.how.word())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Keep {
     pub op: KeepOp,
@@ -2324,6 +2450,9 @@ impl Keep {
     }
     /// Whether it speaks of runs, and needs no board to do so.
     pub fn of_runs(&self) -> bool {
+        if let KeepOp::Move(m) = &self.op {
+            return matches!(m.of, Moved::Ask(_));
+        }
         matches!(
             self.op,
             KeepOp::Show { .. }
@@ -2354,6 +2483,7 @@ impl Keep {
             KeepOp::Stand { .. } => "run.looked",
             KeepOp::Stop { .. } => "run.stopped",
             KeepOp::StopEvery { .. } => "runs.stopped",
+            KeepOp::Move(_) => "work.moved",
             KeepOp::Tell { .. } => "run.spoken",
         }
     }
@@ -2385,6 +2515,7 @@ impl Keep {
             KeepOp::Stand { workflow, .. } => format!("status {workflow}"),
             KeepOp::Stop { workflow, .. } => format!("cancel {workflow}"),
             KeepOp::StopEvery { workflow, .. } => format!("cancel every {workflow}"),
+            KeepOp::Move(m) => m.said(),
             KeepOp::Tell { workflow, .. } => format!("tell {workflow}"),
         }
     }
@@ -2410,6 +2541,7 @@ impl Keep {
             KeepOp::Stand { .. } => "reads how another run stands",
             KeepOp::Stop { .. } => "tells another run to stop",
             KeepOp::StopEvery { .. } => "tells every run of a workflow to stop",
+            KeepOp::Move(_) => "moves work that people have in hand, or are asked for",
             KeepOp::Tell { .. } => "says something to the agents of another run",
         }
     }
@@ -3623,7 +3755,7 @@ pub struct AskStep {
     pub moves: Vec<AskMove>,
     /// `release after 2h`: whoever took it and has not answered so long after
     /// has it no more.
-    pub release: Option<String>,
+    pub release: Option<Lapse>,
     /// `suspend up to 5d`: whoever has it may have its time stand still, for
     /// no longer than that in all.
     pub suspend: Option<String>,
@@ -3652,12 +3784,22 @@ pub fn named_in(whom: &Whom) -> impl Iterator<Item = (&str, &AskedOf)> {
         .flat_map(|(role, people)| people.iter().map(move |p| (role.as_str(), p)))
 }
 
+/// `release after 2h`, `release fresh after 2h`: how long somebody may have
+/// work in hand, and whether what they wrote goes with it.
+#[derive(Debug, Clone)]
+pub struct Lapse {
+    pub after: String,
+    pub fresh: bool,
+}
+
 /// `pass to manager(case.lead) after 1d`, in a question.
 #[derive(Debug, Clone)]
 pub struct AskMove {
     pub role: String,
     pub people: Vec<AskedOf>,
     pub after: String,
+    /// `pass to manager fresh after 1d`: with no draft of whoever had it.
+    pub fresh: bool,
 }
 
 impl AskStep {

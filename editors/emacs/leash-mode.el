@@ -205,6 +205,7 @@ punctuation."
     "cascade" "trial" "webhook" "sample" "best" "picks" "trusted" "snapshot" "unsure" "with" "quota"
     "goal" "prompt" "mark" "hand" "refuse" "helped" "seen" "suspend" "priority" "due" "assign" "stage"
     "evidence" "comment" "received" "guards" "holds" "kept" "show" "shows" "tell" "recall" "remember" "forget"
+    "release" "pass" "restart" "away" "anyway"
     "moderation" "injection_scan" "web_search" "sandbox" "delegates" "makes")
   "The other keywords.  Leash keywords are keywords by their place.")
 

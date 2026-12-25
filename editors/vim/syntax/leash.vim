@@ -78,6 +78,10 @@ syn match   leashKeyword     "\<kept\>\ze\s\+\d"
 syn match   leashKeyword     "\%(\<on\s\+\)\@<=change\>\ze\s\+\w"
 syn match   leashKeyword     "^\s*\zsfork\>\ze\s\+\%(before\|with\|failed\)\>"
 syn match   leashKeyword     "^\s*\zs\%(shows\?\|tell\|recall\|remember\|forget\)\>\ze\s\+[^=[:space:]]"
+" `release fine`, `pass fine to "ben" fresh`, `restart jobs j`, `away ana cover ben`.
+syn match   leashKeyword     "^\s*\zs\%(release\|pass\|restart\|away\|back\)\>\ze\s\+[^=:([:space:]]"
+syn match   leashKeyword     "\<\%(cover\|fresh\)\>\ze\s\+\%(\k\|\"\)"
+syn match   leashKeyword     "\<anyway\>"
 syn keyword leashKeyword     moderation injection_scan web_search sandbox delegates makes
 " A resource's address; elsewhere `resource` is a name like any other.
 syn match   leashKeyword     "\<resource\>\ze\s*\""

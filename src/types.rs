@@ -7494,6 +7494,33 @@ impl<'a> Typer<'a> {
                             bind(scopes, n, Some(Type::Bool), None);
                         }
                     }
+                    KeepOp::Move(m) => {
+                        if let crate::ast::Moved::Item { queue, item } = &m.of {
+                            if let Some(q) = self.f.queue(queue) {
+                                self.item_fits(q, item, scopes, k.line, &k.label());
+                            }
+                        }
+                        let whole = m.to.as_ref().and_then(|t| t.role(&self.f.roles));
+                        match (&m.to, whole) {
+                            (Some(crate::ast::MoveTo::One(e)), None) => {
+                                let got = self.expr(e, scopes, &mut vec![], k.line);
+                                self.fits(&got, &Type::Text, k.line, "whom it is passed on to");
+                            }
+                            (_, Some((role, people))) => {
+                                for p in people {
+                                    self.asked_of(role, p, scopes, k.line);
+                                }
+                            }
+                            _ => {}
+                        }
+                        if let Some(r) = &m.reason {
+                            let got = self.expr(r, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "why it is moved");
+                        }
+                        if let Some(n) = &m.bind {
+                            bind(scopes, n, Some(Type::Bool), None);
+                        }
+                    }
                     KeepOp::StopEvery {
                         reason, bind: name, ..
                     } => {

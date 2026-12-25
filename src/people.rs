@@ -307,8 +307,15 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
                 if ask["data"]["backup"].is_string() {
                     ask["data"]["backup"] = json!("");
                 }
-                moved += 1;
+                // By the program, whatever the times of the question are.
+                moved += u64::from(d["step"] != true);
                 held = theirs(ask, at);
+                if d["fresh"] == true {
+                    draft = Value::Null;
+                }
+                if let Some(words) = d["note"].as_str() {
+                    said.push(json!({"by": "", "who": PROGRAM, "at": at, "note": words}));
+                }
                 continue;
             }
             _ if d["n"] != n => continue,
@@ -357,9 +364,21 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
                     held["begun"] = json!(at);
                 }
             }
+            // By the program: from the start, and their time with it.
+            "ask.begun" if d["again"] == true => {
+                held["at"] = json!(at);
+                held["still"] = json!(0);
+                held["begun"] = match at_once {
+                    true => json!(at),
+                    false => Value::Null,
+                };
+            }
             "ask.begun" => held["begun"] = json!(at),
             "ask.passed" => {
                 held = json!({"by": d["by"], "who": d["to"], "from": d["who"], "at": at});
+                if d["step"] == true {
+                    held["from"] = json!(PROGRAM);
+                }
                 if at_once {
                     held["begun"] = json!(at);
                 }
@@ -381,7 +400,10 @@ pub fn in_hand(hands: &HashMap<&str, Vec<&Value>>, ask: &mut Value) {
             _ => {}
         }
         if let Some(words) = d["note"].as_str() {
-            said.push(json!({"by": d["by"], "who": d["who"], "at": at, "note": words}));
+            said.push(match d["step"] == true {
+                true => json!({"by": "", "who": PROGRAM, "at": at, "note": words}),
+                false => json!({"by": d["by"], "who": d["who"], "at": at, "note": words}),
+            });
         }
     }
     let d = &mut ask["data"];
@@ -426,6 +448,9 @@ fn no_clock(d: &Value) -> bool {
     let clocks = ["timeout_ms", "backup", "moves", "release", "suspend"];
     d["timeout"].is_null() && clocks.iter().all(|k| c[*k].is_null())
 }
+
+/// Who noted what the program itself says on a question it moves.
+const PROGRAM: &str = "the program";
 
 /// `access { pass: [holder, manager] }`: whoever has it in hand.
 pub const HOLDER: &str = "holder";
@@ -975,11 +1000,234 @@ pub struct OnItem {
     pub fresh: bool,
     /// The queue says `begin at once`: whoever has it is at it.
     pub at_once: bool,
+    /// `release after 2h`: for how long they have it, and whether their
+    /// draft goes with it.
+    pub lapse: Option<(u64, bool)>,
+    /// The run that does it: the program itself, and no person.
+    pub run: String,
+    /// It is passed to a role, and to nobody in particular.
+    pub whole: bool,
+}
+
+/// How long somebody may have an item of that queue in hand.
+pub fn lapse(q: &crate::ast::QueueDecl) -> Option<(u64, bool)> {
+    let l = q.release.as_ref()?;
+    let ms = u64::try_from(crate::expr::duration_ms(&l.after)?).ok()?;
+    Some((ms, l.fresh))
 }
 
 pub const ON_ITEM: [&str; 10] = [
     "take", "begin", "pass", "release", "close", "note", "draft", "share", "suspend", "resume",
 ];
+
+/// Whose an item is from now on.
+fn in_hands(p: &OnItem, who: &str, now: u64) -> Value {
+    let mut out = json!({"by": p.role, "who": who, "at": now});
+    if p.at_once {
+        out["begun"] = json!(now);
+    }
+    if let Some((ms, fresh)) = p.lapse {
+        out["lasts"] = json!(ms);
+        if fresh {
+            out["fresh"] = json!(true);
+        }
+    }
+    out
+}
+
+/// An item given back, by a person, by time or by the program: nobody's, and
+/// to be done by whoever it is for.
+pub(crate) fn let_go(it: &mut Value, who: &str, now: u64) -> &'static str {
+    let holder = it["taken_by"].as_str().unwrap_or("").to_string();
+    if one_name(it["assignee"].as_str().unwrap_or(""), &holder) {
+        it["assignee"] = json!("");
+    }
+    crate::keep::taken_away(it, who, now);
+    crate::keep::forgiven(it);
+    crate::keep::given_back(it, now)
+}
+
+/// The program itself moves an item that somebody has, or that is theirs to
+/// take: `release`, `pass`, `restart`. `moved`: whether there was anything
+/// to move.
+fn by_program(
+    it: &mut Value,
+    p: &OnItem,
+    away: &[crate::away::Mark],
+    full: Option<String>,
+    now: u64,
+) -> Result<Value, String> {
+    use crate::keep::{closed, forgiven, history, log};
+    let state = |it: &Value| it["state"].as_str().unwrap_or("").to_string();
+    let answer =
+        |it: &Value, moved: bool| Ok(json!({"id": p.id, "state": state(it), "moved": moved}));
+    if closed(it) {
+        return answer(it, false);
+    }
+    let taken = it["state"] == "taken";
+    if taken && !it["person"].is_object() {
+        return Err(format!(
+            "item `{}` of `{}` is at work in a run ({}), and in nobody's hands: a run lets go of what it took with `defer` or `add`, or closes it",
+            p.id,
+            p.queue,
+            it["taken_by"].as_str().unwrap_or("")
+        ));
+    }
+    let holder = match taken {
+        true => it["taken_by"].as_str().unwrap_or("").to_string(),
+        false => String::new(),
+    };
+    let assigned = it["assignee"].as_str().unwrap_or("").to_string();
+    let had_draft = !it["draft"].is_null();
+    // Whoever stands in for one who is away, or anyone.
+    let to = match p.whole {
+        true => p.to.clone(),
+        false => whose_now(away, &p.to),
+    };
+    match p.what.as_str() {
+        "restart" => {
+            if !taken && !had_draft {
+                return answer(it, false);
+            }
+            it["draft"] = Value::Null;
+            if taken {
+                let with = it["person"]["with"].clone();
+                it["person"] = in_hands(p, &holder, now);
+                if with.is_array() {
+                    it["person"]["with"] = with;
+                }
+            }
+            history(it, now, &p.run, "begun again", &p.note);
+        }
+        "pass" if !p.whole && !to.is_empty() => {
+            if one_name(&holder, &to) && taken {
+                return answer(it, false);
+            }
+            let laid = it["person"]["suspended"].is_u64();
+            if let (Some(full), true) = (full, !taken || laid) {
+                return Err(full);
+            }
+            if p.fresh {
+                it["draft"] = Value::Null;
+            }
+            if !taken {
+                crate::keep::taken_early(it);
+            }
+            forgiven(it);
+            it["assignee"] = json!(to);
+            it["state"] = json!("taken");
+            it["taken_by"] = json!(to);
+            it["by"] = json!(to);
+            it["until"] = Value::Null;
+            it["person"] = in_hands(p, &to, now);
+            it["person"]["from"] = json!(PROGRAM);
+            let line = match p.note.is_empty() {
+                true => format!("to {to}"),
+                false => format!("to {to}: {}", p.note),
+            };
+            history(it, now, &p.run, "passed on", &line);
+            if it["handoff"].is_object() && it["handoff"]["accepted_at"].is_null() {
+                it["handoff"]["accepted_at"] = json!(now);
+                history(it, now, &p.run, "accepted", &to);
+            }
+        }
+        // Given back; and to a role, for any of them to take.
+        _ => {
+            let there = taken || !assigned.is_empty() && !one_name(&assigned, &to);
+            if !there && !(p.fresh && had_draft) && !(p.whole && assigned != to) {
+                return answer(it, false);
+            }
+            if p.fresh {
+                it["draft"] = Value::Null;
+            }
+            if taken {
+                let_go(it, &p.run, now);
+            }
+            it["assignee"] = json!(to);
+            let event = match to.is_empty() {
+                true => "released",
+                false => "passed on",
+            };
+            let line = match to.is_empty() {
+                true => p.note.clone(),
+                false if p.note.is_empty() => format!("to {to}"),
+                false => format!("to {to}: {}", p.note),
+            };
+            log(it, now, &p.run, event, &line);
+        }
+    }
+    it["updated"] = json!(now);
+    answer(it, true)
+}
+
+/// What the program does with a question that is open: the event it is
+/// recorded as, or none where there is nothing to move. `to`: the role it
+/// goes to, or empty, and the names.
+pub fn moved_by(
+    file: &File,
+    ask: &Value,
+    m: &crate::ast::Moves,
+    to: Option<&(String, Vec<String>)>,
+    now: u64,
+) -> Result<Option<(&'static str, Value)>, String> {
+    use crate::ast::Moving;
+    let d = &ask["data"];
+    let held = d["claimed"]["who"].as_str().unwrap_or("");
+    let mut data =
+        json!({"id": d["id"], "n": d["n"], "by": "", "who": "", "at": now, "step": true});
+    if m.fresh || m.how == Moving::Restart {
+        data["fresh"] = json!(true);
+    }
+    let roles = d["roles"].as_array().into_iter().flatten();
+    let mut roles: Vec<&str> = roles.filter_map(Value::as_str).collect();
+    let drafted = d["draft"].is_object();
+    match (m.how, to) {
+        (Moving::Restart, _) if !held.is_empty() => {
+            data["by"] = d["claimed"]["by"].clone();
+            data["who"] = json!(held);
+            data["again"] = json!(true);
+            Ok(Some(("ask.begun", data)))
+        }
+        (Moving::Pass, Some((role, only))) if !role.is_empty() => {
+            crate::staff::somebody(file, &[role], &json!({ "only": only }))?;
+            data["to"] = json!(role);
+            data["only"] = json!(only);
+            data["from"] = d["roles"].clone();
+            if !held.is_empty() {
+                data["held"] = json!(held);
+            }
+            Ok(Some(("ask.moved", data)))
+        }
+        (Moving::Pass, Some((_, who))) => {
+            roles.extend(entitled(d).unwrap_or_default());
+            let to = handed_to(Some(file), &roles, "pass", who.first().map_or("", |w| w))?;
+            if one_name(held, &to) {
+                return Ok(None);
+            }
+            let roles: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+            let role = crate::staff::role_of(file, &roles, &to);
+            let not = json!({"not": d["context"]["people"]["not"]});
+            is_for(&not, &Person::new(&role, Some(&to)), None)?;
+            data["by"] = json!(role);
+            data["who"] = json!(held);
+            data["to"] = json!(to);
+            Ok(Some(("ask.passed", data)))
+        }
+        (how, _) => {
+            let one = how == Moving::Release && the_one(d).is_some();
+            if held.is_empty() && !one && !(drafted && data["fresh"] == true) {
+                return Ok(None);
+            }
+            if one {
+                data["open"] = json!(true);
+            }
+            if !held.is_empty() {
+                data["from"] = json!(held);
+            }
+            Ok(Some(("ask.released", data)))
+        }
+    }
+}
 
 /// `Op::Person`, carried out on the board.
 pub(crate) fn on_item(
@@ -987,10 +1235,7 @@ pub(crate) fn on_item(
     p: &OnItem,
     now: u64,
 ) -> Result<Value, String> {
-    use crate::keep::{
-        closed, forgiven, given_back, history, items, log, now_closed, set_work, taken_away,
-        taken_early,
-    };
+    use crate::keep::{closed, forgiven, history, items, log, now_closed, set_work, taken_early};
     let (queue, id, who) = (p.queue.as_str(), p.id.as_str(), p.who.as_str());
     let away = crate::away::on_board(m, now);
     let all = items(m, queue);
@@ -1001,8 +1246,14 @@ pub(crate) fn on_item(
         )
     });
     let Some(it) = all.get_mut(id) else {
-        return Err(format!("`{queue}` has no item `{id}`"));
+        return match p.run.is_empty() {
+            true => Err(format!("`{queue}` has no item `{id}`")),
+            false => Ok(json!({"id": id, "state": "none", "moved": false})),
+        };
     };
+    if !p.run.is_empty() {
+        return by_program(it, p, &away, full, now);
+    }
     let taken = it["state"] == "taken";
     let holder = it["taken_by"].as_str().unwrap_or("").to_string();
     let by_a_run = taken && !it["person"].is_object();
@@ -1139,11 +1390,11 @@ pub(crate) fn on_item(
             it["taken_by"] = json!(to);
             it["by"] = json!(to);
             it["until"] = Value::Null;
-            it["person"] = json!({"by": p.role, "who": to, "at": now});
+            it["person"] = in_hands(p, to, now);
             if to != who {
                 it["person"]["from"] = json!(who);
             }
-            if p.what == "begin" || p.at_once {
+            if p.what == "begin" {
                 it["person"]["begun"] = json!(now);
             }
             if p.what == "draft" {
@@ -1178,12 +1429,7 @@ pub(crate) fn on_item(
                     it["state"].as_str().unwrap_or("")
                 ));
             }
-            if one_name(it["assignee"].as_str().unwrap_or(""), &holder) {
-                it["assignee"] = json!("");
-            }
-            taken_away(it, who, now);
-            forgiven(it);
-            let state = given_back(it, now);
+            let state = let_go(it, who, now);
             log(it, now, who, "released", &p.note);
             Ok(json!({"id": id, "state": state}))
         }

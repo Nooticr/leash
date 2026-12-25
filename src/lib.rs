@@ -92,6 +92,7 @@ pub mod members;
 pub mod memory;
 pub mod migrate;
 pub mod money;
+pub mod moves;
 pub mod names;
 pub mod narrow;
 pub mod nats;
@@ -316,6 +317,10 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
     staff::of_the_case(file);
     if errs.is_empty() {
         errs = check::check(file);
+    }
+    // Which question each `release`, `pass` and `restart` is of.
+    if errs.is_empty() {
+        errs = moves::aim(file);
     }
     // Types are worked out on a program whose names all resolve. They say
     // which `fn` each method call is a call of: after them, none is left

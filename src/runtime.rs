@@ -27,6 +27,7 @@ mod kept;
 mod learn;
 mod lent;
 mod looks;
+mod moves;
 mod nap;
 pub(crate) use nap::spelled;
 mod notes;
@@ -1667,14 +1668,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 ByTime::Pass(i) => {
                     let m = &context["moves"][i];
-                    let said = json!({"id": id, "to": m["to"], "only": m["only"], "after": m["after"],
+                    let mut said = json!({"id": id, "to": m["to"], "only": m["only"], "after": m["after"],
                         "from": d["roles"], "held": had});
+                    if m["fresh"] == true {
+                        said["fresh"] = json!(true);
+                    }
                     let key = key_of(&[id, "pass", &i.to_string()]);
                     self.emit_new(&of("addr"), &of("path"), "ask.moved", key, said);
                 }
                 ByTime::Release => {
-                    let said = json!({"id": id, "n": d["n"], "by": "", "who": "", "at": at,
+                    let mut said = json!({"id": id, "n": d["n"], "by": "", "who": "", "at": at,
                         "after": context["release"], "from": had});
+                    if context["release_fresh"] == true {
+                        said["fresh"] = json!(true);
+                    }
                     let key = key_of(&[id, "release", &d["claimed"]["at"].to_string()]);
                     self.emit_new(&of("addr"), &of("path"), "ask.released", key, said);
                 }
@@ -3185,6 +3192,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let a = format!("{addr}.{}{idx}", k.num);
         let p = format!("{path}/{}{idx}", k.label().replace(' ', "_"));
         let event = k.event();
+        if let (KeepOp::Move(m), Some(ev)) = (&k.op, self.journal.recorded(&a, event, 0)) {
+            if let Some(b) = &m.bind {
+                self.bind(b, json!(ev["data"]["moved"] == true));
+            }
+            return Ok(());
+        }
+        if let (KeepOp::Move(m), true) = (&k.op, k.of_runs()) {
+            self.stop_here()?;
+            return self.move_question(k, m, addr, idx, (&a, &p));
+        }
         if k.of_runs() {
             return self.of_runs(k, &a, &p);
         }
@@ -3231,6 +3248,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let key = format!("{}:{a}", self.run_id);
         let fail = |m: String| Stop::Failed(format!("`{}`: {m}", k.label()));
         match &k.op {
+            KeepOp::Move(m) => self.move_item(k, m, &key, (&a, &p))?,
             KeepOp::Note {
                 set,
                 name,
@@ -3396,6 +3414,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 done,
                 reason,
                 work,
+                anyway,
             } => {
                 let q = self.file.queue(queue).expect("checked at compile time");
                 let (id, _) = self.item(q, item).map_err(&fail)?;
@@ -3409,6 +3428,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     run: self.run_id.clone(),
                     by: self.kept_wf.clone(),
                     work: work_v.clone(),
+                    anyway: *anyway,
                 };
                 let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(&fail)?;
                 let mut data = json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def});
@@ -15875,7 +15895,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         for m in &s.moves {
             let whose = self.asked_of(&m.role, &m.people).map_err(whom)?;
-            let one = json!({"to": m.role, "after": m.after, "only": whose["only"]});
+            let mut one = json!({"to": m.role, "after": m.after, "only": whose["only"]});
+            if m.fresh {
+                one["fresh"] = json!(true);
+            }
             match context["moves"].as_array_mut() {
                 Some(all) => all.push(one),
                 None => context["moves"] = json!([one]),
@@ -15889,10 +15912,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let roles: Vec<&str> = s.asked().map(|(r, _)| r).collect();
             crate::staff::somebody(self.file, &roles, &context["people"]).map_err(whom)?;
         }
-        for (k, long) in [("release", &s.release), ("suspend", &s.suspend)] {
-            if let Some(long) = long {
-                context[k] = json!(long);
+        if let Some(l) = &s.release {
+            context["release"] = json!(l.after);
+            if l.fresh {
+                context["release_fresh"] = json!(true);
             }
+        }
+        if let Some(long) = &s.suspend {
+            context["suspend"] = json!(long);
         }
         if !s.press.is_empty() {
             for (k, v) in self.pressing(&s.press)? {

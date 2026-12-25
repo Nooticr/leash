@@ -2988,6 +2988,33 @@ impl<'f> Taint<'f> {
                 }
             }
             KeepOp::Close { .. } | KeepOp::Mark { .. } => self.work_texts(k),
+            KeepOp::Move(m) => {
+                for e in m.exprs() {
+                    self.ev(e, &mut vec![]);
+                }
+                let to: Vec<&Expr> = match &m.to {
+                    Some(crate::ast::MoveTo::One(e)) => vec![e],
+                    Some(crate::ast::MoveTo::Role(_, people)) => {
+                        people.iter().filter_map(|p| p.who.as_ref()).collect()
+                    }
+                    None => vec![],
+                };
+                for e in to {
+                    let v = self.ev(e, &mut vec![]);
+                    if let Some(o) = self.whole(&v).origin() {
+                        self.err(
+                            k.line,
+                            format!(
+                                "`{}`: whom it is passed on to is named by untrusted text ({o}), and text someone outside the program wrote must not choose who decides: pick the name among the program's own, or say why it is safe with `.vouch(\"...\")`",
+                                k.label()
+                            ),
+                        );
+                    }
+                }
+                if let Some(b) = &m.bind {
+                    self.bind(b, V::clean(Some(Type::Bool)));
+                }
+            }
             KeepOp::Refuse { .. } | KeepOp::Propose { .. } => {}
         }
     }

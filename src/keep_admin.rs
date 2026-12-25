@@ -562,6 +562,8 @@ pub fn act_at(
             outside: !q.people.iter().any(|r| r == hand.role),
             fresh: hand.fresh,
             at_once: q.at_once,
+            lapse: crate::people::lapse(q),
+            ..Default::default()
         })
     } else {
         let who = match who {

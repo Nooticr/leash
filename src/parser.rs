@@ -2066,7 +2066,7 @@ impl<'s> Parser<'s> {
         // them; `at most 3 taken`; `evidence Receipt`. In any order.
         let (mut owner, mut helpers, mut wip, mut evidence) = (None, vec![], None, None);
         let (mut tries, mut people, mut seen) = (None, vec![], vec![]);
-        let mut at_once = false;
+        let (mut at_once, mut release) = (false, None);
         loop {
             if self.is_kw("owned") && owner.is_none() {
                 self.bump();
@@ -2120,6 +2120,8 @@ impl<'s> Parser<'s> {
             } else if !at_once && self.is_kw("begin") {
                 self.begin_at_once()?;
                 at_once = true;
+            } else if release.is_none() && self.is_kw("release") {
+                release = Some(self.lapse()?);
             } else {
                 break;
             }
@@ -2127,6 +2129,11 @@ impl<'s> Parser<'s> {
         if at_once && people.is_empty() {
             return Err(format!(
                 "line {line}: `begin at once` is said of work that people take: `queue {name}: ... for clerk begin at once`; what a run takes it is at already"
+            ));
+        }
+        if release.is_some() && people.is_empty() {
+            return Err(format!(
+                "line {line}: `release after` is said of work that people take: `queue {name}: ... for clerk release after 2h`; what a run takes it lets go of when it ends"
             ));
         }
         f.queues.push(QueueDecl {
@@ -2141,6 +2148,7 @@ impl<'s> Parser<'s> {
             people,
             seen,
             at_once,
+            release,
             line,
         });
         Ok(())
@@ -10797,6 +10805,8 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Ident(_))
         {
             self.step_reach(n, line)
+        } else if let Some(how) = self.moving() {
+            self.step_move(n, line, how)
         } else if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "mark" | "refuse"))
             && matches!(self.peek_n(1), Tok::Ident(q) if self.is_queue(q))
         {
@@ -12338,6 +12348,94 @@ impl<'s> Parser<'s> {
         }))
     }
 
+    /// Whether the step moves work that people have: `release fine`, `pass
+    /// fixes f to "ben"`, all of it on one line.
+    fn moving(&self) -> Option<Moving> {
+        let Tok::Ident(word) = self.peek() else {
+            return None;
+        };
+        let (_, how) = Moving::ALL.into_iter().find(|(w, _)| w == word)?;
+        let named = matches!(self.peek_n(1), Tok::Ident(_));
+        let here = self.toks.get(self.pos + 1).map(|t| t.line);
+        (named && here == Some(self.line())).then_some(how)
+    }
+
+    /// `release fine "the case has changed" -> moved`, `pass fine to "ben"
+    /// fresh`, `restart fixes f`.
+    #[inline(never)]
+    fn step_move(&mut self, n: &mut usize, line: usize, how: Moving) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        let word = how.word();
+        let name = self.ident()?;
+        let of = match self.is_queue(&name) {
+            true => Moved::Item {
+                queue: name.clone(),
+                item: self.expr()?,
+            },
+            false => Moved::Ask(name.clone()),
+        };
+        let what = match &of {
+            Moved::Item { .. } => format!("{word} {name} item"),
+            Moved::Ask(_) => format!("{word} {name}"),
+        };
+        let to = match (how, self.eat_kw("to")) {
+            (Moving::Pass, true) => Some(self.move_to()?),
+            (Moving::Pass, false) => {
+                return self.err(&format!(
+                    "`{word}` says to whom: `{what} to \"ben\"`, or `{what} to manager` for a role"
+                ))
+            }
+            (_, true) => {
+                return self.stop(&format!(
+                "`{word}` goes to nobody in particular: `pass {} to ...` names whoever is to do it",
+                &what[word.len() + 1..]
+            ))
+            }
+            _ => None,
+        };
+        if how == Moving::Restart && self.is_kw("fresh") {
+            return self.stop(&format!(
+                "what is begun again is always `fresh`: `{what} \"why\"`"
+            ));
+        }
+        let fresh = self.eat_kw("fresh");
+        let reason = match self.peek() {
+            Tok::Str(_) => Some(self.expr()?),
+            _ => None,
+        };
+        let bind = match self.eat_sym("->") {
+            true => Some(self.ident()?),
+            false => None,
+        };
+        Ok(Step::Keep(Keep {
+            op: KeepOp::Move(Box::new(Moves {
+                how,
+                of,
+                to,
+                fresh,
+                reason,
+                bind,
+                aims: vec![],
+            })),
+            line,
+            num: next_num(n),
+            def: self.fingerprint(start),
+        }))
+    }
+
+    /// Whom work is passed on to: a person, or a role and perhaps who of it.
+    fn move_to(&mut self) -> PResult<MoveTo> {
+        if let (Tok::Ident(w), Tok::Sym("(")) = (self.peek().clone(), self.peek_n(1)) {
+            if crate::math::function(&w).is_none() {
+                self.bump();
+                let people = self.asked_of(&w)?;
+                return Ok(MoveTo::Role(w, people));
+            }
+        }
+        Ok(MoveTo::One(self.expr()?))
+    }
+
     /// A branch of `step`, out of line: each arm inlined there made the
     /// one frame of `step` large enough to overflow a small stack in a debug build.
     #[inline(never)]
@@ -12551,12 +12649,14 @@ impl<'s> Parser<'s> {
                         "line {line}: an item closed `blocked` says why, for whoever looks at it: `close {queue} item blocked \"the store never connected\"`"
                     ));
                 }
+                let anyway = self.eat_kw("anyway");
                 KeepOp::Close {
                     queue,
                     item,
                     done,
                     reason,
                     work: Box::new(work),
+                    anyway,
                 }
             }
         };
@@ -14665,6 +14765,7 @@ impl<'s> Parser<'s> {
                 self.expect_kw("to")?;
                 let role = self.ident()?;
                 let people = self.asked_of(&role)?;
+                let fresh = self.eat_kw("fresh");
                 let after = self.after_so_long()?;
                 let ms = |d: &str| crate::expr::duration_ms(d);
                 if a.moves.last().is_some_and(|m| ms(&m.after) >= ms(&after)) {
@@ -14677,10 +14778,10 @@ impl<'s> Parser<'s> {
                     role,
                     people,
                     after,
+                    fresh,
                 });
             } else if self.is_kw("release") && a.release.is_none() {
-                self.bump();
-                a.release = Some(self.after_so_long()?);
+                a.release = Some(self.lapse()?);
             } else if self.is_kw("begin") && !a.at_once {
                 self.begin_at_once()?;
                 a.at_once = true;
@@ -14710,6 +14811,14 @@ impl<'s> Parser<'s> {
             return Ok(());
         }
         self.stop("work that is begun as soon as somebody has it says so with `begin at once`")
+    }
+
+    /// `release after 2h`, `release fresh after 2h`.
+    fn lapse(&mut self) -> PResult<Lapse> {
+        self.bump();
+        let fresh = self.eat_kw("fresh");
+        let after = self.after_so_long()?;
+        Ok(Lapse { after, fresh })
     }
 
     /// `after 4h`, of a question that is still open then.

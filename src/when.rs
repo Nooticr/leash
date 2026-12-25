@@ -328,6 +328,7 @@ fn writes(step: &Step) -> Vec<Writes<'_>> {
             | KeepOp::Mark { queue, .. }
             | KeepOp::Refuse { queue, .. }
             | KeepOp::Take { queue, .. } => vec![Writes::Queue(queue)],
+            KeepOp::Move(m) => m.queue().map(|q| Writes::Queue(q)).into_iter().collect(),
             KeepOp::Hand { from, queue, .. } => {
                 let all = from.iter().chain([queue]);
                 all.map(|q| Writes::Queue(q)).collect()

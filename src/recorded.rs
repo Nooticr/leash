@@ -534,6 +534,8 @@ impl Tape {
                 }
                 // A loop that was given more items is over: no time went by.
                 "signal.timeout" if d["over"] == true => {}
+                // A step of the program did it, and does it again.
+                "ask.moved" if d["step"] == true => {}
                 "wait.done" | "signal.timeout" | "ask.timeout" | "ask.escalated"
                 | "ask.moved"
                 | "lock.timeout" | "until.timeout" => {
