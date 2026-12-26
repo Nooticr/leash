@@ -702,7 +702,8 @@ pub fn begin(
 
 /// The service its token is for: an MCP server's is for that server alone.
 pub fn resource(ep: &Endpoint, o: &OAuth) -> Option<String> {
-    let own = || ep.url.clone().filter(|_| ep.apis.is_empty());
+    let one = |u: &String| ep.apis.is_empty() && !u.contains('{');
+    let own = || ep.url.clone().filter(one);
     o.resource.clone().or_else(own)
 }
 

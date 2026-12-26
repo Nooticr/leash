@@ -6488,6 +6488,18 @@ impl<'a> Typer<'a> {
     }
 
     /// `fail "..."`, `fail <a failure>`.
+    /// Two types called the same in two modules are two types. Said where a
+    /// module, such as a package, reads what a tool answers as its own type.
+    fn of_a_module(&self, read: &str, says: &str, tool: &str) -> String {
+        let last = |t: &str| t.rsplit("::").next().unwrap_or("").to_string();
+        if !read.contains("::") || last(read) != last(says) {
+            return String::new();
+        }
+        let set = self.f.full_tool(tool).unwrap_or_else(|| tool.to_string());
+        let set = set.rsplit_once('.').map_or("", |(set, _)| set);
+        format!(", a type of the same name that another module declares: write `-> {read}` on the line of `{tool}` in `{set}`")
+    }
+
     fn fails(&mut self, x: &crate::ast::Fail, scopes: &Scopes) {
         use crate::ast::Why;
         match &x.why {
@@ -8143,15 +8155,13 @@ impl<'a> Typer<'a> {
                         && (self.f.full_tool(&c.tool))
                             .is_some_and(|full| crate::reply::ends(self.f, &full));
                     if out != read && out != &c.out_type && !all {
+                        let read = crate::expr::type_name(&c.out_type);
+                        let says = crate::expr::type_name(out);
+                        let own = self.of_a_module(&read, &says, &c.tool);
                         self.err(
-                                c.line,
-                                format!(
-                                    "`call {}` is read as {}, but the tool's contract says it answers {}",
-                                    c.tool,
-                                    crate::expr::type_name(&c.out_type),
-                                    crate::expr::type_name(out)
-                                ),
-                            );
+                            c.line,
+                            format!("`call {}` is read as {read}, but the tool's contract says it answers {says}{own}", c.tool),
+                        );
                     }
                 }
                 scopes.push(attempt_in(scopes));

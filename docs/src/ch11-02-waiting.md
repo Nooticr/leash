@@ -481,6 +481,48 @@ test "nothing for half a day" {
   signal this is, from 1. A `continue` goes on to the next.
 - `listen from now timeout 1h { … }` leaves out what came before it began.
 
+Two things may have to happen before it is over, in whichever order: `and` says so. And who the first signal is about can say
+which of the others are heard:
+
+*Listing 11-63: until the patient is discharged and the bill is paid (main.leash)*
+
+```leash
+use roles { nurse }
+
+type Pulse { patient: Text, beats: Int }
+type Bill { patient: Text, cents: Int }
+
+signal pulse: Pulse
+signal discharged: Text
+signal paid: Bill
+
+workflow stay() -> List<Text> {
+  heard = listen timeout 30d {
+    on pulse where (heard.first ?? p.patient) == p.patient -> p {
+      if round == 1 { yield p.patient }
+      yield "{p.beats}"
+    }
+    until signal discharged and paid where b.patient == d && d == (heard.first ?? "") -> d, b { yield "paid {b.cents.to_money}" }
+  }
+  return heard
+}
+
+test "both have come, whichever was first" {
+  run stay() as nurse
+  signal pulse(Pulse { patient: "Ana", beats: 70 })
+  signal pulse(Pulse { patient: "Louis", beats: 90 })
+  signal paid(Bill { patient: "Ana", cents: 12000 })
+  signal discharged("Louis")
+  signal pulse(Pulse { patient: "Ana", beats: 72 })
+  expect waiting
+  signal discharged("Ana")
+  expect result == ["Ana", "70", "72", "paid 120.00"]
+}
+```
+
+The two are taken together, when the second comes. `on order and refund where … -> o, r { … }` is the same for a line
+that goes on: its steps are played for each pair.
+
 Between two signals the run is parked, for days if need be. Stopped in the middle and picked up, it goes on with the signal it was at and takes none twice.
 
 ## Going from one state to another: `stages`

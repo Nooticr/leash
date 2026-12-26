@@ -106,10 +106,16 @@ pub fn names_of(listed: &[Value]) -> Vec<String> {
 /// about a tool's arguments. Types are not compared: the two are written in
 /// different languages, and the engine holds each call to the contract.
 fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
+    // `body args`: what it is given is known at the call.
+    if contract.whole.is_some() {
+        return None;
+    }
+    // A header of the request is not for the tool.
+    let sent = |n: &str| contract.sent(n).is_none();
     let props = served["inputSchema"]["properties"].as_object();
     // A server that names no argument takes whatever it is given.
     let has = |n: &str| props.is_none_or(|p| p.contains_key(n));
-    if let Some((name, _)) = contract.inputs.iter().find(|(n, _)| !has(n)) {
+    if let Some((name, _)) = contract.inputs.iter().find(|(n, _)| sent(n) && !has(n)) {
         return Some(format!(
             "the program gives it `{name}`, which the server's tool does not take"
         ));
@@ -119,7 +125,7 @@ fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .find(|r| !contract.inputs.iter().any(|(n, _)| n == r));
+        .find(|r| !contract.inputs.iter().any(|(n, _)| n == r && sent(n)));
     missing
         .map(|r| format!("the server's tool needs `{r}`, which the program's `input` leaves out"))
 }
@@ -156,8 +162,15 @@ enum Which<'s> {
 }
 
 /// Whether the engine asks an MCP server for the tools of this set.
+/// (One whose address differs from call to call is no one server.)
 pub fn listed_by_server(e: &crate::ast::Endpoint) -> bool {
-    e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub
+    !crate::hosts::differs(e)
+        && e.apis.is_empty()
+        && e.header.is_none()
+        && !e.builtin
+        && !e.workflows
+        && !e.cli
+        && !e.hub
 }
 
 /// The same, held to a lock other than the one the program was read with.

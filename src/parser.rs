@@ -3366,9 +3366,9 @@ impl<'s> Parser<'s> {
             Place::Queries | Place::Headers => String::new(),
             _ => self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}"),
         };
-        // Of an MCP server only a prompt takes one, which is said after its
-        // inputs: see `endpoint`.
-        if !api && place != Place::Own {
+        // Of an MCP server a header of its request, and of a prompt a name,
+        // which is said after its inputs: see `endpoint`.
+        if !api && !matches!(place, Place::Own | Place::Header | Place::Headers) {
             return Err(Self::under_its_own(line, tool, input));
         }
         Ok((input.to_string(), place, name))
@@ -3376,7 +3376,7 @@ impl<'s> Parser<'s> {
 
     fn under_its_own(line: usize, tool: &str, input: &str) -> String {
         format!(
-            "line {line}: tool `{tool}`: `{input}` is sent under its own name: `as` is for a tool of an `api`, whose request the program writes"
+            "line {line}: tool `{tool}`: `{input}` is sent to its server under its own name, among what the tool takes: `as \"name\"`, `as query` and `as cookie` are for a tool of an `api`, whose request the program writes. A header of the call is `{input}: Text as header \"X-Name\"`"
         )
     }
 
@@ -3489,10 +3489,11 @@ impl<'s> Parser<'s> {
         if let Some(said) = &at.0 {
             if said.contains('{') && !parts || !(said.contains("://") || said.is_empty()) {
                 return Err(format!(
-                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; {}",
-                    match a_server {
-                        true => "what differs from one to the next is an input of its tools, which the server asks for",
-                        false => "what differs from one to the next stands in the path of a tool (`post \"/orders/{id}\"`)",
+                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. {}",
+                    match (a_server, parts) {
+                        (true, true) => "What differs from one call to the next is an input of its tools, which the server asks for, or a part of the address (`\"https://{shop}.example.com/mcp\"`)",
+                        (true, false) => "It is the same for every call",
+                        _ => "It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{id}\"`)",
                     }
                 ));
             }
@@ -5800,7 +5801,7 @@ impl<'s> Parser<'s> {
                     && matches!(self.peek_n(1), Tok::Str(_))
                 {
                     return self.stop("a method beside `get`, `post`, `put`, `patch`, `delete`, `head` and `options` is named: `method \"PROPFIND\" \"/path\"`");
-                } else if self.resource(&mut t, api)? {
+                } else if self.resource(&mut t, api)? || !api && self.whole_of_it(&mut t)? {
                 } else if api && self.is_kw("grpc") && matches!(self.peek_n(1), Tok::Str(_)) {
                     return self.stop(habits::RPC.trim_end_matches(": "));
                 } else if api
@@ -5868,7 +5869,7 @@ impl<'s> Parser<'s> {
                     self.tool_input(&mut t, api)?;
                 }
                 self.expect_sym("}")?;
-            } else if self.resource(&mut t, api)? {
+            } else if self.resource(&mut t, api)? || !api && self.whole_of_it(&mut t)? {
             } else if api
                 && matches!(self.peek(), Tok::Ident(_))
                 && matches!(self.peek_n(1), Tok::Str(_))
@@ -5889,6 +5890,23 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(t)
+    }
+
+    /// `body args`, of a tool of an MCP server: that input is all that the
+    /// server's tool is given, and not one thing among it.
+    fn whole_of_it(&mut self, t: &mut ApiTool) -> PResult<bool> {
+        if !(self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_))) {
+            return Ok(false);
+        }
+        self.bump();
+        let name = self.ident()?;
+        if t.whole.replace(name).is_some() {
+            return self.err(&format!(
+                "tool `{}` has two `body`: one input is all that it sends",
+                t.name
+            ));
+        }
+        Ok(true)
     }
 
     /// `resource "docs://{name}"`: what an MCP server gives by its address,
@@ -6070,7 +6088,10 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let remote = self.remote_tool(&e.name)?;
                 let t = self.tool_contract(line, false)?;
-                if let Some((input, ..)) = t.sent_as.first().filter(|_| t.method != "prompt") {
+                let named = |(_, place, _): &&(String, Place, String)| {
+                    *place == Place::Own && t.method != "prompt"
+                };
+                if let Some((input, ..)) = t.sent_as.iter().find(named) {
                     return Err(Self::under_its_own(line, &t.name, input));
                 }
                 if let Some(remote) = remote {
@@ -6113,7 +6134,7 @@ impl<'s> Parser<'s> {
                 "url" => {
                     served = true;
                     let what = format!("`{}`", e.name);
-                    (e.url, e.url_var) = self.address_of(&what, false, true)?;
+                    (e.url, e.url_var) = self.address_of(&what, !handlers, true)?;
                 }
                 "ucp" if !handlers => {
                     let p = self.string()?;
@@ -16138,6 +16159,18 @@ impl<'s> Parser<'s> {
             self.bump();
         }
         let signal = self.ident()?;
+        let mut more = vec![];
+        while self.is_kw("and") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            self.bump();
+            more.push(self.ident()?);
+        }
+        let word = if ends { "until signal" } else { "on" };
+        if let (true, Tok::Ident(other)) = (self.is_kw("or"), self.peek_n(1).clone()) {
+            let does = if ends { "" } else { " { ... }" };
+            return self.stop(&format!(
+                "each has a line of its own: `{word} {signal}{does}` and `{word} {other}{does}`"
+            ));
+        }
         let (cond, cond_src) = match self.eat_kw("where") {
             true => {
                 let (e, src) = self.head(Self::expr_src)?;
@@ -16147,15 +16180,28 @@ impl<'s> Parser<'s> {
         };
         if self.is_kw("as") {
             return self.stop(&format!(
-                "the name of what came stands after `->`, as in a wait: `{} {signal} -> it`",
-                if ends { "until signal" } else { "on" }
+                "the name of what came stands after `->`, as in a wait: `{word} {signal} -> it`"
             ));
         }
         let num = next_num(n);
-        let out_name = match self.eat_sym("->") {
+        let named = self.eat_sym("->");
+        let out_name = match named {
             true => self.binder("what came")?,
             false => format!("\u{b7}came{num}"),
         };
+        let mut and = vec![];
+        for (k, other) in more.into_iter().enumerate() {
+            let name = match named {
+                false => format!("\u{b7}came{num}.{}", k + 1),
+                true if self.eat_sym(",") => self.binder("what came")?,
+                true => {
+                    return self.stop(&format!(
+                        "each signal has a name, in the order they are named, or none has: `{word} {signal} and {other} ... -> a, b`"
+                    ))
+                }
+            };
+            and.push((other, name));
+        }
         let def = self.fingerprint(start);
         let mut steps = vec![Step::WaitSignal(WaitSignal {
             signal: signal.clone(),
@@ -16166,7 +16212,7 @@ impl<'s> Parser<'s> {
             open: true,
             fresh: false,
             out_name,
-            and: vec![],
+            and,
             line,
             num,
             def,

@@ -319,6 +319,13 @@ pub fn hide_in(text: &str) -> String {
     out
 }
 
+/// Whether an address begins with a scheme: `docs:`, `file:`, `https:`.
+pub fn has_a_scheme(address: &str) -> bool {
+    let scheme = address.split_once(':').map_or("", |(s, _)| s);
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(plain)
+}
+
 /// Whether a piece of text put in a path is a way to climb out of it: `.` and
 /// `..` are dot segments that a server (or the proxy before it) folds into
 /// the path, whatever percent signs surround them.

@@ -3518,12 +3518,16 @@ impl<'f> Taint<'f> {
         let set = self.f.tools.iter().find(|e| e.name == set);
         let tool = set.and_then(|e| {
             let of = |t: &&ApiTool| info.full == format!("{}.{}", e.name, t.name);
-            Some((e, e.apis.iter().find(of)?))
+            Some((e, e.apis.iter().chain(&e.contracts).find(of)?))
         });
         if tool.is_some_and(|(e, t)| crate::hosts::decide(self.f, e, t).contains(&name)) {
+            let its = match tool.is_some_and(|(e, _)| e.apis.is_empty()) {
+                true => "server",
+                false => "api",
+            };
             self.err(
                 line,
-                format!("{said}: its input `{name}` says to which host the key of its api goes, and is untrusted text ({o}): pick it among the program's own values, or say why it is safe with `.vouch(\"...\")`"),
+                format!("{said}: its input `{name}` says to which host the key of its {its} goes, and is untrusted text ({o}): pick it among the program's own values, or say why it is safe with `.vouch(\"...\")`"),
             );
         }
     }

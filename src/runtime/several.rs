@@ -94,12 +94,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, "signal.waiting", k as u32, d);
         }
         let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
-        let mut until = 0;
+        if let Some(set) = self.whole_set(w, a)? {
+            self.takes_set(w, a, p, set);
+            return Ok(());
+        }
+        let waiting = self.journal.recorded(a, "signal.waiting", 0);
+        let until = waiting.and_then(|e| e["data"]["until"].as_u64());
+        if self.clock() < until.unwrap_or(0) {
+            return Err(Stop::Waiting);
+        }
+        for k in 0..w.each().count() {
+            let d = json!({"after": said, "round": k, "def": w.def});
+            self.emit(a, p, "signal.timeout", k as u32, d);
+        }
+        Ok(())
+    }
+
+    /// One of each that is there and belongs together, by the waits that are
+    /// open at `a`: of several such sets, the one that was whole first,
+    /// however late it is looked at. It is not taken yet.
+    pub(super) fn whole_set(&mut self, w: &'a WaitSignal, a: &str) -> R<Option<Vec<Signal>>> {
         let mut there: Vec<Vec<Signal>> = vec![];
         for (k, (signal, _)) in w.each().enumerate() {
             let waiting = self.journal.recorded(a, "signal.waiting", k as u32);
             let waiting = waiting.map(|e| e["data"].clone()).unwrap_or_default();
-            until = waiting["until"].as_u64().unwrap_or(0);
             there.push(self.all_there(signal, &waiting)?);
         }
         let of = |signal: &str| self.file.signal(signal).map(|s| &s.ty);
@@ -109,25 +127,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let cond = w.cond.as_ref();
         let sets = crate::events::matched(file, &names, cond, &there, &mut fits);
         let sets = sets.map_err(Stop::Failed)?;
-        // The one that was whole first, however late it is looked at.
-        let whole = |set: &Vec<Signal>| set.iter().map(Signal::moment).max();
-        if let Some(mut set) = sets.into_iter().min_by_key(whole) {
-            let rest = set.split_off(1);
-            if let Some(first) = set.pop() {
-                let mut d = received(&first, 0, w.def);
-                d["with"] = rest.iter().map(|s| json!(s.id)).collect();
-                self.emit(a, p, "signal.received", 0, d);
-            }
-            return Ok(());
+        Ok(sets.into_iter().min_by_key(|set| whole_at(set)))
+    }
+
+    /// Makes a set this run's: the line of the first is the commit, and names
+    /// the others.
+    pub(super) fn takes_set(&mut self, w: &WaitSignal, a: &str, p: &str, mut set: Vec<Signal>) {
+        let rest = set.split_off(1.min(set.len()));
+        if let Some(first) = set.pop() {
+            let mut d = received(&first, 0, w.def);
+            d["with"] = rest.iter().map(|s| json!(s.id)).collect();
+            self.emit(a, p, "signal.received", 0, d);
         }
-        if self.clock() < until {
-            return Err(Stop::Waiting);
-        }
-        for k in 0..there.len() {
-            let d = json!({"after": said, "round": k, "def": w.def});
-            self.emit(a, p, "signal.timeout", k as u32, d);
-        }
-        Ok(())
     }
 
     /// The signals of one name that a wait may take, the earliest first.
@@ -171,6 +182,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Err(m) => Err(format!("`where {}`: {m}", w.cond_src)),
         }
     }
+}
+
+/// When the last of a set came.
+pub(super) fn whole_at(set: &[Signal]) -> Option<crate::inbox::Moment> {
+    set.iter().map(Signal::moment).max()
 }
 
 /// What a journal says of a signal that is taken.

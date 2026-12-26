@@ -1377,6 +1377,12 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            for (line, why) in crate::hosts::of_a_server(self.f, e) {
+                self.err(line, why);
+            }
+            for t in &e.contracts {
+                self.call_of_a_server(e, t);
+            }
             for t in e.contracts.iter().filter(|t| t.is_asked()) {
                 match t.is_resource() {
                     true => self.resource(e, t),
@@ -1733,6 +1739,65 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a tool of an MCP server says of its inputs: which are a header of
+    /// the request (`as header "X-Run"`), and which is all that the server's
+    /// tool is given (`body args`).
+    fn call_of_a_server(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let lined = |(_, place, _): &&(String, Place, String)| *place != Place::Own;
+        if let Some((n, place, called)) = t.sent_as.iter().find(lined) {
+            if e.url.is_none() && e.url_var.is_none() {
+                self.err(
+                    t.line,
+                    format!(
+                        "tool `{}`: `{n}` is sent `as {}`, and `{}` has no `url`: a header goes with a request to an address",
+                        t.name,
+                        place.said(called),
+                        e.name
+                    ),
+                );
+            } else {
+                self.sent_as(e, t);
+            }
+        }
+        let Some(body) = &t.whole else { return };
+        let of = t.inputs.iter().find(|(n, _)| n == body).map(|(_, ty)| ty);
+        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
+        let beside = t
+            .inputs
+            .iter()
+            .map(|(n, _)| n)
+            .find(|n| *n != body && t.sent(n).is_none() && !parts.contains(&n.as_str()));
+        let fields = match of.map(|ty| self.f.under(ty)) {
+            Some(Type::Json | Type::Map(_)) => true,
+            Some(Type::Named(d)) => self.f.type_decl(d).is_some_and(|d| d.choices.is_empty()),
+            _ => false,
+        };
+        let why = if matches!(t.method.as_str(), "resource" | "list") {
+            let what = &t.method;
+            format!("a `{what}` is asked for by its address or its name, and is given nothing")
+        } else if e.command.is_none() && e.url.is_none() && e.url_var.is_none() {
+            format!("`{}` is no MCP server", e.name)
+        } else if e.ucp.is_some() {
+            "a shop (`ucp`) is told by the engine who buys: write what the tool takes".to_string()
+        } else if of.is_none() {
+            let names = t.inputs.iter().map(|(n, _)| n.as_str());
+            format!("it has no input `{body}`{}", near(body, names))
+        } else if !fields {
+            format!("`{body}` has no fields: it is a record, a `Map` or a `Json`, whose names are those that the server asks for")
+        } else if let Some(n) = beside {
+            format!("`{n}` has no place beside it: it is a field of `{body}`, or a header (`{n}: Text as header \"X-Name\"`)")
+        } else {
+            return;
+        };
+        self.err(
+            t.line,
+            format!(
+                "tool `{}`: `body {body}` is all that its server is given, and {why}",
+                t.name
+            ),
+        );
+    }
+
     /// What a path (or an address) leaves open must be something the tool is
     /// given, and something that can stand there.
     fn holes(&mut self, t: &'a ApiTool, what: &str) {
@@ -1773,24 +1838,24 @@ impl<'a> Checker<'a> {
     /// what the tool is given and nothing else, and nothing done by it.
     fn resource(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
         let named = t.path.split('{').next().unwrap_or("");
-        let scheme = named.split_once(':').map_or("", |(s, _)| s);
-        if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        {
+        // (`{+uri}`: the whole address is what the tool is given.)
+        if t.whole_address().is_none() && !crate::net::has_a_scheme(named) {
             self.err(
                 t.line,
                 format!(
-                    "tool `{}`: `{}` is no address of a resource: it begins with a scheme, as its server lists it (`docs://{{name}}`, `file:///README.md`)",
+                    "tool `{}`: `{}` is no address of a resource: it begins with a scheme, as its server lists it (`docs://{{name}}`, `file:///README.md`), or is one input whole (`{{+uri}}`)",
                     t.name, t.path
                 ),
             );
         }
         self.holes(t, "address");
         let holes = t.holes().unwrap_or_default();
+        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
         for (name, _) in &t.inputs {
-            if !holes.iter().any(|(h, _)| h == name) {
+            if !holes.iter().any(|(h, _)| h == name)
+                && !parts.contains(&name.as_str())
+                && t.sent(name).is_none()
+            {
                 self.err(
                     t.line,
                     format!(
@@ -1841,8 +1906,16 @@ impl<'a> Checker<'a> {
             });
         }
         let out = t.output.as_ref().map(Type::solid);
+        // One that says where the request goes, or is a header of it, is not
+        // for the server's prompt.
+        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
+        let aside = |n: &String| {
+            parts.contains(&n.as_str())
+                || matches!(t.sent(n), Some((p, _)) if p != Place::Own)
+                || t.whole.as_ref() == Some(n)
+        };
         if what == "list" {
-            if let Some((n, _)) = t.inputs.first() {
+            if let Some((n, _)) = t.inputs.iter().find(|(n, _)| !aside(n)) {
                 no(format!("a list is asked for whole, and takes no `{n}`"));
             }
             if !matches!(out, None | Some(Type::List(_) | Type::Json)) {
@@ -1850,7 +1923,7 @@ impl<'a> Checker<'a> {
             }
             return;
         }
-        for (n, ty) in &t.inputs {
+        for (n, ty) in t.inputs.iter().filter(|(n, _)| !aside(n)) {
             if !words(ty.solid())
                 && !matches!(
                     ty.solid(),
@@ -7504,11 +7577,24 @@ impl<'a> Checker<'a> {
         self.leave.push(None);
         for ear in &l.ears {
             scopes.push(HashSet::new());
+            let before = self.errs.len();
             self.steps(&ear.steps, scopes, inh, true);
+            // Its wait is called what the program calls it.
+            if let Some(w) = ear.wait() {
+                let own = format!("line {}: `wait for signal ", w.line);
+                for e in self.errs[before..].iter_mut() {
+                    let rest = e.strip_prefix(&own);
+                    let rest = rest.filter(|r| w.each().any(|(s, _)| r.starts_with(s)));
+                    if let Some(rest) = rest {
+                        *e = format!("line {}: `{} {rest}", w.line, ear.word());
+                    }
+                }
+            }
             scopes.pop();
         }
         self.leave.pop();
         self.loops.pop();
+        self.none_is_left(l);
         if let Some((until, _)) = &l.until {
             let before = self.errs.len();
             self.names(until, scopes, &mut vec![], l.line);
@@ -7548,6 +7634,30 @@ impl<'a> Checker<'a> {
                 "this `listen` yields values: give it a name (`heard = listen ...`)".into(),
             ),
             None => {}
+        }
+    }
+
+    /// A line of a `listen` with no `where` takes each of its signal as it
+    /// comes: none is left for a line below it, nor for one that asks for
+    /// this one and others together.
+    fn none_is_left(&mut self, l: &crate::ast::Hearing) {
+        let waits = || l.ears.iter().filter_map(|e| Some((e, e.wait()?)));
+        for (k, (ear, w)) in waits().enumerate() {
+            if w.cond.is_some() || !w.and.is_empty() {
+                continue;
+            }
+            let mut others = waits().enumerate().filter(|(j, (_, o))| {
+                *j != k
+                    && (*j > k || !o.and.is_empty())
+                    && o.each().any(|(signal, _)| signal == w.signal)
+            });
+            if let Some((_, (other, o))) = others.next() {
+                let signal = &w.signal;
+                let list = l.bind.as_deref().unwrap_or("heard");
+                self.err(o.line, format!(
+                    "`{} {signal}` takes each `{signal}` as it comes, so none is left for `{} {}`: say with a `where` which of them each takes, or ask after each what was heard by then (`{list} = listen ... until {list}.any(...)`)",
+                    ear.word(), other.word(), o.signals()));
+            }
         }
     }
 

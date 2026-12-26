@@ -32,7 +32,7 @@ What stopped the others, and what else a program may meet:
 - *Words that are the language's now.* `together` where a `{` follows; `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =`, unless the program has an `fn` of that name; a line `require …` in a type, unless a `:` follows; a type
   `Hop` in a program that reads `received(…).trail`.
 - *In a request.* A list of plain values in a query is sent once for each value, `status=open&status=held`, where it was the text `["open","held"]`. An input
-  of an `api` tool with `= none` that is none is left out of a JSON body, where it was `null`.
+  of an `api` tool, or of an MCP server's, with `= none` that is none is left out of what is sent, where it was `null`.
 - *In a test.* Say what a tool answers when a scripted task calls it (`tool search returns …`): it was passed over. A call is written with the inputs the tool has. A second answer
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
@@ -533,6 +533,23 @@ tool send(params: Json) -> RemoteTask rpc "SendMessage" body params "Sends any m
 - `refers` are other tasks the message is about, `extensions` those of the protocol it uses, `message_metadata` what is said of the message. The protocol's own names (`taskId`, `referenceTaskIds`) are understood.
 - `-> List<RemoteTask>` or `-> List<Json>` gives each event of a stream, once it has ended.
 - `body params` gives a call all its parameters, in the words of either version of the protocol, sent in those the agent speaks.
+
+**A tool server that differs from call to call.** ([A server that differs from call to call](docs/src/ch08-01-declaring.md#a-server-that-differs-from-call-to-call)) An MCP server had one address and the same headers for every call, and each argument was an input. Now:
+
+```
+tools desk {
+  url: "https://{shop}.desk.example/mcp"
+  tool place(shop: Text, order: Order, trace: Text as header "X-Trace") -> Text once body order "Places an order."
+  tool open(shop: Text, uri: Text) -> Text resource "{+uri}" "Reads what the server listed."
+}
+```
+
+- A part of the address is an input of each tool, under the rules of an `api`: with a key, the program says to which host it goes, never an agent or a text from outside.
+- `as header` and `as headers` send an input, or a map, with the request. `body order` gives the server's tool one record, map or `Json` as all its arguments.
+- `resource "{+uri}"` reads an address as `list "resources"` gave it.
+- An input with `= none` that is none is not sent to a server's tool; it was sent as `null`, which a server that checks its arguments refuses.
+
+**A `listen` that ends once several signals have come.** ([Hearing several signals until it is over](docs/src/ch11-02-waiting.md#hearing-several-signals-until-it-is-over-listen)) `until signal discharged and paid where b.patient == d -> d, b` ends it when one of each is there and they belong together, whichever came first; `on order and refund where … -> o, r { … }` plays its steps for each such pair. A line that could never hear anything, since another takes all of its signal, is refused.
 
 **A failure says where it began, and has a code.** ([The engine's own codes](docs/src/ch10-02-kinds.md#the-engines-own-codes)) Of a `within` that ran out, a person's no
 or a value of the wrong type, `work(got).failure` told the reason alone, in words. Now:

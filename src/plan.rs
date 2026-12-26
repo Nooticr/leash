@@ -894,7 +894,8 @@ fn steps(
                 .with("seq", json!(l.seq));
                 for (k, ear) in l.ears.iter().enumerate() {
                     let at = format!("{idx}[{letter}][{k}]");
-                    let (signal, line) = ear.wait().map_or(("", l.line), |w| (&w.signal, w.line));
+                    let (signal, line) =
+                        (ear.wait()).map_or((String::new(), l.line), |w| (w.signals(), w.line));
                     let word = if ear.ends { "until" } else { "on" };
                     let mut way = Node::new(
                         format!("{addr}{at}"),

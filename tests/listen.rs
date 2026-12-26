@@ -236,6 +236,121 @@ test "only what is higher than the last" {
     );
 }
 
+/// A line may ask for one of each of several: they come when the last of
+/// them does, and none of them is taken before.
+#[test]
+fn several_that_belong_together_are_one_that_came() {
+    plays(
+        r#"
+main(shop: Text = "north") -> Text {
+  told = listen timeout 12h {
+    on order -> o { yield o.id }
+    until signal refund and closed where c == shop && r.cents > 0 -> r, c { yield "{r.id} and {c}, by {received(c).by}" }
+  }
+  return told.join("; ")
+}
+test "it goes on until both are there" {
+  run main() as owner
+  signal order(Order { id: "A", cents: 1 })
+  signal closed("north")
+  signal order(Order { id: "B", cents: 1 })
+  signal refund(Refund { id: "Q", cents: 0 })
+  signal closed("south")
+  signal order(Order { id: "C", cents: 1 })
+  expect waiting
+  signal refund(Refund { id: "R", cents: 5 })
+  expect result == "A; B; C; R and north, by owner"
+}
+test "one of them is not enough" {
+  run main() as owner
+  signal closed("north")
+  signal order(Order { id: "A", cents: 1 })
+  later 12h
+  expect result == "A"
+}
+"#,
+    );
+    // With no names; and what was there is left to who waits next.
+    plays(
+        r#"
+main() -> Text {
+  ids = listen quiet 1h {
+    on order -> o { yield o.id }
+    until signal refund and closed
+    until ids.len == 2
+  }
+  wait for signal closed timeout 1s -> after
+  return "{ids.join("")} {after ?? "nothing left"}"
+}
+test "both" {
+  run main() as owner
+  signal closed("a")
+  signal order(Order { id: "A", cents: 1 })
+  signal refund(Refund { id: "R", cents: 5 })
+  later 1s
+  expect result == "A nothing left"
+}
+test "the condition was first" {
+  run main() as owner
+  signal closed("a")
+  signal order(Order { id: "A", cents: 1 })
+  signal order(Order { id: "B", cents: 1 })
+  expect result == "AB a"
+}
+"#,
+    );
+    // Pairs, one after the other, in the order in which each was whole.
+    plays(
+        r#"
+main() -> Text {
+  pairs = listen timeout 1h {
+    on order and refund where o.id == r.id -> o, r { yield "{round}. {o.id}: {o.cents - r.cents}" }
+    until signal closed
+  }
+  return pairs.join("; ")
+}
+test "each with its own" {
+  run main() as owner
+  signal order(Order { id: "A", cents: 10 })
+  signal order(Order { id: "B", cents: 20 })
+  signal refund(Refund { id: "B", cents: 1 })
+  signal refund(Refund { id: "C", cents: 1 })
+  signal refund(Refund { id: "A", cents: 2 })
+  signal closed("x")
+  expect result == "1. B: 19; 2. A: 8"
+}
+"#,
+    );
+}
+
+/// The `where` of a line reads what was heard so far: whom the first was
+/// about says whom the others are to be about.
+#[test]
+fn the_first_heard_says_what_belongs_to_it() {
+    plays(
+        r#"
+main() -> List<Text> {
+  told = listen timeout 1h {
+    on order where (told.first ?? o.id) == o.id -> o { yield o.id }
+    on refund where (told.first ?? "") == r.id -> r { yield "back {r.cents}" }
+    until signal refund and closed where r.id == (told.first ?? "") && c == r.id && r.cents < 0 -> r, c
+  }
+  return told
+}
+test "what is about another is left" {
+  run main() as owner
+  signal refund(Refund { id: "B", cents: 1 })
+  signal order(Order { id: "A", cents: 1 })
+  signal order(Order { id: "B", cents: 1 })
+  signal refund(Refund { id: "A", cents: 3 })
+  signal closed("B")
+  later 1h
+  expect result == ["A", "back 3"]
+}
+"#,
+    );
+}
+
 /// The steps that stand around each wait, and each step, leave the waiting
 /// of its own lines alone.
 #[test]
@@ -366,6 +481,34 @@ fn what_it_cannot_say_is_said_when_it_is_written() {
             "listen timeout 5 { on order -> o { say o.id } }",
             "lacks a unit",
         ),
+        (
+            "listen timeout 1h { on order -> o { say o.id } until signal refund and closed -> r }",
+            "each signal has a name, in the order they are named, or none has: `until signal refund and closed ... -> a, b`",
+        ),
+        (
+            "listen timeout 1h { on order -> o { say o.id } until signal refund or closed }",
+            "each has a line of its own: `until signal refund` and `until signal closed`",
+        ),
+        (
+            "listen timeout 1h { on order or refund -> o { say \"x\" } }",
+            "each has a line of its own: `on order { ... }` and `on refund { ... }`",
+        ),
+        (
+            "listen timeout 1h { on order -> o { say o.id } until signal refund and closed where r.cents > 1 -> r, c }",
+            "`until signal refund and closed`: `where r.cents > 1` does not read `c`",
+        ),
+        (
+            "listen timeout 1h { on order -> o { say o.id } until signal refund and clozed }",
+            "`until signal clozed`: no signal of that name",
+        ),
+        (
+            "listen timeout 1h { on order -> o { say o.id } until signal order and closed }",
+            "`on order` takes each `order` as it comes, so none is left for `until signal order and closed`",
+        ),
+        (
+            "ids = listen timeout 1h { on order -> o { yield o.id } on order where o.cents > 3 -> o { yield \"dear\" } }",
+            "`on order` takes each `order` as it comes, so none is left for `on order`",
+        ),
     ] {
         refused(&day(body), why);
     }
@@ -432,6 +575,29 @@ impl Desk {
         let a = p.audit(self.0.join("r.jsonl").to_str().unwrap()).unwrap();
         (a.problems, a.remaining)
     }
+    /// Its run is over: cut after any line of it, it comes to the same again.
+    fn cut_anywhere(&self, want: &str, received: usize, rounds: usize) {
+        let file = self.0.join("r.jsonl");
+        let whole = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = whole.lines().collect();
+        for cut in 1..=lines.len() {
+            for beside in std::fs::read_dir(&self.0).unwrap().flatten() {
+                let name = beside.file_name().to_string_lossy().to_string();
+                if name.starts_with("r.jsonl") || name.starts_with(".board") {
+                    let _ = std::fs::remove_file(beside.path());
+                }
+            }
+            std::fs::write(&file, format!("{}\n", lines[..cut].join("\n"))).unwrap();
+            let out = self.run();
+            let when = format!("cut after line {cut}: {}", lines[cut - 1]);
+            assert!(out.status.success(), "{when}: {}", told(&out));
+            assert_eq!(self.result(), want, "{when}");
+            assert_eq!(self.count("signal.received"), received, "{when}");
+            assert_eq!(self.count("listen.round"), rounds, "{when}");
+            assert_eq!(self.count("listen.over"), 1, "{when}");
+            assert_eq!(self.owed(), (vec![], vec![]), "{when}");
+        }
+    }
 }
 
 impl Drop for Desk {
@@ -472,24 +638,38 @@ fn a_run_picked_up_goes_on_listening_where_it_was() {
     let want = "1. R -7 for nothing; 2. A +1 36; 4. B +2 36; closed by owner";
     assert_eq!(d.result(), want, "{:#?}", d.events());
 
-    let file = d.0.join("r.jsonl");
-    let whole = std::fs::read_to_string(&file).unwrap();
-    let lines: Vec<&str> = whole.lines().collect();
-    for cut in 1..=lines.len() {
-        for beside in std::fs::read_dir(&d.0).unwrap().flatten() {
-            let name = beside.file_name().to_string_lossy().to_string();
-            if name.starts_with("r.jsonl") || name.starts_with(".board") {
-                let _ = std::fs::remove_file(beside.path());
-            }
-        }
-        std::fs::write(&file, format!("{}\n", lines[..cut].join("\n"))).unwrap();
-        let out = d.run();
-        let when = format!("cut after line {cut}: {}", lines[cut - 1]);
-        assert!(out.status.success(), "{when}: {}", told(&out));
-        assert_eq!(d.result(), want, "{when}");
-        assert_eq!(d.count("signal.received"), 5, "{when}");
-        assert_eq!(d.count("listen.round"), 5, "{when}");
-        assert_eq!(d.count("listen.over"), 1, "{when}");
-        assert_eq!(d.owed(), (vec![], vec![]), "{when}");
-    }
+    d.cut_anywhere(want, 5, 5);
+}
+
+/// The same with two that end it together: whichever line it stopped after,
+/// the set it took is the one it goes on with.
+#[test]
+fn a_run_picked_up_takes_a_set_whole() {
+    let d = Desk::new(
+        "set",
+        r#"
+workflow day(shop: Text) -> Text {
+  access { run: [owner] }
+  told = listen timeout 12h {
+    on order -> o { yield o.id }
+    until signal refund and closed where c == shop && r.id == c -> r, c { yield "{r.cents} {c}" }
+  }
+  return told.join("; ")
+}
+"#,
+    );
+    d.run();
+    d.put(1, "refund", json!({"id": "north", "cents": 7, "why": null}));
+    d.put(2, "order", json!({"id": "A", "cents": 1}));
+    d.put(3, "closed", json!("south"));
+    d.run();
+    assert_eq!(d.result(), "", "{:#?}", d.events());
+    assert_eq!(d.count("signal.received"), 1);
+    d.put(4, "order", json!({"id": "B", "cents": 1}));
+    d.put(5, "closed", json!("north"));
+    d.put(6, "order", json!({"id": "late", "cents": 1}));
+    d.run();
+    let want = "A; B; 7 north";
+    assert_eq!(d.result(), want, "{:#?}", d.events());
+    d.cut_anywhere(want, 4, 3);
 }

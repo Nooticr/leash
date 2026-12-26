@@ -3867,6 +3867,32 @@ tools code {
 - Both only read: neither is `once` or `acts`, and neither has an entry in `tools.lock`. The words are an answer the program may use, `untrusted` where others
   write them; nothing of them reaches an agent unless the program gives it on. A tool that a list names is not called by that: which are is in `use`.
 
+**A server whose address, headers or arguments differ from call to call.** What a run works out may say where a call of an MCP server goes and what goes with it:
+
+```
+type Order { id: Text, qty: Int }
+tools desk {
+  url: "https://{shop}.desk.example/{region}/mcp"
+  key: DESK_KEY
+  tool place(shop: Text, region: Text, order: Order, trace: Text as header "X-Trace") -> Text  once body order "Places an order."
+  tool find(shop: Text, region: Text, name: Text, more: Map<Text, Text> as headers) -> Text reads "Finds an order."
+  tool open(shop: Text, region: Text, uri: Text) -> Text resource "{+uri}" "Reads what is at an address that the server listed."
+}
+```
+
+- *The address.* A `url` written between quotes has parts, `{shop}`, that each call fills in, under the rules of an `api` (*A host that differs from call to call*, above): an input of every
+  tool for each part, one label in the host, one segment in the path, a domain after the last part of the host, and, with a `key` or an `oauth`, a host that the program says and neither an agent nor
+  untrusted text. Each address is a server of its own: it is greeted by itself and its session is its own, and a run that comes back to it goes on in that session.
+  Every tool of the set says what it takes: a name in `use`, or `use: all`, would be asked of one server, and there is none. For the same reason such a set has no entry in `tools.lock`. A shop (`ucp`)
+  is at one address.
+- *A header.* `trace: Text as header "X-Trace"` goes with the request and is not among what the tool is given; `as headers` sends each entry of a map. The names are held to what those of an `api` are. Neither is for a server
+  started on this machine (`command`), which has no request. A session that a server opened keeps no header of the call that began it: each request says its own.
+- *The arguments whole.* `body order`: that input is all that the server's tool is given, a record, a `Map` or a `Json` with fields, and its other inputs are parts of the address or headers. A `prompt` takes it too. What it holds
+  is known at the call alone, so `leash tools lock` does not hold it to the server's list of inputs.
+- *An address that the server gave.* `resource "{+uri}"`, where the input is all there is, reads what stands at that address, as `list "resources"` said it: nothing in it is written anew. It has a scheme and no space, and does not climb (`..`);
+  anything else fails the call and is not sent.
+- An input whose default is `none` and that is none is not among what the tool is given.
+
 **An MCP server started on this machine**, a package run by its tool
 (`npx`, `uvx`, a binary installed with `cargo install`):
 
@@ -8366,6 +8392,10 @@ log = listen timeout 12h quiet 2h {
 - **What ends it**: the signal of an `until signal …`, once its steps (it needs none) are played; the condition of `until …` (one),
   asked after each round; `timeout`, how long in all; `quiet`, how long nothing may come, counted anew from the end of each round; a `break`. None of
   them is a failure. `continue` goes on to the next signal, `return` ends the workflow.
+- **One of each of several.** `until signal discharged and paid where d.patient == p.patient -> d, p` is over once both have come and belong together, as
+  a `wait for signal discharged and paid` would be; `on order and refund where … -> o, r { … }` plays its steps for each such pair. They count as one signal, which came when the last of them did.
+  None of them is taken before that: when something else ends the `listen`, they are there for who waits next. Each has a name after `->`, or none has.
+- A line with no `where` takes each of its signal. One that could then never hear anything (a later line for the same signal, or one that asks for it and others together) is refused.
 - It has a `timeout` or a `quiet` (1 second to 10 years, and either may be worked out), unless it stands in a way of a `race`, or in a branch that another one stops.
 - **What it gives** is the list of what its steps yielded, in that order, all of one type; a round that yields nothing adds nothing. In its steps, in its
   condition and in the `where` of a line its own name reads the list so far, and `round` is which signal this is, from 1.

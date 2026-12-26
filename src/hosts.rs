@@ -162,7 +162,8 @@ pub fn may_be_let(f: &File, url: &str) -> bool {
 /// call is made: as far as it can be filled in.
 pub fn shown(ep: &Endpoint, url: String, full: &str, args: &Value) -> String {
     let name = full.rsplit('.').next().unwrap_or(full);
-    let Some(tool) = ep.apis.iter().find(|t| t.name == name) else {
+    let mut all = ep.apis.iter().chain(&ep.contracts);
+    let Some(tool) = all.find(|t| t.name == name) else {
         return url;
     };
     let mut args = args.as_object().cloned().unwrap_or_default();
@@ -211,9 +212,7 @@ pub fn decide<'a>(f: &File, e: &'a Endpoint, t: &'a ApiTool) -> Vec<&'a str> {
             _ => false,
         }
     };
-    let whole = t
-        .addressed_by()
-        .filter(|_| e.hosts.iter().any(|h| h.contains('*')));
+    let whole = (t.addressed_by()).filter(|_| e.hosts.iter().any(|h| h.contains('*')));
     let some = parts(host(e.url.as_deref().unwrap_or("")));
     let some = some.into_iter().filter(|n| !few(n));
     whole.into_iter().chain(some).collect()
@@ -223,24 +222,61 @@ pub fn decide<'a>(f: &File, e: &'a Endpoint, t: &'a ApiTool) -> Vec<&'a str> {
 pub fn settle(f: &mut File) {
     let mut ours = vec![];
     for (i, e) in f.tools.iter().enumerate() {
-        for (k, t) in e.apis.iter().enumerate() {
+        for (k, t) in e.apis.iter().chain(&e.contracts).enumerate() {
             for n in decide(f, e, t) {
                 ours.push((i, k, n.to_string()));
             }
         }
     }
     for (i, k, n) in ours {
-        let own = &mut f.tools[i].apis[k].own;
+        let e = &mut f.tools[i];
+        let Some(t) = e.apis.iter_mut().chain(&mut e.contracts).nth(k) else {
+            continue;
+        };
+        let own = &mut t.own;
         if !own.contains(&n) {
             own.push(n);
         }
     }
 }
 
+/// Whether the address of a set differs from call to call.
+pub fn differs(e: &Endpoint) -> bool {
+    e.url.as_deref().is_some_and(|u| u.contains('{'))
+}
+
+/// What a set of an MCP server says wrongly of where its calls go: the same
+/// as of an api, and what the engine asks that server without a call.
+pub fn of_a_server(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
+    if !differs(e) || !e.apis.is_empty() || e.db {
+        return vec![];
+    }
+    let part = |url: &str| parts(url).first().map_or("", |n| n).to_string();
+    let part = part(e.url.as_deref().unwrap_or(""));
+    let mut out = problems(f, e);
+    let set = format!("tools `{}`", e.name);
+    let said = |n: &&String| !e.contracts.iter().any(|t| t.name == **n);
+    if e.ucp.is_some() {
+        let why = "a shop (`ucp`) is at one address: write a set for each";
+        out.push((e.line, format!("{set}: `{{{part}}}` in its `url`: {why}")));
+    } else if e.all || e.names.iter().any(|n| said(&n)) {
+        let name = e.names.iter().find(said).map_or("search", |n| n);
+        out.push((
+            e.line,
+            format!("{set}: `{{{part}}}` in its `url` is an input of each of its tools, so each says what it takes, `tool {name}({part}: Text, ...) -> Text \"What it gives\"`: `use` names those that its server tells of, and there is no one server to ask"),
+        ));
+    }
+    out
+}
+
 /// What an api says wrongly of where its requests go.
 pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
     let mut out = vec![];
-    let api = format!("api `{}`", e.name);
+    let (word, its) = match e.apis.is_empty() && !e.contracts.is_empty() {
+        true => ("tools", "server"),
+        false => ("api", "api"),
+    };
+    let api = format!("{word} `{}`", e.name);
     let url = e.url.as_deref().unwrap_or("");
     if let Some(why) = wrong(url) {
         return vec![(e.line, format!("{api}: `url: {url:?}`: {why}"))];
@@ -258,7 +294,7 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
         }
     }
     let of_host = parts(host(url));
-    for t in &e.apis {
+    for t in e.apis.iter().chain(&e.contracts) {
         for n in &names {
             let ty = t.inputs.iter().find(|(x, _)| x == n).map(|(_, ty)| ty);
             let few = |ty: &Type| match f.under(ty) {
@@ -271,7 +307,7 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
                 out.push((
                     t.line,
                     format!(
-                        "tool `{}`: `{{{n}}}` is in the address of its api, and it has no such input: `tool {}({n}: Text, ...)`",
+                        "tool `{}`: `{{{n}}}` is in the address of its {its}, and it has no such input: `tool {}({n}: Text, ...)`",
                         t.name, t.name
                     ),
                 ));
@@ -284,7 +320,7 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
                 out.push((
                     t.line,
                     format!(
-                        "tool `{}`: `{n}` goes in the address of its api (`url`), and nowhere else",
+                        "tool `{}`: `{n}` goes in the address of its {its} (`url`), and nowhere else",
                         t.name
                     ),
                 ));
@@ -292,7 +328,7 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
                 out.push((
                     t.line,
                     format!(
-                        "tool `{}`: `{{{n}}}` is in the address of its api already",
+                        "tool `{}`: `{{{n}}}` is in the address of its {its} already",
                         t.name
                     ),
                 ));

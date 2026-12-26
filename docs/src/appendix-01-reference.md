@@ -2392,7 +2392,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 
 ```leash,fragment
 tools <name> {
-  url: "<address of an MCP server>" | <VARIABLE>
+  url: "<address of an MCP server, with {input}>" | <VARIABLE>
   [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... } | oauth: <name> | basic: <name>]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
@@ -2477,6 +2477,7 @@ tool <name> {
   output: <type>
   [once] [acts | reads] [untrusted]
   [resource "<address with {input}>" | prompt "<name>" | list "tools" | "prompts" | "resources" | "templates"]
+  [body <input>]
   [require <condition> else "<words>"]
 }
 ```
@@ -2498,7 +2499,14 @@ has its place in the address; `{+path}` keeps the slashes of a path. With
 `prompt "review"` it has the server fill in a prompt of its own, and answers its
 words (`-> Text`) or its messages (`-> List<T>`, with `role`, `text`, `file`);
 with `list "tools"` it answers what the server has. All three only read:
-neither `once` nor `acts`.
+neither `once` nor `acts`. `resource "{+uri}"` reads an address as the server
+listed it.
+
+In a set with a `url`, the address may have parts that are inputs of each of its
+tools (`url: "https://{shop}.desk.example/mcp"`), and an input may be a header of the request
+(`trace: Text as header "X-Trace"`, or a map `as headers`). `body <input>` gives
+the server's tool that one record, map or `Json` as all its arguments ([A server that
+differs from call to call](ch08-01-declaring.md#a-server-that-differs-from-call-to-call)).
 
 The one-line form is the one the examples use. A tool of an MCP server with a
 contract must have a `describe` and an `input`.
@@ -5524,6 +5532,7 @@ condition.
   worked out.
 - `<name>` is the list of what the steps yielded. Inside, and in the `where` of a line, it is the list so far, and `round` counts the signals from 1.
 - What comes while the steps are played is taken after them. `from now` leaves out what came before it began.
+- `until signal a and b [where <condition>] [-> x, y]` ends it once one of each has come, and they belong together; `on a and b ...` plays its steps for each such pair. None of them is taken before all are there.
 - `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 1 000 000 if not).
 
 **Example.**

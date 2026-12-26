@@ -5688,7 +5688,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
-                    let p = format!("{path}/{}{idx}", w.out_name);
+                    let p = format!("{path}/{}{idx}", w.called());
                     let (within_ms, long) = self.heard_for(w, &a)?;
                     if !w.and.is_empty() {
                         self.wait_for_each(w, &a, &p, within_ms, &long)?;

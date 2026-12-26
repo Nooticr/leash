@@ -1800,6 +1800,57 @@ test "the team's words are what the agent is told" {
 
 `leash tools add` writes a line for each prompt too.
 
+### A server that differs from call to call
+
+Some services run one server for each customer or region, or want to be told which
+run is asking. What differs is an input of the tool:
+
+*Listing 8-39: each shop has a desk of its own (main.leash)*
+
+```leash
+type Order { id: Text, qty: Int }
+type Doc { uri: Text, name: Text }
+
+tools desk {
+  url: "https://{shop}.desk.example/mcp"
+  key: DESK_KEY
+  tool place(shop: Text, order: Order, trace: Text as header "X-Trace") -> Text once body order "Places an order."
+  tool docs(shop: Text) -> List<Doc> list "resources" "What the desk keeps."
+  tool open(shop: Text, uri: Text) -> Text resource "{+uri}" "Reads one of them."
+}
+
+main(shop: Text = "north", order: Order = Order { id: "o-1", qty: 3 }) {
+  let me = this_run()
+  call place(shop: shop, order: order, trace: me.id) -> receipt: Text
+  call docs(shop: shop) -> all: List<Doc>
+  let terms = all.find(d => d.name == "terms")
+  ensure terms.exists else "{shop} has no terms"
+  call open(shop: shop, uri: terms.uri) -> text: Text
+  return "{receipt}: {text}"
+}
+
+test "the order goes to its own shop, and so does the question" {
+  run main()
+  tool place returns "r-9"
+  tool docs returns [Doc { uri: "docs://terms/2027.md", name: "terms" }]
+  tool open returns "Paid in 30 days."
+  expect called place(shop: "north") 1 times
+  expect called open(uri: "docs://terms/2027.md") 1 times
+  expect result == "r-9: Paid in 30 days."
+}
+```
+
+- **`{shop}` in the `url`** is an input of every tool of the set. The rules are those of [an `api` whose host
+  differs](#a-host-that-differs-from-call-to-call): a domain stands after the last part, and with a `key` it is
+  your program that says which host, not an agent. Each address is a server of its own, greeted once.
+- **`as header "X-Trace"`** sends an input with the request. The server's tool is not given it.
+- **`body order`** makes one input all that the server's tool is given: here `id` and `qty`, not an `order` that
+  holds them.
+- **`resource "{+uri}"`** reads an address as the server listed it.
+
+Such a set names each tool with what it takes. `use: [place]` is refused, since no one server could
+be asked what `place` is, and `leash tools lock` leaves the set out.
+
 ### The lock
 
 A server can change a tool's description or arguments without telling

@@ -1022,6 +1022,32 @@ test "a" { run main() as owner  tool total returns 3  expect result == 3 }
     assert_ne!(code, 0, "{said}");
 }
 
+/// The program declares the package's tool itself, with a type of its own that
+/// is called the same: told which one to write, and on which line.
+#[test]
+fn a_tool_declared_for_a_package_answers_the_packages_own_type() {
+    let root = dir("own-type");
+    let pets = "https://pets.example";
+    let package = format!(
+        "public type Pet {{ id: Int, name: Text }}\napi store {{ url: \"{pets}\" tool get_pet(id: Int) -> Pet get \"/pets/{{id}}\" \"One.\" }}\npublic workflow pet_name(id: Int) -> Text {{\n  call get_pet(id: id) -> p: Pet\n  return p.name\n}}\n"
+    );
+    let program = |own: &str, ty: &str| {
+        format!(
+            "use roles {{ owner }}\npackage shared from \"../shared\"\n{own}\napi store {{ url: \"{pets}\" tool get_pet(id: Int) -> {ty} get \"/pets/{{id}}\" \"One.\" }}\nmain(id: Int = 1) -> Text {{\n  run shared::pet_name(id: id) -> n\n  return n\n}}\n"
+        )
+    };
+    write(&root, &[("shared/main.leash", &package)]);
+    let own = "type Pet { id: Int, name: Text }";
+    write(&root, &[("app/main.leash", &program(own, "Pet"))]);
+    let (code, out) = leash(&root.join("app"), &["check", "."]);
+    assert_eq!(code, 1, "{out}");
+    let how = "write `-> shared::Pet` on the line of `get_pet` in `store`";
+    assert!(out.contains(how), "{out}");
+    write(&root, &[("app/main.leash", &program("", "shared::Pet"))]);
+    let (code, out) = leash(&root.join("app"), &["check", "."]);
+    assert_eq!(code, 0, "{out}");
+}
+
 #[test]
 fn two_tools_of_one_name_and_the_packages_is_called_otherwise() {
     let own = r#"

@@ -56,6 +56,9 @@ pub struct LiveHost {
     /// each open session of a tool server was begun for.
     acting: Option<crate::host::Acting>,
     session_of: HashMap<String, String>,
+    /// The address that each session is at, of a set whose address differs
+    /// from call to call (`placed`).
+    stands_at: HashMap<String, String>,
     /// The sets whose tools were held to `tools.lock` on somebody's account.
     held_to: std::collections::HashSet<String>,
     /// Who asks such a server for its tools, outside of a run, and where
@@ -209,6 +212,49 @@ impl Head {
         json!({"status": self.status, "body": crate::redact::text(body), "location": self.location,
             "type": self.kind, "headers": self.headers})
     }
+}
+
+/// `note: Text? = none`: not said is not in what is sent either. One with no
+/// such default that is none is sent as `null`, which erases a field.
+fn without_the_unsaid(tool: &ApiTool, given: &mut serde_json::Map<String, Value>, f: &File) {
+    for (name, d) in &tool.defaults {
+        let called = tool.sent(name).map_or(name.as_str(), |(_, n)| n);
+        let unsaid = given.get(called).is_some_and(Value::is_null);
+        if unsaid && crate::expr::plain_value(d, f).is_ok_and(|v| v.is_null()) {
+            given.remove(called);
+        }
+    }
+}
+
+/// `more: Map<Text, Text> as headers`: whatever it holds, but what the
+/// program or the engine says itself.
+fn headers_of_a_map(
+    ep: &Endpoint,
+    tool: &ApiTool,
+    input: &str,
+    v: Value,
+    lined: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    let Value::Object(all) = v else {
+        return Err(format!("`{}`: `{input}` is no map of names", tool.name));
+    };
+    for (name, v) in all.into_iter().filter(|(_, v)| !v.is_null()) {
+        let same = |h: &str| h.eq_ignore_ascii_case(&name);
+        let said = crate::parser::a_header_of_ours(&name)
+            || crate::endpoint::holds_a_key(&name)
+            || ep.header.as_deref().is_some_and(same)
+            || ep.headers.iter().any(|h| same(&h.name))
+            || lined.iter().any(|(n, _)| same(n));
+        if said || !crate::endpoint::header_name(&name) {
+            return Err(format!(
+                "`{}`: `{input}` holds \"{name}\", which is not its to say as a header",
+                tool.name
+            ));
+        }
+        let text = in_a_header(tool, input, &name, &v)?;
+        lined.push((name, text));
+    }
+    Ok(())
 }
 
 /// The body of an answer as the value it is: JSON where it is that, else a
@@ -603,6 +649,7 @@ impl LiveHost {
             opened: false,
             acting: None,
             session_of: HashMap::new(),
+            stands_at: HashMap::new(),
             held_to: Default::default(),
             person: None,
             // No redirect is followed: a key goes where the program
@@ -735,53 +782,32 @@ impl LiveHost {
         // `more: Map<Text, Text> as query`: whatever it holds, but what the
         // program or the engine says itself.
         for (place, k, v) in maps {
+            if place == Place::Headers {
+                headers_of_a_map(ep, tool, &k, v, &mut lined)?;
+                continue;
+            }
             let Value::Object(all) = v else {
                 return Err(format!("`{}`: `{k}` is no map of names", tool.name));
             };
             for (name, v) in all.into_iter().filter(|(_, v)| !v.is_null()) {
                 let its = |n: &String| tool.sent(n).map_or(n.as_str(), |(_, c)| c).to_string();
-                if place == Place::Queries {
-                    let said = ep.query.as_deref() == Some(&name)
-                        || tool.inputs.iter().any(|(n, _)| {
-                            its(n) == name
-                                && !matches!(tool.sent(n), Some((Place::Header | Place::Cookie, _)))
-                        });
-                    if said || name.trim().is_empty() {
-                        return Err(format!(
-                            "`{}`: `{k}` holds \"{name}\", which is not its to say in the query",
-                            tool.name
-                        ));
-                    }
-                    let list = Type::List(Box::new(Type::Text));
-                    let ty = v.is_array().then_some(&list);
-                    asked.extend(in_an_address(&name, &v, ty));
-                } else {
-                    let same = |h: &str| h.eq_ignore_ascii_case(&name);
-                    let said = crate::parser::a_header_of_ours(&name)
-                        || crate::endpoint::holds_a_key(&name)
-                        || ep.header.as_deref().is_some_and(same)
-                        || ep.headers.iter().any(|h| same(&h.name))
-                        || lined.iter().any(|(n, _)| same(n));
-                    if said || !crate::endpoint::header_name(&name) {
-                        return Err(format!(
-                            "`{}`: `{k}` holds \"{name}\", which is not its to say as a header",
-                            tool.name
-                        ));
-                    }
-                    let text = in_a_header(tool, &k, &name, &v)?;
-                    lined.push((name, text));
+                let said = ep.query.as_deref() == Some(&name)
+                    || tool.inputs.iter().any(|(n, _)| {
+                        its(n) == name
+                            && !matches!(tool.sent(n), Some((Place::Header | Place::Cookie, _)))
+                    });
+                if said || name.trim().is_empty() {
+                    return Err(format!(
+                        "`{}`: `{k}` holds \"{name}\", which is not its to say in the query",
+                        tool.name
+                    ));
                 }
+                let list = Type::List(Box::new(Type::Text));
+                let ty = v.is_array().then_some(&list);
+                asked.extend(in_an_address(&name, &v, ty));
             }
         }
-        // `note: Text? = none`: not said is not in the body either. One with no
-        // such default that is none is sent as `null`, which erases a field.
-        for (name, d) in &tool.defaults {
-            let called = tool.sent(name).map_or(name.as_str(), |(_, n)| n);
-            let unsaid = left.get(called).is_some_and(Value::is_null);
-            if unsaid && crate::expr::plain_value(d, &self.file).is_ok_and(|v| v.is_null()) {
-                left.remove(called);
-            }
-        }
+        without_the_unsaid(tool, &mut left, &self.file);
         // `body payload`: that input, as it is, is what is sent.
         let whole = match &tool.whole {
             Some(name) => match left.remove(name) {
@@ -3659,6 +3685,7 @@ impl LiveHost {
     /// message of it, with who says it, for one that answers a list; and
     /// both with what it is for, for any other.
     fn prompt(&mut self, set: &str, tool: &ApiTool, args: &Value) -> Result<Value, String> {
+        let args = tool.whole.as_ref().map_or(args, |whole| &args[whole]);
         let given: serde_json::Map<String, Value> = (args.as_object().into_iter().flatten())
             .filter(|(_, v)| !v.is_null())
             .map(|(k, v)| {
@@ -4989,15 +5016,101 @@ impl LiveHost {
             let purse = self.purse(ep, &mut args)?;
             return self.request(ep, tool, &args, key, purse.as_ref());
         }
-        let resource = self
+        let contract = self
             .tools
             .get(set)
-            .and_then(|e| e.contracts.iter().find(|c| c.name == name && c.is_asked()));
-        if let Some(tool) = resource.cloned() {
+            .and_then(|e| e.contracts.iter().find(|c| c.name == name))
+            .cloned();
+        let mut args = args.clone();
+        let was = match &contract {
+            Some(tool) => self.placed(set, tool, &mut args)?,
+            None => None,
+        };
+        let answer = self.asked_of_a_server(set, name, contract.as_ref(), &args, key);
+        if let Some(was) = was {
+            self.tools.insert(set.to_string(), was);
+        }
+        answer
+    }
+
+    /// Where this call goes and what its headers say, for a tool that differs
+    /// in them from call to call: the set is of that address until it is
+    /// answered. The set as it was, to be put back.
+    fn placed(
+        &mut self,
+        set: &str,
+        tool: &ApiTool,
+        args: &mut Value,
+    ) -> Result<Option<Endpoint>, String> {
+        let Some(ep) = self.tools.get(set) else {
+            return Ok(None);
+        };
+        let (Value::Object(args), Some(url)) = (args, &ep.url) else {
+            return Ok(None);
+        };
+        let lined = |p: Place| matches!(p, Place::Header | Place::Headers);
+        let any = tool.sent_as.iter().any(|(_, p, _)| lined(*p));
+        if !any && !url.contains('{') {
+            return Ok(None);
+        }
+        let mut here = ep.clone();
+        let url = crate::hosts::filled(ep, tool, args)?;
+        let (mut said, mut maps) = (vec![], vec![]);
+        for (input, place, name) in tool.sent_as.iter().filter(|(_, p, _)| lined(*p)) {
+            match args.remove(input) {
+                None | Some(Value::Null) => {}
+                Some(v) if *place == Place::Headers => maps.push((input, v)),
+                Some(v) => said.push((name.clone(), in_a_header(tool, input, name, &v)?)),
+            }
+        }
+        for (input, v) in maps {
+            headers_of_a_map(ep, tool, input, v, &mut said)?;
+        }
+        here.headers.extend(said.into_iter().map(|(name, text)| {
+            let text = Some(text);
+            let var = None;
+            crate::ast::Header { name, text, var }
+        }));
+        here.url = Some(url.clone());
+        // Each address is a server of its own, with a session of its own: the
+        // one at hand stands under the name of the set, the others beside it.
+        let was = self.stands_at.insert(set.to_string(), url.clone());
+        if let Some(was) = was.filter(|was| *was != url) {
+            let of = |url: &str| format!("{set} {url}");
+            let beside = |k: &String| k.strip_prefix(set).is_some_and(|k| k.starts_with(' '));
+            if self.sessions.keys().filter(|k| beside(k)).count() > 100 {
+                self.sessions.retain(|k, _| !beside(k));
+                self.talks.retain(|k, _| !beside(k));
+            }
+            if let Some(s) = self.sessions.remove(set) {
+                self.sessions.insert(of(&was), s);
+            }
+            if let Some(t) = self.talks.remove(set) {
+                self.talks.insert(of(&was), t);
+            }
+            if let Some(s) = self.sessions.remove(&of(&url)) {
+                self.sessions.insert(set.to_string(), s);
+            }
+            if let Some(t) = self.talks.remove(&of(&url)) {
+                self.talks.insert(set.to_string(), t);
+            }
+        }
+        Ok(self.tools.insert(set.to_string(), here))
+    }
+
+    fn asked_of_a_server(
+        &mut self,
+        set: &str,
+        name: &str,
+        contract: Option<&ApiTool>,
+        args: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        if let Some(tool) = contract.filter(|c| c.is_asked()) {
             return match tool.method.as_str() {
-                "prompt" => self.prompt(set, &tool, args),
+                "prompt" => self.prompt(set, tool, args),
                 "list" => self.list(set, &tool.path),
-                _ => self.resource(set, &tool, args),
+                _ => self.resource(set, tool, args),
             };
         }
         // The server's own name for the tool, which may not be the program's.
@@ -5014,6 +5127,16 @@ impl LiveHost {
             Some(ep) => self.purse(ep, &mut args)?,
             None => None,
         };
+        if let (Some(tool), Value::Object(given)) = (contract, &mut args) {
+            without_the_unsaid(tool, given, &self.file);
+        }
+        // `body given`: that input is all that the server's tool is given.
+        if let Some(whole) = contract.and_then(|c| c.whole.as_ref()) {
+            args = args[whole].take();
+            if !args.is_object() {
+                return Err(format!("`{name}`: `{whole}` has no fields, and is all that its server is given: a record, a map or a JSON object"));
+            }
+        }
         self.mcp(set, name, &remote, &args, key, purse.as_ref())
     }
 }
@@ -5063,8 +5186,9 @@ impl Host for LiveHost {
             let was = self.session_of.insert(a.set.clone(), a.whose.clone());
             if was.is_some_and(|w| w != a.whose) {
                 for e in self.file.tools.iter().filter(|e| e.account() == a.set) {
-                    self.sessions.remove(&e.name);
-                    self.talks.remove(&e.name);
+                    let of = |k: &String| k.split(' ').next() == Some(&e.name);
+                    self.sessions.retain(|k, _| !of(k));
+                    self.talks.retain(|k, _| !of(k));
                 }
             }
         }
@@ -5283,6 +5407,9 @@ impl Host for LiveHost {
 
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
+        if self.tools.get(set).is_some_and(crate::hosts::differs) {
+            return open_spec(full);
+        }
         if !self.specs.contains_key(set) {
             let listed = self.held_to_lock(set).and_then(|()| self.listed(set));
             // Where nobody is signed in, the next to ask may be.
@@ -5752,6 +5879,10 @@ fn call_limit(ep: &Endpoint) -> Duration {
 /// The path of a request, or the address of a resource, with what the tool
 /// was given in its places; what went there is taken out of `args`.
 fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<String, String> {
+    if let Some(name) = tool.whole_address() {
+        let of = args.remove(name).unwrap_or_default();
+        return address_as_given(tool, name, &of);
+    }
     let mut path = String::new();
     let mut rest = tool.path.as_str();
     for (name, whole) in tool.holes().unwrap_or_default() {
@@ -5792,6 +5923,25 @@ fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<S
     }
     path.push_str(rest);
     Ok(path)
+}
+
+/// An address that a server gave (`resource "{+uri}"`), sent as it is.
+fn address_as_given(tool: &ApiTool, name: &str, v: &Value) -> Result<String, String> {
+    let said = crate::expr::text(v);
+    let why = if v.is_null() || said.is_empty() {
+        "is none"
+    } else if !crate::net::has_a_scheme(&said) {
+        "begins with no scheme (`docs://...`), as an address that a server lists does"
+    } else if said.contains(|c: char| c.is_control() || c.is_whitespace()) {
+        "holds a space or a line break, which an address does not"
+    } else if said.split(['/', '\\']).any(crate::net::climbs) {
+        "climbs with `..`, which no address that a server lists does"
+    } else {
+        return Ok(said);
+    };
+    let shown = crate::expr::short(v, 80);
+    let tool = &tool.name;
+    Err(format!("`{tool}`: `{name}` is {shown}, which {why}"))
 }
 
 /// An input as a header says it.

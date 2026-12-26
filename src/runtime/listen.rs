@@ -7,6 +7,10 @@
 //! of its kind) is what decides the round. What comes while it is dealt with
 //! is there for the next. A run played again reads back what each round
 //! heard, and waits on in the last.
+//!
+//! A line may ask for one of each of several (`until signal left and moved`):
+//! they come when the last of them does, and are taken together, as those of
+//! a `wait for signal a and b` are (`several.rs`).
 
 use super::*;
 
@@ -92,7 +96,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let flow = body?;
             let met = met?;
             round += 1;
-            let signal = ear.wait().map(|w| w.signal.clone());
+            let signal = ear.wait().map(WaitSignal::signals);
             let mut d = json!({"seq": l.seq, "def": l.def, "round": round, "way": k, "signal": signal, "met": met});
             if let Some(how) = left {
                 d["left"] = json!(how);
@@ -129,11 +133,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some((t, said)) => Some(self.heard_within(t, said, "quiet")?),
                 None => None,
             };
-            let hears: Vec<&str> = l
-                .ears
-                .iter()
-                .filter_map(|e| Some(e.wait()?.signal.as_str()))
-                .collect();
+            let ears = l.ears.iter().filter_map(|e| e.wait());
+            let hears: Vec<String> = ears.map(WaitSignal::signals).collect();
             let mut d =
                 json!({"seq": l.seq, "def": l.def, "hears": hears, "until": until, "quiet": quiet});
             if l.fresh {
@@ -206,16 +207,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         if came(self).is_none() {
             for (a, p, w) in &waits {
-                let hints = self.hints(w.cond.as_ref(), &[&w.out_name]);
-                let mut d = json!({"signal": w.signal, "match": hints, "for": said, "round": 0,
-                                   "until": ends.0, "quiet": ends.1, "follow": false, "def": w.def});
-                if !times.from.is_null() {
-                    d["from"] = times.from.clone();
+                for (n, (signal, name)) in w.each().enumerate() {
+                    let mut names = vec![name];
+                    names.extend(w.each().map(|(_, o)| o).filter(|o| *o != name));
+                    let hints = self.hints(w.cond.as_ref(), &names);
+                    let mut d = json!({"signal": signal, "match": hints, "for": said, "round": n,
+                                       "until": ends.0, "quiet": ends.1, "follow": false, "def": w.def});
+                    if !times.from.is_null() {
+                        d["from"] = times.from.clone();
+                    }
+                    self.emit(a, p, "signal.waiting", n as u32, d);
                 }
-                self.emit(a, p, "signal.waiting", 0, d);
             }
             let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
-            let mut first: Option<(crate::inbox::Moment, usize, crate::inbox::Signal)> = None;
+            type Came = (crate::inbox::Moment, usize, Vec<crate::inbox::Signal>);
+            let mut first: Option<Came> = None;
             let mut until = (0, false);
             for (k, (a, _, w)) in waits.iter().enumerate() {
                 let waiting = self.journal.recorded(a, "signal.waiting", 0);
@@ -234,23 +240,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     follow: false,
                     fresh: false,
                 };
-                if let Some((s, _)) = self.there_for(&wait, &waiting)? {
-                    let moment = (s.at, s.nth, s.id.clone());
-                    // One that two of them would take is the first one's.
-                    if first.as_ref().is_none_or(|(m, ..)| moment < *m) {
-                        first = Some((moment, k, s));
-                    }
+                let set = match w.and.is_empty() {
+                    true => self.there_for(&wait, &waiting)?.map(|(s, _)| vec![s]),
+                    false => self.whole_set(w, a)?,
+                };
+                let Some(set) = set else { continue };
+                // One that two of them would take is the first one's.
+                let at = several::whole_at(&set);
+                if let Some(at) = at.filter(|at| first.as_ref().is_none_or(|(m, ..)| at < m)) {
+                    first = Some((at, k, set));
                 }
             }
             match first {
-                Some((_, k, s)) => {
+                Some((_, k, mut set)) => {
                     let (a, p, w) = &waits[k];
-                    self.takes(a, p, 0, w.def, s);
+                    match set.pop() {
+                        Some(s) if w.and.is_empty() => _ = self.takes(a, p, 0, w.def, s),
+                        last => {
+                            set.extend(last);
+                            self.takes_set(w, a, p, set);
+                        }
+                    }
                 }
                 None if self.clock() >= until.0 => {
                     for (a, p, w) in &waits {
-                        let d = json!({"after": said, "round": 0, "def": w.def, "quiet": until.1});
-                        self.emit(a, p, "signal.timeout", 0, d);
+                        for n in 0..w.each().count() {
+                            let d =
+                                json!({"after": said, "round": n, "def": w.def, "quiet": until.1});
+                            self.emit(a, p, "signal.timeout", n as u32, d);
+                        }
                     }
                     return Ok(Heard::Over(if until.1 { "quiet" } else { "timeout" }));
                 }
@@ -264,8 +282,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .filter(|(i, _)| *i != k)
             .map(|x| x.1)
         {
-            let d = json!({"after": "", "round": 0, "def": w.def, "over": true});
-            self.emit(a, p, "signal.timeout", 0, d);
+            for n in 0..w.each().count() {
+                let d = json!({"after": "", "round": n, "def": w.def, "over": true});
+                self.emit(a, p, "signal.timeout", n as u32, d);
+            }
         }
         Ok(Heard::Ear(k))
     }

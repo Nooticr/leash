@@ -4850,6 +4850,14 @@ impl Ear {
         }
     }
 
+    /// The word its line begins with.
+    pub fn word(&self) -> &'static str {
+        match self.ends {
+            true => "until signal",
+            false => "on",
+        }
+    }
+
     /// What is done with each: all but the wait.
     pub fn does(&self) -> &[Step] {
         self.steps.get(1..).unwrap_or(&[])
@@ -4860,9 +4868,7 @@ impl Hearing {
     /// `listen for order, refund`.
     pub fn called(&self) -> String {
         let all = self.ears.iter().filter(|e| !e.ends);
-        let names: Vec<&str> = all
-            .filter_map(|e| Some(e.wait()?.signal.as_str()))
-            .collect();
+        let names: Vec<String> = all.filter_map(|e| Some(e.wait()?.signals())).collect();
         format!("listen for {}", names.join(", "))
     }
 
@@ -4871,7 +4877,7 @@ impl Hearing {
     pub fn ends_on(&self) -> String {
         let ends = self.ears.iter().filter(|e| e.ends);
         let mut all: Vec<String> = ends
-            .filter_map(|e| Some(format!("until signal {}", e.wait()?.signal)))
+            .filter_map(|e| Some(format!("until signal {}", e.wait()?.signals())))
             .collect();
         all.extend(self.until.iter().map(|(_, src)| format!("until {src}")));
         all.extend(self.timeout.iter().map(|(_, t)| format!("timeout {t}")));
@@ -7090,6 +7096,13 @@ impl ApiTool {
     pub fn addressed_by(&self) -> Option<&str> {
         let name = self.path.strip_prefix('{')?.strip_suffix('}')?;
         (!self.is_asked() && !name.contains(['{', '}', '+'])).then_some(name)
+    }
+
+    /// `resource "{+uri}"`: the input that is the whole address of what is
+    /// read, as the server lists it.
+    pub fn whole_address(&self) -> Option<&str> {
+        let name = self.path.strip_prefix("{+")?.strip_suffix('}')?;
+        (self.is_resource() && !name.contains(['{', '}'])).then_some(name)
     }
 
     /// Where an input goes and what the service calls it, if it says so.
