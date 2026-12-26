@@ -1,0 +1,49 @@
+use roles { owner }
+
+policy { egress allow ["http://127.0.0.1"] }
+
+type Lang = "en" | "it"
+
+// The page's example of an API step: placeholders in the address, the query, the headers, the body.
+api orders {
+  url: "http://127.0.0.1:23250/{tenant}"
+  key: ORDERS_KEY
+  headers { "X-Secret": SECRET_HEADER  "X-Fixed": "yes" }
+  tries: 1
+  tool place(tenant: Text, order_id: Int, store: Text as query "store_id", trace: Text as header "X-Trace", what: Json) -> Json once
+  post "/orders/{order_id}" body what "Places an order."
+  tool say(tenant: Text, words: Text) -> Text once post "/say" body words "A body that is a text."
+  tool pay(tenant: Text, amount: Int, to: Text) -> Text once post "/pay" as form "A body that is a form."
+  tool gone(tenant: Text, order_id: Int) -> Text once delete "/orders/{order_id}" "Takes it back."
+  tool odd(tenant: Text) -> Text reads method "SEARCH" "/orders" "Any method."
+}
+
+// An address that comes with the call, held to a list of prefixes.
+api open {
+  tries: 1
+  tool fetch(to: Url) -> Text reads get "{to}" "Reads an address of the shop."
+    require to.starts_with("http://127.0.0.1:23250/orders/") || to.starts_with("http://127.0.0.1:23250/pages/") else "only orders and pages"
+}
+
+workflow all(id: Int = 7, store: Text = "s 1&2", item: Text = "tea", lang: Lang = "en") -> Text {
+  call place(tenant: "acme", order_id: id, store: store, trace: "t-{id}", what: { text: "order {item}", meta: { lang: lang, ids: [id, "fixed"] } }) -> a: Json { on fail transient { retry 2 backoff 100ms }  on fail { notify owner "no"  abort } }
+  call say(tenant: "acme", words: "hello") -> b: Text
+  call pay(tenant: "acme", amount: 12, to: "Ana & Co") -> c: Text
+  call gone(tenant: "acme", order_id: id) -> d: Text
+  call odd(tenant: "acme") -> e: Text
+  return "{a.at("ok")?.bool ?? false} {b} {c} {d} {e}"
+}
+workflow read_it(to: Url) -> Text {
+  call fetch(to: to) -> r: Text { on fail { notify owner "refused: {failure_reason}"  abort } }
+  return r
+}
+test "an address outside the list is not asked" {
+  run read_it(to: "http://127.0.0.1:23250/customers/123") as owner
+  tool fetch returns "x"
+  expect failed "only orders and pages"
+}
+test "one inside is" {
+  run read_it(to: "http://127.0.0.1:23250/orders/123/items") as owner
+  tool fetch returns "x"
+  expect result == "x"
+}

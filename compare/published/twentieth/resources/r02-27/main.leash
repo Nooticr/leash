@@ -1,0 +1,77 @@
+// WRP-02 Role-based distribution, WRP-27 Delegation.
+use roles { owner, clerk, manager, accountant, chief }
+type Staff { name: Text, roles: List<Text>, under: Text? }
+import "staff.json" as staff: List<Staff>
+people: staff
+
+// R2: the page's example. The program names the role; who is a manager, staff.json says.
+workflow travel(who: Text, to: Text) -> Text {
+  access { run: [clerk, owner]  decide: [owner] }
+  ask manager -> approved: Approval { label: "Approve this travel requisition?"  show: "{who} to {to}" }
+  return "{to}: approved by {work(approved).who}"
+}
+// Several roles at once.
+workflow big_trip(to: Text) -> Text {
+  ask manager, chief -> approved: Approval { label: "Approve this big trip?"  show: to }
+  return "{to}: {work(approved).who} as {work(approved).role}"
+}
+// To one resource of the role, chosen by the program: whoever has the least to do.
+workflow one_of(to: Text) -> Text {
+  let them = staff.filter(p => p.roles.contains("manager")).map(p => p.name)
+  let first = least_busy(them)
+  ask manager(first) -> approved: Approval { label: "Approve this one?"  show: to }
+  return "{to}: {work(approved).who}"
+}
+
+test "any manager may, the first who does; and nobody of another role" {
+  run travel(who: "cy", to: "Oslo") as clerk
+  answer approved with approve as clerk who cy refused
+  answer approved with approve as manager who cy refused
+  answer approved with claim as manager who mia
+  answer approved with approve as manager who mo refused "mia"
+  answer approved with approve as manager who mia
+  expect result == "Oslo: approved by mia"
+}
+test "a member of the second role" {
+  run big_trip(to: "Lima") as owner
+  answer approved with approve as chief who eva
+  expect result == "Lima: eva as chief"
+}
+test "one of the role" {
+  run one_of(to: "Rome") as owner
+  answer approved with approve as manager who mo refused "eva"
+  answer approved with approve as manager who eva
+  expect result == "Rome: eva"
+}
+
+// R27: work given to the chief accountant, by name, that she has not begun.
+workflow ledger(book: Text) -> Text {
+  ask accountant("eva") -> total: Int { label: "Close this book"  show: book }
+  return "{book}: {total} by {work(total).who}"
+}
+test "handed to her, not begun, passed on: it is his now, and no longer hers" {
+  run ledger(book: "May") as owner
+  answer total with pass "abe" as accountant who eva
+  answer total with provide 3 as accountant who eva refused "abe"
+  answer total with provide 3 as accountant who abe
+  expect result == "May: 3 by abe"
+}
+test "to somebody who may not do it: refused at once, and it stays hers" {
+  run ledger(book: "May") as owner
+  answer total with pass "cy" as accountant who eva refused
+  answer total with pass "zed" as accountant who eva refused "zed"
+  answer total with provide 3 as accountant who eva
+  expect result == "May: 3 by eva"
+}
+test "who has nothing to do with it cannot pass it" {
+  run ledger(book: "May") as owner
+  answer total with pass "abe" as accountant who abe refused
+  answer total with provide 3 as accountant who eva
+  expect done
+}
+test "before her leave: all that is hers, and what comes for her meanwhile" {
+  run ledger(book: "May") as owner
+  away eva for 14d cover abe as accountant who eva
+  answer total with provide 3 as accountant who abe
+  expect result == "May: 3 by abe"
+}

@@ -1,0 +1,10 @@
+public api ntfy {
+  url: NTFY_URL
+  key: NTFY_KEY
+  tool publish(level: Text, message: Text) -> Text once post "/log" "Writes a line in the log of the house."
+}
+/// Writes a line in the log of the house.
+public workflow log(message: Text, level: Text = "information") -> Text {
+  call publish(level: level, message: "v2.0.0 {message}") -> said: Text
+  return said
+}

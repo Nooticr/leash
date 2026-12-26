@@ -1,0 +1,42 @@
+use roles { owner }
+
+basic  by_name { user: "ana"  password: BASIC_PW }
+
+oauth house { issuer: IDP  client: DESK_ID  secret: DESK_SECRET  scopes: ["read"] }
+
+api basic1  { url: API  basic: by_name  tool b1() -> Text get "/basic" "x" }
+api digest1 { url: API  digest { user: "ana"  password: DIGEST_PW }  tool d1() -> Text get "/digest" "x" }
+api bearer1 { url: API  key: BEARER  tool k1() -> Text get "/token/bearer" "x" }
+
+// client_credentials, each way a client says who it is; discovery (OpenID Connect) and a token address
+api cc_header { url: API  oauth: house  tool cc1() -> Text get "/token/header" "x" }
+api cc_form   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID secret: DESK_SECRET secret_in: form audience: ["a1", "a2"] scopes: ["read", "write"] }  tool cc2() -> Text get "/token/form" "x" }
+api cc_sjwt   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID secret: DESK_SECRET secret_in: signature }  tool cc3() -> Text get "/token/sjwt" "x" }
+api cc_pjwt   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID signs: CLIENT_KEY kid: "c1" }  tool cc4() -> Text get "/token/pjwt" "x" }
+api cc_given  { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID assertion: ASSERTION_FILE }  tool cc5() -> Text get "/token/assertion" "x" }
+api cc_none   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID user: USER_NAME password: USER_PW }  tool pw1() -> Text get "/token/password-none" "x" }
+api cc_json   { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID secret: DESK_SECRET secret_in: form body: json }  tool js1() -> Text get "/token/json" "x" }
+// the other grants
+api pw     { url: API  oauth { issuer: IDP client: DESK_ID secret: DESK_SECRET user: USER_NAME password: USER_PW }  tool pw2() -> Text get "/token/password" "x" }
+api fresh  { url: API  oauth { issuer: IDP client: DESK_ID secret: DESK_SECRET refresh: REFRESH }  tool rf1() -> Text get "/token/refresh" "x" }
+api change { url: API  oauth { issuer: IDP client: DESK_ID secret: DESK_SECRET subject: SUBJECT as jwt actor: ACTOR as access_token audience: "next" }  tool ex1() -> Text get "/token/exchange" "x" }
+// issuers that are good
+api strict { url: API  oauth { token: IDP_TOKEN_URL client: DESK_ID secret: DESK_SECRET issued_by: ["http://127.0.0.1:23125/idp"] scopes: ["evil"] }  tool st1() -> Text get "/token/strict" "x" }
+
+main() -> List<Text> {
+  call b1() -> a: Text
+  call d1() -> b: Text
+  call k1() -> c: Text
+  call cc1() -> d: Text
+  call cc2() -> e: Text
+  call cc3() -> f: Text
+  call cc4() -> g: Text
+  call cc5() -> h: Text
+  call pw1() -> i: Text
+  call js1() -> j: Text
+  call pw2() -> k: Text
+  call rf1() -> l: Text
+  call ex1() -> m: Text
+  bad = try { call st1() -> x: Text  yield x } on fail { notify owner "{failure_reason}" skip }
+  return [a, b, c, d, e, f, g, h, i, j, k, l, m, bad ?? "strict refused: {work(bad).failure?.kind} {work(bad).failure?.reason}"]
+}

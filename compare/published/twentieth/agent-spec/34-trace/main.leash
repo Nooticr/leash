@@ -1,0 +1,43 @@
+// P34: a manager who asks a worker, a tool, a yes before one, an exception, a person's answer; and what of it a collector is sent.
+use roles { owner, member }
+
+agent boss   { provider: http  url: "http://127.0.0.1:23300/boss"    key: MADE_UP_KEY  on fail { notify owner "boss"  abort } }
+agent worker { provider: http  url: "http://127.0.0.1:23300/worker"  key: MADE_UP_KEY  on fail { notify owner "worker"  abort } }
+
+type Order { id: Text, mail: Text pii(email), total: Money }
+api shop {
+  url: "http://127.0.0.1:23342"
+  tool order(id: Text) -> Order reads get "/order/{id}" "An order."
+  tool refund(id: Text) -> Text once by id post "/refund/{id}" "Pays it back."
+}
+handlers watch { url: "http://127.0.0.1:23342"  use: [heard] }
+policy { approve tool_call shop.refund by owner timeout 1h  mask emails before model }
+
+/// Looks into an order.
+workflow look(id: Text) -> Text {
+  access { run: [member] }
+  call order(id: id) -> o: Order
+  task verdict -> v: Text { by: worker  goal: "Is {o.id} of {o.total}, of {o.mail}, to be paid back?"  ensure v.words >= 2 }
+  return v
+}
+workflow desk(id: Text, why: Text) -> Text {
+  access { run: [member] }
+  on event task.done { call heard }                       // the program's own listener
+  task quiet -> q: Text { by: worker  goal: "Something nobody outside should know: {why}"  trace: no  ensure q.words >= 1 }
+  task serve -> answer: Text { by: boss  goal: "Order {id}: {why}"  tools: [look, refund]  ensure answer.words >= 2 }
+  ask member -> fine: Bool { label: "Is that well?"  show: answer }
+  try { call order(id: "gone") -> g: Order } on fail { notify owner "it is gone"  skip }
+  return "{answer} {fine}"
+}
+test "it is all played" {
+  run desk(id: "o-1", why: "broken") as member
+  task quiet returns "fine"
+  task serve calls look(id: "o-1") then calls refund(id: "o-1") then returns "Paid back."
+  task verdict returns "Yes, all."
+  tool order when id == "o-1" returns Order { id: "o-1", mail: "ana@x.example", total: 9.00 EUR }
+  tool order when id == "gone" fails "404 not found"
+  tool refund returns "r-1"
+  answer serve with approve as owner
+  answer fine with provide true as member
+  expect result == "Paid back. true"
+}

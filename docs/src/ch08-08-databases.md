@@ -1,7 +1,7 @@
-# Reading a database
+# Databases
 
-Much of what an agent has to know is in a database: orders, stock, customers. A `db` gives a program tools that ask it questions in SQL. Postgres, MySQL (MariaDB
-too) and SQLite are read; nothing is written.
+Much of what an agent has to know is in a database: orders, stock, customers. A `db` gives a program tools that ask it questions in SQL, and tools that change rows where
+they say so. It speaks to Postgres, MySQL (MariaDB too) and SQLite.
 
 The queries are the program's. An agent chooses a tool and what goes into it, and never writes SQL itself.
 
@@ -101,7 +101,7 @@ It is one of three things: `where workspace_id = {tenant}` in the query, a datab
 for what belongs to no client, such as a price list. `kind:` says which database the variable holds, since each reads SQL a little differently and the
 query is checked as that one reads it.
 
-## It only reads
+## It only reads, unless it says so
 
 A query that writes, that is two statements, or that calls a function which acts is refused before the program runs:
 
@@ -118,7 +118,7 @@ main() -> Int { call clear(name: "lamp") -> n: Int  return n }
 <span class="caption">Listing 8-42: a query that deletes</span>
 
 ```text
-main.leash:3:8: tool `clear` of db `shop`: it begins with `delete`: a query of a db reads, and begins with `select` or `with`
+main.leash:3:8: tool `clear` of db `shop`: it begins with `delete`: a query of a db reads, and begins with `select` or `with`. One that changes rows says so before its `sql`: `once` (done once, whatever is tried again) or `acts`
        3 |   tool clear(name: Text) -> Int
          |        ^^^^^
 ```
@@ -126,8 +126,86 @@ main.leash:3:8: tool `clear` of db `shop`: it begins with `delete`: a query of a
 Postgres and MySQL then play each query in a transaction that can only read, and SQLite opens the file so. Give the program a database user that can only read
 all the same: the user is the first wall, and these are the second.
 
-What changes your data goes through the tools of your application (an `api`, an MCP server), where its rules are. There a call can be `once`, wait
-for a yes, and be put right by an `undo`.
+## A change, made once
+
+Here an account is opened, and a first payment written down. If the payment cannot be, the account is closed again:
+
+```leash
+use roles { owner }
+
+type Account { id: Int, name: Text }
+
+db books {
+  url: "sqlite:data/books.db"
+  tool open_account(name: Text) -> Account once
+    sql "insert into accounts (workspace_id, name) values ({tenant}, {name}) returning id, name"
+    "Opens an account"
+  tool pay_in(ref: Text, account: Int, amount: Int) -> Int once by ref
+    sql "insert into payments (workspace_id, ref, account, amount) values ({tenant}, {ref}, {account}, {amount})"
+    "Writes a payment down"
+  tool close_account(id: Int) -> Int acts
+    sql "update accounts set closed = true where workspace_id = {tenant} and id = {id}"
+    "Closes an account"
+}
+
+main(name: Text = "Ana", ref: Text = "bank-7731", amount: Int = 50) -> Text {
+  call open_account(name: name) -> a: Account
+  undo { call close_account(id: a.id) -> n: Int }
+  call pay_in(ref: ref, account: a.id, amount: amount) -> rows: Int
+  return "account {a.id} of {a.name}, {rows} payment written down"
+}
+
+test "an account is opened, and its first payment written down" {
+  run main() as owner
+  tool open_account returns Account { id: 7, name: "Ana" }
+  tool pay_in returns 1
+  expect result == "account 7 of Ana, 1 payment written down"
+}
+
+test "a payment that cannot be written down closes the account" {
+  run main() as owner
+  tool open_account returns Account { id: 7, name: "Ana" }
+  tool pay_in fails "403 the account is frozen"
+  tool close_account returns 1
+  expect failed "frozen"
+  expect called close_account(id: 7)
+}
+```
+
+<span class="caption">Listing 8-43: an account and its first payment (main.leash)</span>
+
+- **`once`** before `sql`: the row is written one time, however often the step is tried or the run is taken up after a crash. The change and a word that it was made go into the
+  database together, in a table of its own there, `leash_once`. So there is no moment at which the one is there without the other.
+- **`once by ref`** is one time for each payment, whichever run asks. Run the program again for the same payment, and the first answer is given.
+- **`acts`** changes something and may be done again: closing an account twice does no harm.
+- **`returning id, name`** gives the row that was written, with the number the database gave it. Without `returning`, the answer is an `Int`: how many rows were changed. MySQL has
+  no `returning`; MariaDB has.
+
+```bash
+leash run . --quiet yes
+```
+
+```text
+account 1 of Ana, 1 payment written down
+```
+
+```bash
+leash once .
+```
+
+```text
+books.pay_in                 bank-7731        done    version 2  2026-12-26 19:53:42Z by 1a2b3ea8c9e-4b1-0
+    answered: 1
+```
+
+Such a tool begins with `insert`, `update` or `delete`, and an `update` or a `delete` says `where`. For all the rows on purpose, write `where true`. Tables and rights are never changed.
+The rest is as for any tool that acts: a policy can have a person say yes first (`approve tool_call books.close_account by owner`), and a test says what it answers
+and never opens the database.
+
+Keep the tools that change rows in a `db` of their own, with a database user that may change those tables and no others. That user also needs to make the table `leash_once`. Where it may
+not, the failure holds the statement to give to whoever may. Rows of `leash_once` that are older than your longest run can be deleted; Leash deletes none.
+
+One tool is one statement. What changes several tables together, or has rules that live in your application, goes through the application's own tools (an `api`, an MCP server).
 
 ## Settings
 
@@ -144,11 +222,11 @@ machine trusts and to the name of the host. `sslrootcert=/path/ca.pem` names an 
 A query that answers more than 1,000 rows fails: it lacks a `limit`. What a customer wrote is still their text when it comes out of a database: say so in the type,
 `note: Text untrusted`, and [it is kept away from what acts](ch08-02-untrusted.md).
 
-[SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#a-database-read-only-db) has the exact rules, and what each database's own types become.
+[SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#a-database-db) has the exact rules, and what each database's own types become.
 
 ## Summary
 
-A `db` holds tools that are queries: written by the program, filled in with inputs that cannot change them, held to one client's rows, and only ever reading. An agent is offered
-the questions you chose, not the database.
+A `db` holds tools that are queries: written by the program, filled in with inputs that cannot change them, held to one client's rows. They read, unless they say `once` or `acts`; a change that is `once` is made one time, whatever is tried again. An agent is offered
+what you chose, not the database.
 
 The next section is about [agents that work together](ch08-05-together.md).

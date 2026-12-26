@@ -312,12 +312,12 @@
   . (identifier) @keyword
   . (identifier) @function
   (#eq? @keyword "failures"))
-; `oauth erp { ... }`: a sign-in with a name
+; `oauth erp { ... }`, `tls bank { ... }`: a sign-in with a name, a certificate
 (clause
   . (identifier) @keyword
   . (identifier) @type
   . (block)
-  (#any-of? @keyword "oauth" "basic" "digest"))
+  (#any-of? @keyword "oauth" "basic" "digest" "tls"))
 ; `tools web { ... }`, `api crm { ... }`, `signal signup_spike: Spike`
 (clause
   (identifier) @keyword

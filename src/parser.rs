@@ -2304,6 +2304,11 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.sign_ins.push(self.sign_in()?);
+            } else if self.is_kw("tls")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.tls.push(self.tls()?);
             } else if (self.is_kw("moderation")
                 || self.is_kw("injection_scan")
                 || self.is_kw("web_search"))
@@ -3667,7 +3672,24 @@ impl<'s> Parser<'s> {
                 a.on_fail = Some((list, at));
                 continue;
             }
-            self.expect_sym(":")?;
+            // `tools += [solver]`: beside those of the agent it starts from.
+            if self.is_sym("+=") {
+                if !matches!(key.as_str(), "system" | "tools" | "knows" | "can") {
+                    return self.stop(&format!(
+                        "`+=` adds to what the agent it starts from says, for `system`, `tools`, `knows` and `can` (`skills`, `headers`, `parameters`, `metadata` and house rules add up by themselves): `{key}: ...` takes the place of the other's"
+                    ));
+                }
+                if a.base.is_none() {
+                    return self.stop(&format!(
+                        "`{key} += ...` adds to what the agent it starts from says, and `{0}` starts from none: `agent {0} from other {{ ... }}`, or `{key}: ...`",
+                        a.name
+                    ));
+                }
+                self.bump();
+                a.adds.push(key.clone());
+            } else {
+                self.expect_sym(":")?;
+            }
             // `thinking: none`: the agent leaves it unsaid, whatever the
             // agent it starts from says of it.
             if matches!(self.peek(), Tok::Ident(n) if n == "none")
@@ -3893,6 +3915,8 @@ impl<'s> Parser<'s> {
                     ))
                 }
                 // What a provider is sent besides the words.
+                "parameters" => a.parameters = self.facts("parameters")?,
+                "metadata" => a.metadata = self.facts("metadata")?,
                 "temperature" => a.temperature = Some(self.thousandths(&a.name, "temperature", 2000)?),
                 "top_p" => a.top_p = Some(self.thousandths(&a.name, "top_p", 1000)?),
                 "seed" => match self.bump() {
@@ -4022,14 +4046,14 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
                                 "thinking", "tool_calls", "tools", "knows", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
-                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight", "record"
+                                "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
                         )
@@ -4318,6 +4342,70 @@ impl<'s> Parser<'s> {
             return wrong();
         }
         Ok(crate::rest::Rest { long, after })
+    }
+
+    /// `tls bank { hosts: ["api.bank.example"]  cert: BANK_CERT  key: BANK_KEY }`.
+    fn tls(&mut self) -> PResult<crate::tls::TlsDecl> {
+        let line = self.line();
+        self.bump();
+        let mut d = crate::tls::TlsDecl {
+            name: self.binder("a `tls` block")?,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        let mut said: Vec<&str> = vec![];
+        while !self.is_sym("}") {
+            let line = self.line();
+            let word = ["hosts", "cert", "key", "ca"]
+                .into_iter()
+                .find(|w| self.is_kw(w) && matches!(self.peek_n(1), Tok::Sym(":")));
+            let Some(word) = word else {
+                return self
+                    .err("`hosts`, `cert`, `key` or `ca`: a `tls` block holds nothing else");
+            };
+            self.bump();
+            self.bump();
+            if said.contains(&word) {
+                return Err(format!("line {line}: tls `{}` has two `{word}`", d.name));
+            }
+            said.push(word);
+            match word {
+                "hosts" => d.hosts = self.texts()?,
+                "cert" => d.cert = Some(self.certificate(&d.name, word)?),
+                "ca" => d.ca = Some(self.certificate(&d.name, word)?),
+                _ => {
+                    if matches!(self.peek(), Tok::Str(_)) {
+                        return Err(format!(
+                            "line {line}: tls `{}`: a private key is no part of a program, nor is where it is kept: `key: BANK_KEY` names the variable that holds it, or the path of its file",
+                            d.name
+                        ));
+                    }
+                    d.key = Some(self.key_name()?);
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(d)
+    }
+
+    /// `"certs/bank.pem"`, or the variable that holds it.
+    fn certificate(&mut self, name: &str, word: &str) -> PResult<crate::tls::Kept> {
+        use crate::tls::Kept;
+        let line = self.line();
+        let Tok::Str(p) = self.peek().clone() else {
+            return Ok(Kept::Var(self.key_name()?));
+        };
+        self.bump();
+        let out = p.starts_with(['/', '~']) || p.split(['/', '\\']).any(|p| p == "..");
+        if out || p.trim().is_empty() || p.contains("-----BEGIN") {
+            return Err(format!(
+                "line {line}: tls `{name}`: `{word}` is a file of the program's folder (`\"certs/bank.pem\"`, without `..`), or the NAME of a variable, in capitals, that holds the certificate or the path of its file (`{word}: BANK_{}`)",
+                word.to_uppercase()
+            ));
+        }
+        Ok(Kept::File(p))
     }
 
     /// `moderation { url: … key: … protocol: openai }`, `injection_scan { tool: guard.scan }`.
@@ -4613,14 +4701,11 @@ impl<'s> Parser<'s> {
             } else if self.setting("rest")? {
                 e.rest = Some(self.rest_after()?);
             } else if self.setting("tries")? {
-                match self.bump() {
-                    Tok::Int(n @ 1..=20) => e.tries = Some(n as u64),
-                    _ => {
-                        return Err(format!(
-                            "line {line}: `tries` is how many times one call is sent at most while the service is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20"
-                        ))
-                    }
-                }
+                e.tries = Some(self.tries_of_a_call(line)?);
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                self.bump();
+                e.metadata = self.facts("metadata")?;
             } else if self.eat_kw("tool") {
                 let t = self.tool_contract(line, true)?;
                 e.names.push(t.name.clone());
@@ -5215,7 +5300,7 @@ impl<'s> Parser<'s> {
                 p.expect_sym("]")?;
                 Ok(all)
             };
-            const HOLDS: [&str; 23] = [
+            const HOLDS: [&str; 24] = [
                 "token",
                 "issuer",
                 "client",
@@ -5239,10 +5324,11 @@ impl<'s> Parser<'s> {
                 "body",
                 "issued_by",
                 "documents",
+                "pkce",
             ];
             if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, and `pkce: required` where that must say it proves who asks"
                 ));
             }
             self.bump();
@@ -5289,6 +5375,14 @@ impl<'s> Parser<'s> {
                     }
                     o.each = true;
                 }
+                "pkce" => match self.ident()?.as_str() {
+                    "required" => o.pkce = true,
+                    w => {
+                        return Err(format!(
+                            "line {at}: `pkce: {w}`: a person's sign-in always carries the proof (PKCE, `S256`), and `pkce: required` refuses one whose `issuer` does not say it checks it"
+                        ))
+                    }
+                },
                 "client" if self.is_kw("register") => {
                     self.bump();
                     o.registers = true;
@@ -5434,6 +5528,14 @@ impl<'s> Parser<'s> {
                 "has a `revoke` address and no `account: per person`: what is taken back there is what a person's sign-in gave",
             ),
             (
+                o.pkce && !o.each,
+                "has a `pkce: required` and no `account: per person`: the proof goes with a person's sign-in",
+            ),
+            (
+                o.pkce && o.issuer.is_none(),
+                "has a `pkce: required` and no `issuer`: that is what says whether the proof is checked",
+            ),
+            (
                 o.each && o.issuer.is_none() && o.authorize.is_none(),
                 "has an `account: per person` and does not say where people sign in: `authorize: \"https://...\"` beside `token`, or an `issuer` that says both",
             ),
@@ -5499,10 +5601,21 @@ impl<'s> Parser<'s> {
         Ok(o)
     }
 
+    /// `tries: 1`, of an `api` or a tool server.
+    fn tries_of_a_call(&mut self, line: usize) -> PResult<u64> {
+        match self.bump() {
+            Tok::Int(n @ 1..=20) => Ok(n as u64),
+            _ => Err(format!(
+                "line {line}: `tries` is how many times one call is sent at most while the service is busy or briefly down: from 1 (sent once, and its failure is the program's) to 20"
+            )),
+        }
+    }
+
     /// `db stats { url: STATS_DB per tenant  timeout: 10s
     ///   tool top(days: Int) -> List<Sale> sql "select ... where workspace = {tenant}" "Best sellers." }`:
-    /// tools that are read-only queries on a database (Postgres, MySQL,
-    /// SQLite, said by the connection string). Each is an api tool whose
+    /// tools that are queries on a database (Postgres, MySQL, SQLite, said by
+    /// the connection string), which only read unless they say `acts` or
+    /// `once`. Each is an api tool whose
     /// method is `sql` and whose path is its query.
     fn db(&mut self) -> PResult<Endpoint> {
         let mut e = Endpoint {
@@ -5540,6 +5653,10 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 e.db_kind = Some(w);
+            } else if self.is_kw("metadata") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                self.bump();
+                e.metadata = self.facts("metadata")?;
             } else if self.setting("tenant")? {
                 let w = self.ident()?;
                 if w != "none" {
@@ -5554,8 +5671,15 @@ impl<'s> Parser<'s> {
                     Some(self.set_time("`timeout` takes a duration of 10ms or more: 10s, 1m", 10)?)
             } else if self.eat_kw("tool") {
                 let mut t = self.tool_contract(line, true)?;
-                // A query reads: what it answers changes nothing.
-                t.reads = true;
+                // A query reads, and what it answers changes nothing, but
+                // for one that says it does.
+                if t.reads && t.once {
+                    return Err(format!(
+                        "line {line}: tool `{}` of db `{}` says both `once` and `reads`: it changes rows, or it does not",
+                        t.name, e.name
+                    ));
+                }
+                t.reads = !(t.acts || t.once);
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
@@ -6364,6 +6488,8 @@ impl<'s> Parser<'s> {
                     e.timeout = Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
                 }
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
+                "tries" if !handlers => e.tries = Some(self.tries_of_a_call(key_line)?),
+                "metadata" => e.metadata = self.facts("metadata")?,
                 "client" if !handlers => {
                     let (at, form) = (self.line(), "`client: { name: \"acme-desk\"  version: \"3.1\" }`: whom the server is told that it speaks with");
                     let said = if self.is_sym("{") { self.facts("client")? } else { vec![] };
@@ -6408,7 +6534,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `tries`, `metadata`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -8142,17 +8268,35 @@ impl<'s> Parser<'s> {
         self.expect_sym("[")?;
         let led = word == "speakers";
         let (mut to, mut people) = (vec![], vec![]);
+        let mut links: Vec<Link> = vec![];
+        let mut arrows = false;
         while !self.is_sym("]") {
             match self.is_role() {
                 true if !led => return self.stop(
                     "`handoffs` goes from agent to agent, and this is a role: a person says their words in a task with `speakers: [...]`, and is given the whole of the work by a step of its own, `ask`",
                 ),
                 true => people.push(self.asked_role()?),
-                false => to.push(self.agent_ref()?),
+                false => {
+                    let one = self.agent_ref()?;
+                    if self.is_sym("->") {
+                        if led {
+                            return self.stop("in a talk only the one who leads gives the floor, to any of the `speakers`: name them alone, `speakers: [critic, writer]`. Who may hand the task to whom is said among `handoffs`");
+                        }
+                        arrows = true;
+                        self.link(one, &mut to, &mut links)?;
+                    } else {
+                        let at = to.len();
+                        links.push(Link { from: None, to: at });
+                        to.push(one);
+                    }
+                }
             }
             self.eat_sym(",");
         }
         self.expect_sym("]")?;
+        if !arrows {
+            links.clear();
+        }
         let mut most = crate::desks::MOST;
         if self.is_kw("max") || self.is_kw("at") {
             return self.stop(&format!(
@@ -8197,6 +8341,7 @@ impl<'s> Parser<'s> {
         }
         Ok(Hands {
             to,
+            links,
             people,
             leader,
             timeout,
@@ -8205,6 +8350,60 @@ impl<'s> Parser<'s> {
             line,
             floor: Default::default(),
         })
+    }
+
+    /// `triage -> billing`, `triage -> [billing, tech]` among `handoffs`: who
+    /// may hand the task to whom.
+    fn link(
+        &mut self,
+        from: AgentRef,
+        to: &mut Vec<AgentRef>,
+        links: &mut Vec<Link>,
+    ) -> PResult<()> {
+        let by = from.spelled();
+        if !from.args.is_empty() {
+            return self.stop(&format!(
+                "what `{by}` is given is said where the task comes to it, `... -> {by}(...)`, or in `by:`; before an arrow it is named alone: `{by} -> ...`"
+            ));
+        }
+        self.expect_sym("->")?;
+        let several = self.eat_sym("[");
+        loop {
+            if several && self.eat_sym("]") {
+                break;
+            }
+            if self.is_role() {
+                return self.stop(
+                    "`handoffs` goes from agent to agent, and this is a role: a person is given the whole of the work by a step of its own, `ask`",
+                );
+            }
+            let one = self.agent_ref()?;
+            if self.is_sym("->") {
+                return self.stop(&format!(
+                    "one arrow says who may hand the task to whom: `{by} -> {0}, {0} -> ...`",
+                    one.spelled()
+                ));
+            }
+            let known = to.iter().position(|r| r.spelled() == one.spelled());
+            if known.is_some() && !one.args.is_empty() {
+                return self.stop(&format!(
+                    "what `{0}` is given is said once, where `{0}` is first named among these `handoffs`",
+                    one.spelled()
+                ));
+            }
+            links.push(Link {
+                from: Some(from.clone()),
+                to: known.unwrap_or(to.len()),
+            });
+            if known.is_none() {
+                to.push(one);
+            }
+            if !several {
+                break;
+            }
+            self.eat_sym(",");
+        }
+        Ok(())
     }
 
     /// `questions: reply`, `questions: reply(order: o)`: who answers what a
@@ -13830,7 +14029,7 @@ impl<'s> Parser<'s> {
                 acts,
                 work: named.as_deref().map(crate::ast::work_name),
             }),
-            trip: Trip::Never,
+            trip: vec![],
             first: None,
             first_src: String::new(),
             coming: false,
@@ -14302,7 +14501,21 @@ impl<'s> Parser<'s> {
             self.bump();
             self.bump();
             let mut args = vec![];
+            let mut seed = None;
             while !self.is_sym(")") {
+                let sown = seed.is_none()
+                    && what == Making::Chance
+                    && self.is_kw("seed")
+                    && matches!(self.peek_n(1), Tok::Sym(":"));
+                if sown {
+                    self.bump();
+                    self.bump();
+                    seed = Some(self.expr()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                    continue;
+                }
                 if what == Making::Worked && args.len() == 1 {
                     args.extend(self.worked_of()?);
                     break;
@@ -14345,6 +14558,13 @@ impl<'s> Parser<'s> {
                 let its = crate::staff::AGENTS_TOO.to_string();
                 self.asked.borrow_mut().insert(its);
             }
+            let what = match seed {
+                Some(seed) => {
+                    args.insert(0, seed);
+                    Making::Seeded
+                }
+                None => what,
+            };
             return some(Step::Made(Made {
                 name,
                 what,
@@ -16679,27 +16899,9 @@ impl<'s> Parser<'s> {
         // `trip 5`, `trip 50%`, `trip never`: when the failures are taken for
         // the loop's and not an item's.
         let trip = if isolated.is_some() && self.eat_kw("trip") {
-            if self.eat_kw("never") {
-                Trip::Never
-            } else {
-                let n = self.int()?;
-                if self.eat_sym("%") {
-                    if !(1..=100).contains(&n) {
-                        return Err(format!(
-                            "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
-                        ));
-                    }
-                    Trip::Share(n as u8)
-                } else if n >= 1 {
-                    Trip::InARow(n as usize)
-                } else {
-                    return Err(format!(
-                        "line {line}: `trip {n}` is how many failures in a row stop the loop, 1 or more (`trip never` for none)"
-                    ));
-                }
-            }
+            self.trips(line)?
         } else {
-            TRIP_DEFAULT
+            vec![]
         };
         if self.is_sym("->") {
             return self.name_first();
@@ -17399,7 +17601,7 @@ impl<'s> Parser<'s> {
             isolated: None,
             isolated_with: Lost::Why,
             again: None,
-            trip: TRIP_DEFAULT,
+            trip: vec![],
             first: None,
             first_src: String::new(),
             coming: false,
@@ -18540,6 +18742,69 @@ impl<'s> Parser<'s> {
 
     // ---- expressions ----
 
+    /// `trip 5`, `trip n in all or 40%`, `trip 10% of all`, `trip never`.
+    fn trips(&mut self, line: usize) -> PResult<Vec<Trip>> {
+        if self.eat_kw("never") {
+            return Ok(vec![]);
+        }
+        let mut all: Vec<Trip> = vec![];
+        loop {
+            let n = match self.peek().clone() {
+                Tok::Int(n) => {
+                    self.bump();
+                    Width::Fixed(n)
+                }
+                Tok::Sym("{") => return self.err(
+                    "`trip` is followed by how many failures stop the loop: `trip 5` in a row, `trip 5 in all`, `trip 40%` of those that ended",
+                ),
+                // No sum without its brackets: `%` stands after it.
+                _ => {
+                    let start = self.toks[self.pos].start;
+                    let e = self.postfix()?;
+                    let end = self.toks[self.pos - 1].end;
+                    Width::Of(e, self.src[start..end].to_string())
+                }
+            };
+            let share = self.eat_sym("%");
+            let whole = self.eat_kw(if share { "of" } else { "in" });
+            if whole {
+                self.expect_kw("all")?;
+            }
+            let at = match (share, whole) {
+                (false, false) => TripAt::InARow,
+                (false, true) => TripAt::InAll,
+                (true, false) => TripAt::Share,
+                (true, true) => TripAt::ShareOfAll,
+            };
+            match n.fixed() {
+                Some(n) if share && !(1..=100).contains(&n) => {
+                    return Err(format!(
+                        "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
+                    ))
+                }
+                Some(n) if n < 1 => {
+                    return Err(format!(
+                        "line {line}: `trip {}` is how many failures {} stop the loop, 1 or more (`trip never` for none)",
+                        at.said(&n),
+                        if whole { "in all" } else { "in a row" }
+                    ))
+                }
+                _ => {}
+            }
+            if let Some(t) = all.iter().find(|t| t.at == at) {
+                return Err(format!(
+                    "line {line}: `trip {} or {}` counts the same twice: the smaller of them stops the loop",
+                    t.at.said(&t.n),
+                    at.said(&n)
+                ));
+            }
+            all.push(Trip { at, n });
+            if !self.eat_kw("or") {
+                return Ok(all);
+            }
+        }
+    }
+
     fn expr_src(&mut self) -> PResult<(Expr, String)> {
         let start = self.toks[self.pos].start;
         let e = self.expr()?;
@@ -19393,6 +19658,7 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.rubrics.iter().map(|r| r.name.clone()))
         .chain(f.failures.iter().map(|r| r.name.clone()))
         .chain(f.sign_ins.iter().map(|r| r.name.clone()))
+        .chain(f.tls.iter().map(|t| t.name.clone()))
         .chain(
             f.fns
                 .iter()

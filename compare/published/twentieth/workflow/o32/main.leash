@@ -1,0 +1,128 @@
+// O32 What comes next: continue, exit (leave this block), end (the workflow), or a task by its name.
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:23160"
+  tries: 1
+  tool act(what: Text) -> Text post "/{what}" "Do it."
+}
+
+// By name, forwards and back, from a step, a choice (`switch`), and what a failure leads to (`catch`).
+workflow order(kind: Text) -> Text {
+  done = stages at most 12 {
+    sort(tries: Int = 0) {
+      call act(what: "sort") -> s: Text
+      match kind {                                                   // the switch, each case with its `then`
+        "gift"  => { go to wrap(tries: tries) }                      // forwards, past others
+        "empty" => { return "nothing to do" }                        // end: the workflow, from here
+        "plain" => { go to pay(tries: tries) }
+        _       => { yield "unknown kind" }                          // the last step of this stage, and it goes nowhere: the block is left (exit)
+      }
+    }
+    wrap(tries: Int) {
+      call act(what: "wrap") -> w: Text
+      go to pay(tries: tries)
+    }
+    pay(tries: Int) {
+      paid = try { call act(what: "pay") -> p: Text  yield p } on fail { skip }
+      if paid == none && tries < 2 { go to sort(tries: tries + 1) }  // the catch's `then`: back, by name
+      if paid == none { go to give_up }
+      yield "paid after {tries}"
+    }
+    give_up() { yield "given up" }
+  }
+  call act(what: "close") -> c: Text                                 // what follows the block is played after an exit
+  return "{done}, closed"
+}
+test "by name, past the others" {
+  run order(kind: "gift") as owner
+  tool act returns "ok"
+  expect result == "paid after 0, closed"
+  expect called act(what: "sort") then act(what: "wrap") then act(what: "pay") then act(what: "close")
+}
+test "continue" {
+  run order(kind: "plain") as owner
+  tool act returns "ok"
+  expect result == "paid after 0, closed"
+  expect !called act(what: "wrap")
+}
+test "end, from inside: nothing after it" {
+  run order(kind: "empty") as owner
+  tool act returns "ok"
+  expect result == "nothing to do"
+  expect called act 1 times
+}
+test "exit: the block is left, and what follows it is played" {
+  run order(kind: "?") as owner
+  tool act returns "ok"
+  expect result == "unknown kind, closed"
+}
+test "from a failure, back by name, and then elsewhere" {
+  run order(kind: "plain") as owner
+  tool act when what == "pay" fails "500 no"
+  tool act returns "ok"
+  expect result == "given up, closed"
+  expect called act 7 times
+}
+
+// In a loop's own block: `continue` the next item, `exit` the loop (`break`), a jump between the steps of one item, the end of it all.
+workflow items(xs: List<Text>) -> Text {
+  seen = for x in xs {
+    if x == "skip" { continue }
+    if x == "stop" { break }
+    if x == "end" { return "ended in the loop" }
+    how = stages at most 5 {
+      look() { if x == "bad" { go to mend }  yield x }
+      mend() { yield "mended" }
+    }
+    yield how
+  }
+  return seen.join(" ")
+}
+test "in a loop" { run items(xs: ["a", "skip", "bad", "stop", "b"]) as owner  expect result == "a mended" }
+test "the end from a loop" { run items(xs: ["a", "end", "b"]) as owner  expect result == "ended in the loop" }
+
+// In a branch of a fork: its own jumps, and the end of the workflow, which stops the others.
+workflow branches(x: Text) -> Text {
+  parallel one {
+    a = stages at most 5 { look() { if x == "bad" { go to mend }  yield x }  mend() { yield "mended" } }
+  } and two {
+    if x == "end" { return "ended in a branch" }
+    call act(what: "two") -> t: Text
+  }
+  return "{a} {t}"
+}
+test "in a branch" { run branches(x: "bad") as owner  tool act returns "t"  expect result == "mended t" }
+test "the end from a branch" { run branches(x: "end") as owner  expect result == "ended in a branch" }
+
+// `exit` from the middle of a block that is no loop: a branch, a `try`. `break` is for loops alone (refused/o32-branch, o32-try),
+// so the block's steps are stages, and its way out is the last of them.
+workflow left(x: Text) -> Text {
+  parallel one {
+    a = stages {
+      first() { call act(what: "first") -> f: Text  if x == "enough" { go to out(got: "early") }  go to second }
+      second() { call act(what: "second") -> s: Text  go to out(got: "late") }
+      out(got: Text) { yield got }
+    }
+  } and two { call act(what: "two") -> t: Text }
+  b = try {
+    how = stages {
+      third() { call act(what: "third") -> f: Text  if x == "enough" { go to out }  go to fourth }
+      fourth() { call act(what: "fourth") -> s: Text  go to out }
+      out() { yield "through" }
+    }
+    yield how
+  } on fail { abort }
+  return "{a} {b}"
+}
+test "a branch and a try are left in the middle" {
+  run left(x: "enough") as owner
+  tool act returns "ok"
+  expect result == "early through"
+  expect called act 3 times
+}
+test "and are not" {
+  run left(x: "-") as owner
+  tool act returns "ok"
+  expect result == "late through"
+  expect called act 5 times
+}

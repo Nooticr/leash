@@ -1,0 +1,25 @@
+// P31: an MCP server over each transport: a program started here, SSE, streamable HTTP; headers, a secret one, a timeout, who the client says it is.
+use roles { owner }
+
+tools near {
+  command: "python3"  args: ["mcp.py", "stdio", "--mild"]  root: "."  env: { PLACE: "attic", TOKEN: SHOP_TOKEN }
+  timeout: 10s  use: [stock_left as near_left, who_am_i as near_who]  reads: all
+}
+tools old {
+  url: "http://127.0.0.1:23331/sse"  headers { "X-Shop": "north" "X-Secret": SHOP_TOKEN }
+  timeout: 10s  use: [stock_left as old_left, who_am_i as old_who]  reads: all
+}
+tools far {
+  url: "http://127.0.0.1:23330/mcp"  headers { "X-Shop": "north" "X-Secret": SHOP_TOKEN }  client: { name: "acme-desk" version: "3.1" }
+  timeout: 10s  use: [stock_left as far_left, who_am_i as far_who]  reads: all
+}
+workflow by_stdio() -> Text { call near_left(sku: "lamp") -> n: Text  call near_who() -> w: Text  return "{n} {w}" }
+workflow by_sse()   -> Text { call old_left(sku: "lamp") -> n: Text   call old_who() -> w: Text   return "{n} {w}" }
+workflow by_http()  -> Text { call far_left(sku: "lamp") -> n: Text   call far_who() -> w: Text   return "{n} {w}" }
+
+test "a set is a set, whatever carries it" {
+  run by_stdio() as owner
+  tool near_left returns "12"
+  tool near_who returns "me"
+  expect result == "12 me"
+}

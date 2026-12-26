@@ -1493,6 +1493,9 @@ test "x" {
         leash::format::format(far).unwrap(),
         "workflow w() -> Text {\n  say \"a\"\n  say \"b\"\n  return \"x\"\n}\n"
     );
+    // How a tool is done stands under it, and its words under that.
+    let tool = "db shop {\n  tool sold(name: Text) -> Int?\n    sql \"select units from sales\"\n    \"How many.\"\n  tool all() -> Int\n    once sql \"insert\"\n}\n";
+    assert_eq!(leash::format::format(tool).unwrap(), tool);
 }
 
 /// The examples are laid out as `leash fmt` lays them out.

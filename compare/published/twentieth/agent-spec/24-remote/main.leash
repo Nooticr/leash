@@ -1,0 +1,56 @@
+// P24: an agent that is somewhere else, over Agent2Agent.
+use roles { owner, buyer }
+
+type Price { item: Text, euros: Int }
+
+agent pricing {
+  provider: remote
+  url:      PRICING_URL
+  key:      PRICING_KEY
+  headers   { "X-Team": "growth" }
+  timeout:  20s
+  on fail transient { retry 3 backoff 1s up to 4s jitter }
+  on fail { notify owner "No price: {failure_reason}"  abort }
+}
+agent hasty from pricing { timeout: 2s  on fail { notify owner "Too slow"  abort } }
+
+/// Answers what the other agent asks.
+workflow reply(question: Text, size: Text?) -> Text {
+  if size.exists { return size }
+  ask buyer -> said: Text { label: "The pricing agent asks"  show: question }
+  return said
+}
+
+main(item: Text = "Oak table", size: Text? = none) -> Text {
+  first: Price = task quote {
+    by:   pricing
+    goal: "Give the price of {item}."
+    ensure first.euros > 0
+  }
+  second: Price = task again {
+    by:   pricing
+    goal: "And one more, ask me the size."
+    questions:    reply(size: size)
+    conversation: work(quote).conversation
+    ensure second.euros > 0
+  }
+  return "{first.item} {first.euros}, {second.item} {second.euros}"
+}
+
+workflow slow() -> Text {
+  p: Price? = task never { by: hasty  goal: "A price that takes for ever."  ensure (p?.euros ?? 0) > 0  on fail { notify owner "gone"  skip } }
+  return "{p?.euros ?? -1}"
+}
+
+test "a price, a question back, and an answer" {
+  run main(size: "Large") as buyer
+  task quote returns Price { item: "Oak table", euros: 90 }
+  task again calls reply(question: "Which size?") then returns Price { item: "Table Large", euros: 90 }
+  expect result == "Oak table 90, Table Large 90"
+}
+test "it is away for a moment" {
+  run main(size: "Large") as buyer
+  task quote fails "503 busy" then returns Price { item: "Oak table", euros: 90 }
+  task again returns Price { item: "T", euros: 9 }
+  expect result == "Oak table 90, T 9"
+}

@@ -1,0 +1,89 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool ship_val(parcel: Json, courier: Text = "none", s: Number = 0, bad: Bool = false) -> Json post "/ship" "checks one"
+  tool most() -> Int reads get "/max" "how many at once, at most, since the last time"
+}
+fn delivery() -> Json {
+  { "ship-date": "2016-03-14T01:59:00Z", detail: { "delivery-partner": "UQS", shipped: [
+        { prod: "R31", "dest-code": 9511, quantity: 1344 }, { prod: "S39", "dest-code": 9511, quantity: 40 }, { prod: "R31", "dest-code": 9833, quantity: 12 },
+        { prod: "R40", "dest-code": 9860, quantity: 887 }, { prod: "R40", "dest-code": 9511, quantity: 1220 } ] } }
+}
+// Validate-All: the same for each, the results in the order of the items, put over the items
+main(input: Json = delivery()) -> Json {
+  let items = input.at("detail.shipped")?.items ?? []
+  shipped = for item in items parallel 5 {
+    call ship_val(parcel: item, s: 0.2) -> checked: Json
+    yield checked
+  }
+  return { numItemsProcessed: items.len, output: input.with("detail.shipped", shipped) }
+}
+// each item goes through a small machine of its own; one ends early, one takes the long way
+workflow machine_each(items: List<Json>) -> List<Text> {
+  r = for item in items parallel 3 {
+    out = stages {
+      check { if (item.at("quantity")?.int ?? 0) > 1000 { go to large(n: item.at("quantity")?.int ?? 0) }  go to small }
+      large(n: Int) { wait 1s  yield "large {n}" }
+      small { yield "small" }
+    }
+    yield out
+  }
+  return r
+}
+// an item that fails fails the map, and ends the rest; the map is tried again, then caught
+workflow fails(items: List<Int>, bad_one: Int, at_once: Int = 1) -> Text {
+  r = try {
+    all = for i in items parallel at_once {
+      call ship_val(parcel: i, bad: i == bad_one) -> x: Json
+      yield x
+    }
+    yield "all {all.len}"
+  } on fail when failure_code == "Bad" { retry 1 backoff 1s }
+  on fail { skip }
+  return r ?? "caught {work(r).failure?.code ?? "?"} after {work(r).attempts}"
+}
+// what goes in for each: the item, its number from 0, something of the rest of the input
+workflow selected(input: Json = delivery()) -> List<Json> {
+  r = for (i, v) in (input.at("detail.shipped")?.items ?? []).enumerate parallel 5 {
+    let chosen: Json = { index: i - 1, parcel: v, courier: input.at("detail.delivery-partner") ?? none }
+    call ship_val(parcel: chosen, courier: input.at("detail.delivery-partner")?.text ?? "") -> _x: Json
+    yield chosen
+  }
+  return r
+}
+// how many at a time, worked out from the input
+workflow at_most(input: Json) -> Int {
+  call most() -> _before: Int
+  for i in range(1, input.at("items")?.int ?? 6) parallel (input.at("max")?.int ?? 1) { call ship_val(parcel: i, s: 0.3) -> _x: Json }
+  call most() -> after: Int
+  return after
+}
+
+test "each, in order, put back" {
+  run main() as owner
+  tool ship_val when parcel.at("prod")?.text == "S39" takes 20s returns { ok: "S39" }
+  tool ship_val returns { ok: "other" }
+  later 30s
+  expect result.at("numItemsProcessed")?.int == 5
+  expect result.at("output.detail.shipped") == [{ ok: "other" }, { ok: "S39" }, { ok: "other" }, { ok: "other" }, { ok: "other" }]
+  expect result.at("output.ship-date")?.text == "2016-03-14T01:59:00Z"
+  expect called ship_val 5 times
+}
+test "no items" { run main(input: { detail: { shipped: [] } }) as owner  expect result == { numItemsProcessed: 0, output: { detail: { shipped: [] } } }  expect !called ship_val }
+test "a machine for each" { run machine_each(items: [{ quantity: 1344 }, { quantity: 40 }, { quantity: 1220 }]) as owner  later 1s  expect result == ["large 1344", "small", "large 1220"] }
+test "one fails, one at a time: the rest is not begun" {
+  run fails(items: [1, 2, 3, 4], bad_one: 2) as owner
+  tool ship_val when bad fails "422 \{\"error\": \{\"code\": \"Bad\"\}\}"
+  tool ship_val returns {}
+  later 5s
+  expect result == "caught Bad after 2"
+  expect !called ship_val(parcel: 3)
+}
+test "the number, the item and the rest" {
+  run selected() as owner
+  tool ship_val returns {}
+  expect result.len == 5
+  expect result.at(1) == { index: 0, parcel: { prod: "R31", "dest-code": 9511, quantity: 1344 }, courier: "UQS" }
+  expect result.at(5).at("index")?.int == 4
+}

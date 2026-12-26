@@ -1229,3 +1229,145 @@ fn a_person_leads_from_one_process_to_the_next() {
     }
     assert!(!tools(&asked[1]).contains(&"hand_over".to_string()));
 }
+
+/// The same three desks, with who may hand it to whom.
+fn linked(links: &str) -> String {
+    let all = "handoffs: [billing, tech] up to 3";
+    assert!(SHOP.contains(all));
+    SHOP.replace(all, &format!("handoffs: [{links}] up to 3"))
+}
+
+#[test]
+fn a_task_goes_only_where_an_arrow_does() {
+    let s = service(json!([
+        {"calls": [["hand_over", {"to": "tech", "why": "a fault"}]]},
+        {"calls": [["hand_over", {"to": "triage", "why": "not mine"}]]},
+        {"calls": [["hand_over", {"to": "billing", "why": "money"}]]},
+        {"calls": [["submit", {"answer": "Done here."}]]},
+    ]));
+    let src = linked("triage -> [billing, tech], tech -> billing");
+    let d = folder("arrows", &at(&src, &s, "anthropic"));
+    let args = ["run", ".", "help", "question=q", "who=ana", "--as", "owner"];
+    let out = leash(&d, &args);
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(said.contains("by billing after 1"), "{said}");
+    let asked = s.asked.lock().unwrap();
+    let told = |i: usize| asked[i]["tools"].to_string();
+    // The first may go to both, the second to one, the last to nobody.
+    assert!(told(0).contains("- billing") && told(0).contains("- tech"));
+    assert!(told(1).contains("- billing") && !told(1).contains("- triage"));
+    let last = read(&asked[2]).last().unwrap().1.clone();
+    assert!(
+        last.contains("`triage` is nobody it can go to: `to` is one of `billing`"),
+        "{last}"
+    );
+    assert!(!tools(&asked[3]).contains(&"hand_over".to_string()));
+    let last = read(&asked[3]).last().unwrap().1.clone();
+    assert!(!last.contains("hand it over"), "{last}");
+}
+
+#[test]
+fn a_test_and_the_plan_know_the_arrows() {
+    let back = linked("triage -> tech, tech -> triage, billing");
+    let of = |src: &str, rest: &str| {
+        format!("{src}{rest}")
+            .replace("PROVIDER", "anthropic")
+            .replace("PORT", "9")
+    };
+    // A name with no arrow is for whoever has the task.
+    all_pass(&of(
+        &back,
+        r#"
+test "round and out" {
+  task reply hands over to tech "a fault" then hands over to triage "none" then hands over to billing "money" then returns "Done."
+  run help(question: "q", who: "ana") as owner
+  expect said "by billing after 1"
+}
+"#,
+    ));
+    let d = folder("plan", &of(&back, ""));
+    let plan = String::from_utf8_lossy(&leash(&d, &["plan", "."]).stdout).to_string();
+    let arrows = "handoffs=[triage -> tech, tech -> triage, billing] up to 3";
+    assert!(plan.contains(arrows), "{plan}");
+    // A test that sends it where no arrow goes does not pass.
+    let p = Program::parse(&of(
+        &linked("triage -> tech, tech -> billing"),
+        r#"
+test "straight to billing" {
+  task reply hands over to billing "money" then returns "Done."
+  run help(question: "q", who: "ana") as owner
+  expect result == "Done."
+}
+"#,
+    ))
+    .unwrap();
+    let said = p.test();
+    let why = said[0].failures.join("\n");
+    assert!(
+        why.contains("cannot go from `triage` to `billing`: there it goes only to `tech`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn whoever_stands_in_for_the_first_hands_on_as_it_would() {
+    all_pass(&shop(
+        r#"
+agent boss { provider: anthropic  model: "m" }
+workflow twice(q: Text) -> Text {
+  on fail { escalate to boss then notify owner "it failed" }
+  task look -> note: Text {
+    by: triage
+    goal: "Look at {q}."
+    handoffs: [triage -> tech, tech -> triage]
+    ensure note.len > 3 else "say something"
+  }
+  say "by {work(look).by}"
+  return note
+}
+test "the one above has the arrows of the first" {
+  task look returns "no" then hands over to tech "a fault" then returns "It is up."
+  run twice(q: "web") as owner
+  expect said "by tech"
+}
+"#,
+    ));
+}
+
+#[test]
+fn what_arrows_are_refused_for() {
+    let of = |links: &str| {
+        linked(links)
+            .replace("PROVIDER", "anthropic")
+            .replace("PORT", "9")
+    };
+    for (links, why) in [
+        (
+            "triage -> triage",
+            "`triage -> triage` hands the task to who has it",
+        ),
+        (
+            "triage -> tech, triage -> tech",
+            "says `triage -> tech` twice",
+        ),
+        (
+            "triage -> tech, billing -> tech",
+            "the task never comes to `billing`",
+        ),
+        (
+            "triage -> tech, triage(x: 1) -> billing",
+            "before an arrow it is named alone",
+        ),
+        (
+            "triage -> tech -> billing",
+            "one arrow says who may hand the task to whom: `triage -> tech, tech -> ...`",
+        ),
+        ("triage -> nobody", "nobody"),
+        ("triage -> owner", "this is a role"),
+        ("nobody -> tech", "nobody"),
+    ] {
+        refused(&of(links), why);
+    }
+    let talk = of("triage -> tech").replace("handoffs:", "speakers:");
+    refused(&talk, "only the one who leads gives the floor");
+}

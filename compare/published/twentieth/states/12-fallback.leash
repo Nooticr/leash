@@ -1,0 +1,71 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool work(id: Text, codes: List<Text>) -> Text post "/seq" "a Lambda function that throws"
+}
+type ErrorOutput { Error: Text, Cause: Text }
+notes v per run { isCritical: Bool = false }
+
+fn error_output(f: Failure?) -> ErrorOutput { ErrorOutput { Error: f?.code ?? "{f?.kind ?? "other"}", Cause: f?.reason ?? "" } }
+
+main(input: Json, id: Text = "a", codes: List<Text> = []) -> Json {
+  r = stages {
+    working {
+      call work(id: id, codes: codes) -> out: Text? {
+        on fail when ["Busy", "Slow"].contains(failure_code) { retry 1 backoff 1s }
+        on fail { skip }
+      }
+      if out == none {
+        let e = error_output(work(out).failure)
+        match e.Error {
+          "java.lang.Exception" | "java.lang.Error" => { go to recovery(input: input.with("error-info", e)) }
+          _ => { note v.isCritical = e.Error.lower.contains("fatal")  go to end_machine(input: e) }
+        }
+      }
+      go to finished(said: out)
+    }
+    recovery(input: Json) { yield { recovered: input } }
+    end_machine(input: Json) { yield { ended: input, critical: v.isCritical } }
+    finished(said: Text) { yield { ok: said } }
+  }
+  return r
+}
+
+// the same round a block of branches, and round a map
+workflow parallel_caught(input: Json, bad: Text) -> Json {
+  r = try {
+    parallel { call work(id: "l", codes: []) -> left: Text } and { call work(id: "r", codes: [bad]) -> right: Text }
+    yield { left: left, right: right }
+  } on fail { skip }
+  if r != none { return r }
+  let e = error_output(work(r).failure)
+  return if e.Error == "ErrorX" { input.with("error-info", { Error: e.Error }) } else { { other: e.Error } }
+}
+
+test "nothing goes wrong" { run main(input: { a: 1 }) as owner  tool work returns "fine"  expect result == { ok: "fine" } }
+test "the first catcher: the input, with the error put in" {
+  run main(input: { a: 1 }) as owner
+  tool work fails "500 \{\"error\": \{\"code\": \"java.lang.Exception\"\}\}"
+  expect result.at("recovered.a")?.int == 1
+  expect result.at("recovered.error-info.Error")?.text == "java.lang.Exception"
+  expect result.at("recovered.error-info.Cause")?.text != none
+}
+test "any other: the error alone, and a variable" {
+  run main(input: { a: 1 }) as owner
+  tool work fails "500 \{\"error\": \{\"code\": \"My.FATAL.x\"\}\}"
+  expect result.at("ended.Error")?.text == "My.FATAL.x"
+  expect result.at("critical")?.bool == true
+}
+test "retries first, then the catcher" {
+  run main(input: { a: 1 }) as owner
+  tool work fails "500 \{\"error\": \{\"code\": \"Busy\"\}\}"
+  expect event wait.started 1 times
+  expect result.at("ended.Error")?.text == "Busy"
+}
+test "a parallel state's catcher" {
+  run parallel_caught(input: { a: 1 }, bad: "ErrorX") as owner
+  tool work when id == "l" returns "x"
+  tool work when id == "r" fails "500 \{\"error\": \{\"code\": \"ErrorX\"\}\}"
+  expect result == { a: 1, "error-info": { Error: "ErrorX" } }
+}

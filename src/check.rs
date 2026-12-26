@@ -456,6 +456,9 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     c.screens();
+    for (line, m) in crate::tls::problems(f) {
+        c.err(line, m);
+    }
     c.with_what_tests_list(|c| c.tests());
     c.schedules();
     c.exposes();
@@ -2532,23 +2535,33 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
-                if t.once || t.acts {
-                    self.err(
-                        t.line,
-                        format!(
-                            "tool `{}` of db `{}` only reads: it is neither `once` nor `acts`",
-                            t.name, e.name
-                        ),
-                    );
+                let writes = t.once || t.acts;
+                let sql = match writes {
+                    true => crate::db::changes(&t.path, kind),
+                    false => crate::db::read_only(&t.path, kind),
+                };
+                let counts = writes && !crate::db::returning(&t.path, kind);
+                if let (true, true, Some(o)) = (sql.is_ok(), counts, &t.output) {
+                    if !matches!(f.under(o), Type::Int) {
+                        self.err(
+                            t.line,
+                            format!(
+                                "tool `{}` of db `{}` answers how many rows it changed: `-> Int`, not `{}`. For the rows themselves, its query ends with `returning id, name`",
+                                t.name,
+                                e.name,
+                                crate::expr::type_name(o)
+                            ),
+                        );
+                    }
                 }
-                if let Err(m) = crate::db::read_only(&t.path, kind) {
+                if let Err(m) = sql {
                     self.err(t.line, format!("tool `{}` of db `{}`: {m}", t.name, e.name));
                 }
                 if t.output.is_none() {
                     self.err(
                         t.line,
                         format!(
-                            "tool `{}` of db `{}` says what it answers: `-> List<Row>` for rows, `-> Row?` for one, `-> Int` for one value",
+                            "tool `{}` of db `{}` says what it answers: `-> List<Row>` for rows, `-> Row?` for one, `-> Int` for one value or for how many rows were changed",
                             t.name, e.name
                         ),
                     );
@@ -2588,7 +2601,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "tool `{}`: `{n}` is bound in a query, so it is a Text, an Int, a Bool, a Url or one of a type's choices (or one of these, optional)",
+                                "tool `{}`: `{n}` is bound in a query, so it is a Text, an Int, a Number, a Bool, a Url or one of a type's choices, or a list or a record, which goes in as its JSON (or one of these, optional)",
                                 t.name
                             ),
                         );
@@ -8457,7 +8470,7 @@ impl<'a> Checker<'a> {
         if f.parallel.is_none() {
             self.err(f.line, format!("items that come while others are under way are played beside them: `for {} in ... and each signal {} parallel 5 {{ ... }}`", f.var, m.signal));
         }
-        if f.first.is_some() || f.trip != Trip::Never {
+        if f.first.is_some() || !f.trip.is_empty() {
             self.err(f.line, "a loop that takes more items as they come ends when none is under way: `first` and `trip`, which stop it before, are not for it. Leave the workflow with a `return`, or count with `once`".into());
         }
         if let Some(c) = &m.cond {
@@ -9700,11 +9713,16 @@ impl<'a> Checker<'a> {
                         if f.bind.is_none() || !yields(&f.steps, false) {
                             self.err(f.line, "`first` counts the items that yield something: give the loop a name and a `yield` (`good = for x in xs first 3 { ... yield y }`)".into());
                         }
-                        if f.trip != Trip::Never {
+                        if !f.trip.is_empty() {
                             self.err(
                                 f.line,
                                 "`first` and `trip` both say when the loop stops: keep one".into(),
                             );
+                        }
+                    }
+                    for t in &f.trip {
+                        if let Width::Of(e, _) = &t.n {
+                            self.names(e, scopes, &mut vec![], f.line);
                         }
                     }
                     match &f.parallel {
@@ -9758,7 +9776,7 @@ impl<'a> Checker<'a> {
                         self.given_up = Some(
                             "a `for ... parallel` that one of its items may leave with a `return`",
                         );
-                        if f.trip != Trip::Never {
+                        if !f.trip.is_empty() {
                             self.err(f.line, "a `return` in the items of this loop and its `trip` both say when it stops: keep one".into());
                         }
                     }
@@ -10201,6 +10219,12 @@ impl<'a> Checker<'a> {
             self.agent_use(r, scopes, inh);
         }
         if let Some(h) = &t.hands {
+            // Who hands it over is one that has it: an agent there is.
+            for r in h.links.iter().filter_map(|l| l.from.as_ref()) {
+                if r.handed {
+                    self.held(r, scopes, "agent");
+                }
+            }
             for (role, _) in h.asked() {
                 self.role(role, h.line);
             }
@@ -10208,7 +10232,7 @@ impl<'a> Checker<'a> {
                 self.names(e, scopes, &mut vec![], h.line);
             }
         }
-        for m in crate::desks::wrong(self.f, t) {
+        for m in crate::desks::wrong(self.f, t, inh.agent) {
             self.err(t.line, format!("task `{}`: {m}", t.name));
         }
         for d in &t.delegates {

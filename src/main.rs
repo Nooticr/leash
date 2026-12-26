@@ -969,18 +969,18 @@ fn real_main() -> i32 {
             leash::connect::command(&program, std::path::Path::new(dir), &pos[2..])
         }),
         Some("once") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
-            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let dir = kept_in(&flags);
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
             leash::once::command(&program.file, &board, &pos[2..])
         }),
         Some("reuse") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
-            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let dir = kept_in(&flags);
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
             leash::reuse::command(&program.file, &board, &pos[2..])
         }),
         Some(c @ ("notes" | "carried" | "locks")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
-                let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+                let dir = kept_in(&flags);
                 let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
                 if c == "notes" {
                     leash::keep_admin::notes_command(&program.file, &board, &pos[2..])
@@ -1016,7 +1016,7 @@ fn real_main() -> i32 {
             })
         }
         Some("signals") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
-            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let dir = kept_in(&flags);
             let only = flags.get("where").map(String::as_str);
             let json = flag_on(&flags, "json");
             let dir = std::path::Path::new(dir);
@@ -1034,7 +1034,7 @@ fn real_main() -> i32 {
             0
         }),
         Some("memory") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
-            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let dir = kept_in(&flags);
             let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
             leash::memory::command(&program.file, &board, std::path::Path::new(dir), &pos[2..])
         }),
@@ -1047,11 +1047,7 @@ fn real_main() -> i32 {
             let file = match (flags.get("board"), flags.get("runs")) {
                 (Some(b), _) => std::path::PathBuf::from(b),
                 (None, Some(d)) => std::path::Path::new(d).join("board.json"),
-                (None, None) => {
-                    let runs = std::path::Path::new("runs").join("board.json");
-                    let here = std::path::PathBuf::from("board.json");
-                    if !runs.exists() && here.exists() { here } else { runs }
-                }
+                (None, None) => std::path::Path::new(kept_in(&flags)).join("board.json"),
             };
             if pos.len() > 2 {
                 // The first change made makes the folder the runs read it from.
@@ -1517,6 +1513,18 @@ fn cmd_clean(flags: &HashMap<String, String>) -> Result<i32, String> {
         );
     }
     Ok(0)
+}
+
+/// The folder of what a program keeps between its runs, for the commands that
+/// show it: `--runs DIR`; with none, `runs`, or this folder where only it
+/// holds something, as after a `leash run .` that names no folder either.
+fn kept_in(flags: &HashMap<String, String>) -> &str {
+    let there = |d: &str| std::path::Path::new(d).join("board.json").exists();
+    match flags.get("runs") {
+        Some(d) => d,
+        None if !there("runs") && there(".") => ".",
+        None => "runs",
+    }
 }
 
 /// `leash prune <program> [--runs DIR] [--dry-run yes]`: what the policy says

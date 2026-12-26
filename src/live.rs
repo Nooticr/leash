@@ -68,6 +68,8 @@ pub struct LiveHost {
     /// their account is kept.
     person: Option<(String, std::path::PathBuf)>,
     http: ureq::Agent,
+    /// What the program says of its connections to some hosts (`tls`).
+    certs: crate::tls::Certs,
     /// For what no proxy is asked for: this machine's own addresses, and the
     /// hosts that `NO_PROXY` names.
     local: ureq::Agent,
@@ -668,6 +670,7 @@ impl LiveHost {
                 .redirects(0)
                 .timeout(Duration::from_secs(600))
                 .build(),
+            certs: crate::tls::Certs::of(file),
             next_id: 0,
             judged: (0, 0),
             unanswered: None,
@@ -940,9 +943,11 @@ impl LiveHost {
             .is_some()
             .then(|| crate::web::rules_for(&self.file, &format!("{}.{}", ep.name, tool.name)));
         let mut agent = match (&rules, &wire) {
-            (None, None) => self.agent_for(&url),
-            (None, Some(w)) => through(w, &url),
-            (Some(rules), _) => crate::web::agent_for(rules, &url, call_limit(ep), wire.as_ref())?,
+            (None, None) => self.agent_for(&url)?,
+            (None, Some(w)) => through(w, &url, &self.certs)?,
+            (Some(rules), _) => {
+                crate::web::agent_for(rules, &url, call_limit(ep), wire.as_ref(), &self.certs)?
+            }
         };
         let mut hops = 0;
         // Who is sent XML answers in it.
@@ -1071,7 +1076,8 @@ impl LiveHost {
                         if let Some(why) = crate::hosts::refusal(ep, &url) {
                             return Err(format!("egress: {why}"));
                         }
-                        agent = crate::web::agent_for(held, &url, call_limit(ep), wire.as_ref())?;
+                        let (most, w) = (call_limit(ep), wire.as_ref());
+                        agent = crate::web::agent_for(held, &url, most, w, &self.certs)?;
                         (hops, tries) = (hops + 1, 0);
                         continue;
                     }
@@ -1432,7 +1438,7 @@ impl LiveHost {
     ) -> Result<Result<ureq::Response, Turned>, String> {
         crate::net::guard(url, self.opened || crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
-        let agent = self.agent_for(url);
+        let agent = self.agent_for(url)?;
         let watch = watched();
         let mut req = agent.post(url).set("content-type", "application/json");
         if let Some(limit) = limit {
@@ -1922,7 +1928,7 @@ impl LiveHost {
         let mut headers = beside(a)?;
         headers.extend(key.map(|k| ("authorization", format!("Bearer {k}"))));
         let own = base.contains("://api.openai.com");
-        let http = self.agent_for(&base);
+        let http = self.agent_for(&base)?;
         let root = self.file.root.clone();
         let value = match kind {
             Kind::Text => unreachable!("an agent that answers in words is asked in words"),
@@ -2011,24 +2017,33 @@ impl LiveHost {
     }
 
     /// The way to an address: through the proxy, or directly.
-    fn agent_for(&self, url: &str) -> ureq::Agent {
+    fn agent_for(&self, url: &str) -> Result<ureq::Agent, String> {
         // The address was looked up and checked before the call
         // (`egress deny private`): the connection goes to that address, not
         // to whatever the name says a moment later. (Behind a proxy it is
         // the proxy that resolves the name; there it is only checked.)
         if let Some(addrs) = crate::egress::pinned(url) {
             if !crate::egress::proxied(url) {
-                return ureq::AgentBuilder::new()
+                let client = ureq::AgentBuilder::new()
                     .redirects(0)
                     .timeout(Duration::from_secs(600))
-                    .resolver(move |_: &str| Ok(addrs.clone()))
-                    .build();
+                    .resolver(move |_: &str| Ok(addrs.clone()));
+                return Ok(self.certs.client(url, client)?.build());
             }
         }
-        match crate::net::by_proxy(url) {
-            None => self.local.clone(),
-            Some(_) => self.http.clone(),
-        }
+        let far = crate::net::by_proxy(url).is_some();
+        let its = self.certs.agent(url, || {
+            let client = match far {
+                true => crate::net::proxied(ureq::AgentBuilder::new()),
+                false => ureq::AgentBuilder::new().resolver(crate::net::found),
+            };
+            client.redirects(0).timeout(Duration::from_secs(600))
+        })?;
+        Ok(match (its, far) {
+            (Some(client), _) => client,
+            (None, false) => self.local.clone(),
+            (None, true) => self.http.clone(),
+        })
     }
 
     // ---- models ----
@@ -2975,7 +2990,7 @@ impl LiveHost {
         limit: Duration,
     ) -> Result<Said, String> {
         crate::net::guard(url, with_key)?;
-        let mut req = self.agent_for(url).post(url).timeout(limit);
+        let mut req = self.agent_for(url)?.post(url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
         }
@@ -3015,7 +3030,7 @@ impl LiveHost {
         limit: Duration,
     ) -> Result<(u16, Value), String> {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
-        let agent = self.agent_for(url);
+        let agent = self.agent_for(url)?;
         let mut req = agent.get(url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
@@ -3041,7 +3056,7 @@ impl LiveHost {
     /// A file of another server's, whole.
     fn fetch(&self, url: &str, headers: &[(&str, String)]) -> Result<Vec<u8>, String> {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
-        let agent = self.agent_for(url);
+        let agent = self.agent_for(url)?;
         let mut req = agent.get(url).timeout(Duration::from_secs(120));
         for (k, v) in headers {
             req = req.set(k, v);
@@ -3928,6 +3943,8 @@ impl LiveHost {
     }
 
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
+        let said = self.tools.get(set).and_then(|e| e.tries);
+        let _tries = said.map(|n| crate::quiet::Tries::of(Some(n)));
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
                 self.talks.remove(set);
@@ -4063,7 +4080,7 @@ impl LiveHost {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
         // The stream outlives the call it is opened for.
         let open = Duration::from_secs(600) + limit;
-        let mut req = self.agent_for(url).get(url).timeout(open);
+        let mut req = self.agent_for(url)?.get(url).timeout(open);
         for (k, v) in headers.iter().filter(|(k, _)| *k != "accept") {
             req = req.set(k, v);
         }
@@ -4684,7 +4701,7 @@ impl LiveHost {
             Some(at) => at,
             None => {
                 let said = crate::signed::describes(issuer, &|url| {
-                    crate::signed::request(url, None, None)
+                    crate::signed::request(&self.certs, url, None, None)
                 })?;
                 let shown = crate::net::hide(issuer);
                 let at = said["token_endpoint"]
@@ -4743,7 +4760,7 @@ impl LiveHost {
         loop {
             tries += 1;
             let mut req = self
-                .agent_for(url)
+                .agent_for(url)?
                 .post(url)
                 .timeout(Duration::from_secs(30))
                 .set("accept", "application/json")
@@ -4978,8 +4995,8 @@ impl LiveHost {
             let file = args["file"].as_str().unwrap_or("gguf");
             return crate::hub::download_in(repo, file, self.file.pin_root()).map(Value::from);
         }
-        // A query on a database: read only, its inputs bound, its answer
-        // shaped as its output says.
+        // A query on a database: read only unless its tool says it changes
+        // rows, its inputs bound, its answer shaped as its output says.
         if let Some(ep) = self.tools.get(set).filter(|e| e.db) {
             let tool = ep
                 .apis
@@ -5019,6 +5036,7 @@ impl LiveHost {
                 &self.tenant,
                 call_limit(ep),
                 &self.file,
+                (full, key),
             );
         }
         if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
@@ -5305,7 +5323,7 @@ impl Host for LiveHost {
         let texts_all = texts;
         let texts = &todo[..];
         let mut req = self
-            .agent_for(&base)
+            .agent_for(&base)?
             .post(&url)
             .timeout(std::time::Duration::from_secs(600));
         if let Some(k) = &key {
@@ -5909,12 +5927,12 @@ fn of_whom(shown: &str, why: String) -> String {
 /// A client of its own for one call, whose connection can be cut. As
 /// `agent_for`, it goes to the address that was looked up and checked, and
 /// past no proxy but to this machine.
-fn through(wire: &Wire, url: &str) -> ureq::Agent {
+fn through(wire: &Wire, url: &str, certs: &crate::tls::Certs) -> Result<ureq::Agent, String> {
     let addrs = crate::egress::pinned(url).filter(|_| !crate::egress::proxied(url));
     let client = crate::net::on_its_way(ureq::AgentBuilder::new(), url)
         .redirects(0)
         .timeout(Duration::from_secs(600));
-    wire.carry(client, addrs).build()
+    Ok(certs.client(url, wire.carry(client, addrs))?.build())
 }
 
 fn call_limit(ep: &Endpoint) -> Duration {

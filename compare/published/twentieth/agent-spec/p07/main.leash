@@ -1,0 +1,33 @@
+use roles { owner }
+
+/// The model of the desk, and how it writes unless said otherwise.
+agent desk {
+  provider:    openai
+  url:         MODEL_URL
+  model:       MODEL_ID
+  key:         MODEL_KEY
+  headers      { "X-Api-Provider": "vllm" }
+  temperature: 0.7
+  top_p:       0.9
+  max_tokens:  800
+  stop:        ["###"]
+  seed:        7
+  tries:       1
+}
+// For one step: another configuration of the same model.
+agent steady from desk { temperature: 0.0  max_tokens: 50  seed: none }
+
+workflow two(q: Text) -> Text {
+  agent: desk
+  on fail { retry 1  notify owner "no"  abort }
+  task free -> a: Text { goal: "{q}"  ensure a.words <= 100 }
+  task strict -> b: Text { by: steady  goal: "{q}"  ensure b.words <= 100 }
+  return "{a}/{b}"
+}
+test "two steps, two ways to generate" {
+  run two(q: "x") as owner
+  task free returns "one"
+  task strict returns "two"
+  expect asked steady 1 times
+  expect result == "one/two"
+}

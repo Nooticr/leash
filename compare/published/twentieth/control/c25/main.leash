@@ -1,0 +1,111 @@
+// WCP-25 Cancel Region. The page's prosecution: some tasks read the evidence database, scattered over the process.
+use roles { owner, clerk, police }
+
+signal database_closed: Text
+
+// Every task of the process is a branch with a name, and the arrows are its `after`. The region: search, dna, exhibits.
+workflow prosecution(id: Text) -> Text {
+  parallel interview {
+    ask clerk -> heard: Text { label: "What did the witness say?"  show: id }
+  } and search after interview {                                   // reads the database
+    ask clerk -> records: Text { label: "What do the records say?"  show: heard }
+  } and summary after search {
+    ask clerk -> brief: Text { label: "The brief?"  show: records ?? "no records" }
+  } and dna {                                                      // reads the database
+    ask police -> match_found: Text { label: "The DNA match?"  show: id }
+  } and charge after dna, summary {
+    ask clerk -> charge_sheet: Text { label: "The charge?"  show: "{brief} / {match_found ?? "no dna"}" }
+  } and exhibits after charge {                                    // reads the database, long after
+    ask police -> list: Text { label: "The exhibits?"  show: id }
+  } and court after charge, exhibits {      // with `after exhibits` alone it would begin at once when that one is stopped (bugs/stop-whole-plan)
+    ask clerk -> date: Text { label: "The day in court?"  show: list ?? "no exhibits" }
+  } and watch while court {
+    wait for signal database_closed -> why
+    stop search, dna, exhibits
+  }
+  return "{records ?? "-"} | {brief} | {match_found ?? "-"} | {charge_sheet} | {list ?? "-"} | {date}"
+}
+
+test "the database is closed while one of the region waits, one has not begun, and one is far off" {
+  run prosecution(id: "P-1") as owner
+  signal database_closed("moved")
+  answer match_found with provide "yes" as police refused
+  answer heard with provide "saw it" as clerk
+  answer brief with provide "brief" as clerk
+  answer charge_sheet with provide "theft" as clerk
+  answer date with provide "May 2" as clerk
+  expect result == "- | brief | - | theft | - | May 2"
+  expect event ask.waiting 5 times
+}
+test "what had ended stands, and the rest of the region is withdrawn" {
+  run prosecution(id: "P-1") as owner
+  answer match_found with provide "yes" as police
+  answer heard with provide "saw it" as clerk
+  signal database_closed("moved")
+  answer records with provide "x" as clerk refused
+  answer brief with provide "brief" as clerk
+  answer charge_sheet with provide "theft" as clerk
+  answer date with provide "May 2" as clerk
+  expect result == "- | brief | yes | theft | - | May 2"
+}
+test "nothing is closed: all of it is done" {
+  run prosecution(id: "P-1") as owner
+  answer match_found with provide "yes" as police
+  answer heard with provide "saw it" as clerk
+  answer records with provide "rec" as clerk
+  answer brief with provide "brief" as clerk
+  answer charge_sheet with provide "theft" as clerk
+  answer list with provide "knife" as police
+  answer date with provide "May 2" as clerk
+  expect result == "rec | brief | yes | theft | knife | May 2"
+}
+
+// The cancelling task lies in the region itself: `audit` finds the fault, is the last of them to end, and stops itself and the others.
+workflow with_itself(id: Text) -> Text {
+  parallel search {
+    ask clerk -> records: Text { label: "records?"  show: id }
+  } and audit {
+    ask police -> sound: Bool { label: "Is the database sound?"  show: id }
+    if !sound {
+      stop search, dna, signing          // `stop audit` is refused here: this branch ends with this step, and what comes after it is a branch of its own
+    }
+  } and signing after audit {
+    ask police -> signed: Text { label: "Sign the audit"  show: id }
+  } and dna {
+    ask police -> match_found: Text { label: "dna?"  show: id }
+  } and plea {
+    ask clerk -> plea_of: Text { label: "The plea?"  show: id }
+  }
+  return "{records ?? "-"} {signed ?? "-"} {match_found ?? "-"} {plea_of}"
+}
+test "the cancelling task is of the region: it ends too, and the last" {
+  run with_itself(id: "P-1") as owner
+  answer sound with provide false as police
+  answer records with provide "x" as clerk refused
+  answer match_found with provide "x" as police refused
+  answer plea_of with provide "guilty" as clerk
+  expect result == "- - - guilty"
+}
+
+// The page's second example: every task after freight-lodgement is withdrawn. The process as one would write it: in sequence, with a loop, in a workflow of its own.
+signal called_off: Text
+workflow waybill(id: Text, bags: Int = 3) -> Text {
+  ask clerk -> lodged: Text { label: "Lodge the freight"  show: id }
+  rest = race {
+    for b in range(1, bags) { ask clerk -> tag: Text { label: "Tag this bag"  show: "{id} {b}" } }
+    ask clerk -> bill: Text { label: "The bill"  show: lodged }
+    yield "billed {bill}"
+  } or {
+    wait for signal called_off -> why
+    yield "off: {why}"
+  }
+  return rest
+}
+test "all that comes after is withdrawn, begun or not" {
+  run waybill(id: "W-1") as owner
+  answer lodged with provide "F-1" as clerk
+  answer tag with provide "t1" as clerk
+  signal called_off("storm")
+  answer tag with provide "t2" as clerk refused
+  expect result == "off: storm"
+}

@@ -14,8 +14,9 @@
 //! `done` (answered: the answer is given back to whoever asks again) or
 //! `failed` (the tool said it failed: it may have done its work, so the next
 //! ask sends the same call again, under the same key). The key of such a
-//! call is made from the tool and the value, not from the run, so a service
-//! that honours `Idempotency-Key` sees the same key from every run.
+//! call is made from the first run that asked, the tool and the value, and
+//! kept with it, so a service that honours `Idempotency-Key` sees the same
+//! key from every run.
 //!
 //! **What may be done twice.** `leash check` says where a task that can be
 //! tried again (by an `on fail`, or played again after a crash) is offered a

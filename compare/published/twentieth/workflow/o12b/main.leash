@@ -1,0 +1,22 @@
+use roles { shop, carrier }
+type Order from "shop2.yaml#/components/schemas/Order"
+type Parcel from "shop2.yaml#/components/schemas/Parcel"
+signal order_placed: Order
+signal parcel_moved: Parcel
+events shop2 {
+  asyncapi: "shop2.yaml"
+  server: "live"
+  key: BROKER_KEY
+  form: plain
+  send order_placed o to "r1-orders" headers { "x-order": o.id }
+  hear "r1-parcels" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+workflow sell(id: Text) -> Text {
+  access { run: [shop] }
+  emit order_placed(Order { id: id })
+  got = listen timeout 1m quiet 20s {
+    on parcel_moved where p.number == id -> p { yield "{p.state} {received(p).attributes}" }
+    until signal parcel_moved where q.state == "end" -> q
+  }
+  return got.join(";")
+}

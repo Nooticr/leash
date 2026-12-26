@@ -1,0 +1,50 @@
+use roles { owner }
+api tasks {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool add(input: List<Int>) -> Int post "/add" body input "Add"
+  tool subtract(input: List<Int>) -> Int post "/sub" body input "Subtract"
+  tool ship(prod: Text, s: Number, bad: Bool) -> Json post "/ship" "takes so long, and fails if it is told to"
+}
+main(input: List<Int> = [3, 2]) -> Json {
+  parallel { call add(input: input) -> sum: Int } and { call subtract(input: input) -> difference: Int }
+  return [sum, difference]
+}
+// branches of several states each, that give different kinds of things; one ends early
+workflow several(n: Int = 5) -> Json {
+  parallel address {
+    where = stages {
+      look { if n > 3 { go to found(at: "Rue 5") }  go to unknown }
+      found(at: Text) { wait 1s  yield at }
+      unknown { yield "nowhere" }
+    }
+  } and phone { let numbers = [n, n + 1] } and flag { let ok = n > 3 }
+  return [where, numbers, ok]
+}
+// one fails: the others are ended, what they had yet to do is not done
+workflow one_fails(s: Number = 1, again: Bool = false, both: Bool = false) -> Text {
+  r = try {
+    parallel bad { call ship(prod: "bad", s: s, bad: true) -> a: Json }
+    and slow { wait 3s  call ship(prod: "never", s: 0.1, bad: false) -> b: Json }
+    and third { call ship(prod: "third", s: s, bad: both) -> c: Json }
+    yield "all three"
+  } on fail when failure_code == "Bad" && again { retry 1 backoff 1s skip }
+  on fail when failure_code == "Bad" { skip }
+  if r != none { return r }
+  let f = work(r).failure
+  return "caught {f?.code ?? "?"} at {f?.step ?? "?"}: {f?.reason ?? ""}"
+}
+workflow unhandled() -> Text {
+  parallel { fail "no" code "ErrorX" } and { wait 20s  say "never said" }
+  return "x"
+}
+test "fun with math" { run main() as owner  tool add returns 5  tool subtract returns 1  expect result == [5, 1] }
+test "of different kinds, in the order of the branches" { run several() as owner  later 1s  expect result == ["Rue 5", [5, 6], true] }
+test "one that fails ends the others, and is caught" {
+  run one_fails() as owner
+  tool ship when prod == "bad" fails "422 \{\"error\": \{\"code\": \"Bad\"\}\}"
+  later 30s
+  expect result.starts_with("caught Bad at a")
+  expect !called ship(prod: "never")
+}
+test "nobody deals with it" { run unhandled() as owner  later 1m  expect failed "no"  expect !said "never said" }

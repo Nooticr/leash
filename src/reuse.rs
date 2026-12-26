@@ -293,6 +293,7 @@ pub(crate) fn print_of(a: &AgentDecl) -> Value {
         a.context,
         a.tool_calls,
         a.no_tools,
+        a.parameters,
     ])
 }
 

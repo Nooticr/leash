@@ -1,0 +1,90 @@
+use roles { owner }
+
+agent careful { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY  system: "You write mails."  tools: [ask_person] }
+/// The same agent, with nobody in the loop.
+agent alone   { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY  system: "You write mails." }
+
+api mail {
+  url: MAIL_URL
+  tool send(to: Text, text: Text) -> Text once post "/mail" "Send a message."
+}
+
+policy for careful {
+  approve tool_call mail.send by owner, timeout 24h skip "nobody said yes in a day", refused skip "do not send it"
+}
+
+/// Asks the person in charge something you must know, or have confirmed, before you go on.
+workflow ask_person(question: Text) -> Text {
+  ask owner -> words: Text { label: "The agent asks"  show: question }
+  return words
+}
+
+/// Sends a mail once the person in charge has read it, and maybe bettered it. The answer is what was sent.
+workflow send_checked(to: Text, text: Text) -> Text {
+  ask owner -> final: Text? { label: "Send it as it is, or better?"  show: text  timeout 1d then skip }
+  if final == none { return "not sent: nobody answered" }
+  call send(to: to, text: final) -> r: Text
+  return "sent: {final}"
+}
+
+workflow write_to(who: Text, by_whom: Agent = careful) -> Text {
+  agent: by_whom
+  on fail { retry 1  notify owner "no mail to {who}"  abort }
+  task mail_it -> said: Text {
+    goal:  "Write to {who} that the parcel is late"
+    tools: [send, send_checked]
+    ensure said.words <= 40
+  }
+  return said
+}
+
+/// A person looks at every result before the run goes on.
+workflow reviewed(who: Text) -> Text {
+  agent: alone
+  access { decide: [owner] }
+  on fail { ask owner "Write it yourself" { retry | provide | abort } }
+  task draft -> text: Text { goal: "A line for {who}"  ensure text.words <= 40 }
+  ask owner -> final: Text { label: "Right as it is, or better?"  show: text }
+  return final
+}
+
+test "it stops before the call; the person changes it" {
+  run write_to(who: "ana") as owner
+  task mail_it calls send_checked(to: "ana", text: "Late.") then returns "sent"
+  answer final with provide "It is two days late, sorry."
+  tool send returns "ok"
+  expect called send(to: "ana", text: "It is two days late, sorry.") 1 times
+  expect result == "sent"
+}
+test "or refuses it" {
+  run write_to(who: "ana") as owner
+  task mail_it calls send(to: "ana", text: "Late.") then returns "not sent"
+  answer mail_it with reject
+  expect !called send
+  expect result == "not sent"
+}
+test "the agent asks when it wants to" {
+  run write_to(who: "ana") as owner
+  task mail_it calls ask_person(question: "How late?") then returns "two days"
+  answer words with provide "two days"
+  expect result == "two days"
+}
+test "nobody answers" {
+  run write_to(who: "ana") as owner
+  task mail_it calls send(to: "ana", text: "Late.") then returns "not sent"
+  later 24h
+  expect !called send
+}
+test "with nobody in the loop it does not stop" {
+  run write_to(who: "ana", by_whom: alone) as owner
+  task mail_it calls send(to: "ana", text: "Late.") then returns "sent"
+  tool send returns "ok"
+  expect called send 1 times
+  expect result == "sent"
+}
+test "the outcome is changed by a person" {
+  run reviewed(who: "ana") as owner
+  task draft returns "Late."
+  answer final with provide "It is late, sorry."
+  expect result == "It is late, sorry."
+}

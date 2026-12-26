@@ -27,8 +27,9 @@ has their verdicts and their programs, and where to be careful with them: they a
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
 Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
 [in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
-Patterns too, and the Open Workflow Specification, a language of its own. After [the last round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-nineteenth-the-whole-specification-once-more), 54 of the 55
-integration patterns have direct support and 1 partial support; of the 39 things of the specification, 29 are met in full and 10 in part. Most of what the ten lacked was added after they had looked, and nobody has rated that yet.
+Patterns too, and the Open Workflow Specification, a language of its own. After [the last round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-twentieth-what-was-not-whole-and-two-more-languages), all 55
+integration patterns and 51 of the 52 patterns for agents and processes have direct support; of the 39 things of the specification, 36 are met in full and 3 in part. Of two more languages, rated once, Leash meets 26 of 31 things in full
+(the Amazon States Language) and 15 of 35 (the Open Agent Specification), and the others in part. Some of what they lacked was added after they had looked, and nobody has rated that yet.
 
 ## Splitting, choosing and coming together
 

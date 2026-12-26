@@ -201,6 +201,7 @@ pub(crate) fn agent_for(
     url: &str,
     limit: Duration,
     wire: Option<&Wire>,
+    certs: &crate::tls::Certs,
 ) -> Result<ureq::Agent, String> {
     let direct = |client: ureq::AgentBuilder, addrs: Vec<SocketAddr>| match wire {
         Some(w) => w.carry(client, Some(addrs)),
@@ -221,7 +222,9 @@ pub(crate) fn agent_for(
     let addrs: Vec<SocketAddr> = match crate::net::look_up(&host, port) {
         Ok(a) => a,
         // Behind a proxy, a name this machine cannot look up is the proxy's.
-        Err(_) if crate::egress::proxied(url) => return Ok(crate::net::proxied(base()).build()),
+        Err(_) if crate::egress::proxied(url) => {
+            return Ok(certs.client(url, crate::net::proxied(base()))?.build())
+        }
         Err(e) => return Err(format!("`{host}` does not resolve: {e}")),
     };
     if addrs.is_empty() {
@@ -237,9 +240,9 @@ pub(crate) fn agent_for(
         }
     }
     if private.is_none() && crate::egress::proxied(url) {
-        return Ok(crate::net::proxied(base()).build());
+        return Ok(certs.client(url, crate::net::proxied(base()))?.build());
     }
-    Ok(direct(base(), addrs).build())
+    Ok(certs.client(url, direct(base(), addrs))?.build())
 }
 
 /// What an address answered, after its redirects.
@@ -307,7 +310,8 @@ fn got(
             })?;
         let here = at.as_str().to_string();
         let shown = crate::net::hide(&here);
-        let agent = agent_for(rules, &here, left, wire)?;
+        // (A page is asked for as anybody would: with no certificate.)
+        let agent = agent_for(rules, &here, left, wire, &Default::default())?;
         let resp = match agent
             .get(&here)
             .set("accept", "text/html, application/xhtml+xml, application/pdf, application/json, text/plain;q=0.9, */*;q=0.5")

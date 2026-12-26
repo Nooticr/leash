@@ -1,0 +1,69 @@
+use roles { owner }
+
+api a {
+  url: BOX_URL
+  tool square_root(x: Number) -> Number reads get "/sqrt" "Computes the square root of a number"
+  tool cube(x: Number) -> Number once post "/cube" "The cube of a number"
+}
+
+fn expert_words(domain: Text) -> Text = "You are an expert in {domain}. Please help the users with their requests."
+
+agent expert(domain: Text = "computer science") {
+  provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY
+  system:   expert_words(domain)
+  tools:    [square_root]
+}
+
+// A specialised agent as a definition of its own: `system:` and `tools:` of the base are replaced,
+// so its words and its tools are said again.
+agent maths(only: Text = "roots", more: Text = "") from expert {
+  system: "{expert_words(domain)}\n\nYour specialty is {only}.{more}"
+  tools:  [square_root, cube]
+}
+// The other way of a person in the loop: the policy adds it to the special one alone.
+policy for maths { approve tool_call a.cube by owner }
+
+workflow base_ask(q: Text) -> Text {
+  agent: expert
+  on fail { retry 1  notify owner "no"  abort }
+  task t -> r: Text { goal: "{q}"  ensure r.words <= 100 }
+  return r
+}
+workflow special_ask(q: Text, domain: Text = "mathematics", only: Text = "roots") -> Text {
+  agent: maths(domain, only)
+  on fail { retry 1  notify owner "no"  abort }
+  task t -> r: Text { goal: "{q}"  ensure r.words <= 100 }
+  return r
+}
+// The same said where the agent is used: a workflow's `system:` and a task's `tools:` add to the agent's.
+workflow added(q: Text, only: Text = "roots") -> Text {
+  agent:  expert("mathematics")
+  system: "Your specialty is {only}."
+  on fail { retry 1  notify owner "no"  abort }
+  task t -> r: Text { goal: "{q}"  tools: [cube]  ensure r.words <= 100 }
+  return r
+}
+
+test "the base as it is" {
+  run base_ask(q: "x") as owner
+  task t returns "ok"
+  expect told t "expert in computer science"
+  expect !told t "specialty"
+}
+test "both words, both tools, and the inputs of both" {
+  run special_ask(q: "x", only: "cubes") as owner
+  task t calls square_root(x: 4.0) then calls cube(x: 2.0) then returns "ok"
+  tool square_root returns 2.0
+  tool cube returns 8.0
+  answer t with approve
+  expect told t "expert in mathematics"
+  expect told t "Your specialty is cubes."
+}
+test "added where it is used" {
+  run added(q: "x") as owner
+  task t calls square_root(x: 4.0) then calls cube(x: 2.0) then returns "ok"
+  tool square_root returns 2.0
+  tool cube returns 8.0
+  expect told t "expert in mathematics"
+  expect told t "Your specialty is roots."
+}

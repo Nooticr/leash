@@ -1,0 +1,14 @@
+asyncapi: 2.6.0
+info: { title: Shop, version: "1.0.0" }
+servers:
+  live: { url: "127.0.0.1:25672", protocol: amqp, security: [{ up: [] }] }
+channels:
+  r1-orders:
+    publish: { operationId: placeOrder, message: { headers: { type: object, properties: { x-order: { type: string }, correlation_id: {type: string} } }, payload: { $ref: "#/components/schemas/Order" } } }
+  r1-parcels:
+    subscribe: { operationId: hearParcels, message: { payload: { $ref: "#/components/schemas/Parcel" } } }
+components:
+  securitySchemes: { up: { type: userPassword } }
+  schemas:
+    Order: { type: object, required: [id], properties: { id: { type: string } } }
+    Parcel: { type: object, required: [number, state], properties: { number: { type: string }, state: { type: string } } }

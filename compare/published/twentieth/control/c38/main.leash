@@ -1,0 +1,101 @@
+// WCP-38 General Synchronizing Merge.
+use roles { owner, clerk }
+
+// (1) The same join over branches that may be left out, that hold loops of their own, or that are stopped: `after`.
+workflow structured(cond1: Bool, cond2: Bool) -> Text {
+  parallel b if cond1 {
+    notes_b = repeat until good {                                     // a loop inside one incoming branch
+      ask clerk -> good: Bool { label: "B: good?" }
+      yield "B x{round}"
+    }
+  } and c if cond2 {
+    ask clerk -> done_c: Text { label: "C?" }
+  } and e after b, c {                                                // each that is active has ended, and the others never will be played
+    ask clerk -> done_e: Text { label: "E?"  show: "{notes_b ?? "-"} {done_c ?? "-"}" }
+  } and g {
+    ask clerk -> done_g: Text { label: "G?" }
+  }
+  return "{notes_b ?? "-"} {done_c ?? "-"} {done_e}"
+}
+test "both: E waits for the loop of B" {
+  run structured(cond1: true, cond2: true) as owner
+  answer done_c with provide "C" as clerk
+  answer good with provide false as clerk
+  answer good with provide true as clerk
+  answer done_e with provide "E" as clerk
+  answer done_g with provide "G" as clerk
+  expect result == "B x2 C E"
+}
+test "E is not offered while B is at its loop" {
+  run structured(cond1: true, cond2: true) as owner
+  answer done_c with provide "C" as clerk
+  answer done_g with provide "G" as clerk
+  answer good with provide false as clerk
+  expect waiting
+  expect event ask.waiting 4 times
+}
+test "one: E does not wait for the other" {
+  run structured(cond1: false, cond2: true) as owner
+  answer done_c with provide "C" as clerk
+  answer done_e with provide "E" as clerk
+  answer done_g with provide "G" as clerk
+  expect result == "- C E"
+}
+test "none: E is played at once" {
+  run structured(cond1: false, cond2: false) as owner
+  answer done_e with provide "E" as clerk
+  answer done_g with provide "G" as clerk
+  expect result == "- - E"
+}
+
+// (2) Figure 56: from the end of the C branch a way leads back, by F, to the start of the B branch (p4 -> F -> p1) while cond3 holds.
+//     No branch of a `parallel` can go back into another one. What can: each thread of control is an item of a loop that
+//     others are added to, and E comes after the loop, which ends when nothing is under way and nothing more can come.
+type Place = "p1" | "p2" | "p4"
+type Token { case: Text, at: Place }
+signal token: Token
+
+workflow figure56(id: Text, cond1: Bool, cond2: Bool) -> Text {
+  let start = [(cond1, Token { case: id, at: "p1" }), (cond2, Token { case: id, at: "p2" })].filter((on, _) => on).map((_, k) => k)
+  trail = for t in start and each signal token where t.case == id parallel 10 {
+    match t.at {
+      "p1" => { ask clerk -> b: Text { label: "B?" }  yield b }
+      "p2" => { ask clerk -> c: Text { label: "C?" }  emit token(Token { case: id, at: "p4" })  yield c }
+      "p4" => {
+        ask clerk -> cond3: Bool { label: "Once more by F?" }
+        if cond3 {
+          ask clerk -> f: Text { label: "F?" }
+          emit token(Token { case: id, at: "p1" })
+          yield f
+        }
+      }
+    }
+  }
+  ask clerk -> e: Text { label: "E?"  show: trail.join(" ") }
+  return "{trail.join(" ")} {e}"
+}
+test "B ends first, and E waits: C may still send a token to p1 by F" {
+  run figure56(id: "1", cond1: true, cond2: true) as owner
+  answer b with provide "B" as clerk
+  answer c with provide "C" as clerk
+  answer cond3 with provide true as clerk
+  answer f with provide "F" as clerk
+  answer b with provide "B2" as clerk
+  answer e with provide "E" as clerk
+  expect result == "B C F B2 E"
+  expect event ask.waiting 6 times
+}
+test "E is not offered while a token can still come" {
+  run figure56(id: "1", cond1: true, cond2: true) as owner
+  answer b with provide "B" as clerk
+  answer c with provide "C" as clerk
+  expect waiting
+  expect event ask.waiting 3 times
+}
+test "only the other branch, and no loop" {
+  run figure56(id: "1", cond1: false, cond2: true) as owner
+  answer c with provide "C" as clerk
+  answer cond3 with provide false as clerk
+  answer e with provide "E" as clerk
+  expect result == "C E"
+}

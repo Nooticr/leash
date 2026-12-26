@@ -1,0 +1,33 @@
+use roles { owner }
+agent clerk { provider: openai url: "http://127.0.0.1:23132/v1" key: K model: "m" }
+type C { id: Text, name: Text }
+memory cs: C by id
+signal go: Text
+workflow part(item: Text) -> Text { access { run: [owner] } return "part {item}" }
+
+around step { say "[{step.kind} {step.name}" proceed say "{step.kind} {step.output ?? "-"}]" }
+
+main(item: Text = "lamp") -> Text {
+  access { run: [owner] }
+  agent: clerk
+  ask owner -> yes: Bool { label: "x" }
+  task greet -> g: Text { goal: "Greet" ensure g.exists on fail { notify owner "x" abort } }
+  spawn part(item)
+  parallel { run part("a") -> a run part("b") -> b }
+  r = race { run part("c") -> c yield c } or { wait 1h yield "late" }
+  n = repeat up to 2 until z == 1 { let z = 1 yield z }
+  wait for signal go timeout 1d -> s
+  remember cs("1") { name: "x" }
+  ensure item != "" else "x"
+  let k = "{item}!"
+  if k == "" { return "none" }
+  notify owner "told"
+  return k
+}
+test "all" {
+  answer yes with provide true
+  task greet returns "hi"
+  run main() as owner
+  signal go("x")
+  expect said "zzz"
+}

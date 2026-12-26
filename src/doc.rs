@@ -460,6 +460,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         if let Some((base, _)) = &a.base {
             it.facts.push(("from".into(), base.clone()));
         }
+        it.facts.extend(told(&a.metadata));
     }
     for e in f.tools.iter().chain(f.handler_sets.iter()) {
         if e.hub || e.workflows {
@@ -478,8 +479,11 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         let it = &mut items[at];
         it.parts_title = "Tools";
         if e.db {
-            it.facts
-                .push(("served by".into(), "a database, read only".into()));
+            let what = match e.apis.iter().any(crate::taint::acts) {
+                true => "a database",
+                false => "a database, read only",
+            };
+            it.facts.push(("served by".into(), what.into()));
         } else if e.builtin {
             it.facts.push(("served by".into(), "the engine".into()));
         } else if let Some(img) = &e.image {
@@ -510,6 +514,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 format!("its OpenAPI document, `{}`", d.path),
             ));
         }
+        it.facts.extend(told(&e.metadata));
         let mut tools: Vec<Part> = vec![];
         for t in e.apis.iter().chain(e.contracts.iter()) {
             let inputs: Vec<String> = t
@@ -721,6 +726,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
 }
 
 /// A version, tags and metadata, as they are shown.
+/// `metadata: { team: "care" }`, as lines of the page.
+fn told(all: &[(String, serde_json::Value)]) -> impl Iterator<Item = (String, String)> + '_ {
+    let shown = |v: &serde_json::Value| v.as_str().map_or(v.to_string(), str::to_string);
+    all.iter().map(move |(k, v)| (k.clone(), shown(v)))
+}
+
 fn marks_said(m: &crate::ast::Marks) -> Vec<(String, String)> {
     let mut out = vec![];
     if let Some(v) = &m.version {
@@ -729,10 +740,7 @@ fn marks_said(m: &crate::ast::Marks) -> Vec<(String, String)> {
     if !m.tags.is_empty() {
         out.push(("tags".to_string(), m.tags.join(", ")));
     }
-    for (k, v) in &m.metadata {
-        let v = v.as_str().map_or(v.to_string(), str::to_string);
-        out.push((k.clone(), v));
-    }
+    out.extend(told(&m.metadata));
     out
 }
 

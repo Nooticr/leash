@@ -417,11 +417,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(n) if n >= 1 => Ok(Some(n as usize)),
             // Counted from a list that turned out empty: nothing is begun.
             Some(0) if self.over_nothing(f)? => Ok(None),
-            _ => Err(Stop::Failed(format!(
+            _ => Err(nap::not_taken(format!(
                 "`for {} in ... first {}`: it is a count of items, 1 or more",
                 f.var, f.first_src
             ))),
         }
+    }
+
+    /// What a loop trips at, each number worked out as it begins.
+    pub(super) fn trips_of(&mut self, f: &'a For, count: usize) -> R<Vec<Trips>> {
+        let mut all = vec![];
+        for t in &f.trip {
+            let (n, said) = match &t.n {
+                Width::Fixed(n) => (*n as f64, t.at.said(n)),
+                Width::Of(e, src) => {
+                    let got = self.ev(e)?;
+                    let n = got.as_f64().unwrap_or(0.0);
+                    let takes = match t.at.is_share() {
+                        true if n > 0.0 && n <= 100.0 => None,
+                        true => Some("a share of the items, more than 0% and no more than 100%"),
+                        false if n >= 1.0 || count == 0 => None,
+                        false => Some("a count of failures, 1 or more"),
+                    };
+                    if let Some(takes) = takes {
+                        return Err(nap::not_taken(format!(
+                            "`for {} in ... trip {}`: it is {takes}, not {got}",
+                            f.var,
+                            t.at.said(src)
+                        )));
+                    }
+                    (n, t.at.said(&got))
+                }
+            };
+            all.push(Trips { at: t.at, n, said });
+        }
+        Ok(all)
     }
 
     /// Whether the list a loop goes through has nothing in it.
@@ -442,7 +472,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
                 Some(n) if (1..=crate::ast::SIDE_BY_SIDE).contains(&n) => Ok(Some(n)),
                 Some(0) if self.over_nothing(f)? => Ok(Some(1)),
-                got => Err(Stop::Failed(format!(
+                got => Err(nap::not_taken(format!(
                     "`for {} in ... parallel {src}`: it is a count of items, from 1 to 1000, not {}",
                     f.var,
                     got.map_or("this".to_string(), |n| n.to_string())

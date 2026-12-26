@@ -1,0 +1,101 @@
+// P21: an agent, and a flow, as a step of a flow.
+
+use roles { owner, customer }
+
+agent clerk {
+  provider: http
+  url:      "http://127.0.0.1:23300/turn"
+  key:      MADE_UP_KEY
+  system:   "You take orders. Ask for what is missing."
+  max_turns: 9
+  on fail { retry 1  notify owner "The clerk is stuck"  abort }
+}
+
+type Order { item: Text, quantity: Int, city: Text? }
+
+// The conversation all of them share, by the person it is with.
+session talk by person { window 30 turns }
+
+/// Says something to the customer, and gives back what they answer.
+workflow ask_customer(question: Text, person: Text) -> Text {
+  ask customer(person) -> said: Text { label: "The shop asks"  show: question }
+  remember talk(person) { user: said, assistant: question }
+  return said
+}
+
+// The agent as a component: inputs, outputs, defined once, used in several places.
+// It talks with the customer until it can fill its outputs.
+task take_order(person: Text, wish: Text) -> order: Order {
+  goal:     "Find out what {person} wants to order. They said: {wish}"
+  tools:    [ask_customer(person: person)]
+  reads:    [talk(person)]
+  history:  talk
+  ensure order.quantity >= 1 else "at least one"
+  ensure order.item.words <= 6 else "the item, in a few words"
+}
+
+enum Shipped { Sent(parcel: Text)  OutOfStock(item: Text) }
+
+// A flow with two ends.
+workflow ship(order: Order, person: Text) -> Shipped {
+  agent: clerk
+  if order.quantity > 10 {
+    remember talk(person) { user: "", assistant: "We have no {order.quantity} of {order.item}." }
+    return OutOfStock(item: order.item)
+  }
+  // the flow inside reads what was said before it
+  task slip -> words: Text {
+    reads:   [talk(person)]
+    history: talk
+    goal:    "A line for the parcel with {order.quantity} {order.item}"
+    ensure words.words >= 2
+    ensure words.words <= 20
+  }
+  return Sent(parcel: "{order.city ?? "Oslo"}: {words}")
+}
+
+workflow main(person: Text = "ana", wish: Text = "Hello, lamps please") -> Text {
+  agent: clerk
+  run take_order(person, wish) -> first
+  run ship(first, person) -> one
+  // one branch for each end of the flow
+  out = match one {
+    Sent(parcel) => { yield "sent {parcel}" }
+    OutOfStock(item) => {
+      run take_order(person, "We have not so many {item}. Something else?") -> second   // the same component again
+      run ship(second, person) -> two
+      yield match two { Sent(parcel) => "sent at last {parcel}"  OutOfStock(i) => "nothing: {i}" }
+    }
+  }
+  return out
+}
+
+test "the agent talks until it has its outputs, the flow branches by its end" {
+  run main(person: "ana", wish: "Lamps please") as owner
+  task take_order when wish == "Lamps please"
+    calls ask_customer(question: "How many?")
+    then returns Order { item: "lamp", quantity: 0 }
+    then returns Order { item: "lamp", quantity: 50 }
+  answer said with provide "Fifty" as customer who ana
+  task take_order when wish != "Lamps please"
+    calls ask_customer(question: "How many of what?")
+    then calls ask_customer(question: "Where to?")
+    then returns Order { item: "chair", quantity: 2, city: "Bergen" }
+  answer said with provide "Two chairs" as customer who ana
+  answer said with provide "Bergen" as customer who ana
+  task slip returns "Two good chairs"
+  expect done
+  expect result == "sent at last Bergen: Two good chairs"
+  expect event task.done in take_order 2 times
+  // what the flow around, the agents and the flow inside said is one conversation
+  expect told slip "We have no 50 of lamp."
+  expect told slip "How many?"
+  expect told slip "Bergen"
+}
+
+test "a flow whose first end is met" {
+  run main(person: "ana", wish: "A lamp please") as owner
+  task take_order returns Order { item: "lamp", quantity: 1 }
+  task slip returns "One good lamp"
+  expect result == "sent Oslo: One good lamp"
+}

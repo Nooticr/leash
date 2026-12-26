@@ -150,6 +150,7 @@ the provider's or the model's own default stands.
 | `temperature:`, `top_p:` | `0.3`, `0.9` (three decimals at most) | Sampling, sent with every turn. |
 | `stop:` | `["###"]` | Words that end the reply. |
 | `seed:` | `7` | A seed, for providers that take one. |
+| `parameters:` | `{ service_tier: "flex"  presence_penalty: 0.4 }` | What the provider takes and Leash has no word for. It is sent as you write it, and the compiler cannot tell you that a name is misspelt. |
 | `max_tokens:` | a number | The longest reply. |
 | `max_turns:` | a number | Model turns in one attempt at a task (a turn that calls a tool and then answers is two); 12 where nothing is said. On its last turn the agent is told to hand in what it has. |
 
@@ -171,6 +172,11 @@ the provider's or the model's own default stands.
 | `on fail { ... }` | actions | What happens when a task of this agent runs out of attempts. |
 | `timeout:` | a duration | How long one whole answer of the model may take. For a `remote` agent, how long a task waits (10m if unset). |
 | `tries:` | 1 to 20 | How many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said. |
+
+**For people.** `metadata: { owner: "support"  reviewed: "2026-11-02" }` says what you
+want kept beside the agent. No model reads it and no run changes by it: it stands on
+the page [`leash doc`](appendix-04-cli.md) writes. An `api`, a set of `tools`, a `db` and
+`handlers` take it too.
 
 **Rules and trust**, each with a section below: `rules:` and the house-rule
 lines (`persona`, `ensure`, `forbid`, `fix:`, `disclose:`), `quarantined`,
@@ -200,7 +206,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API

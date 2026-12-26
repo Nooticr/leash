@@ -1164,7 +1164,7 @@ fn what_a_program_lets_a_package_bring_is_there() {
     wrong(
         "a-url",
         r#"{ hosts: ["https://petstore.example"] }"#,
-        "write `petstore.example` alone",
+        "write the host alone, `petstore.example`",
     );
 }
 

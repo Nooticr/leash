@@ -571,7 +571,7 @@ fn steps(
                     Making::Id => "uuid    ",
                     Making::Moment => "now     ",
                     Making::Length => "events  ",
-                    Making::Chance => "random  ",
+                    Making::Chance | Making::Seeded => "random  ",
                     Making::Turn => "in_turn ",
                     Making::Least => "least   ",
                     Making::Worked => "worked  ",
@@ -591,6 +591,10 @@ fn steps(
                     Making::Length => "how much the run has on its record so far",
                     Making::Chance if u.of_list().is_some() => "one of a list, drawn once",
                     Making::Chance => "a whole number, drawn once",
+                    Making::Seeded if u.of_list().is_some() => {
+                        "one of a list, the same for the same seed"
+                    }
+                    Making::Seeded => "a whole number, the same for the same seed",
                     Making::Turn => "one of a list: the one it gave longest ago",
                     Making::Least => "one of a list: the one who has the least open now",
                     Making::Worked => "how much each of a list has open, and has done",

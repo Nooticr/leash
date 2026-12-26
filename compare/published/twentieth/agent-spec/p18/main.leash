@@ -1,0 +1,69 @@
+use roles { owner, app }
+
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+
+type User { name: Text, born: Text }
+
+api shop {
+  url: SHOP_URL
+  tool get_user_information(username: Text) -> User reads get "/user" "Retrieve information about a user"
+  tool get_current_time() -> Text reads get "/time" "Return current time"
+  tool get_user_last_purchases(username: Text) -> List<Text> reads get "/purchases" "The purchases of a user"
+  tool get_items_on_sale() -> List<Text> reads get "/sale" "The items on sale"
+}
+
+workflow purchases(username: Text) -> List<Text> { call get_user_last_purchases(username: username) -> p: List<Text>  return p }
+
+workflow welcome(username: Text) -> Text {
+  access { run: [app, owner]  decide: [app] }
+  agent: m
+  on fail { retry 1  notify owner "no"  abort }
+  parallel {
+    call get_current_time() -> current_time: Text
+  } and {
+    call get_user_information(username: username) -> user_info: User
+  } and {
+    run purchases(username) -> user_purchases       // a flow, given the same input
+  } and {
+    call get_items_on_sale() -> items_on_sale: List<Text>
+  }
+  task write -> message: Text {
+    prompt: "It is {current_time}. Welcome {user_info.name}, who bought {user_purchases}; on sale: {items_on_sale}."
+    ensure message.words <= 100
+  }
+  return message
+}
+/// A question in one branch: the other goes on to its end.
+workflow with_question(username: Text) -> Text {
+  access { run: [app, owner]  decide: [app] }
+  parallel {
+    ask app -> colour: Text { label: "Which colour?" }
+  } and {
+    call get_items_on_sale() -> items: List<Text>
+  }
+  return "{colour} {items.first ?? "-"}"
+}
+test "four at once, then the text" {
+  run welcome(username: "ana") as owner
+  tool get_current_time returns "noon"
+  tool get_user_information returns User { name: "Ana", born: "2001" }
+  tool get_user_last_purchases returns ["cup"]
+  tool get_items_on_sale returns ["lamp"]
+  task write returns "Welcome Ana"
+  expect told write "It is noon. Welcome Ana, who bought"
+  expect result == "Welcome Ana"
+}
+test "one of them fails" {
+  run welcome(username: "ana") as owner
+  tool get_current_time returns "noon"
+  tool get_user_information fails "404 no such user"
+  tool get_user_last_purchases returns ["cup"]
+  tool get_items_on_sale returns ["lamp"]
+  expect failed "no such user"
+}
+test "a question in a branch" {
+  run with_question(username: "ana") as app
+  tool get_items_on_sale returns ["lamp"]
+  answer colour with provide "red" as app
+  expect result == "red lamp"
+}

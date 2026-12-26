@@ -140,6 +140,10 @@ const MEMBERS: &[M] = &[
     M { name: "to_html", on: On::Text, params: &[], gives: G::Text, says: "written as HTML, from the Markdown it is in: headings, lists, tables, code, bold, links; HTML written in it is shown and never played, and a picture is a link to it" },
     M { name: "escape_html", on: On::Text, params: &[], gives: G::Text, says: "with `&`, `<`, `>` and quotes written so that a page shows them: for what goes into HTML the program writes" },
     M { name: "sha256", on: On::Text, params: &[], gives: G::Text, says: "its SHA-256, in hexadecimal (of its UTF-8 bytes)" },
+    M { name: "sha384", on: On::Text, params: &[], gives: G::Text, says: "its SHA-384, in hexadecimal" },
+    M { name: "sha512", on: On::Text, params: &[], gives: G::Text, says: "its SHA-512, in hexadecimal" },
+    M { name: "sha1", on: On::Text, params: &[], gives: G::Text, says: "its SHA-1, in hexadecimal: for a service that asks for one, never to tell whether a text was changed (`.sha256`, `sign`)" },
+    M { name: "md5", on: On::Text, params: &[], gives: G::Text, says: "its MD5, in hexadecimal: for a service that asks for one, never to tell whether a text was changed (`.sha256`, `sign`)" },
     M { name: "to_base64", on: On::Text, params: &[], gives: G::Text, says: "its UTF-8 bytes in base64 (the standard alphabet, padded)" },
     M { name: "from_base64", on: On::Text, params: &[], gives: G::MaybeText, says: "the text base64 holds, or none when it is not base64 of UTF-8 text" },
     M { name: "url_encoded", on: On::Text, params: &[], gives: G::Text, says: "written to go in a web address: every byte but letters, digits and - . _ ~ as %XX" },
@@ -247,6 +251,7 @@ const MEMBERS: &[M] = &[
     M { name: "enumerate", on: On::List, params: &[], gives: G::Enumerated, says: "each item with its place, from 1: `for (i, f) in files.enumerate { ... }`" },
     M { name: "flatten", on: On::List, params: &[], gives: G::Flat, says: "the lists of a list, end to end" },
     M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
+    M { name: "chunks_by_bytes", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists whose JSON is no larger than so many bytes; an item that is larger by itself stands alone in its list" },
     M { name: "windows", on: On::List, params: &[P::Int], gives: G::Chunked, says: "every run of so many items side by side, in order: [1, 2, 3].windows(2) is [[1, 2], [2, 3]] (none when the list is shorter)" },
     M { name: "slice", on: On::List, params: &[P::Int, P::Int], gives: G::Same, says: "so many items from a place, counted from 1 (what is past the end is left out)" },
     M { name: "take_last", on: On::List, params: &[P::Int], gives: G::Same, says: "the last so many items, in order; all of them when there are fewer: turns.take_last(20)" },
@@ -1132,9 +1137,19 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 })
             }
             "line_count" => Value::from(t.lines().count() as i64),
-            "sha256" => {
+            "sha256" | "sha384" | "sha512" | "sha1" | "md5" => {
                 use sha2::Digest;
-                let d = sha2::Sha256::digest(t.as_bytes());
+                let of = t.as_bytes();
+                let d: Vec<u8> = match name {
+                    "sha256" => sha2::Sha256::digest(of).to_vec(),
+                    "sha384" => sha2::Sha384::digest(of).to_vec(),
+                    "sha512" => sha2::Sha512::digest(of).to_vec(),
+                    "md5" => md5::Md5::digest(of).to_vec(),
+                    _ => {
+                        let sha1 = &ring::digest::SHA1_FOR_LEGACY_USE_ONLY;
+                        ring::digest::digest(sha1, of).as_ref().to_vec()
+                    }
+                };
                 Value::String(d.iter().map(|b| format!("{b:02x}")).collect())
             }
             "to_base64" => {
@@ -1319,6 +1334,29 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     .filter(|n| *n > 0)
                     .ok_or("`.chunks` takes a number from 1")?;
                 Value::Array(items.chunks(n).map(|c| Value::Array(c.to_vec())).collect())
+            }
+            "chunks_by_bytes" => {
+                let most = usize::try_from(int_arg(0)?)
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("`.chunks_by_bytes` takes a number from 1")?;
+                let mut all: Vec<Vec<Value>> = vec![];
+                // The brackets, and a comma before each item but the first.
+                let mut size = 0;
+                for item in items {
+                    let own = item.to_string().len();
+                    match all.last_mut() {
+                        Some(last) if size + 1 + own <= most => {
+                            last.push(item.clone());
+                            size += 1 + own;
+                        }
+                        _ => {
+                            all.push(vec![item.clone()]);
+                            size = 2 + own;
+                        }
+                    }
+                }
+                Value::Array(all.into_iter().map(Value::Array).collect())
             }
             "min" | "max" if items.first().is_some_and(Value::is_object) => {
                 let all = items

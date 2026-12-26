@@ -131,7 +131,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return Ok(got as usize);
         }
         let most = of.map_or("or more".to_string(), |of| format!("to {of}"));
-        Err(Stop::Failed(format!(
+        Err(nap::not_taken(format!(
             "`{said}`: it is a count of {what}, 1 {most}, not {got}"
         )))
     }

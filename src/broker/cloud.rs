@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Web {
     pub base: String,
     fence: Option<crate::data_policy::Fence>,
+    certs: crate::tls::Certs,
 }
 
 impl Web {
@@ -27,6 +28,7 @@ impl Web {
         Web {
             base: format!("{scheme}://{host}"),
             fence: a.fence.clone(),
+            certs: a.certs.clone(),
         }
     }
 
@@ -61,6 +63,7 @@ impl Web {
             _ if crate::egress::proxied(&url) => crate::net::proxied(client),
             _ => client.resolver(crate::net::found),
         };
+        let client = self.certs.client(&url, client)?;
         let mut req = client.build().request(method, &url);
         for (k, v) in headers {
             req = req.set(k, v);

@@ -248,11 +248,71 @@ pub fn cannot_bring(a: &AgentDecl) -> Option<String> {
     Some(format!("agent `{}`: `{what}` cannot be: {why}", a.name))
 }
 
-/// What a task that changes hands is refused for.
-pub fn wrong(f: &File, t: &Task) -> Vec<String> {
+/// What is wrong with who may hand the task to whom. `first`: who has it
+/// first, where that is known.
+fn unlinked(h: &Hands, first: Option<&str>) -> Vec<String> {
+    let mut out = vec![];
+    let name = |i: usize| h.to[i].spelled();
+    for (i, l) in h.links.iter().enumerate() {
+        let to = name(l.to);
+        let Some(from) = l.from.as_ref().map(AgentRef::spelled) else {
+            continue;
+        };
+        if from == to {
+            out.push(format!("`{from} -> {to}` hands the task to who has it"));
+        }
+        let same = |x: &&Link| x.to == l.to && x.from.as_ref().is_some_and(|x| x.spelled() == from);
+        if h.links[..i].iter().any(|x| same(&x)) {
+            out.push(format!("`handoffs` says `{from} -> {to}` twice"));
+        }
+    }
+    // One that a value holds may be any agent: who has the task is not known.
+    let known = |r: &AgentRef| !r.handed && r.path.is_empty();
+    let from = h.links.iter().filter_map(|l| l.from.as_ref());
+    let Some(first) = first.filter(|_| h.to.iter().chain(from).all(known)) else {
+        return out;
+    };
+    let mut have = vec![first.to_string()];
+    let mut i = 0;
+    while let Some(who) = have.get(i).cloned() {
+        for l in &h.links {
+            let may = l.from.as_ref().is_none_or(|f| f.name == who);
+            if may && !have.contains(&h.to[l.to].name) {
+                have.push(h.to[l.to].name.clone());
+            }
+        }
+        i += 1;
+    }
+    let mut never: Vec<&str> = vec![];
+    for l in &h.links {
+        for n in l.from.iter().chain([&h.to[l.to]]).map(|r| r.name.as_str()) {
+            if !have.iter().any(|x| x == n) && !never.contains(&n) {
+                never.push(n);
+            }
+        }
+    }
+    for n in never {
+        out.push(format!(
+            "the task never comes to `{n}`: it begins with `{first}`, and by these `handoffs` nobody who has it may hand it to `{n}`"
+        ));
+    }
+    out
+}
+
+/// What a task that changes hands is refused for. `first`: who does it where
+/// it does not say.
+pub fn wrong(f: &File, t: &Task, first: Option<&str>) -> Vec<String> {
     let Some(h) = &t.hands else { return vec![] };
     let word = word(h);
-    let mut out = vec![];
+    let first = match &t.by {
+        Some(b) if b.handed || !b.path.is_empty() => None,
+        Some(b) => Some(b.name.as_str()),
+        None => first,
+    };
+    let mut out = match h.links.is_empty() {
+        true => vec![],
+        false => unlinked(h, first),
+    };
     let leads = h.leader.as_ref().map(|(role, _)| role.as_str());
     if h.to.is_empty() && h.people.is_empty() {
         out.push(match h.led {
@@ -351,6 +411,13 @@ pub fn spelled(role: &str, people: &[crate::ast::AskedOf]) -> String {
 
 /// Everyone the task may go to, as the program names them.
 pub fn all(h: &Hands) -> Vec<String> {
+    if !h.links.is_empty() {
+        let one = |l: &Link| match &l.from {
+            Some(from) => format!("{} -> {}", from.spelled(), h.to[l.to].spelled()),
+            None => h.to[l.to].spelled(),
+        };
+        return h.links.iter().map(one).collect();
+    }
     let people = h.people.iter().map(|(role, of)| spelled(role, of));
     h.to.iter().map(|r| r.spelled()).chain(people).collect()
 }
@@ -383,6 +450,15 @@ pub fn cannot(a: &AgentDecl, speaks: bool) -> Option<String> {
         );
     }
     None
+}
+
+/// Those a task can go to now, read off the schema of the tool that does it.
+pub fn whom(schema: &serde_json::Value) -> Vec<&str> {
+    let all = schema["properties"]["to"]["enum"].as_array();
+    all.into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str())
+        .collect()
 }
 
 /// The tool that hands the task to one of these, as its model is told of it.

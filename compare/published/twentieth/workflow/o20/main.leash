@@ -1,0 +1,146 @@
+use roles { nurse, bus }
+
+type Temperature { patient: Text, celsius: Number }
+type Bpm { patient: Text, beats: Int }
+
+signal temperature: Temperature
+signal bpm: Bpm
+signal swing_hot: Temperature
+signal swing_cold: Temperature
+signal discharged: Text
+signal paid: Text
+signal anything: Json
+signal raw_words: Text
+
+webhook "/events" from cloudevents key EVENTS_KEY as bus {
+  on "com.fake-hospital.vitals.measurements.temperature" t: Temperature emit temperature(t)
+  on "com.fake-hospital.swing" t: Temperature where t.celsius > 38 emit swing_hot(t)
+  on "com.fake-hospital.swing" t: Temperature where t.celsius < 35 emit swing_cold(t)
+  on "com.fake-hospital.vitals.measurements.bpm" b: Bpm emit bpm(b)
+  on "com.fake-hospital.discharged" d: Text emit discharged(d)
+  on "com.fake-hospital.paid" d: Text emit paid(d)
+  on "com.fake-hospital.words" d: Text emit raw_words(d)
+  on any j: Json emit anything(j)
+}
+
+// one, by every property an event has, and its envelope read
+workflow one_of_them() -> Text {
+  access { run: [nurse] }
+  wait for signal temperature
+    where t.celsius > 38
+    && (received(t).source ?? "") == "https://ward.example/3"
+    && (received(t).subject ?? "").starts_with("beds/")
+    && (received(t).attributes.get("dataschema") ?? "") == "https://schemas.example/temp"
+    && (received(t).attributes.get("severity") ?? "") == "high"
+    timeout 1d -> t
+  if t == none { return "nobody" }
+  let e = received(t)
+  return "{e.id}|{e.type}|{e.source}|{e.subject}|{e.time}|{e.attributes}|{t.patient}"
+}
+
+// all of them, which belong together (no `expect`: whoever the first is about)
+workflow all_of_one_patient() -> Text {
+  access { run: [nurse] }
+  wait for signal temperature and bpm
+    where t.celsius > 38 && (b.beats < 60 || b.beats > 100) && t.patient == b.patient
+    timeout 1d -> t, b
+  if t == none || b == none { return "not both" }
+  return "call the doctor for {t.patient}: {t.celsius}, {b.beats}"
+}
+
+// all, two of the same type
+workflow two_of_a_kind() -> Text {
+  access { run: [nurse] }
+  wait for signal swing_hot and swing_cold where hot.patient == cold.patient timeout 1d -> hot, cold
+  if hot == none || cold == none { return "not both" }
+  return "{hot.celsius} and {cold.celsius}"
+}
+
+// any, with something done for each; correlated with the first; until other events (one of them, or two together)
+workflow any_until_events() -> List<Text> {
+  access { run: [nurse] }
+  heard = listen from now timeout 30d {
+    on temperature where (heard.first ?? t.patient) == t.patient -> t { if round == 1 { yield t.patient }  yield "{round - 1}: {t.celsius}" }
+    on bpm where (heard.first ?? b.patient) == b.patient -> b { if round == 1 { yield b.patient }  yield "{round - 1}: {b.beats} bpm" }
+    until signal discharged and paid where d == p && d == (heard.first ?? "") -> d, p
+  }
+  return heard
+}
+
+// the data as they came, unread
+workflow raw() -> Text {
+  access { run: [nurse] }
+  wait for signal raw_words from now timeout 1h -> w
+  return "{w ?? "none"} / {received(w)?.attributes?.get("datacontenttype") ?? "-"}"
+}
+
+// whatever comes
+workflow whatever() -> List<Text> {
+  access { run: [nurse] }
+  got = listen from now timeout 1h {
+    on anything -> j { yield "{received(j).type ?? "?"} {j}" }
+    until signal discharged
+  }
+  return got
+}
+
+// any, until a condition
+workflow any_until_condition(patient: Text) -> Int {
+  access { run: [nurse] }
+  beats = listen from now timeout 30d {
+    on bpm where b.patient == patient -> b { yield b.beats }
+    until beats.sum > 200
+  }
+  return beats.len
+}
+
+test "one" {
+  run one_of_them() as nurse
+  signal temperature(Temperature { patient: "Ana", celsius: 39 }) { source: "https://ward.example/2", subject: "beds/1", attributes: Map { "severity": "high", "dataschema": "https://schemas.example/temp" } }
+  signal temperature(Temperature { patient: "Bo", celsius: 37 }) { source: "https://ward.example/3", subject: "beds/1", attributes: Map { "severity": "high", "dataschema": "https://schemas.example/temp" } }
+  expect waiting
+  signal temperature(Temperature { patient: "Cy", celsius: 39 }) { source: "https://ward.example/3", subject: "beds/1", attributes: Map { "severity": "high", "dataschema": "https://schemas.example/temp" } }
+  expect result.ends_with("|Cy")
+}
+
+test "all" {
+  run all_of_one_patient() as nurse
+  signal temperature(Temperature { patient: "Ana", celsius: 39 })
+  signal bpm(Bpm { patient: "Bo", beats: 130 })
+  signal bpm(Bpm { patient: "Ana", beats: 80 })
+  expect waiting
+  signal bpm(Bpm { patient: "Ana", beats: 50 })
+  expect result == "call the doctor for Ana: 39, 50"
+}
+
+test "two of a kind" {
+  run two_of_a_kind() as nurse
+  webhook "/events" "com.fake-hospital.swing" { patient: "Ana", celsius: 34 }
+  webhook "/events" "com.fake-hospital.swing" { patient: "Bo", celsius: 39 }
+  webhook "/events" "com.fake-hospital.swing" { patient: "Ana", celsius: 36 }
+  expect waiting
+  webhook "/events" "com.fake-hospital.swing" { patient: "Ana", celsius: 39 }
+  expect result == "39 and 34"
+}
+
+test "any, until two others" {
+  run any_until_events() as nurse
+  signal bpm(Bpm { patient: "Ana", beats: 50 })
+  signal temperature(Temperature { patient: "Bo", celsius: 39 })
+  signal temperature(Temperature { patient: "Ana", celsius: 38 })
+  signal paid("Ana")
+  signal discharged("Bo")
+  expect waiting
+  signal discharged("Ana")
+  expect result == ["Ana", "0: 50 bpm", "1: 38"]
+}
+
+test "any, until a condition" {
+  run any_until_condition(patient: "Ana") as nurse
+  signal bpm(Bpm { patient: "Ana", beats: 90 })
+  signal bpm(Bpm { patient: "Bo", beats: 190 })
+  signal bpm(Bpm { patient: "Ana", beats: 90 })
+  expect waiting
+  signal bpm(Bpm { patient: "Ana", beats: 90 })
+  expect result == 3
+}

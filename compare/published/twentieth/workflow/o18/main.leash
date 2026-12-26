@@ -1,0 +1,49 @@
+// O18 Emit: an event with every property of the specification.
+use roles { owner }
+type Pet { name: Text, tags: List<Text>, weight: Number? }
+signal petted: Pet
+signal label: Text
+
+events broker {
+  url: BROKER_URL
+  source: "https://petstore.example"                                     // unless the event says its own
+  ids: own
+  send petted p to "r2-o18/pets/{p.name}", label to "r2-o18/labels"
+}
+
+workflow all_of_it(name: Text, order: Text, when: Text) -> Text {
+  let p = Pet { name: name, tags: ["new"], weight: 4.5 }
+  emit petted(p) {
+    id: "pet-{order}"
+    source: "https://petstore.example/orders/{order}"
+    type: "com.example.petstore.pet.{name.lower}.v1"
+    subject: "orders/{order}"
+    time: when
+    attributes: Map { "dataschema": "https://petstore.example/pet.json", "tenant": "north", "attempt": "2" }
+  }
+  return "said"
+}
+workflow bare(name: Text) -> Text {
+  emit petted(Pet { name: name, tags: [], weight: none })                // id, source, type and time are made
+  return "said"
+}
+workflow xml() -> Text {
+  emit label("<a>1</a>") { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://petstore.example/label.xsd" } }
+  return "said"
+}
+workflow on_pet(p: Pet) -> Text {
+  on signal petted as owner
+  let r = received(p)
+  return "{r?.id} {r?.source} {r?.type} {r?.subject} {r?.time} {r?.attributes?.get("tenant") ?? "-"}"
+}
+test "with all it has" {
+  run all_of_it(name: "Rex", order: "7", when: "2026-05-01T10:00:00Z") as owner
+  expect emitted petted(name: "Rex")
+  expect begun on_pet
+}
+test "what a listener reads of it" {
+  run on_pet from signal petted(Pet { name: "Rex", tags: [], weight: 4.5 }) { id: "pet-7" subject: "orders/7" type: "t" attributes: Map { "tenant": "north" } }
+  expect result.starts_with("pet-7 ")
+  expect result.contains("orders/7")
+  expect result.ends_with("north")
+}

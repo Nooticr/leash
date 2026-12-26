@@ -61,7 +61,7 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 /// A path inside a program, as it is written inside its folder.
-fn relative(root: &Path, file: &Path) -> Option<String> {
+pub(crate) fn relative(root: &Path, file: &Path) -> Option<String> {
     let canon = file.canonicalize().ok()?;
     let rel = canon.strip_prefix(root).ok()?;
     Some(
@@ -148,6 +148,13 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
                 let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
                 if i == "openapi" && dir.join(&p).is_file() {
                     let rel = relative(root, &dir.join(&p)).filter(|r| !all.contains(r));
+                    all.extend(rel);
+                }
+            }
+            // The certificates it shows or believes (`tls bank { … }`).
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                if matches!(i.as_str(), "cert" | "ca") && dir.join(p).is_file() {
+                    let rel = relative(root, &dir.join(p)).filter(|r| !all.contains(r));
                     all.extend(rel);
                 }
             }

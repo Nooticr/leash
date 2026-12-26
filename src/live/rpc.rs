@@ -104,6 +104,7 @@ impl LiveHost {
                 messages: messages.clone(),
                 limit: call_limit(ep),
                 watch: watched(),
+                certs: &self.certs,
             });
             let (why, again) = match came {
                 Ok(all) => {

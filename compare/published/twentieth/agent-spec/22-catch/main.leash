@@ -1,0 +1,80 @@
+// P22: the page's own example, `catch_exception_flow`: a flow that may fail, run so that what it raises is a value,
+// and the flow around takes another branch.
+use roles { owner }
+
+agent writer { provider: http  url: "http://127.0.0.1:23300/turn"  key: MADE_UP_KEY }
+
+api shop {
+  url: "http://127.0.0.1:23301"
+  key: SHOP_KEY
+  tool flaky_tool(raise_error: Bool) -> Text get "/flaky" "A tool that may fail."
+}
+
+enum End { Success(tool_output: Text)  Empty }
+
+workflow subflow(raise_error: Bool, mode: Text = "tool") -> End {
+  if mode == "bug" {                                   // the program's own mistake: a place that is not there
+    let xs = ["a"]
+    return Success(tool_output: xs.at(if raise_error { 7 } else { 1 }))
+  }
+  if mode == "fail" && raise_error { fail "no such thing: {mode}" as validation code "no_such" }
+  if mode == "empty" { return Empty }
+  if mode == "model" {
+    task say_it -> words: Text { by: writer  goal: "Say something"  ensure words.words >= 2  ensure words.words < 9
+      on fail { notify owner "the writer failed"  abort } }
+    return Success(tool_output: words)
+  }
+  call flaky_tool(raise_error: raise_error) -> out: Text
+  return Success(tool_output: out)
+}
+
+type Told { tool_output: Text, caught_exception_info: Text?, branch: Text }
+
+main(raise_error: Bool = true, mode: Text = "tool") -> Told {
+  run subflow(raise_error, mode) -> node { on fail auth { abort }  on fail { skip } }    // an expired key is not for the flow to swallow
+  if node == none {
+    // caught_exception_branch: a word fit for anyone, not the raw one
+    let info = "failed ({work(node).failure?.kind ?? "other"}) at {work(node).failure?.step ?? "?"}"
+    say "Encountered failure while running subflow: {info}"
+    return Told { tool_output: "", caught_exception_info: info, branch: "caught" }        // the defaults of the outputs
+  }
+  return match node {
+    Success(out) => Told { tool_output: out, branch: "next" }
+    Empty        => Told { tool_output: "", branch: "empty" }
+  }
+}
+
+test "a tool fails: the other branch, the defaults, and why" {
+  run main(raise_error: true) as owner
+  tool flaky_tool fails "HTTP 503 from 10.0.0.7: token=abc"
+  expect done
+  expect result.branch == "caught"
+  expect result.tool_output == ""
+  expect result.caught_exception_info == "failed (transient) at out"
+  expect said "Encountered failure"
+  expect !said "token"
+}
+test "nothing fails" {
+  run main(raise_error: false) as owner
+  tool flaky_tool returns "fine"
+  expect result.branch == "next"
+  expect result.tool_output == "fine"
+  expect result.caught_exception_info == none
+}
+test "the flow's own ends are kept" { run main(mode: "empty") as owner  expect result.branch == "empty" }
+test "its own fail" { run main(mode: "fail") as owner  expect (result.caught_exception_info ?? "").contains("validation") }
+test "a mistake of the program" { run main(mode: "bug") as owner  expect result.branch == "caught" }
+test "a model that will not" { run main(mode: "model") as owner  task say_it fails "content filter: refused"  expect result.branch == "caught" }
+test "a refused key is not caught" {
+  run main() as owner
+  tool flaky_tool fails "HTTP 401 unauthorized"
+  expect failed "401"
+}
+
+// a stop is not a failure to be caught
+workflow slow(n: Int) -> Int { ask owner -> k: Int { label: "how many?" }  return n + k }
+workflow around() -> Text {
+  run slow(1) -> n { on fail { skip } }
+  return "went on: {n ?? 0}"
+}
+test "a stop is not caught" { run around() as owner  cancel as owner "enough"  expect cancelled }

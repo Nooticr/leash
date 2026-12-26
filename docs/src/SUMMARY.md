@@ -46,7 +46,7 @@
   - [Agents that buy](ch08-04-buying.md)
   - [On a person's own account](ch08-06-accounts.md)
   - [With a key the run is given](ch08-07-given-keys.md)
-  - [Reading a database](ch08-08-databases.md)
+  - [Databases](ch08-08-databases.md)
   - [Agents that work together](ch08-05-together.md)
 - [People and approvals](ch09-00-people.md)
   - [Roles and `ask`](ch09-01-ask.md)

@@ -1,0 +1,52 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool x(input: Json) -> Json post "/echo" body input "X"
+}
+fn sample() -> Json { { foo: 123, bar: ["a", "b", "c"], car: { cdr: true } } }
+fn odd() -> Json { Json.from_json(r"""{"store.book": 1, "&Ж中": 2, "foo@bar": {"baz[[": 3}, "ledgers": [[1, [0, 315]], {"branch": [{"pending": {"count": 9}}]}]}""") }
+
+// the payload template of the page: some fields written, some taken from the input and the context
+main(input: Json) -> Json {
+  call x(input: {
+      flagged: true,
+      parts: { first: input.at("vals.1") ?? none, last3: input.jq(r".vals[-3:]") ?? [] },
+      weekday: today.weekday.upper,
+      formattedOutput: "Today is {today.weekday.upper}"
+  }) -> got: Json
+  return got
+}
+// a path that is not there fails the step, with a word for it, when something must be there
+type Vals { vals: List<Int> }
+workflow must(input: Json, path: Text) -> Json {
+  let v = input.at(path)
+  if v == none { fail "nothing at {path}" as validation code "States.ParameterPathFailure" }
+  return v
+}
+test "reference paths" {
+  run must(input: { a: 1 }, path: "a") as owner
+  expect sample().at("foo")?.int == 123
+  expect sample().at("bar") == ["a", "b", "c"]
+  expect sample().at("car.cdr")?.bool == true
+  expect odd().get("store.book")?.int == 1
+  expect odd().get("&Ж中")?.int == 2
+  expect odd().get("foo@bar")?.get("baz[[")?.int == 3
+  expect odd().at("ledgers.2.branch.1.pending.count")?.int == 9
+  expect odd().at("ledgers.1.2.2")?.int == 315
+  expect odd().jq(r"""."foo@bar"["baz[["]""")?.int == 3
+}
+test "paths that give several" {
+  run must(input: { a: { b: 5 } }, path: "a.b") as owner
+  expect result == 5
+  expect Json.from_json("\{\"a\": [1, 2, 3, 4]\}").jq_all(r".a[0,1]") == [1, 2]
+  expect sample().jq_all(r".. | strings") == ["a", "b", "c"]
+  expect Json.from_json("[\{\"p\": 5\}, \{\"p\": 15\}]").jq_all(r".[] | select(.p > 10) | .p") == [15]
+}
+test "a path to nothing" { run must(input: { a: 1 }, path: "b.c") as owner  expect failed "nothing at b.c" }
+test "the page's template" {
+  run main(input: { flagged: 7, vals: [0, 10, 20, 30, 40, 50] }) as owner
+  clock "2026-12-22T10:00:00Z"
+  tool x when input.at("parts.last3") == [30, 40, 50] && input.at("parts.first")?.int == 0 && input.at("weekday")?.text == "TUESDAY" && input.at("formattedOutput")?.text == "Today is TUESDAY" returns "ok"
+  expect result == "ok"
+}

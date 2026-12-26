@@ -1,17 +1,18 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In nineteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twenty rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 707 in which thirty-six others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 799 in which forty-one others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 148 with direct support and 4 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
-publish, 50 and 2; of the 55 Enterprise Integration Patterns, 54 and 1. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
-Open Workflow Specification, the last to rate each found 29 in full, 10 in part, and none that it lacks. Some of it was added since, and that has not been rated by anybody.
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 149 with direct support and 3 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+publish, 51 and 1; all 55 of the Enterprise Integration Patterns have it. None of these is without any. **What other languages of this kind have is another matter:** of the 39 things in the
+Open Workflow Specification, the last to rate each found 36 in full and 3 in part; of the 31 in the Amazon States Language, 26 and 5; and of the 35 in the Open Agent Specification, no more than 15 in full and 20 in part. None is missing altogether.
+Some of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
 
@@ -606,6 +607,50 @@ They also found some fifteen faults, and some twenty-five messages or lines of t
 packages that bring their tools and agents, where the program names them (15, 25); `until signal a and b` (20); a sign-in with a value of the run, and events and documents signed in to in every way (33, 38); where each failure began, and a code for the engine's own (35);
 `around` for every kind of step (37); a value held to the whole of a JSON Schema, and Avro types (39); people who speak in a talk and lead it; [`trail: shared`](../../docs/src/ch15-02-serving.md#from-one-program-to-the-next-trail-shared) (51); and
 [`undo` alone](../../docs/src/ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) for what is kept in notes, memories and queues (RBK). As they were: 25, 38 (the pattern), 29 and speech. Two programs counted the steps that an `around` leaves out, and count them otherwise since, each with a line that tells so.
+
+### The twentieth: what was not whole, and two more languages
+
+Five readers, who had the book and the compiler alone. Two rated what the last to rate them had not called whole: ten things of the Open Workflow Specification, an eleventh on which the nineteenth's two readers had disagreed, and seven patterns.
+Eleven things that had been whole were drawn at random and put among them. The other three rated two languages that nobody had held Leash to: the [Amazon States Language](https://states-language.net/spec.html), which AWS Step Functions
+plays, cut into 31 things, and the [Open Agent Specification](https://oracle.github.io/agent-spec/26.3.1/) of Oracle, cut into 35. The list of things was made from the two pages before anybody began. They were told nothing of what had been said of any,
+and the criterion was the same: `+` where all that the page asks for can be had without going round it.
+
+| | Rated | `+` | `+/-` | `-` |
+|---|---|---|---|---|
+| Open Workflow Specification, not whole before | 11 | 8 | 3 | 0 |
+| Patterns, partly met before | 7 | 3 | 4 | 0 |
+| Whole before, drawn at random | 11 | 11 | 0 | 0 |
+| Amazon States Language | 31 | 26 | 5 | 0 |
+| Open Agent Specification | 35 | 15 | 20 | 0 |
+| **All** | **95** | **63** | **32** | **0** |
+
+Nobody read any of them a second time in this round.
+
+Their words are in [`workflow`](twentieth/workflow/RATINGS.md), [`control`](twentieth/control/RATINGS.md) (the patterns, and what was drawn), [`states`](twentieth/states/RATINGS.md), and `agent-spec`, [1 to 20](twentieth/agent-spec/RATINGS-01-20.md) and
+[21 to 35](twentieth/agent-spec/RATINGS-21-35.md), beside 92 programs. What they wrote to show what the compiler refuses, or a fault alone (`try`, `refused`, `real`, `bugs`, `bug-…` in their words), is not here, nor are the programs that read a package or a document
+from a folder or an address of theirs, nor any key or certificate.
+
+What they found partly met, and why:
+
+- **The Open Workflow Specification.** Four protocols of AsyncAPI's nineteen that no `events` block speaks: Pulsar, STOMP, Mercure, Anypoint MQ (12). An issuer's address with a place to fill in, and `digest` or OAuth where a tool server, another agent or a broker takes neither (33). The
+  address of a document that is worked out in the run, or that of another agent (38).
+- **The patterns.** Only a branch can be stopped by its name, not a step in the middle of a sequence (25). No branch goes back into another (38). What a person is asked takes no copy of what is kept, and gives none back (29). Sound does not come and go while it is made (AWS, speech).
+- **The Amazon States Language.** A number of more than 15 digits, or beyond a thousand million million, is carried and not reckoned with (4). Where a setting is given a value it does not take (`within -3s`), the failure has no code to catch it by (7). Nothing cuts a list by its size
+  in bytes (25). A loop stops after so many failures *in a row* or a part of all, written in the program, and not after so many in all, nor at a number worked out (29). One hash of the five, and a random number without a seed (31).
+- **The Open Agent Specification.** What an agent and a tool set could not say: notes for people beside them (1), a setting of the model that Leash does not know (7, 20), a certificate of one's own to show, or an authority of one's own (7, 24, 31), a part of a service as what may be reached (11, 20),
+  that a server's tool must be there and take what the program says (12), more tries for a tool server (31), a pause before the next try that may be anything from nothing to the whole of it (8), instructions *added* to those of the agent it comes from (6). Who may hand a talk to whom is one list for all (25). A sign-in goes on where the place does not say that it checks the
+  proof (30). A trace goes to one place, and carries what a service said in its refusal (34). A score is yes or no, and no model gives one (35). What is not there at all, or on purpose otherwise: `/v1/responses` and the signed requests of Oracle's cloud (7, 24); a value that stands where an output is
+  missing, and a number that turns into a text by itself (2); one conversation that all share unasked (15); a store that the program writes to with SQL (27); a summary that the engine decides on (28); a year's notice before a word goes (29); a new kind of step from a plug-in (32); a key written in the
+  program (33).
+
+They also found some twenty faults, and as many messages or lines of the book that misled them. The worst: a value that doubles again and again used up all memory and ended the process, with every run in it; a key that a service said back reached the program, the model and the terminal; a mask of the policy was not kept in traces that carry the words.
+Those are mended, and the [changelog](../../CHANGELOG.md) has them all.
+
+**Since:** [`metadata`](../../docs/src/ch05-01-declaring.md) on an agent and a tool set (1); [`+=`](../../docs/src/ch05-03-variants.md) in a variant (6); [`parameters`](../../docs/src/ch05-01-declaring.md) for what Leash does not know (7, 20);
+[`tls`](../../docs/src/ch08-01-declaring.md) for a certificate and an authority of one's own (7, 24, 31); more ways of spreading tries (8); an address with a path in what may be reached (11, 20); what a server's tool takes, held to what the program says, and a tool that is gone (12);
+[arrows in `handoffs`](../../docs/src/ch08-05-together.md) (25); `pkce: required` (30); `tries` for a tool server (31); several places for a trace, with no customer's words unless asked for (34); a score that is a number, or a model's, and runs that were played as cases (35); the other four hashes, and
+`random` with a seed (31 of the States Language); [a `trip` that counts in all](../../docs/src/ch03-05-control-flow.md#several-items-at-once), or at a number of the run (29), a list cut by its bytes (25), and a code for a setting that is given what it does not take (7 of the
+States Language); [a `db` that changes rows](../../docs/src/ch08-08-databases.md#a-change-made-once) (27 of the Agent Specification). Nobody has rated any of this again.
 
 ## What it was worth
 

@@ -1,0 +1,95 @@
+use roles { owner }
+
+api log  { url: "http://127.0.0.1:23131" tool line(text: Text) -> Text post "/line" "Writes a line in the log." }
+api shop { url: "http://127.0.0.1:23131" tool reserve(item: Text, n: Int) -> Text once post "/reserve" "Reserves." }
+signal sold: Text
+signal go: Text
+signal stop: Text
+
+workflow noted(text: Text) -> Text { access { run: [owner] } call line(text: text) -> x: Text return x }
+workflow part(item: Text) -> Text { access { run: [owner] } return "part {item}" }
+
+// one extension for each kind the page names
+around call  when step.name == "shop.reserve" { run noted("before call {step.given}") proceed run noted("after call {step.output}") }
+around emit  { run noted("before emit {step.name}") proceed run noted("after emit") }
+around for   { run noted("before for") proceed run noted("after for") }
+around listen { run noted("before listen") proceed run noted("after listen") }
+around fail  { run noted("before raise {step.given.reason}") proceed }
+around run   when step.name == "part" { run noted("before run {step.given}") proceed run noted("after run {step.output}") }
+around let   { run noted("before set {step.name}") proceed run noted("after set {step.output}") }
+around if, match { run noted("before switch {step.kind}") proceed run noted("after switch") }
+around try   { run noted("before try") proceed run noted("after try") }
+around wait  { run noted("before wait") proceed run noted("after wait") }
+
+main(item: Text = "lamp") -> Text {
+  access { run: [owner] }
+  call reserve(item: item, n: 2) -> ref: Text
+  emit sold(ref)
+  all = for i in [1, 2] { yield i }
+  listen timeout 1m { on go where g == item -> g { say "came {g}" } until signal stop where e == item -> e }
+  run part(item) -> p
+  let m = all.len + 1
+  if m > 2 { say "m is {m}" }
+  match m { 3 => { say "three" } _ => { say "other" } }
+  t = try { yield "t" } on fail { skip }
+  wait 1s
+  fail "the end"
+}
+
+// a condition on what the program knows: asked of a workflow, or read from an input
+workflow second(item: Text, n: Int) -> Text {
+  access { run: [owner] }
+  around call when n > 3 { run noted("many") -> a  proceed  say "{a}, then {step.output}" }
+  around call { say "inner" proceed }
+  call reserve(item: item, n: n) -> ref: Text
+  return ref
+}
+test "a condition, and the first written is the outermost" {
+  tool reserve returns "R-1"
+  tool line returns "ok"
+  run second(item: "lamp", n: 4) as owner
+  expect said "ok, then R-1"
+  expect called line(text: "many")
+}
+test "the condition does not hold" {
+  tool reserve returns "R-1"
+  tool line returns "ok"
+  run second(item: "lamp", n: 1) as owner
+  expect !called line(text: "many")
+}
+test "the step before fails, and the step is not played" {
+  tool line fails "422 no room"
+  run second(item: "lamp", n: 4) as owner
+  expect failed
+  expect !called reserve
+}
+test "every kind" {
+  tool reserve returns "R-1"
+  tool line returns "ok"
+  run main() as owner
+  signal go("lamp")
+  signal stop("lamp")
+
+  later 1s
+  expect failed "the end"
+  expect called line(text: "before call {\"item\":\"lamp\",\"n\":2}")
+  expect called line(text: "after call R-1")
+  expect called line(text: "before emit sold")
+  expect called line(text: "after emit")
+  expect called line(text: "before for") 1 times
+  expect called line(text: "after for") 1 times
+  expect called line(text: "before listen")
+  expect called line(text: "after listen")
+  expect called line(text: "before run {\"item\":\"lamp\"}")
+  expect called line(text: "after run part lamp")
+  expect called line(text: "before set m")
+  expect called line(text: "after set 3")
+  expect called line(text: "before switch if")
+  expect called line(text: "before switch match")
+  expect called line(text: "after switch") 2 times
+  expect called line(text: "before try")
+  expect called line(text: "after try")
+  expect called line(text: "before wait")
+  expect called line(text: "after wait")
+  expect called line(text: "before raise the end")
+}

@@ -1,0 +1,2 @@
+// A catalog: functions that many programs use.
+use roles { owner }

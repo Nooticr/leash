@@ -41,6 +41,8 @@ struct Held {
     sent: Vec<Form>,
     names: Vec<Value>,
     lasts: u64,
+    /// The proofs it says it checks (`code_challenge_methods_supported`).
+    proves: Option<Value>,
 }
 
 struct Service {
@@ -126,12 +128,15 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
         (
             "GET",
             "/.well-known/openid-configuration" | "/.well-known/oauth-authorization-server",
-        ) => (
-            200,
-            json!({"issuer": url, "authorization_endpoint": format!("{url}/authorize"),
+        ) => {
+            let mut says = json!({"issuer": url, "authorization_endpoint": format!("{url}/authorize"),
                 "token_endpoint": format!("{url}/token"), "registration_endpoint": format!("{url}/names"),
-                "revocation_endpoint": format!("{url}/revoke")}),
-        ),
+                "revocation_endpoint": format!("{url}/revoke")});
+            if let Some(all) = &held.proves {
+                says["code_challenge_methods_supported"] = all.clone();
+            }
+            (200, says)
+        }
         ("POST", "/names") => {
             held.names.push(serde_json::from_str(&body).unwrap());
             (201, json!({"client_id": "named-here"}))
@@ -291,6 +296,9 @@ fn written(name: &str, service: &Service) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let text = match name {
         "shared" => SHARED.to_string(),
+        "sure" => PROGRAM
+            .replace("PLACE", &service.url)
+            .replace("account: per person", "account: per person  pkce: required"),
         _ => PROGRAM.replace("PLACE", &service.url),
     };
     std::fs::write(dir.join("main.leash"), text).unwrap();
@@ -729,6 +737,41 @@ fn the_command_line_signs_in_too() {
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A place that does not check the proof of who asks: nobody is sent there
+/// where it says so, nor where the program wants to be sure and it says
+/// nothing.
+#[test]
+fn a_sign_in_that_could_be_taken_over_is_not_begun() {
+    for (says, required, why) in [
+        (Some(json!(["plain"])), false, "takes no proof by `S256`"),
+        (None, true, "the program says `pkce: required`"),
+        (None, false, ""),
+        (Some(json!(["plain", "S256"])), true, ""),
+    ] {
+        let service = Service::new();
+        service.held().proves = says.clone();
+        let s = serve(if required { "sure" } else { "maybe" }, &service, &[]);
+        let run = s.begins("book", json!({"person": "ana", "title": "Lunch"}));
+        let link = s.links(&run, 1).remove(0).1;
+        let mut b = Browser::default();
+        let page = b.goes(&link);
+        let to = url::Url::parse(&link)
+            .unwrap()
+            .join(&page.button())
+            .unwrap();
+        let sent = b.asks("POST", to.as_str());
+        let log = std::fs::read_to_string(s.dir.join("err.txt")).unwrap();
+        match why {
+            "" => assert_eq!(sent.status, 303, "{says:?} {}{log}", sent.text),
+            _ => {
+                assert_ne!(sent.status, 303, "{says:?}");
+                let all = format!("{}{log}", sent.text);
+                assert!(all.contains(why), "{all}");
+            }
+        }
+    }
 }
 
 /// Whatever way the workflow is called, the caller is told where the person

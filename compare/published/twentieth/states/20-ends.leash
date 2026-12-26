@@ -1,0 +1,16 @@
+use roles { owner }
+main(error: Text = "ErrorA", cause: Text = "Kaiju attack", early: Bool = false) -> Json {
+  if early { return { done: "early" } }
+  fail "{cause}" code "{error}"
+}
+workflow fixed() -> Text { fail "Kaiju attack" code "ErrorA" }
+// an end inside a branch or an item ends that one only
+workflow inside(xs: List<Int> = [1, 2, 3]) -> Json {
+  parallel one { r = stages { a { if xs.len > 2 { go to good }  go to other } good { yield "succeeded" } other { yield "went on" } } } and two { wait 1s  let b = "still going" }
+  each = for x in xs { if x == 2 { yield "end at once"  continue }  yield "whole {x}" }
+  return { one: r, two: b, items: each }
+}
+test "given in the program" { run fixed() as owner  expect failed "Kaiju attack" }
+test "worked out" { run main(error: "My.Error", cause: "because") as owner  expect failed "because" }
+test "a good end, early" { run main(early: true) as owner  expect result == { done: "early" } }
+test "in a branch, in an item" { run inside() as owner  later 1s  expect result == { one: "succeeded", two: "still going", items: ["whole 1", "end at once", "whole 3"] } }

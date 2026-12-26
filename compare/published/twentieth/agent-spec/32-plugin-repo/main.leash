@@ -1,0 +1,17 @@
+// A package that others use: a kind of record, a step with its own logic, a service it brings, an agent.
+program weather.parts { version: "2.0.0" }
+use roles { owner }
+
+public trait Shown { fn shown(self) -> Text }
+public type Forecast { place: Text, celsius: Int }
+impl Shown for Forecast { fn shown(self) -> Text { "{self.place}: {self.celsius}" } }
+
+public api sky { url: "https://other.example"  key: SKY_KEY  tool celsius(place: Text) -> Int reads get "/{place}" "The temperature." }
+public agent poet { provider: http  url: "http://127.0.0.1:23300/poet"  key: POET_KEY  on fail { retry 1  notify owner "no poem"  abort } }
+
+/// The forecast of a place.
+public workflow forecast(place: Text) -> Forecast {
+  call celsius(place: place) -> c: Int
+  return Forecast { place: place, celsius: c }
+}
+test "alone" { run forecast(place: "Lyon") as owner  tool celsius returns 9  expect result.celsius == 9 }

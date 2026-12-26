@@ -1,14 +1,16 @@
 //! A key is never written in a journal, and the run that goes on from the
 //! journal has the value it had: its mark stands for the key where the engine
-//! took it out, and nowhere else.
+//! took it out, and nowhere else. (What a tool was opened with, its own answer
+//! never says back: see `a_key_said_back_is_cut_out_of_the_answer`.)
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PROGRAM: &str = r#"use roles { owner }
 tools cli { allow: [sh] root: "." paths: any env: [SHOP_TOKEN] }
+tools kept { allow: [cat] root: "." paths: any }
 main(note: Text) {
-  call sh(args: ["-c", "printf 'id=%s&x=1' \"$SHOP_TOKEN\""]) -> link: Text
+  call cat(args: ["link.txt"]) -> link: Text
   ask owner -> ok: Approval { label: "Send it?" }
   call sh(args: ["-c", "printf '%s|%s' \"$1\" \"$2\" > sent.txt", "sh", link, note]) -> sent: Text
   return "sent"
@@ -20,6 +22,7 @@ fn folder(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("main.leash"), PROGRAM).unwrap();
+    std::fs::write(d.join("link.txt"), "id=tok-12345678&x=1").unwrap();
     d
 }
 

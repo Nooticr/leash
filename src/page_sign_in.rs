@@ -79,6 +79,7 @@ fn place(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<Place, String> {
         // It was there a moment ago.
         Err(why) => return held(Duration::from_secs(3600)).ok_or(why),
     };
+    crate::accounts::proves(issuer, &said, false)?;
     let hide = crate::net::hide;
     let at = |name: &str| -> Result<String, String> {
         let at = said[name]

@@ -397,8 +397,9 @@ pub fn refused(runs: &Path, set: &str, whose: &str, token: &str) -> bool {
         return false;
     };
     if h.token.as_deref() != Some(token) {
-        // It has been renewed since.
-        return h.token.is_some();
+        // It has been renewed since, or is about to be: another call that
+        // was refused has taken it away and asks for the next.
+        return h.token.is_some() || h.refresh.is_some();
     }
     let again = h.refresh.is_some();
     match again {
@@ -450,6 +451,22 @@ fn at(o: &OAuth, written: Option<&Told>, name: &str, get: &Get) -> Result<String
             "the `{name}` of {} is not on https://",
             hide(issuer)
         )),
+    }
+}
+
+/// Whether a place where people sign in checks the proof that goes with it
+/// (PKCE), by what it says of itself. `sure`: it must say so.
+pub fn proves(issuer: &str, said: &Value, sure: bool) -> Result<(), String> {
+    let who = crate::net::hide(issuer);
+    match said["code_challenge_methods_supported"].as_array() {
+        Some(all) if all.iter().any(|m| m == "S256") => Ok(()),
+        Some(_) => Err(format!(
+            "{who} takes no proof by `S256` (its `code_challenge_methods_supported`): a sign-in there could be taken over by somebody else"
+        )),
+        None if sure => Err(format!(
+            "{who} does not say that it checks who asks (`code_challenge_methods_supported`), and the program says `pkce: required`"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -671,6 +688,10 @@ pub fn begin(
     get: &Get,
 ) -> Result<(String, String), String> {
     let to = at(o, o.authorize.as_ref(), "authorization_endpoint", get)?;
+    if o.pkce || o.authorize.is_none() {
+        let issuer = &crate::oauth::address(o.at(), "a sign-in")?;
+        proves(issuer, &described(issuer, get)?, o.pkce)?;
+    }
     let mut url = url::Url::parse(&to).map_err(|e| format!("{}: {e}", crate::net::hide(&to)))?;
     let state = crate::login::own_number();
     let until = (now / 1000 + MEANWHILE).to_string();

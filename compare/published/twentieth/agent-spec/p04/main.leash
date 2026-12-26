@@ -1,0 +1,86 @@
+use roles { owner, app }
+
+agent expert(domain: Text = "computer science") {
+  provider: openai
+  url:      MODEL_URL
+  model:    "llama-3.1"
+  key:      MODEL_KEY
+  system:   "You are an expert in {domain}. Please help the users with their requests."
+  tools:    [square_root, box.*]
+}
+
+api local {
+  url: MATH_URL
+  tool square_root(
+    x: Number   /// the input value
+  ) -> Number reads get "/sqrt" "Computes the square root of a number"
+}
+
+tools box {
+  url: BOX_URL
+  use: all
+  reads: all
+}
+
+type Trip {
+  city:   Text                  /// where they go
+  nights: Int                   /// how many nights
+  note:   Text?                 /// anything else they said: may be left out
+}
+
+/// Says something to the user and gives back what they answer.
+workflow ask_user(question: Text) -> Text {
+  access { run: [app, owner]  decide: [app] }
+  ask app -> words: Text { label: "The expert asks"  show: question }
+  return words
+}
+
+// With the user: the agent talks until the outputs are filled.
+workflow booking(domain: Text = "travel") -> Trip {
+  access { run: [app, owner]  decide: [app] }
+  on fail { retry 1  notify owner "no trip"  abort }
+  task talk -> trip: Trip {
+    by:       expert(domain)
+    goal:     "Find out from the user where they want to go and for how many nights."
+    tools:    [ask_user]
+    ensure trip.nights > 0
+  }
+  return trip
+}
+
+// Without: the same agent definition, used again.
+workflow alone(question: Text) -> Text {
+  access { run: [app, owner] }
+  on fail { retry 1  notify owner "no answer"  abort }
+  task solve -> answer: Text {
+    by:   expert
+    goal: "{question}"
+    ensure answer.words <= 100
+  }
+  return answer
+}
+
+test "it asks until it knows" {
+  run booking() as owner
+  task talk
+    calls ask_user(question: "Where do you want to go?")
+    then calls ask_user(question: "And for how many nights?")
+    then returns Trip { city: "Oslo", nights: 3 }
+  answer words with provide "Oslo" as app
+  answer words with provide "Three" as app
+  expect told talk "expert in travel"
+  expect result.city == "Oslo"
+  expect result.nights == 3
+}
+test "a result that does not hold goes back" {
+  run booking() as owner
+  task talk returns Trip { city: "Oslo", nights: 0 } then returns Trip { city: "Oslo", nights: 2 }
+  expect result.nights == 2
+}
+test "alone, with its tool and its box" {
+  run alone(question: "root of 16?") as owner
+  task solve calls square_root(x: 16.0) then calls lookup(word: "root") then returns "4"
+  tool square_root returns 4.0
+  tool lookup returns "a word"
+  expect result == "4"
+}

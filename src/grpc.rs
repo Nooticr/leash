@@ -35,6 +35,8 @@ pub(crate) struct Call<'a> {
     pub messages: Vec<Vec<u8>>,
     pub limit: Duration,
     pub watch: Option<Watch>,
+    /// What it shows of itself, where the program says it of this host.
+    pub certs: &'a crate::tls::Certs,
 }
 
 /// How a call ended that did not end well.
@@ -312,7 +314,7 @@ async fn made(
     beat: &std::cell::Cell<Instant>,
     asked: &std::cell::Cell<bool>,
 ) -> Result<Vec<Vec<u8>>, Broke> {
-    let io = connected(c.url).await?;
+    let io = connected(c.url, c.certs).await?;
     beat.set(Instant::now());
     let lost = |e: h2::Error| Broke::Lost(said_of(&e));
     let (mut to, conn) = h2::client::Builder::new()
@@ -560,10 +562,11 @@ fn said_of(e: &h2::Error) -> String {
 
 /// A connection to the service: through the proxy where that is the way,
 /// and with TLS unless its address is `http://`.
-async fn connected(url: &str) -> Result<Box<dyn Io>, Broke> {
+async fn connected(url: &str, certs: &crate::tls::Certs) -> Result<Box<dyn Io>, Broke> {
     let host = crate::net::host_of(url);
     let port = crate::egress::port_of(url);
     let plain = url.to_ascii_lowercase().starts_with("http://");
+    let its = certs.config(&host, !plain).map_err(Broke::Unreached)?;
     let through = crate::net::by_proxy(url).is_some();
     let up = match through {
         true => crate::way_out::proxy_of(plain).map_err(Broke::Unreached)?,
@@ -615,7 +618,14 @@ async fn connected(url: &str) -> Result<Box<dyn Io>, Broke> {
         return Ok(Box::new(to));
     }
     let name = crate::natsauth::server_name(&host).map_err(Broke::Unreached)?;
-    let tls = tls().map_err(Broke::Unreached)?;
+    let tls = match its {
+        None => tls().map_err(Broke::Unreached)?,
+        Some(c) => {
+            let mut c = (*c).clone();
+            c.alpn_protocols = vec![b"h2".to_vec()];
+            std::sync::Arc::new(c)
+        }
+    };
     let io = tokio_rustls::TlsConnector::from(tls)
         .connect(name, to)
         .await

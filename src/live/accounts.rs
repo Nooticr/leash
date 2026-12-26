@@ -14,12 +14,12 @@ pub struct Way<'a> {
     pub secret: &'a [u8],
 }
 
-fn get(url: &str) -> crate::oauth::Answer {
-    crate::net::guard(url, true)?;
-    crate::signed::get(url)
-}
-
 impl LiveHost {
+    fn reads(&self, url: &str) -> crate::oauth::Answer {
+        crate::net::guard(url, true)?;
+        crate::signed::get(&self.certs, url)
+    }
+
     fn of_people(&self, set: &str) -> Result<(Endpoint, OAuth), String> {
         let its = accounts::set(&self.file, set);
         let (e, o) =
@@ -34,7 +34,14 @@ impl LiveHost {
             let program = self.file.program.as_ref();
             let program = program.map_or("leash", |p| p.title.as_deref().unwrap_or(&p.name));
             let post = |url: &str, body: &Value| self.asks_a_name(url, body);
-            let c = accounts::registered(way.runs, (e, o), program, way.back, &get, &post)?;
+            let c = accounts::registered(
+                way.runs,
+                (e, o),
+                program,
+                way.back,
+                &|u: &str| self.reads(u),
+                &post,
+            )?;
             (asks.client, asks.secret) = (c.id, c.secret);
         }
         Ok(asks)
@@ -54,7 +61,15 @@ impl LiveHost {
             secret: asks.secret,
         };
         let now = crate::inbox::now_ms();
-        accounts::begin((&e, &o), &client, way.back, ticket, way.secret, now, &get)
+        accounts::begin(
+            (&e, &o),
+            &client,
+            way.back,
+            ticket,
+            way.secret,
+            now,
+            &|u: &str| self.reads(u),
+        )
     }
 
     /// They came back with a code: it is exchanged and kept.
@@ -98,9 +113,13 @@ impl LiveHost {
             })
         });
         let told = client.is_some_and(|c| {
-            accounts::revoked(&o, &c, &left.tokens, &get, |at, form, basic| {
-                self.post_form(at, form, basic)
-            })
+            accounts::revoked(
+                &o,
+                &c,
+                &left.tokens,
+                &|u: &str| self.reads(u),
+                |at, form, basic| self.post_form(at, form, basic),
+            )
         });
         Ok(Some(told))
     }
@@ -108,7 +127,7 @@ impl LiveHost {
     fn asks_a_name(&self, url: &str, body: &Value) -> crate::oauth::Answer {
         crate::net::guard(url, true)?;
         let r = self
-            .agent_for(url)
+            .agent_for(url)?
             .post(url)
             .timeout(Duration::from_secs(30))
             .set("accept", "application/json")

@@ -420,12 +420,17 @@ pub fn given(v: &Value, list: bool) -> Value {
 }
 
 /// Reads an address of a sign-in: what a server does with `person`.
-pub fn get(url: &str) -> Answer {
-    request(url, None, None)
+pub fn get(certs: &crate::tls::Certs, url: &str) -> Answer {
+    request(certs, url, None, None)
 }
 
 /// The same with an `Authorization` header, or sending a form.
-pub fn request(url: &str, header: Option<&str>, form: Option<&str>) -> Answer {
+pub fn request(
+    certs: &crate::tls::Certs,
+    url: &str,
+    header: Option<&str>,
+    form: Option<&str>,
+) -> Answer {
     static FAR: OnceLock<ureq::Agent> = OnceLock::new();
     static NEAR: OnceLock<ureq::Agent> = OnceLock::new();
     let new = |far: bool| {
@@ -433,13 +438,16 @@ pub fn request(url: &str, header: Option<&str>, form: Option<&str>) -> Answer {
             .redirects(0)
             .timeout(Duration::from_secs(10));
         match far {
-            true => crate::net::proxied(client).build(),
-            false => client.build(),
+            true => crate::net::proxied(client),
+            false => client,
         }
     };
-    let agent = match crate::net::by_proxy(url) {
-        None => NEAR.get_or_init(|| new(false)),
-        Some(_) => FAR.get_or_init(|| new(true)),
+    let far = crate::net::by_proxy(url).is_some();
+    let own = certs.agent(url, || new(far))?;
+    let agent = match (&own, far) {
+        (Some(a), _) => a,
+        (None, false) => NEAR.get_or_init(|| new(false).build()),
+        (None, true) => FAR.get_or_init(|| new(true).build()),
     };
     let r = match form {
         Some(_) => agent.post(url),

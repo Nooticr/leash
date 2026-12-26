@@ -1277,7 +1277,8 @@ Counted in characters, not bytes. A place past the end is no error: what is ther
 | `pad_end(self, width: Int, with: Text) -> Text` | the same, behind |
 | `capitalized(self) -> Text` | its first letter a capital |
 | `line_count(self) -> Int` | how many lines it has; 0 for no text |
-| `sha256(self) -> Text` | its SHA-256, in hexadecimal, of its UTF-8 bytes |
+| `sha256(self) -> Text`, `sha384(self) -> Text`, `sha512(self) -> Text` | its hash, in hexadecimal, of its UTF-8 bytes |
+| `sha1(self) -> Text`, `md5(self) -> Text` | the same with two old ones, for a service that asks for them. They do not tell whether a text was changed: another text with the same hash can be made |
 | `to_base64(self) -> Text`, `from_base64(self) -> Text?` | in base64, and back; `none` when it is not base64 of a text |
 | `url_encoded(self) -> Text`, `url_decoded(self) -> Text?` | written to go in a web address, and back |
 

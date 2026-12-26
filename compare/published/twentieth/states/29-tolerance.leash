@@ -1,0 +1,49 @@
+use roles { owner }
+api lambda { url: "http://127.0.0.1:23200"  tries: 1  tool ship(prod: Int, bad: Bool) -> Json post "/ship" "one item" }
+
+// tolerated: a number and a percentage of all the items, both worked out from the input; past either, the map fails
+main(items: List<Int>, bad: List<Int>, tolerated: Int = 0, percent: Int = 0) -> Text {
+  r = try {
+    all = for i in items parallel 3 isolated as lost with failure {
+      call ship(prod: i, bad: bad.contains(i)) -> x: Json
+      yield i
+    }
+    if lost.len > tolerated && percent == 0 || lost.len * 100 > percent * items.len && tolerated == 0 || lost.len > tolerated && lost.len * 100 > percent * items.len {
+      fail "{lost.len} of {items.len} failed" code "ExceedToleratedFailureThreshold"
+    }
+    yield "{all} {lost.map((n, f) => "{n}:{f.code ?? "?"}")}"
+  } on fail when failure_code == "ExceedToleratedFailureThreshold" { skip }
+  return r ?? "caught: {work(r).failed ?? ""}"
+}
+// what the language has for it: so many in a row, and a share of those that have ended, both written in the program
+workflow breaker(items: List<Int>, bad: List<Int>) -> Text {
+  all = for i in items isolated as lost trip 2 { call ship(prod: i, bad: bad.contains(i)) -> _x: Json  yield i }
+  return "{all.len} {lost.len}"
+}
+test "within the number" {
+  run main(items: [1, 2, 3, 4], bad: [2], tolerated: 1, percent: 50) as owner
+  tool ship when bad fails "422 \{\"error\": \{\"code\": \"Bad\"\}\}"
+  tool ship returns {}
+  expect result == "[1,3,4] [\"2:Bad\"]"
+}
+test "more than so many" {
+  run main(items: [1, 2, 3, 4], bad: [2, 3], tolerated: 1) as owner
+  tool ship when bad fails "422 \{\"error\": \{\"code\": \"Bad\"\}\}"
+  tool ship returns {}
+  expect result == "caught: 2 of 4 failed"
+  // the page's machine would begin no item more; here all four are done
+  expect called ship 4 times
+}
+test "a breaker counts those in a row, and not all" {
+  run breaker(items: [1, 2, 3, 4, 5], bad: [1, 3, 5]) as owner
+  tool ship when bad fails "422 x"
+  tool ship returns {}
+  expect result == "2 3"
+}
+test "two in a row end it" {
+  run breaker(items: [1, 2, 3, 4, 5], bad: [2, 3]) as owner
+  tool ship when bad fails "422 x"
+  tool ship returns {}
+  expect failed "2 items failed in a row"
+  expect !called ship(prod: 4)
+}

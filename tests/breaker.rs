@@ -800,3 +800,98 @@ fn an_item_cut_off_before_it_ended_is_not_named_as_begun_by_a_trip() {
     assert_eq!(failed(again), why);
     assert_eq!(turns, 0);
 }
+
+#[test]
+fn a_loop_can_count_its_failures_in_all() {
+    // Items 1, 4 and 7 fail: never two in a row, never half of them.
+    let every_third: fn(usize) -> bool = |i| i % 3 == 1;
+    for par in ["", "parallel 3"] {
+        let p = program(12, par, "trip 5 or 3 in all");
+        let (out, _, j) = play(&p, &format!("in-all-{}.jsonl", par.len()), every_third);
+        let why = failed(out);
+        assert!(
+            why.contains(
+                "(`trip 5 or 3 in all`): 3 items failed, as many as the loop puts up with; "
+            ),
+            "{why}"
+        );
+        let t = tripped(&j);
+        assert_eq!(t[0]["trip"], "trip 5 or 3 in all");
+        // The third to fail is the seventh item; no more than what could
+        // still be needed was begun beside it.
+        assert_eq!((&t[0]["failed"], &t[0]["ended"]), (&json!(3), &json!(7)));
+    }
+    // Fewer than that: each is its item's.
+    let p = program(6, "", "trip 3 in all");
+    let (out, _, j) = play(&p, "in-all-under.jsonl", every_third);
+    assert_eq!(done(out), "4 handled, 2 lost");
+    assert!(tripped(&j).is_empty());
+}
+
+#[test]
+fn a_share_can_be_of_all_the_items_there_are() {
+    // `trip 20%` would stop at the fifth, with two of five failed; two of
+    // twenty are ten in a hundred of them all.
+    let first_two: fn(usize) -> bool = |i| i <= 2;
+    let p = program(20, "", "trip 20%");
+    failed(play(&p, "share-ended.jsonl", first_two).0);
+    let p = program(20, "", "trip 11% of all");
+    let (out, _, _) = play(&p, "share-all-under.jsonl", first_two);
+    assert_eq!(done(out), "18 handled, 2 lost");
+    for par in ["", "parallel 4"] {
+        let p = program(20, par, "trip 10% of all");
+        let (out, _, _) = play(&p, &format!("share-all-{}.jsonl", par.len()), first_two);
+        let why = failed(out);
+        assert!(
+            why.contains("2 of all 20 items failed, as many as the loop puts up with"),
+            "{why}"
+        );
+    }
+}
+
+/// What a loop trips at may come with the run, and is held to what it is.
+#[test]
+fn what_a_loop_trips_at_may_be_worked_out() {
+    let src = r#"
+use roles { owner }
+workflow main(most: Int = 2, share: Number = 100, oks: List<Bool> = [false, true, false, true]) -> Text {
+  r = try {
+    let done = for ok in oks isolated as lost trip most in all or share% of all {
+      if !ok { fail "no" }
+      yield 1
+    }
+    yield "{done.len} done, {lost.len} lost"
+  } on fail { skip }
+  return r ?? "{work(r).failure?.code ?? "no code"}: {work(r).failed ?? ""}"
+}
+test "two in all" { run main()  expect result.starts_with("tripped: ")  expect result.contains("(`trip 2 in all or 100% of all`): 2 items failed") }
+test "three would be enough" { run main(most: 3)  expect result == "2 done, 2 lost" }
+test "the other of the two" { run main(most: 3, share: 25.5)  expect result.contains("(`trip 3 in all or 25.5% of all`): 2 of all 4 items failed") }
+test "not a count" { run main(most: 0)  expect result == "expression: `for ok in ... trip most in all`: it is a count of failures, 1 or more, not 0" }
+test "not a share" { run main(share: 0)  expect result.contains("`for ok in ... trip share% of all`: it is a share of the items, more than 0% and no more than 100%, not 0") }
+test "nothing to go through" { run main(most: 0, oks: [])  expect result == "0 done, 0 lost" }
+"#;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{}: {:?}", t.name, t.failures);
+    }
+    for (how, says) in [
+        ("trip 3 or 5", "`trip 3 or 5` counts the same twice"),
+        (
+            "trip 0 in all",
+            "`trip 0 in all` is how many failures in all stop the loop, 1 or more",
+        ),
+        (
+            "trip 120% of all",
+            "is a share of the items, from 1% to 100%",
+        ),
+        ("trip name", "how many failures `trip` counts to"),
+        ("trip nowhere in all", "nowhere"),
+    ] {
+        let src = format!(
+            "main(name: Text) -> Int {{ let done = for n in [1, 2] isolated as lost {how} {{ yield n }}  return done.len + lost.len }}"
+        );
+        let e = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(e.contains(says), "{how}\nwanted: {says}\ngot: {e}");
+    }
+}

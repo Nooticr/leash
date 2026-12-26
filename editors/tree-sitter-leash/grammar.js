@@ -343,6 +343,8 @@ module.exports = grammar({
       $.arrow_binding,
       $.type_annotation,
       alias(choice('in', 'for', 'else', 'let', 'public', 'private', ...SOFT_KEYWORDS), $.identifier),
+      // `around if, match { ... }`: the word alone, for the kind of a step.
+      prec(-1, prec.dynamic(-1, alias('if', $.identifier))),
       '=', '+=', '-=', '|', '=>', '!', '?', '*',
     ),
 
@@ -448,7 +450,8 @@ module.exports = grammar({
     _list_of: $ => seq(field('name', $.type_identifier), '<', $._type, '>'),
 
     call_expression: $ => prec(PREC.postfix, seq(
-      field('function', $._primary),
+      // A stage may be named so: `public(input: Json) { ... }`.
+      field('function', choice($._primary, alias(choice('public', 'private'), $.identifier))),
       field('arguments', $.arguments),
     )),
 
@@ -489,9 +492,12 @@ module.exports = grammar({
 
     list: $ => seq(
       '[',
-      repeat(seq(choice($._expression, $.spread), optional(','))),
+      repeat(seq(choice($._expression, $.spread, $.link), optional(','))),
       ']',
     ),
+
+    // `triage -> [billing, tech]`: who may hand a task to whom.
+    link: $ => seq(field('from', $._name), '->', field('to', $._primary)),
 
     if_expression: $ => prec.right(seq(
       'if',
@@ -522,11 +528,19 @@ module.exports = grammar({
 
     // `for f in fixes.ready limit 20 isolated as failed { ... }`,
     // `for x in xs parallel 3 { ... }`,
-    // `for j in jobs.ready limit most - 1 where j.size > 2 { ... }`
+    // `for j in jobs.ready limit most - 1 where j.size > 2 { ... }`,
+    // `for x in xs parallel (n / 2) isolated as lost trip most in all or 10% of all { ... }`
     _for_modifier: $ => choice(
       $.identifier,
       $.integer,
+      $.decimal,
       $.duration,
+      $.percentage,
+      $.parenthesized_expression,
+      // `limits.share%`
+      seq('.', alias($.identifier, $.field_identifier)),
+      '%',
+      'in',
       seq('where', field('condition', $._expression)),
       seq('limit', field('limit', $._expression)),
     ),

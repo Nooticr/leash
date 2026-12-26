@@ -7846,6 +7846,15 @@ impl<'a> Typer<'a> {
                         "how many items `parallel` plays at once",
                     );
                 }
+                for t in &f.trip {
+                    let Width::Of(e, _) = &t.n else { continue };
+                    let got = self.expr(e, scopes, &mut vec![], f.line);
+                    let (ty, what) = match t.at.is_share() {
+                        true => (Type::Number, "the share of the items that fail, of `trip`"),
+                        false => (Type::Int, "how many failures `trip` counts to"),
+                    };
+                    self.fits(&got, &ty, f.line, what);
+                }
                 if let Some(m) = &f.more {
                     let sig = self.f.signal(&m.signal).map(|s| s.ty.clone());
                     if let Some(item) = &item {
@@ -8153,6 +8162,13 @@ impl<'a> Typer<'a> {
                 scopes.pop();
             }
             Step::Made(u) => {
+                if let Some(seed) = u.seed() {
+                    let got = self.expr(seed, scopes, &mut vec![], u.line);
+                    if !matches!(got.as_ref().map(bare), Some(Type::Int)) {
+                        let what = "the `seed` of `random`, an Int or a Text,";
+                        self.fits(&got, &Type::Text, u.line, what);
+                    }
+                }
                 if let Some(list) = u.of_list() {
                     let got = self.expr(list, scopes, &mut vec![], u.line);
                     if u.what == Making::Least {
@@ -8166,7 +8182,7 @@ impl<'a> Typer<'a> {
                                 u.what.word(),
                                 article(t),
                                 match u.what {
-                                    Making::Chance =>
+                                    Making::Chance | Making::Seeded =>
                                         ": `random(team)`, or a number between two, `random(1, 6)`",
                                     _ => ": `in_turn(team)`",
                                 }
@@ -8202,6 +8218,7 @@ impl<'a> Typer<'a> {
                 }
                 let ends = match u.what {
                     Making::Chance => &u.args[..],
+                    Making::Seeded => &u.args[1..],
                     _ => &[],
                 };
                 if !u.keys.is_empty() {

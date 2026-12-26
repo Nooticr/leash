@@ -13,6 +13,12 @@ const MOST_MS: u64 = crate::ast::PARKED_MS as u64;
 /// others are told to stop first.
 pub(super) const PAST_MS: u64 = 200;
 
+/// A value worked out for a setting that does not take it: `within`, `parallel`,
+/// `wait until`. It is told apart by the code of an expression.
+pub(super) fn not_taken(why: String) -> Stop {
+    Stop::Failed(crate::failure::coded(crate::failure::EXPRESSION, why))
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// How long `w` is from now, in milliseconds, and how the record says it.
     pub(super) fn nap(&mut self, w: &Wait) -> R<(u64, String)> {
@@ -72,7 +78,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let (long, said) = self.nap(w)?;
         if long < 10 {
-            return Err(Stop::Failed(format!(
+            return Err(not_taken(format!(
                 "`within {}` comes to {said}, and steps are given 10ms or more",
                 w.time
             )));
@@ -96,7 +102,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let takes = "a limit is of 10ms to 1 day";
         let (ms, said) = self.lasts(&w.how, &w.time, word, 86_400_000, takes)?;
         if ms < 10 {
-            return Err(Stop::Failed(format!(
+            return Err(not_taken(format!(
                 "`{word} {}` comes to {said}, and {takes}",
                 w.time
             )));
@@ -117,7 +123,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Lasts::Times(e, unit) => {
                 let times = self.ev(e)?;
                 let ms = crate::number::times(&times, unit)
-                    .map_err(|why| Stop::Failed(format!("`{word} {time}`: {why}")))?;
+                    .map_err(|why| not_taken(format!("`{word} {time}`: {why}")))?;
                 let said = match times.as_f64() {
                     Some(n) if n < 0.0 => format!("less than no time ({times} times {unit})"),
                     _ => spelled(ms),
@@ -128,7 +134,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let day = self.ev(e)?;
                 let text = day.as_str().unwrap_or("");
                 let at = crate::keep::moment(text, self.zone_of_day().as_deref()).ok_or_else(|| {
-                    Stop::Failed(format!(
+                    not_taken(format!(
                         "`{word} {time}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
                     ))
                 })?;
@@ -136,7 +142,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         };
         if ms > most {
-            return Err(Stop::Failed(format!(
+            return Err(not_taken(format!(
                 "`{word} {time}` comes to {}, and {takes}",
                 spelled(ms)
             )));

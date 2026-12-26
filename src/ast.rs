@@ -988,8 +988,11 @@ impl Step {
             Step::For(f) => {
                 out.push(&mut f.iter);
                 out.extend(f.first.iter_mut());
-                if let Some(Width::Of(e, _)) = &mut f.parallel {
-                    out.push(e);
+                let trips = f.trip.iter_mut().map(|t| &mut t.n);
+                for n in f.parallel.iter_mut().chain(trips) {
+                    if let Width::Of(e, _) = n {
+                        out.push(e);
+                    }
                 }
                 for m in f.more.iter_mut() {
                     out.extend(m.cond.iter_mut());
@@ -3880,6 +3883,9 @@ pub struct Sometimes {
 #[derive(Debug, Clone)]
 pub struct Hands {
     pub to: Vec<AgentRef>,
+    /// `handoffs: [triage -> billing, billing -> tech]`: who may hand it to
+    /// whom. None said: each to every other.
+    pub links: Vec<Link>,
     /// `speakers: [critic, manager(case.lead)]`: the roles among those who may
     /// be given the floor, each with the people of it that are named.
     pub people: Whom,
@@ -3897,6 +3903,15 @@ pub struct Hands {
     pub line: usize,
     /// The task as whoever is given the floor has it, made when first asked.
     pub floor: std::sync::OnceLock<Box<Task>>,
+}
+
+/// `triage -> billing` among the `handoffs` of a task.
+#[derive(Debug, Clone)]
+pub struct Link {
+    /// Who hands it over; None: whoever has it (a name with no arrow).
+    pub from: Option<AgentRef>,
+    /// To whom: its place in `Hands::to`.
+    pub to: usize,
 }
 
 impl Task {
@@ -4603,8 +4618,9 @@ pub struct For {
     /// says when they fail.
     pub again: Option<Again>,
     /// When an `isolated` loop stops setting failures aside and fails
-    /// itself (`trip 5`, `trip 50%`, `trip never`).
-    pub trip: Trip,
+    /// itself (`trip 5`, `trip n in all or 50%`): at the first of these. With
+    /// none (or `trip never`), never.
+    pub trip: Vec<Trip>,
     /// `first 3`: the loop ends once so many of its items have yielded
     /// something, and those still under way are stopped.
     pub first: Option<Expr>,
@@ -4948,25 +4964,53 @@ impl Hearing {
 /// meet (a service that is down, a key revoked) rather than one item's: it
 /// stops beginning items and fails, instead of ending `done` with each item
 /// set aside in turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trip {
-    /// `trip N`: N items that failed one after the other.
-    InARow(usize),
-    /// `trip P%`: once at least `TRIP_SHARE_AFTER` items have ended, P in a
-    /// hundred of them failed.
-    Share(u8),
-    /// `trip never`: every failure is the item's, as before there was a
-    /// breaker.
-    Never,
-}
-
-/// What an `isolated` loop that says nothing trips at: never, as before the
-/// breaker. Programs already rely on a failure every item meets being set
+///
+/// A loop that says nothing trips at none, as before the breaker. Programs already rely on a failure every item meets being set
 /// aside item by item: the SDR leaves a reply it could not read with the
 /// owner, defers each suppression the mail service refused to a retry, and
 /// leaves each close another run holds to that run. A breaker there would
 /// fail the run and skip those fallbacks, so a loop asks for one by name.
-pub const TRIP_DEFAULT: Trip = Trip::Never;
+#[derive(Debug, Clone)]
+pub struct Trip {
+    pub at: TripAt,
+    /// Written, or worked out as the loop begins.
+    pub n: Width,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TripAt {
+    /// `trip N`: N items that failed one after the other.
+    InARow,
+    /// `trip N in all`: N items that failed, whatever passed between them.
+    InAll,
+    /// `trip P%`: once at least `TRIP_SHARE_AFTER` items have ended, P in a
+    /// hundred of them failed.
+    Share,
+    /// `trip P% of all`: P in a hundred of the items there are failed.
+    ShareOfAll,
+}
+
+impl TripAt {
+    pub fn is_share(self) -> bool {
+        matches!(self, TripAt::Share | TripAt::ShareOfAll)
+    }
+
+    /// As it is written, with its number.
+    pub fn said(self, n: &dyn std::fmt::Display) -> String {
+        match self {
+            TripAt::InARow => format!("{n}"),
+            TripAt::InAll => format!("{n} in all"),
+            TripAt::Share => format!("{n}%"),
+            TripAt::ShareOfAll => format!("{n}% of all"),
+        }
+    }
+}
+
+/// `trip 5 or 40%`, as the loop says it.
+pub fn trip_said(all: &[Trip]) -> String {
+    let each: Vec<String> = all.iter().map(|t| t.at.said(&t.n)).collect();
+    format!("trip {}", each.join(" or "))
+}
 
 /// How many items of a loop must have ended before `trip P%` is weighed.
 pub const TRIP_SHARE_AFTER: usize = 5;
@@ -5159,6 +5203,9 @@ pub enum Making {
     /// `random(1, 6)`: a whole number drawn between two, both included; or
     /// `random(team)`: one of a list.
     Chance,
+    /// `random(1, 100, seed: customer)`: the same for the same seed. The seed
+    /// is the first thing it is given.
+    Seeded,
     /// `in_turn(team)`: one of a list, the one this step gave longest ago,
     /// all runs together.
     Turn,
@@ -5195,7 +5242,7 @@ impl Making {
             Making::Id => "uuid",
             Making::Moment => "now",
             Making::Length => "events",
-            Making::Chance => "random",
+            Making::Chance | Making::Seeded => "random",
             Making::Turn => "in_turn",
             Making::Least => "least_busy",
             Making::Worked => "worked",
@@ -5216,7 +5263,7 @@ impl Making {
             Making::Id => "uuid.made",
             Making::Moment => "now.read",
             Making::Length => "events.counted",
-            Making::Chance => "random.drawn",
+            Making::Chance | Making::Seeded => "random.drawn",
             Making::Turn => "turn.given",
             Making::Least => "least.given",
             Making::Worked => "worked.counted",
@@ -5234,7 +5281,7 @@ impl Making {
 
     pub fn ty(self) -> Type {
         match self {
-            Making::Length | Making::Chance => Type::Int,
+            Making::Length | Making::Chance | Making::Seeded => Type::Int,
             Making::Unseal => Type::Optional(Box::new(Type::Text)),
             Making::Signed => Type::Bool,
             Making::Worked => {
@@ -5275,8 +5322,14 @@ impl Made {
             Making::Chance | Making::Turn | Making::Least if self.args.len() == 1 => {
                 self.args.first()
             }
+            Making::Seeded if self.args.len() == 2 => self.args.get(1),
             _ => None,
         }
+    }
+
+    /// `seed: customer`: what a draw is made of.
+    pub fn seed(&self) -> Option<&Expr> {
+        self.args.first().filter(|_| self.what == Making::Seeded)
     }
 
     /// The type of what is made; None: that of its list, or of the items of it.
@@ -6224,6 +6277,14 @@ pub struct AgentDecl {
     pub top_p: Option<i64>,
     pub seed: Option<i64>,
     pub stop: Vec<String>,
+    /// `parameters: { frequency_penalty: 0.3 }`: what else its provider
+    /// takes, sent as it is written.
+    pub parameters: Vec<(String, serde_json::Value)>,
+    /// `metadata: { team: "care" }`: said of the agent, and never sent.
+    pub metadata: Vec<(String, serde_json::Value)>,
+    /// The settings written with `+=`: beside what the agent it starts from
+    /// says, and not in its place.
+    pub adds: Vec<String>,
     /// The house rules its own block wrote, those of the agent it starts
     /// from first.
     pub own_house: crate::house::HouseRules,
@@ -6454,6 +6515,9 @@ pub struct OAuth {
     /// Where people sign in, where no `issuer` says it; and where a token is
     /// taken back once somebody leaves (RFC 7009).
     pub authorize: Option<Told>,
+    /// `pkce: required`: only where the `issuer` says that it checks the
+    /// proof which goes with a person's sign-in.
+    pub pkce: bool,
     pub revoke: Option<Told>,
     /// `client: register`: the program asks the sign-in for a name (RFC 7591).
     pub registers: bool,
@@ -6681,6 +6745,8 @@ impl Operation {
 #[derive(Debug, Clone, Default)]
 pub struct Endpoint {
     pub name: String,
+    /// `metadata: { owner: "warehouse" }`: said of the set, and never sent.
+    pub metadata: Vec<(String, serde_json::Value)>,
     pub url: Option<String>,
     /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
     pub url_var: Option<String>,
@@ -7939,6 +8005,8 @@ pub struct File {
     pub used_failures: std::collections::BTreeSet<String>,
     /// `oauth erp { ... }`: a sign-in with a name.
     pub sign_ins: Vec<SignIn>,
+    /// `tls bank { hosts: [...] cert: … key: … ca: … }` (`src/tls.rs`).
+    pub tls: Vec<crate::tls::TlsDecl>,
     /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
     pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,
@@ -8525,11 +8593,57 @@ impl AgentDecl {
         own.then_some(var)
     }
 
+    /// `system += "Be exact."`, `tools += [solver]`: what this one says comes
+    /// after what its base does.
+    fn add_to(&mut self, base: &AgentDecl) {
+        let text = |a: &AgentDecl| -> Vec<Part> {
+            match (&a.system_parts, &a.system_ref, &a.system) {
+                (Some(p), ..) => p.clone(),
+                (_, Some(n), _) => vec![Part::Expr(Expr::Var(n.clone()))],
+                (_, _, Some(s)) => vec![Part::Lit(s.clone())],
+                _ => vec![],
+            }
+        };
+        fn before<T: Clone>(base: &[T], own: &mut Vec<T>, name: fn(&T) -> &str) {
+            let said = |t: &T| base.iter().any(|b| name(b) == name(t));
+            let more = own.drain(..).filter(|t| !said(t));
+            let more: Vec<T> = more.collect();
+            own.extend_from_slice(base);
+            own.extend(more);
+        }
+        for key in std::mem::take(&mut self.adds) {
+            match key.as_str() {
+                "tools" => before(&base.tools, &mut self.tools, |t| t),
+                "can" => before(&base.can, &mut self.can, |t| t),
+                "knows" => before(&base.knows, &mut self.knows, |k| &k.source),
+                _ => {
+                    let (theirs, own) = (text(base), text(self));
+                    if theirs.is_empty() {
+                        continue;
+                    }
+                    let mut all = theirs;
+                    all.push(Part::Lit("\n\n".into()));
+                    all.extend(own);
+                    (self.system, self.system_ref) = (None, None);
+                    let words = all.iter().map(|p| match p {
+                        Part::Lit(l) => Some(l.as_str()),
+                        _ => None,
+                    });
+                    match words.collect::<Option<String>>() {
+                        Some(all) => (self.system, self.system_parts) = (Some(all), None),
+                        None => self.system_parts = Some(all),
+                    }
+                }
+            }
+        }
+    }
+
     /// `agent qwen35 from small { model: ... }`: every setting this agent did
     /// not write is its base's. What a group of keys stands for goes
     /// together (a model's file, its source, the hub's word for what it
     /// does), so a new `model:` never keeps half of the old one.
     pub fn inherit(&mut self, base: &AgentDecl) {
+        self.add_to(base);
         let writes = |s: &AgentDecl, k: &str| s.set.iter().any(|w| w == k);
         let (model, does, url, system) = (
             writes(self, "model"),
@@ -8633,6 +8747,15 @@ impl AgentDecl {
                     _ => self.stop = base.stop.clone(),
                 }
             }
+        }
+        let ours = |all: &[(String, serde_json::Value)], k: &str| all.iter().any(|(n, _)| n == k);
+        for (from, to) in [
+            (&base.parameters, &mut self.parameters),
+            (&base.metadata, &mut self.metadata),
+        ] {
+            let more = from.iter().filter(|(k, _)| !ours(to, k)).cloned();
+            let more: Vec<_> = more.collect();
+            to.splice(0..0, more);
         }
         for h in &base.headers {
             let same = |o: &Header| o.name.eq_ignore_ascii_case(&h.name);

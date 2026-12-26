@@ -1,0 +1,109 @@
+// A6 Speech and voice agents: the desk behind a telephone service. The service holds the line; each thing the caller says or
+// presses comes as a form, and what is returned is played to them.
+use roles { owner, line }
+
+agent ear     { provider: openai  url: LLM_URL  key: R2_KEY  model: "ear"    does: speech_to_text }
+agent mouth   { provider: openai  url: LLM_URL  key: R2_KEY  model: "mouth"  does: text_to_speech  voice: "ada" }
+agent mouth_fr { provider: openai  url: LLM_URL  key: R2_KEY  model: "mouth"  does: text_to_speech  voice: "zoe" }
+agent mind    { provider: openai  url: LLM_URL  key: R2_KEY  model: "mind"   system: "You answer callers of a city library, in their own language, in two short sentences." }
+
+type Lang = "en" | "fr"
+type Reply { language: Lang, text: Text }
+type At = "menu" | "card" | "talk"
+type Call { id: Text, from: Text, at: At?, unheard: Int }
+type Caller { phone: Text, card: Text, calls: Int }
+
+memory calls: Call by id { keep 1d }                 // where this call stands
+memory callers: Caller by phone { keep 365d }        // what is known of who calls
+session talk by call { window 20 turns  keep 1d }    // what was said in it
+
+// What is said back, as a sound.
+workflow voiced(text: Text, language: Lang = "en") -> HttpReply {
+  let who = match language { "fr" => mouth_fr, _ => mouth }
+  task speak -> sound: Audio { by: who  goal: "{text}"  ensure sound.exists  on fail { retry 1  notify owner "no voice"  abort } }
+  return HttpReply { status: 200, body: "", file: sound }
+}
+
+workflow call(id: Text, from: Text, digits: Text = "", said: Audio? = none) -> HttpReply {
+  route post "/calls/{id}" as line { open: yes  wait: 60s }
+  access { run: [line]  decide: [owner] }
+  agent: mind
+  on fail { retry 1  notify owner "call {id} broke off"  abort }
+  recall calls(id) -> c
+  recall callers(from) -> known
+
+  if c == none {                                                                    // the line opens
+    remember calls(id) { from  at: "menu"  unheard: 0 }
+    run voiced("Welcome{if known.exists { " back" } else { "" }}. Press 1 for your loans. Press 2 to talk to us.") -> r
+    return r
+  }
+  let at = c.at ?? "menu"
+  if at == "menu" {                                                                 // a choice in a menu
+    if digits == "1" { remember calls(id) { at: "card" }  run voiced("Key in your card number, eight figures.") -> r  return r }
+    if digits == "2" { remember calls(id) { at: "talk" }  run voiced("What can we do for you?") -> r  return r }
+    run voiced("Press 1 or 2, please.") -> r
+    return r
+  }
+  if at == "card" {                                                                 // a number keyed in
+    if !digits.matches(r"^\d{8}$") { run voiced("That is not eight figures. Once more, please.") -> r  return r }
+    remember callers(from) { card: digits  calls: callers.calls + 1 }
+    remember calls(id) { at: "talk" }
+    run voiced("Thank you. You have two books on loan. What else?") -> r
+    return r
+  }
+  heard = if said.exists {
+    task hear -> words: Text? { by: ear  reads: [said]  ensure (words ?? "").words <= 200 }
+    yield words ?? ""
+  } else { yield "" }
+  if heard == "" {                                                                  // not understood: back to the keys the second time
+    let again = c.unheard + 1
+    if again >= 2 { remember calls(id) { at: "menu"  unheard: 0 }  run voiced("The line is bad. Press 1 for your loans, 2 to talk to us.") -> r  return r }
+    remember calls(id) { unheard: again }
+    run voiced("I did not hear you. Say it once more.") -> r
+    return r
+  }
+  task think -> a: Reply {
+    goal: "The caller says: {heard}"
+    reads: [talk(id), from, known]
+    remembers: talk(id) { user: heard, assistant: a.text }
+    ensure a.text.words <= 60
+  }
+  run voiced(a.text, a.language) -> r
+  return r
+}
+
+test "the line opens, a key chooses, a number is keyed in" {
+  run call(id: "c1", from: "+331") as line
+  task speak returns "out/a.mp3"
+  expect result.status == 200
+  expect told speak "Press 1 for your loans"
+  run call(id: "c1", from: "+331", digits: "1") as line
+  task speak returns "out/a.mp3"
+  expect told speak "Key in your card number"
+  run call(id: "c1", from: "+331", digits: "12") as line
+  task speak returns "out/a.mp3"
+  expect told speak "not eight figures"
+  run call(id: "c1", from: "+331", digits: "12345678") as line
+  task speak returns "out/a.mp3"
+  expect told speak "two books"
+  expect callers.first.card == "12345678"
+}
+test "what is said is heard, thought over with what went before, and answered in the caller's language" {
+  given callers("+331") = Caller { phone: "+331", card: "12345678", calls: 1 }
+  given calls("c1") = Call { id: "c1", from: "+331", at: "talk", unheard: 0 }
+  run call(id: "c1", from: "+331", said: "memo.wav") as line
+  task hear returns "Vous ouvrez quand ?"
+  task think returns Reply { language: "fr", text: "Demain à neuf heures." }
+  task speak returns "out/a.mp3"
+  expect told speak "neuf heures"
+  expect asked mouth_fr
+  expect told think "12345678"
+}
+test "twice not heard: back to the keys" {
+  given calls("c1") = Call { id: "c1", from: "+331", at: "talk", unheard: 1 }
+  run call(id: "c1", from: "+331", said: "memo.wav") as line
+  task hear returns none
+  task speak returns "out/a.mp3"
+  expect told speak "Press 1"
+  expect calls.first.at == "menu"
+}

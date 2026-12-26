@@ -233,6 +233,15 @@ fn declarations(file: &File) -> u32 {
             ));
         }
     }
+    for a in file.agents.iter().filter(|a| !a.parameters.is_empty()) {
+        all.push_str(&format!("agent {} sends {:?}\n", a.name, a.parameters));
+    }
+    for t in &file.tls {
+        all.push_str(&format!(
+            "tls {} {:?} {:?} {:?} {:?}\n",
+            t.name, t.hosts, t.cert, t.key, t.ca
+        ));
+    }
     for s in &file.screens {
         all.push_str(&format!(
             "screen {} {:?} {:?} {:?} {:?} {:?} {:?}\n",

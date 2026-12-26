@@ -1,0 +1,77 @@
+use roles { shop, feed }
+
+type Pet   from "pets.yaml#/components/schemas/Pet"
+type Order from "pets.yaml#/components/schemas/Order"
+
+signal pet_seen: Pet
+signal order_placed: Order
+
+events petstore {
+  asyncapi: "pets.yaml"
+  server:   "staging" { where: "127.0.0.1" }
+  form:     plain
+  send order_placed to "r1-orders"
+  hear "r1-pets/+" as feed { on any p: Pet emit pet_seen(p) }
+}
+
+// publish
+workflow order(pet: Int) -> Text {
+  access { run: [shop] }
+  emit order_placed(Order { petId: pet, note: "for r1" })
+  return "ordered {pet}"
+}
+
+// for: 1h, amount: 3, a filter, something done with each, its index
+workflow three_young_ones(of: Int = 3) -> List<Text> {
+  access { run: [shop] }
+  seen = listen from now timeout 1h {
+    on pet_seen where p.age < 3 && (received(p).attributes.get("topic") ?? "") == "r1-pets/available" -> p {
+      say "{round}: {p.name}"
+      yield "{round - 1}:{p.name.upper}"
+    }
+    until seen.len >= of
+  }
+  return seen
+}
+
+// while: asked after each one
+workflow while_cheap() -> Int {
+  access { run: [shop] }
+  ages = listen from now timeout 1h {
+    on pet_seen -> p { yield p.age }
+    until !(ages.sum < 10)
+  }
+  return ages.sum
+}
+
+test "three that pass the filter, and no more" {
+  run three_young_ones() as shop
+  events petstore "r1-pets/available" Pet { id: 1, name: "Rex", age: 1 }
+  events petstore "r1-pets/available" Pet { id: 2, name: "Old", age: 9 }
+  events petstore "r1-pets/sold" Pet { id: 3, name: "Gone", age: 1 }
+  events petstore "r1-pets/available" Pet { id: 4, name: "Tom", age: 2 }
+  expect waiting
+  events petstore "r1-pets/available" Pet { id: 5, name: "Kit", age: 0 }
+  expect result == ["0:REX", "1:TOM", "2:KIT"]
+}
+
+test "the time is over first" {
+  run three_young_ones() as shop
+  events petstore "r1-pets/available" Pet { id: 1, name: "Rex", age: 1 }
+  later 1h
+  expect result == ["0:REX"]
+}
+
+test "while" {
+  run while_cheap() as shop
+  events petstore "r1-pets/available" Pet { id: 1, name: "Rex", age: 6 }
+  expect waiting
+  events petstore "r1-pets/available" Pet { id: 2, name: "Old", age: 9 }
+  expect result == 15
+}
+
+test "an order goes out" {
+  run order(pet: 7) as shop
+  expect emitted order_placed
+  expect result == "ordered 7"
+}

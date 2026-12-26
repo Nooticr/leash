@@ -111,18 +111,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// hands.
     pub(super) fn desk(
         &mut self,
-        h: &'a Hands,
+        (t, h): (&'a Task, &'a Hands),
         first: &Arc<Bound>,
         a: &str,
     ) -> Result<(Desk<'a>, Arc<Bound>), String> {
         let legs = (self.journal).with(|j| desks::legs(j.at(a), h.leader.is_some()));
         let mut others: Vec<Arc<Bound>> = vec![];
+        // The names of those it may go to, as `h.to` has them.
+        let mut names: Vec<String> = vec![];
         for r in &h.to {
             let word = desks::word(h);
             let b = self.bind_agent(r).map_err(|m| format!("`{word}`: {m}"))?;
             if let Some(why) = desks::cannot(&b.agent, h.led) {
                 return Err(format!("`{word}` names `{}`, {why}", b.agent.name));
             }
+            names.push(b.agent.name.clone());
             let known = |x: &Arc<Bound>| x.agent.name == b.agent.name;
             if !known(first) && !others.iter().any(known) {
                 others.push(b);
@@ -165,6 +168,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let all = std::iter::once(first).chain(&others);
             to.extend(all.map(|b| b.agent.name.clone()));
             to.retain(|n| *n != up.agent.name);
+        }
+        if goes_on && !h.links.is_empty() {
+            let mut may = vec![];
+            // Who the program says has it first: an agent above that took
+            // its place hands it to the same.
+            let its = match &t.by {
+                Some(by) => Some(self.bind_agent(by)?.agent.name.clone()),
+                None => None,
+            };
+            let is_first = up.agent.name == first.agent.name;
+            for l in &h.links {
+                let from = match &l.from {
+                    None => true,
+                    Some(f) => {
+                        let f = &self.bind_agent(f)?.agent.name;
+                        let first = match &its {
+                            Some(its) => its == f,
+                            None => !names.contains(f),
+                        };
+                        *f == up.agent.name || is_first && first
+                    }
+                };
+                if from {
+                    may.push(&names[l.to]);
+                }
+            }
+            to.retain(|n| may.contains(&n));
         }
         // (Where a person is the only other one there is, too.)
         if goes_on || leads {

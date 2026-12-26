@@ -64,6 +64,52 @@ works for `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `key`,
 `voice`, `size`, `language` and `serve`. A `policy for` the base, and
 `quarantined`, are inherited and cannot be taken off.
 
+To keep what the base says and add to it, write `+=` in the place of `:`. It is there
+for `system`, `tools`, `knows` and `can`:
+
+*Listing 5-22d: a desk like the other, with more to say and one tool more*
+
+```leash
+api shop {
+  url: "https://shop.example"
+  tool invoices(who: Text) -> Text reads get "/invoices/{who}" "The invoices of a customer."
+  tool refund(invoice: Text) -> Text once post "/refunds/{invoice}" "Gives the money of an invoice back."
+}
+
+agent desk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You answer the customers of a lamp shop."
+  tools:    [invoices]
+}
+
+agent desk_fr from desk {
+  system += "Answer in French."
+  tools  += [refund]
+}
+
+main(question: Text) -> Text {
+  task reply -> answer: Text {
+    by: desk_fr
+    goal: "Answer: {question}"
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "it has the tools of both" {
+  run main(question: "Remboursez la facture 7")
+  task reply calls invoices(who: "ana") then calls refund(invoice: "7") then returns "C'est fait."
+  tool invoices returns "7"
+  tool refund returns "ok"
+  expect result == "C'est fait."
+}
+```
+
+The words come after the base's, with a blank line between. A list takes what is not
+in it yet. `parameters`, `metadata`, `headers`, `skills` and the
+[house rules](ch05-01-declaring.md#house-rules) always add up, with no `+=`.
+
 The base is a whole agent, with a `provider`, that tasks can use like any
 other; it is not a template with holes. Its inputs are the new agent's first
 inputs, and the new one may take more after them. Two things are refused: a

@@ -1,0 +1,51 @@
+// P23: say something, wait for the user's words, go on; all of it in the conversation the agents read.
+use roles { owner, visitor }
+
+agent guide { provider: http  url: "http://127.0.0.1:23300/turn"  key: MADE_UP_KEY  system: "You show people round." }
+
+session talk by thread { window 40 turns  keep 7d }
+
+workflow visit(thread: Text, name: Text = "Ana") -> Text {
+  agent: guide
+  on fail { retry 1  notify owner "no answer for {name}"  abort }
+  expose "/visit" as visitor { key: VISIT_KEY  wait: 20s }
+  access { run: [visitor, owner]  decide: [visitor, owner] }
+
+  // OutputMessageNode: an agent's message, with a value in it
+  say "Good morning, {name}."
+  remember talk(thread) { user: "", assistant: "Good morning, {name}." }
+
+  // InputMessageNode: a message, the wait, the words as a value
+  ask visitor -> wish: Text { label: "The guide asks"  show: "What would you like to see, {name}?" }
+  remember talk(thread) { user: "", assistant: "What would you like to see, {name}?" }
+  remember talk(thread) { user: wish, assistant: "" }
+
+  // the same with no message of its own
+  ask visitor -> more: Text { label: " " }
+  remember talk(thread) { user: more, assistant: "" }
+
+  task plan -> walk: Text {
+    reads:     [talk(thread)]
+    history:   talk
+    remembers: talk(thread) { user: "Plan it.", assistant: walk }
+    goal:      "Plan it."
+    ensure walk.words >= 3
+    ensure walk.words <= 60
+  }
+  say walk
+  return walk
+}
+
+test "it says, waits, and the agent knows both" {
+  run visit(thread: "t1", name: "Ana") as visitor
+  answer wish with provide "The old harbour" as visitor
+  answer more with provide "And a place to eat" as visitor
+  task plan returns "Start at the harbour, then eat at Mo's."
+  expect done
+  expect said "Good morning, Ana."
+  expect told plan "What would you like to see, Ana?"
+  expect told plan "The old harbour"
+  expect told plan "And a place to eat"
+  expect result == "Start at the harbour, then eat at Mo's."
+}
+test "it waits" { run visit(thread: "t1") as visitor  expect waiting  expect said "Good morning, Ana."  expect !asked guide }

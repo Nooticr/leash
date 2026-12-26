@@ -1337,7 +1337,8 @@ LEASH_TOKEN=s3cret leash serve . --host 0.0.0.0 --runs /runs \
 - **A proxy, a certificate of your own.** Where the machine reaches the internet through a proxy, the engine reads
   `HTTPS_PROXY`, and `NO_PROXY` for the addresses it reaches without it; a variable that is empty names none. Where that proxy or a service signs with a certificate authority of your own,
   `SSL_CERT_FILE=/etc/ssl/company.pem` names a PEM file that holds it. That file takes the place of the machine's
-  list: put both in it if the engine is to reach the web as well.
+  list: put both in it if the engine is to reach the web as well. For some hosts alone, or to show them a certificate of
+  yours, write a [`tls` block](ch08-01-declaring.md#a-service-that-wants-a-certificate-tls) in the program.
 - **Replicas.** Several servers may share one folder of runs: a run is
   walked by one of them at a time, whichever answers the call, and run ids,
   idempotency keys and endpoint ids are the same on all. A

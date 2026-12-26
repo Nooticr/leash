@@ -1,0 +1,52 @@
+/// A simple minimal example: one step, and a timeout of the whole.   (the machine's Comment)
+use roles { owner }
+
+program hello.world {
+  leash: "2.0"
+  version: "1.0.0"
+  title: "Hello World"
+  summary: "A simple minimal example"
+}
+
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool hello(who: Text) -> Text post "/hello" "HelloWorld"
+}
+
+/// Executes the HelloWorld function.
+main(who: Text = "Ana", limit: Duration = 5s) -> Text {
+  /// the HelloWorld step
+  out = try within limit {
+    call hello(who: who) -> said: Text
+    yield said
+  } on fail { abort }
+  return out
+}
+
+// the same with stages: where it begins is said by its name
+workflow begins(at_second: Bool = false) -> Text {
+  r = stages from second {
+    first { yield "first" }
+    second { go to first }
+  }
+  return r
+}
+
+test "hello" {
+  run main() as owner
+  tool hello returns "Hello Ana"
+  expect result == "Hello Ana"
+}
+
+test "longer than its time: the machine fails, with the engine's word for it" {
+  run main() as owner
+  tool hello takes 10m returns "late"
+  later 6s
+  expect failed "it was not done within 5s"
+}
+
+test "begins where it says" {
+  run begins() as owner
+  expect result == "first"
+}

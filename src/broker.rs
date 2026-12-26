@@ -185,6 +185,9 @@ pub struct Address {
     pub key: Option<String>,
     /// What the program may speak to (`egress`).
     pub fence: Option<crate::data_policy::Fence>,
+    /// What it shows of itself, and whom it believes, where the program
+    /// says it of this host.
+    pub certs: crate::tls::Certs,
     pub ws: Ws,
 }
 
@@ -267,6 +270,7 @@ impl Address {
             password,
             key: key.map(String::from),
             fence: None,
+            certs: Default::default(),
             ws: Ws::default(),
         })
     }
@@ -332,6 +336,7 @@ impl Address {
         if self.kind != Kind::Kafka {
             self.clear(host)?;
         }
+        let its = (self.certs).config(crate::natsauth::host_of(host), self.tls)?;
         let at = |e: std::io::Error| format!("{host}: {e}");
         // A cluster names its other brokers itself: each is held to what the
         // program may speak to.
@@ -362,7 +367,8 @@ impl Address {
         let _ = sock.set_write_timeout(Some(ANSWER));
         let io = if self.tls {
             let name = crate::natsauth::server_name(crate::natsauth::host_of(host))?;
-            let mut c = rustls::ClientConnection::new(tls()?, name)
+            let its = its.map_or_else(tls, Ok)?;
+            let mut c = rustls::ClientConnection::new(its, name)
                 .map_err(|e| format!("{host}: TLS: {e}"))?;
             let _ = sock.set_read_timeout(Some(ANSWER));
             while c.is_handshaking() {

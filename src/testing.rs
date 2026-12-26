@@ -725,6 +725,35 @@ impl TestHost<'_> {
         // It gives the task to another agent.
         if let Some((to, why)) = &script.hands {
             let why = text_in(self.file, why, req.scope)?;
+            // A real one would be told no, and go on with the task itself:
+            // the test must not pass as if it had changed hands. (Once more
+            // than the program allows, is how a test sees that it holds: the
+            // agent is told that there is no such tool, as a real one is.)
+            let tasks = crate::memory::tasks(self.file);
+            let most = tasks.iter().find(|t| t.name == req.task);
+            let most = most.and_then(|t| t.hands.as_ref()).map(|h| h.most);
+            let went = attempts[..nth].iter().filter(|s| s.hands.is_some());
+            let spent = most.is_some_and(|m| went.count() >= m as usize);
+            let hand = req.tools.iter().find(|t| t.name == crate::desks::TOOL);
+            let may = hand.map(|t| crate::desks::whom(&t.schema));
+            let lets = may.as_ref().is_some_and(|m| m.contains(&to.as_str()));
+            if !lets && !(may.is_none() && spent) {
+                let who = &req.agent.name;
+                let goes = match may {
+                    Some(all) => format!(
+                        "only to {}",
+                        all.iter()
+                            .map(|n| format!("`{n}`"))
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    ),
+                    None => "to nobody: its `handoffs` say where it goes".to_string(),
+                };
+                self.met(format!(
+                    "`task {}` cannot go from `{who}` to `{to}`: there it goes {goes}",
+                    req.task
+                ));
+            }
             let args = json!({"to": to, "why": why});
             return Ok(Turn {
                 calls: vec![ToolCall {
@@ -2825,7 +2854,10 @@ fn play_run<'f>(
                         // An id the run makes, handed out as it is made.
                         let texts = v.as_array().map_or(vec![&v], |a| a.iter().collect());
                         let made = crate::memory::made(file, name);
-                        let drawn = made.is_some_and(|u| u.what == crate::ast::Making::Chance);
+                        let drawn = made.is_some_and(|u| {
+                            use crate::ast::Making::{Chance, Seeded};
+                            matches!(u.what, Chance | Seeded)
+                        });
                         // One of a list may be anything: that it is one of
                         // them is looked at when the step is reached.
                         let any = match made {

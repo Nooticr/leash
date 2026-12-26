@@ -1,0 +1,16 @@
+openapi: 3.1.0
+info: { title: Orders, version: "3" }
+servers: [{ url: "http://127.0.0.1:23250/v3" }]
+paths:
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      summary: One order
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: integer } }
+        - { name: store_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: object, required: [id, item], properties: { id: { type: integer }, item: { type: string }, total: { type: number } } }

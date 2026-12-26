@@ -364,3 +364,47 @@ test "it waits" { run one() as owner  later 1d  expect waiting  later 1d  expect
     }
     assert!(ran[2].failures.is_empty(), "{:?}", ran[2].failures);
 }
+
+/// With a `seed` a draw is no chance at all: the same for the same seed, in
+/// every run, in a test and out of it.
+#[test]
+fn a_draw_with_a_seed_is_the_same_each_time() {
+    let p = Program::parse(
+        r#"
+main(who: Text = "ana", n: Int = 7) -> Text {
+  let a = random(1, 100, seed: who)
+  let b = random(1, 100, seed: who)
+  let c = random(1, 100, seed: "ben")
+  let d = random(["red", "green", "blue"], seed: "{who}/colour")
+  let e = random(seed: n, 1, 1000000)
+  return "{a} {b} {c} {d} {e}"
+}
+test "one" { run main()  expect result == "83 83 97 blue 181592" }
+test "it can still be given" {
+  given a = 5
+  given d = "green"
+  run main()
+  expect result.starts_with("5 83")
+  expect result.contains("green")
+}
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
+    }
+    let wf = |line: &str| format!("main(m: Text? = none) {{\n  {line}\n  say \"{{n}}\"\n}}\n");
+    refused(
+        &wf("let n = random(1, 6, seed: m)"),
+        "the `seed` of `random`, an Int or a Text,",
+    );
+    refused(
+        &wf("let n = random(1, 6, seed: 1.5)"),
+        "the `seed` of `random`",
+    );
+    refused(
+        &wf("let n = random(seed: \"x\")"),
+        "`random` draws one whole number",
+    );
+    refused(&wf("let n = in_turn([1], seed: \"x\")"), "");
+}

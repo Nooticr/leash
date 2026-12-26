@@ -1,0 +1,34 @@
+use roles { owner }
+agent w { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+import "prompts/help.md" as help(request: Text, who: Text)
+
+workflow ask(request: Text) -> Text {
+  agent: w
+  on fail { notify owner "no answer"  abort }
+  task one -> said: Text {
+    prompt: "You are a great assistant. Please help the user with this request: {request}"
+    ensure said.words <= 400
+  }
+  return said
+}
+workflow ask_file(request: Text, who: Text = "Ana") -> Text {
+  agent: w
+  on fail { notify owner "no answer"  abort }
+  task one -> said: Text {
+    prompt: help(request, who)
+    ensure said.words <= 400
+  }
+  return said
+}
+test "the placeholder is replaced" {
+  run ask(request: "book a room") as owner
+  task one returns "done"
+  expect told one "help the user with this request: book a room"
+  expect result == "done"
+}
+test "in a text of its own file" {
+  run ask_file(request: "book a room") as owner
+  task one returns "done"
+  expect told one "request: book a room"
+  expect told one "Write to Ana."
+}

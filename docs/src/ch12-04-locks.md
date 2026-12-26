@@ -579,6 +579,29 @@ test "the second question" {
 The question is asked on one day and answered on another, and the run is
 played again in between: it is still the question that was drawn.
 
+A customer who is to stay in the group they were put in, in every run, wants a draw that is always the same for them. Say what it hangs on with `seed:`
+
+*Listing 12-40: one customer in ten, and always the same ones*
+
+```leash
+main(customer: Text) -> Text {
+  let n = random(1, 10, seed: "new-offer/{customer}")
+  if n == 1 { return "the new offer" }
+  return "the old one"
+}
+
+test "it hangs on the customer alone" {
+  run main(customer: "u-6")
+  expect result == "the new offer"
+  run main(customer: "u-7")
+  expect result == "the old one"
+}
+```
+
+The seed is a text or a whole number. The same seed with the same two bounds gives the same number, on any machine and in a test. The first word, `new-offer/`, keeps this
+draw apart from the next one: without it, the same customers would be the first to try everything. `random(team, seed: id)` draws from a list in the same way.
+Whoever knows the seed can work out the draw, so it is not for a winner or a code.
+
 ### A setting of the machine: `env("NAME")`
 
 What differs between your laptop and the server is a variable of the machine:

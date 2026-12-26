@@ -113,6 +113,10 @@ service gives you a name for the program (`client:`) and, most often, a secret (
 | tells you two addresses | `token: "https://…/token"  authorize: "https://…/authorize"` |
 | gives no secret (a public client) | leave `secret:` out |
 | lets a program register itself, as many MCP servers do | `client: register`, and no variable at all |
+| must prove that it checks who comes back with the code | `pkce: required`, beside `issuer:` |
+
+A code that somebody else caught on its way back is worthless to them if the service checks a proof that only your server has (PKCE). Leash always sends it. A service that says it does not
+check it is refused: nobody is sent there. Many say nothing of it, and are taken as they are; with `pkce: required` they are refused too.
 
 `scopes:` is what the program asks to be allowed. A person who signed in before you asked for more is asked again.
 

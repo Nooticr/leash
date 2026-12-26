@@ -114,6 +114,7 @@ What to notice:
 | `connect` | act on a person's own account at a service from here on, once they have signed in there | [connect](#connect) |
 | `continue` | end the item of the loop under way and go on with the next | [break and continue](#break-and-continue) |
 | `delegates` | a task setting: the agents a task its agent makes may be given to | [Task settings](#task-settings), [Tasks and workflows an agent makes](#tasks-and-workflows-an-agent-makes) |
+| `db` | a set of tools that are statements on a database | [db](#db) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
 | `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require`; `else wait` after a limit, or a task's `require`; `else skip` | [if](#if), [ensure](#ensure), [Limits over time and by key](#limits-over-time-and-by-key) |
@@ -219,6 +220,7 @@ What to notice:
 | `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
 | `skills` | an agent's setting: the skills it may load | [skill](#skill) |
 | `spotlight` | after `untrusted` (or on an agent): mark the text from outside in what a model reads | [pii, secret and spotlight](#pii-secret-and-spotlight) |
+| `sql` | the statement of a tool of a `db` | [db](#db) |
 | `spawn` | begin a separate run and go on | [spawn](#spawn) |
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
@@ -227,6 +229,7 @@ What to notice:
 | `test` | play a run with scripted agents and people | [test](#test) |
 | `together` | keep and say what several steps write, all of it or none | [together](#together) |
 | `tool` | a tool contract inside `tools` or `api` | [Tool contracts](#tool-contracts) |
+| `tls` | the certificate a program shows at some hosts, and whose word it takes for theirs | [tls](#tls) |
 | `tools` | a tool server, or programs of the machine; a task's allowlist | [tools](#tools), [Programs of the machine](#programs-of-the-machine) |
 | `trait` | what several types can do | [trait](#trait) |
 | `type` | a record, or one of a few words | [type](#type), [Choice types](#choice-types) |
@@ -237,7 +240,7 @@ What to notice:
 | `least_busy(list)` | the one of a list of people who has the least open | [least_busy()](#least_busy) |
 | `present(list)` | those of a list of people who are not away | [present()](#present) |
 | `worked(list)` | what each of these people has open and has done | [worked()](#worked) |
-| `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again | [random()](#random) |
+| `random(a, b)`, `random(list)` | a whole number drawn between two, or one of a list; the same when the run is played again, and with `seed:` in every run | [random()](#random) |
 | `run_id()` | the name of the run itself | [run_id()](#run_id) |
 | `run_version()` | the version of the program that the run is of | [run_version()](#run_version) |
 | `this_run()` | what a run knows of itself: its id, workflow, start, and what its program says it is | [this_run()](#this_run) |
@@ -963,7 +966,7 @@ A method with nothing to give may be written with or without `()`:
 | `.slice(from, n)`, `.first_chars(n)`, `.last_chars(n)`, `.shortened(n)` | `Text`, counted in characters, from 1 |
 | `.pad_start(width, c)`, `.pad_end(width, c)`, `.capitalized` | `Text` |
 | `.line_count` | `Int` |
-| `.sha256`, `.to_base64`, `.url_encoded` | `Text` |
+| `.sha256`, `.sha384`, `.sha512`, `.sha1`, `.md5`, `.to_base64`, `.url_encoded` | `Text` |
 | `.from_base64`, `.url_decoded` | `Text?` |
 | `.from_html` | `Text`: the words of an HTML page |
 | `.elements(name)` | `List<Text>`: each element of a name in an XML text, a feed's items for one ([XML and feeds](std/text.md#xml-and-feeds)) |
@@ -1072,6 +1075,7 @@ Lists count from 1: `.at(1)` is the first item.
 | `.partition(x => …)` | `(kept, left)` |
 | `.enumerate` | `List<(Int, T)>`, counted from 1 |
 | `.zip(other)`, `.flatten`, `.chunks(n)` | `List` |
+| `.chunks_by_bytes(n)` | `List<List<T>>`, each at most `n` bytes as JSON; an item larger than that stands alone |
 | `.windows(n)`, `.slice(from, n)` | `List`: every run of `n` side by side; `n` items from a place |
 | `.intersect(other)`, `.union(other)`, `.minus(other)` | `List`: as sets, each item once, in order |
 | `.average` | of a `List<Int>`, `Int?`: to the nearest |
@@ -1708,6 +1712,9 @@ main(name: Text = "Ana") {
 | `can:` | `["French", "contracts"]` | what it is good for, in your own words: read as `a.can` (and its name as `a.name`), and told to a model that chooses among the agents |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
+| `parameters:` | `{ service_tier: "flex" }` | what the provider takes and Leash has no word for, sent as it is written; [see Model settings](#model-settings) |
+| `metadata:` | `{ owner: "support" }` | kept with the agent for people and tools: no model reads it, and `leash doc` shows it |
+| `system +=`, `tools +=`, `knows +=`, `can +=` | as with `:` | in an agent written `from` another: added to what that one says, and not in its place |
 | `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
 | `persona { … }`, `ensure`, `forbid`, `fix:`, `disclose:` | | house rules written on the agent itself |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
@@ -1993,6 +2000,7 @@ test "the disclosure is added, the promise refused" {
 agent <name> {
   temperature: <0 to 2>      top_p: <0 to 1>
   stop: ["<words>", ...]     seed: <whole number>
+  parameters: { <name>: <text, number, true, false, list or block> ... }
 }
 ```
 
@@ -2000,7 +2008,9 @@ agent <name> {
 model's own default stands. `openai` and `local` take all four; `anthropic`
 takes all but `seed` (refused by the compiler); `http` receives them as a
 `settings` object in the turn; `remote` takes none. `from` carries them and
-`temperature: none` leaves one unsaid.
+`temperature: none` leaves one unsaid. `parameters` go into each request as they are
+written, at its top. A setting with a word of its own is refused among them, and so is what the
+engine writes itself (`messages`, `tool_choice`, `stream`). Those of a variant add to its base's.
 
 **Example.**
 
@@ -2403,6 +2413,8 @@ tools <name> {
   [once: all | [<tool> [by <input>], ...]]
   [timeout: <duration>]
   [quiet: <duration>]
+  [tries: <N>]
+  [metadata: { <name>: <value> ... }]
   [client: { name: "<text>"  version: "<text>" }]
   [protocol: "<version>"]
   [tool [<server name> as] <contract>]
@@ -2554,13 +2566,14 @@ api <name> {
              [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
              [body: json] [issued_by: ["<address>", ...]] }
    | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
-             client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] }]
+             client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
+  [metadata: { <name>: <value> ... }]
   tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] "<description>"
   tool <name> {
     <get|post|put|patch|delete|head|options> "<path>"
@@ -2842,6 +2855,48 @@ main(text: Text = "A price for 40 cups") {
 ```
 
 [SPEC §3, An agent as a service](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-as-a-service-a2a)
+
+### db
+
+```leash,fragment
+db <name> {
+  url: "sqlite:<file>" | <VARIABLE> [per tenant]
+  [kind: <postgres | mysql | sqlite>]
+  [timeout: <duration>]
+  [tenant: none]
+  [metadata: { <key>: <value> }]
+  tool <name>(<input>: <type>, ...) -> <type> [once [by <input>] | acts] sql "<statement>" "<description>"
+}
+```
+
+**Meaning.** Each tool is one statement on a database of Postgres, MySQL (MariaDB) or SQLite. An input `{name}` is sent beside the
+statement, never pasted into it. `{tenant}` is the client the run is for.
+
+- **It reads**, unless the tool says `once` or `acts`: then it begins with `insert`, `update` or `delete`, and an `update` or a `delete` has a `where`. No tool changes tables or rights.
+- **The type:** `List<T>` for all the rows, `T` for one, `T?` for one or none; a record by the names of the columns, or a value where there is one column. A change with no `returning` gives an `Int`: how many rows it changed.
+- **`once`**: the change and the word that it was made are kept together, in the table `leash_once` of that database. Played again after a crash, it gives the first answer.
+- **`tenant: none`**: the data belongs to no client. Without it, a statement of a database that clients share names `{tenant}`.
+- A list, a map, a record or a `Json` goes in as its JSON. More than 1,000 rows is a failure.
+
+**Example.**
+
+```leash
+type Account { id: Int, name: Text }
+
+db books {
+  url: BOOKS_DB
+  kind: postgres
+  tool accounts() -> List<Account> sql "select id, name from accounts where workspace_id = {tenant} limit 100" "The accounts there are"
+  tool add(name: Text) -> Account once sql "insert into accounts (workspace_id, name) values ({tenant}, {name}) returning id, name" "Opens an account"
+}
+
+main(name: Text = "Ana") -> Int {
+  call add(name: name) -> a: Account
+  return a.id
+}
+```
+
+[SPEC §3, A database](https://github.com/nooticr/leash/blob/main/SPEC.md#a-database-db)
 
 ### require
 
@@ -3961,7 +4016,7 @@ test "no wish, no model" {
 | `conversation: work(quote).conversation` | the conversation with a `remote` agent the task goes on in; none begins one ([The same conversation](ch05-02-providers.md#the-same-conversation-and-an-answer-as-it-comes)) |
 | `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
 | `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
-| `handoffs: [billing, tech] up to 4` | whoever has the task may give it to one of these, who goes on in the same conversation; 8 times at most when it is not said ([Handing a task over](ch08-05-together.md#handing-a-task-over-handoffs)) |
+| `handoffs: [billing, tech] up to 4` | whoever has the task may give it to one of these, who goes on in the same conversation; 8 times at most when it is not said. `[triage -> [billing, tech], tech -> billing]` says who may give it to whom ([Handing a task over](ch08-05-together.md#handing-a-task-over-handoffs)) |
 | `speakers: [critic, writer] up to 10` | the task's agent leads a talk: it gives the floor to one of these, who answers in words, and hands in the result itself ([Agents that talk](ch08-05-together.md#agents-that-talk-speakers)) |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
 | `example: <value>` | one result of the right form, shown as form, not as the answer |
@@ -4854,7 +4909,7 @@ main {
 ### for
 
 ```leash,fragment
-[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind | with failure] [trip <N> | trip <P>% | trip never]] {
+[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind | with failure] [trip <N> [in all] | trip <P>% [of all] [or ...] | trip never]] {
   <steps>
   yield <value>
 }
@@ -4892,8 +4947,10 @@ yields, in the order of the list, whatever order they finish in.
   `isolated as _lost` says that they do not matter. A name nothing reads is
   warned of by `leash check`, and has their number sent to those who decide.
 - `trip`: when failures are the loop's and not an item's: `trip N` in a
-  row, `trip P%` of the items that ended (once five have). When it trips,
-  no item after is begun, `loop.tripped` is written and the run fails.
+  row, `trip N in all`, `trip P%` of the items that ended (once five have),
+  `trip P% of all` the items of the list; several joined by `or`. `N` and `P` may be a
+  name, a field or a sum in brackets. When it trips,
+  no item after is begun, `loop.tripped` is written and the run fails, with the code `tripped`.
   Without it (or with `trip never`) every failure is set aside.
 - `as it comes`: right after a task, the loop begins while its answer is
   still being written: each sentence, line, paragraph or list item is played
@@ -5779,15 +5836,16 @@ workflow order(store: Text) -> Text {
 ### random()
 
 ```leash,fragment
-let <name> = random(<Int>, <Int>)
-let <name> = random(<List>)
+let <name> = random(<Int>, <Int>[, seed: <Int or Text>])
+let <name> = random(<List>[, seed: <Int or Text>])
 ```
 
 **Meaning.** A whole number between the two, both included, each as likely as
 another; or one of a list, each as likely as another. A step of its own, as `uuid()` is, on the journal (`random.drawn`): a
 run played again does not draw again. The first may not be above the second:
 the workflow fails, and says so; so it does of an empty list. In a test it is the same each time, or what
-the test says: `given n = 4`, `given who = "ana"`.
+the test says: `given n = 4`, `given who = "ana"`. With `seed:` it is no chance: the same
+seed and bounds give the same draw, in every run and on any machine.
 
 **Example.**
 
@@ -6679,6 +6737,42 @@ main(item: Text = "lamp") -> Text {
 ```
 
 [SPEC §3, A sign-in with a name](https://github.com/nooticr/leash/blob/main/SPEC.md#a-sign-in-with-a-name)
+
+### tls
+
+```leash,fragment
+tls <name> {
+  hosts: ["<host>" | "*.<domain>", ...]
+  [cert: <VARIABLE> | "<file>"  key: <VARIABLE>]
+  [ca: <VARIABLE> | "<file>"]
+}
+```
+
+**Meaning.** For what the program sends to these hosts: the certificate it shows (`cert`, with its private `key`), and the authority whose word is taken for theirs
+(`ca`), in place of the machine's. Each is PEM: a variable that holds it or the path of its file, or a file beside the program. A key is a variable, always. It holds for an [`api`](#api), a
+[tool server](#tools), a model, a sign-in and a broker of [`events`](#events). Refused: a host in two blocks, `*` alone, an `http://` address at one of the hosts, and a host that no address of the program is at.
+
+**Example.**
+
+```leash
+tls bank {
+  hosts: ["api.bank.example"]
+  cert: BANK_CERT
+  key:  BANK_KEY
+}
+
+api accounts {
+  url: "https://api.bank.example"
+  tool holder(iban: Text) -> Text reads get "/accounts/{iban}/holder" "Whose account it is."
+}
+
+main(iban: Text = "DE02120300000000202051") -> Text {
+  call holder(iban: iban) -> who: Text
+  return who
+}
+```
+
+[SPEC §3, A certificate of one's own](https://github.com/nooticr/leash/blob/main/SPEC.md#a-certificate-of-ones-own-tls)
 
 ### Hook actions
 

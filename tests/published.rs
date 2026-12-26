@@ -132,6 +132,13 @@ fn the_seventh_raters_programs_still_pass() {
     rated("nineteenth", 89, 229);
 }
 
+/// The twentieth's: what was partly met once more, and two languages never tried, the Amazon States Language and the
+/// Open Agent Specification.
+#[test]
+fn the_eighth_raters_programs_still_pass() {
+    rated("twentieth", 92, 304);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [
@@ -143,6 +150,8 @@ fn rated(round: &str, all: usize, tests: usize) {
         "integration",
         "workflow",
         "second",
+        "states",
+        "agent-spec",
     ];
     for part in parts
         .iter()

@@ -68,7 +68,7 @@ api <name> {
 - `quiet:` is how long nothing at all may come while a call is waited for. A long answer
   that comes in pieces is let come; one that stopped is given up ([A step that takes too
   long](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)).
-- `tries:` is how many times the engine sends one call at most while the service is
+- `tries:` (here, and in a set of `tools`) is how many times the engine sends one call at most while the service is
   busy or briefly down: six if unset. With `tries: 1` it is sent once, and its failure
   is the program's to deal with ([When the engine tries
   again](ch10-02-kinds.md#a-passing-outage-transient)). The journal says how often a call was
@@ -875,6 +875,7 @@ test "what is left is collected" {
 | a client that signs who it is | `signs: PRIVATE_KEY  kid: "…"` in place of `secret:` |
 | a client whom somebody else vouches for (a machine of a cloud) | `assertion: STATEMENT` in place of `secret:`. In a variable named `…_FILE`, where the file with it is |
 | an account of the service (Google, Salesforce) | `signs: PRIVATE_KEY  grant: assertion`, and `user: WHOM` if it acts for one |
+| a certificate of yours, before anything is said | `tls bank { hosts: […]  cert: …  key: … }`: [below](#a-service-that-wants-a-certificate-tls) |
 
 `issuer:` in place of `token:` is the place that says itself where its sign-in is, as most companies' do. Either may be in a variable (`issuer: SIGN_IN_URL`),
 as `url:` may, where the test system signs in elsewhere. `audience: "…"` or
@@ -896,6 +897,50 @@ An [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) sign
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
 refused. The token is asked for once, kept in memory while it is good, and is on no journal, unless it has fewer than eight characters: one so short is not looked for, for it would be found in ordinary words. A tool server
 (`tools`) takes `oauth` and `basic` too. In a test nothing is signed in to: `tool left returns 12` answers.
+
+### A service that wants a certificate: `tls`
+
+A bank, an insurer or a public service often lets in only programs that show a certificate it knows (mutual TLS). A company often signs the
+certificates of its own servers, with an authority your machine has never heard of. Both are said once, by the name of the host, and hold for all the program sends there:
+
+*Listing 8-9e: an account read over mutual TLS*
+
+```leash
+tls bank {
+  hosts: ["api.bank.example"]
+  cert:  BANK_CERT
+  key:   BANK_KEY
+}
+
+api accounts {
+  url: "https://api.bank.example/v2"
+  tool balance(iban: Text) -> Money reads get "/accounts/{iban}/balance" "What is on an account."
+}
+
+main(iban: Text = "DE02120300000000202051") -> Money {
+  call balance(iban: iban) -> left: Money
+  return left
+}
+
+test "the balance is given" {
+  tool balance returns 120.50 EUR
+  run main()
+  expect result == 120.50 EUR
+}
+```
+
+| Line | What it says |
+|---|---|
+| `hosts:` | The hosts, by name: no `https://`, no path. `"*.internal.example"` is every host below that one. |
+| `cert:` | The certificate your program shows. It is a variable, with the certificate itself (PEM) or the path of its file, or a file of the program: `"certs/bank.pem"`. |
+| `key:` | Its private key. It is a variable, always: a key is never written in a program, nor is the place it is kept. |
+| `ca:` | Who signs the certificates of these hosts, as a file or a variable. It takes the place of the machine's authorities, for these hosts alone. |
+
+`cert` and `key` go together, and `ca` may stand alone. The block is for whatever goes to these hosts: the calls of an `api`, a gRPC service or a tool server, the
+request for a token, a model, a [message broker](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others). It is not for pages an agent fetches, nor for `leash fetch`.
+
+A file that has changed is read again, so a renewed certificate needs no new start. `leash check` refuses an `http://` address at such a host, and a name that no address of the program is at.
+When a key does not belong to its certificate, the call fails and says which variables do not go together. Nothing was sent.
 
 ### A service that takes a form: `as form`
 

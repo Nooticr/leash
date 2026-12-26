@@ -1,0 +1,41 @@
+use roles { owner }
+notes v per run { range: Text = "" }
+
+main(input: Json) -> Json {
+  r = stages {
+    dispatch {
+      let value = input.at("value")?.number
+      let rating = input.at("rating")?.number ?? 0
+      let threshold = input.at("auditThreshold")?.number ?? 0
+      if (input.at("type")?.text ?? "") != "Private" { go to public(input: input) }
+      if value != none && value >= 20 && value < 30 { note v.range = "twenties"  go to value_in_twenties(input: input) }
+      if rating >= threshold && input.at("rating") != none { go to start_audit(input: { excess: rating - threshold }) }
+      note v.range = "default"
+      go to record_event(input: input)
+    }
+    public(input: Json) { yield { at: "Public", range: v.range, input: input } }
+    value_in_twenties(input: Json) { yield { at: "ValueInTwenties", range: v.range, input: input } }
+    start_audit(input: Json) { yield { at: "StartAudit", range: v.range, input: input } }
+    record_event(input: Json) { yield { at: "RecordEvent", range: v.range, input: input } }
+  }
+  return r
+}
+// no rule that fits, and no default
+workflow no_default(color: Text) -> Text {
+  r = try {
+    next = match color {
+      "red" => { yield "stop" }
+      "green" => { yield "go" }
+      _ => { fail "no choice fits {color}" as validation code "NoChoiceMatched" }
+    }
+    yield next
+  } on fail when failure_code == "NoChoiceMatched" { skip }
+  return r ?? "caught {work(r).failure?.code ?? ""}"
+}
+test "not private" { run main(input: { type: "Open", value: 23 }) as owner  expect result.at("at") == "Public"  expect result.at("range") == "" }
+test "private, 22" { run main(input: { type: "Private", value: 22 }) as owner  expect result == { at: "ValueInTwenties", range: "twenties", input: { type: "Private", value: 22 } } }
+test "a text is not a number" { run main(input: { type: "Private", value: "22" }) as owner  expect result.at("at") == "RecordEvent" }
+test "audit" { run main(input: { type: "Private", rating: 7, auditThreshold: 5 }) as owner  expect result == { at: "StartAudit", range: "", input: { excess: 2 } } }
+test "the first that fits" { run main(input: { type: "Private", value: 25, rating: 7, auditThreshold: 5 }) as owner  expect result.at("at") == "ValueInTwenties" }
+test "none fits: the default" { run main(input: { type: "Private", value: 30 }) as owner  expect result.at("at") == "RecordEvent"  expect result.at("range") == "default" }
+test "no default" { run no_default(color: "blue") as owner  expect result == "caught NoChoiceMatched" }

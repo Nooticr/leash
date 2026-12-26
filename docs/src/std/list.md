@@ -766,6 +766,29 @@ test "chunks" {
 }
 ```
 
+### `chunks_by_bytes(self, n: Int) -> List<List<T>>`
+
+The list cut into lists that are each at most `n` bytes when written as JSON,
+brackets and commas counted: for a service that takes no more in one request.
+An item that is larger by itself stands alone. `n` below 1 stops the run.
+
+```leash
+main(notes: List<Text> = ["aaaa", "bbbb", "é", "c"]) {
+  for batch in notes.chunks_by_bytes(15) {
+    say "{batch.len} in one request"
+  }
+}
+
+test "chunks_by_bytes" {
+  run main()
+  expect ["aaaa", "bbbb", "é", "c"].chunks_by_bytes(15) == [["aaaa", "bbbb"], ["é", "c"]]
+  expect [100000000, 1].chunks_by_bytes(3) == [[100000000], [1]]
+}
+```
+
+For at most so many items and so many bytes, both:
+`rows.chunks_by_bytes(500000).flat_map(b => b.chunks(100))`.
+
 ### `windows(self, n: Int) -> List<List<T>>`
 
 Every run of `n` items side by side, in order: each with the ones after it.

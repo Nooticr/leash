@@ -690,7 +690,7 @@ and gives each a code of its own:
 |---|---|
 | `wrong_type` | a value is not of the type it has to be: an answer, an input, a result, what `T.from_json(…)` was given |
 | `ensure_failed` | an `ensure` does not hold |
-| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list |
+| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list, a value that a setting does not take (`parallel n` with a zero, `wait until t` with no date) |
 | `timed_out` | a `within`, the `timeout` of a question, a `wait until` or a `hold` ran out, or a service did not answer in time |
 | `went_quiet` | nothing came for as long as `quiet` allows |
 | `unreachable` | nobody listens at the address, its host is not found, or the service is left alone for now ([`rest`](#a-service-that-is-down-rest)) |
@@ -700,6 +700,7 @@ and gives each a code of its own:
 | `rejected` | a person said no, to a question or to a call |
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
+| `tripped` | so many items of a loop failed that [its `trip`](ch03-05-control-flow.md#several-items-at-once) stopped it |
 
 A service that answered keeps its own word, and so does a `fail … code "…"` of the program: `failure_code` is the engine's only
 where neither gave one.

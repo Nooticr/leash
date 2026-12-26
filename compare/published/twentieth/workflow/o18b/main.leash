@@ -1,0 +1,8 @@
+use roles { owner }
+signal anything: Json
+workflow say_it(x: Text) -> Text {
+  emit anything({ a: x, deep: [1, { b: true }] }) { type: "com.example.{x}" }
+  return "said"
+}
+workflow hear_it(j: Json) -> Text { on signal anything as owner  return "{received(j)?.type} {json(j)}" }
+test "data of any shape" { run say_it(x: "q") as owner  expect emitted anything  expect begun hear_it }

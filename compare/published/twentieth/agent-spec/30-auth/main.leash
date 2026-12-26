@@ -1,0 +1,41 @@
+// P30: a person signs in to a service (authorization code, PKCE), with each way of saying who the client is; and the program for itself.
+use roles { member, owner }
+
+oauth found { account: per person  issuer: "http://127.0.0.1:23320"  client: DESK_ID  secret: DESK_SECRET  scopes: ["events.read"] }          // discovery, registered beforehand
+oauth said  { account: per person  token: "http://127.0.0.1:23320/token"  authorize: "http://127.0.0.1:23320/authorize"  revoke: "http://127.0.0.1:23320/revoke"  client: PUBLIC_ID  scopes: ["events.read"] }  // its endpoints written, a public client
+oauth itself { account: per person  issuer: "http://127.0.0.1:23320"  client: register  scopes: ["events.read"] }     // registers itself (RFC 7591)
+oauth own   { issuer: "http://127.0.0.1:23320"  client: DESK_ID  secret: DESK_SECRET  scopes: ["events.read"]  resource: "http://127.0.0.1:23320" }   // client credentials, RFC 8707
+
+api a { url: "http://127.0.0.1:23320"  oauth: found   tool of_found()  -> List<Text> reads get "/events" "Their calendar." }
+api b { url: "http://127.0.0.1:23320"  oauth: said    tool of_said()   -> List<Text> reads get "/events" "Their calendar." }
+api c { url: "http://127.0.0.1:23320"  oauth: itself  tool of_itself() -> List<Text> reads get "/events" "Their calendar." }
+api d { url: "http://127.0.0.1:23320"  oauth: own     tool of_own()    -> List<Text> reads get "/events" "The program's calendar." }
+
+workflow with_found(user: Text) -> Text {
+  access { run: [member] }
+  connect found for user "To read your calendar" timeout 1h
+  call of_found() -> first: List<Text>
+  wait 4s                                   // the token is good for 3 seconds: the second call needs a new one
+  call of_found() -> again: List<Text>
+  return "{first.join(",")} / {again.join(",")}"
+}
+workflow with_said(user: Text)   -> Text { access { run: [member] }  connect said for user "To read your calendar" timeout 1h    call of_said() -> x: List<Text>    return x.join(",") }
+workflow with_itself(user: Text) -> Text { access { run: [member] }  connect itself for user "To read your calendar" timeout 1h  call of_itself() -> x: List<Text>  return x.join(",") }
+workflow alone() -> Text { call of_own() -> x: List<Text>  return x.join(",") }
+
+test "the run waits for the person, and goes on" {
+  given found for "ana" not connected
+  tool of_found returns ["stand-up"]
+  run with_found(user: "ana") as member
+  expect waiting
+  later 10m
+  connect found for "ana"
+  later 5s
+  expect result == "stand-up / stand-up"
+}
+test "nobody came" {
+  given said for "ana" not connected
+  run with_said(user: "ana") as member
+  later 1h
+  expect failed "ana did not sign in"
+}

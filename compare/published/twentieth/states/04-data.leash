@@ -1,0 +1,17 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool add(input: Json) -> Json post "/add" body input "Add"
+}
+main(input: Json = {}) -> Json {
+  call add(input: input) -> sum: Json
+  return sum
+}
+workflow same(input: Json = {}) -> Json { return input }
+workflow twice(n: Number) -> Number { return n * 2 }
+workflow more(input: Json) -> Bool { return (input.at("n")?.number ?? 0) > 20 }
+test "3 and 4" { run main(input: { val1: 3, val2: 4 }) as owner  tool add returns 7  expect result == 7 }
+test "nothing given is an empty object" { run same() as owner  expect result == {} }
+test "a text, a number, a yes, a list are data" { run same(input: ["x", 1, true, none, { a: [] }]) as owner  expect result == ["x", 1, true, none, { a: [] }] }
+test "numbers" { run twice(n: 0.1) as owner  expect result == 0.2 }

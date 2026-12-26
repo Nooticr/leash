@@ -2936,7 +2936,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// An item of a loop with a breaker has ended.
     fn item_ended(&mut self, f: &For, i: usize, at: &str, path: &str) {
         let mut said = json!({"seq": f.seq, "item": i});
-        if matches!(f.trip, Trip::Share(_)) {
+        if f.trip.iter().any(|t| t.at == TripAt::Share) {
             said["read"] = json!(true);
         }
         self.emit(at, path, "item.ended", i as u32, said);
@@ -4037,7 +4037,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
                         Some(n) if n >= 0 => Some(n as usize),
                         got => {
-                            return Err(Stop::Failed(format!(
+                            return Err(nap::not_taken(format!(
                                 "`{queue}.ready limit {src}`: it is a count of items, 0 or more, not {}",
                                 got.map_or("this".to_string(), |n| n.to_string())
                             )))
@@ -4181,7 +4181,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             crate::ast::Due::Times(e, unit) => {
                 let times = self.ev(e)?;
                 let ms = crate::number::times(&times, unit)
-                    .map_err(|why| Stop::Failed(format!("`{word} in`: {why}")))?;
+                    .map_err(|why| nap::not_taken(format!("`{word} in`: {why}")))?;
                 return Ok(json!(self.clock() + ms));
             }
             crate::ast::Due::At(e) => e,
@@ -4193,11 +4193,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // `expires: how_long`, a duration: so long from now.
             None if word == "expires" && crate::span::read(&text).is_some() => {
                 let ms = crate::number::times(&json!(crate::span::read(&text)), "1ms")
-                    .map_err(|why| Stop::Failed(format!("`{word}`: {why}")))?;
+                    .map_err(|why| nap::not_taken(format!("`{word}`: {why}")))?;
                 Ok(json!(self.clock() + ms))
             }
             None if text.is_empty() => Ok(Value::Null),
-            None => Err(Stop::Failed(format!(
+            None => Err(nap::not_taken(format!(
                 "`{word}` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
             ))),
         }
@@ -6453,6 +6453,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let held = self.in_hand(&f.iter, &items);
                     let with = self.came_with(f, &held);
+                    let trips = self.trips_of(f, count)?;
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (wide.unwrap_or(1).max(1) as usize).min(items.len());
@@ -6481,7 +6482,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.apart = Some(self.hooks.len());
                     }
                     // When the failures are the loop's and not an item's.
-                    let breaker = Mutex::new(Breaker::new(f.trip));
+                    let breaker = Mutex::new(Breaker::new(trips.clone(), count));
                     // How many items a trip kept from beginning, and (side
                     // by side) which were begun.
                     let mut not_begun = 0;
@@ -6492,7 +6493,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // items begun then are begun, so a replay pays for
                         // nothing new however its workers race.
                         let begun_then: Option<std::collections::HashSet<usize>> =
-                            if f.trip == Trip::Never {
+                            if f.trip.is_empty() {
                                 None
                             } else {
                                 self.journal
@@ -6515,11 +6516,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // this far past the first one not counted yet: a
                         // slow item near the front does not let the whole
                         // list be paid for before the count reaches it.
-                        let ahead = match f.trip {
-                            Trip::Never => usize::MAX,
-                            Trip::InARow(n) => forks.len() + n,
-                            Trip::Share(_) => forks.len() + TRIP_SHARE_AFTER,
-                        };
+                        let least = trips.iter().map(|t| t.at_least(count)).min();
+                        let ahead = least.map_or(usize::MAX, |n| forks.len().saturating_add(n));
                         let begun: Vec<AtomicBool> =
                             items.iter().map(|_| AtomicBool::new(false)).collect();
                         let next = AtomicUsize::new(0);
@@ -6649,7 +6647,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         let whole = w.journal.clone();
                                         w.walk(looks, &mut it);
                                         let r = w.item_steps(f, addr, path, &format!("{idx}[{i}]"));
-                                        if f.trip != Trip::Never
+                                        if !f.trip.is_empty()
                                             && matches!(r, Ok(_) | Err(Stop::Failed(_)))
                                         {
                                             w.item_ended(f, i, &format!("{addr}{idx}"), path);
@@ -6685,7 +6683,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         // waits, and the loop is as it was.
                                         if matches!(r, Err(Stop::Cancelled)) {
                                             cancelled.store(true, Ordering::SeqCst);
-                                            if f.trip != Trip::Never {
+                                            if !f.trip.is_empty() {
                                                 stop.store(true, Ordering::SeqCst);
                                             }
                                         }
@@ -6828,7 +6826,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let around = self.item_at.replace(self.scopes.len() - 1);
                             let had = self.yields.last().map_or(0, |y| y.len());
                             let r = self.item_steps(f, addr, path, &format!("{idx}[{i}]"));
-                            if f.trip != Trip::Never && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
+                            if !f.trip.is_empty() && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
                                 self.item_ended(f, i, &format!("{addr}{idx}"), path);
                             }
                             let now = self.scopes.pop().unwrap_or_default();
@@ -6937,7 +6935,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         begun_at = all.into_iter().collect();
                         not_begun = count.saturating_sub(begun_at.len());
                     }
-                    if let Some(why) = breaker.tripped(f, count, not_begun) {
+                    if let Some(why) = breaker.tripped(f, not_begun) {
                         self.emit(
                             &format!("{addr}{idx}"),
                             path,
@@ -8791,7 +8789,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Where it changes hands: who has it now, and what was said.
             let (mut desk, up) = match &t.hands {
                 None => (None, up),
-                Some(h) => match self.desk(h, &up, &a) {
+                Some(h) => match self.desk((t, h), &up, &a) {
                     Ok((desk, up)) => (Some(desk), up),
                     Err(why) => return self.task_failed(&a, &p, &why),
                 },
@@ -14194,7 +14192,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Width::Of(e, src) => match self.ev(e)?.as_i64() {
                 Some(n) if n >= 1 => Some((n as usize, src)),
                 got => {
-                    return Err(Stop::Failed(format!(
+                    return Err(nap::not_taken(format!(
                         "`repeat up to {src}`: it is a count of rounds, 1 or more, not {}",
                         got.map_or("this".to_string(), |n| n.to_string())
                     )))
@@ -18013,13 +18011,37 @@ fn spends(steps: &[Step]) -> bool {
 /// every item lost and the owner told a count. Tripped, the loop begins no
 /// more items and fails, as a loop that is not isolated does.
 struct Breaker {
-    trip: Trip,
+    trips: Vec<Trips>,
+    /// How many items the loop has.
+    count: usize,
     ended: usize,
     lost: usize,
     in_a_row: usize,
     /// The reason of the last failure.
     last: Option<String>,
     open: bool,
+    /// The one of them that it tripped at.
+    at: Option<TripAt>,
+}
+
+/// One of the things a loop trips at, its number worked out.
+#[derive(Clone)]
+pub(crate) struct Trips {
+    at: TripAt,
+    n: f64,
+    said: String,
+}
+
+impl Trips {
+    /// How many failures it takes, at the least: how far past the first item
+    /// not counted yet the others may begin.
+    fn at_least(&self, count: usize) -> usize {
+        match self.at {
+            TripAt::InARow | TripAt::InAll => self.n as usize,
+            TripAt::Share => TRIP_SHARE_AFTER,
+            TripAt::ShareOfAll => (self.n * count as f64 / 100.0).ceil() as usize,
+        }
+    }
 }
 
 /// How many 2 ms reads of the front a waiting worker makes between two
@@ -18039,25 +18061,33 @@ impl Drop for LetGoOnPanic<'_> {
 }
 
 impl Breaker {
-    fn new(trip: Trip) -> Breaker {
+    fn new(trips: Vec<Trips>, count: usize) -> Breaker {
         Breaker {
-            trip,
+            trips,
+            count,
             ended: 0,
             lost: 0,
             in_a_row: 0,
             last: None,
             open: false,
+            at: None,
         }
     }
 
-    /// Whether the share of those that failed is what the loop trips at. It
-    /// is read once so many have ended, which one that passed may be the last
-    /// of.
-    fn too_many(&self) -> bool {
-        let Trip::Share(p) = self.trip else {
-            return false;
+    /// The first of what the loop trips at that has come. The share of those
+    /// that ended is read once so many have, which one that passed may be the
+    /// last of.
+    fn too_many(&self) -> Option<TripAt> {
+        let come = |t: &&Trips| match t.at {
+            TripAt::InARow => self.in_a_row as f64 >= t.n,
+            TripAt::InAll => self.lost as f64 >= t.n,
+            TripAt::Share => {
+                self.ended >= TRIP_SHARE_AFTER
+                    && self.lost as f64 * 100.0 >= t.n * self.ended as f64
+            }
+            TripAt::ShareOfAll => self.lost as f64 * 100.0 >= t.n * self.count as f64,
         };
-        self.ended >= TRIP_SHARE_AFTER && self.lost * 100 >= p as usize * self.ended
+        self.trips.iter().find(come).map(|t| t.at)
     }
 
     /// An item passed: whether the breaker is open now. Once open it is
@@ -18072,7 +18102,10 @@ impl Breaker {
         self.ended += 1;
         self.in_a_row = 0;
         // After it, one that passes only lowers the share.
-        self.open = self.ended == TRIP_SHARE_AFTER && self.too_many() && !as_before();
+        if self.ended == TRIP_SHARE_AFTER {
+            self.at = self.too_many().filter(|_| !as_before());
+            self.open = self.at.is_some();
+        }
         self.open
     }
 
@@ -18093,41 +18126,42 @@ impl Breaker {
         self.lost += 1;
         self.in_a_row += 1;
         self.last = Some(why.to_string());
-        self.open = match self.trip {
-            Trip::InARow(n) => self.in_a_row >= n,
-            _ => self.too_many(),
-        };
+        self.at = self.too_many();
+        self.open = self.at.is_some();
         self.open
     }
 
     fn rule(&self) -> String {
-        match self.trip {
-            Trip::InARow(n) => format!("trip {n}"),
-            Trip::Share(p) => format!("trip {p}%"),
-            Trip::Never => "trip never".into(),
-        }
+        let each: Vec<&str> = self.trips.iter().map(|t| t.said.as_str()).collect();
+        format!("trip {}", each.join(" or "))
     }
 
     /// Why the loop fails, if the breaker is open.
-    fn tripped(&self, f: &For, count: usize, not_begun: usize) -> Option<String> {
-        if !self.open {
-            return None;
-        }
-        let how = match self.trip {
-            Trip::InARow(_) => format!("{} items failed in a row", self.in_a_row),
-            _ => format!(
-                "{} of the {} items that ended failed",
+    fn tripped(&self, f: &For, not_begun: usize) -> Option<String> {
+        let at = self.at?;
+        let cause = "which is taken for a cause every item would meet, not one item's";
+        let enough = "as many as the loop puts up with";
+        let how = match at {
+            TripAt::InARow => format!("{} items failed in a row, {cause}", self.in_a_row),
+            TripAt::Share => format!(
+                "{} of the {} items that ended failed, {cause}",
                 self.lost, self.ended
             ),
+            TripAt::InAll => format!("{} items failed, {enough}", self.lost),
+            TripAt::ShareOfAll => {
+                format!("{} of all {} items failed, {enough}", self.lost, self.count)
+            }
         };
-        Some(format!(
-            "`for {}` (line {}) stopped by its breaker (`{}`): {how}, which is taken for a cause every item would meet, not one item's; {} of {count} items were not begun. The last said: {}",
+        let count = self.count;
+        let why = format!(
+            "`for {}` (line {}) stopped by its breaker (`{}`): {how}; {} of {count} items were not begun. The last said: {}",
             f.var,
             f.line,
             self.rule(),
             not_begun,
             crate::expr::short(&Value::from(self.last.clone().unwrap_or_default()), 300)
-        ))
+        );
+        Some(crate::failure::coded(crate::failure::TRIPPED, why))
     }
 }
 

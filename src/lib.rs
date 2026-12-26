@@ -185,6 +185,7 @@ pub mod taint;
 pub mod tell;
 pub mod tenant;
 pub mod testing;
+pub mod tls;
 pub mod tools;
 pub mod tools_add;
 pub mod tools_lock;
@@ -1374,6 +1375,15 @@ fn merge_read(
         for of in f.tools.iter_mut().filter_map(|e| e.proto.as_mut()) {
             of.read = protos.get(&(p.clone(), of.path.clone())).cloned();
         }
+        // A certificate is beside the file that names it, as any document is.
+        for k in f.tls.iter_mut().flat_map(|t| [&mut t.cert, &mut t.ca]) {
+            if let Some(tls::Kept::File(name)) = k {
+                let at = p.parent().unwrap_or(Path::new(".")).join(&*name);
+                if let Some(rel) = versions::relative(&root, &at) {
+                    *name = rel;
+                }
+            }
+        }
         for e in &mut f.tools {
             let Some(of) = &mut e.document else { continue };
             of.read = documents.get(&(p.clone(), e.name.clone())).cloned();
@@ -1710,6 +1720,7 @@ fn merge_read(
         merged.rubrics.extend(f.rubrics);
         merged.failures.extend(f.failures);
         merged.arounds.extend(f.arounds);
+        merged.tls.extend(f.tls);
         merged.sign_ins.extend(f.sign_ins);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
@@ -2170,6 +2181,7 @@ fn package_file(
     f.policy_gates.clear();
     f.policy_gate_lines.clear();
     f.screens.clear();
+    f.tls.clear();
     f.tests.clear();
     f.evals.clear();
     f.eval_templates.clear();
@@ -5025,6 +5037,17 @@ impl Program {
                         required: true,
                     });
                 }
+            }
+        }
+        for t in &self.file.tls {
+            for (what, var) in t.vars() {
+                out.push(Need {
+                    what: format!("tls {} ({what})", t.name),
+                    var: var.to_string(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
             }
         }
         // What a program started here is given under a name of its own.

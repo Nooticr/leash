@@ -1,0 +1,11 @@
+// P29: the version of Leash a program is written for, and the program's own.
+program shop.orders { leash: "2.7"  version: "1.4.0"  summary: "What is ordered, paid and sent." }
+use roles { owner }
+workflow ship(order: Text) -> Text {
+  let me = this_run()
+  return "{order}: {me.program ?? "-"} {me.version ?? "-"}, played by Leash {me.leash}"
+}
+test "it says what it is, and which Leash plays it" {
+  run ship(order: "A7") as owner
+  expect result.contains("shop.orders 1.4.0, played by Leash 2.8")
+}

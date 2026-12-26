@@ -1,0 +1,72 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool x(id: Text, codes: List<Text>, status: Int = 500) -> Text post "/seq" "fails in turn with these codes, then answers ok"
+}
+// the page's complex scenario: ErrorA, ErrorB, ErrorC, ErrorB
+main(id: Text, codes: List<Text> = ["ErrorA", "ErrorB", "ErrorC", "ErrorB"], status: Int = 500) -> Text {
+  r = stages {
+    x_ {
+      call x(id: id, codes: codes, status: status) -> said: Text? {
+        on fail when failure_code == "ErrorA" || failure_code == "ErrorB" { retry 2 backoff 1s by 2 }
+        on fail when failure_code == "ErrorC" { retry 3 backoff 5s }
+        on fail { skip }
+      }
+      if said == none { go to z(why: work(said).failure?.code ?? "?") }
+      go to y(said: said)
+    }
+    y(said: Text) { yield "Y: {said}" }
+    z(why: Text) { yield "Z: {why} after {round}" }
+  }
+  return r
+}
+// growth, the longest wait
+workflow capped(id: Text, codes: List<Text> = ["T", "T", "T", "T"]) -> Text {
+  call x(id: id, codes: codes) -> said: Text? {
+    on fail when failure_code == "T" { retry 4 backoff 1s by 1.5 up to 2s }
+    on fail { skip }
+  }
+  return said ?? "gave up"
+}
+workflow jittered(id: Text) -> Text {
+  call x(id: id, codes: ["T", "T", "T"]) -> said: Text? {
+    on fail when failure_code == "T" { retry 3 backoff 2s by 1 jitter }
+    on fail { skip }
+  }
+  return said ?? "gave up"
+}
+// all but one: that one is never retried; the rest three times with 1, 2, 4 seconds
+workflow all_but(id: Text, codes: List<Text>) -> Text {
+  call x(id: id, codes: codes) -> said: Text? {
+    on fail when failure_code == "States.Timeout" { retry 0 skip }
+    on fail when true { retry 3 backoff 1s }
+    on fail { skip }
+  }
+  return "{said ?? "gave up"} {work(said).attempts}"
+}
+// a whole block of several branches is retried
+workflow block(id: Text) -> Text {
+  r = try {
+    parallel { call x(id: "{id}-a", codes: ["E"]) -> a: Text } and { call x(id: "{id}-b", codes: []) -> b: Text }
+    yield "{a}{b}"
+  } on fail when failure_code == "E" { retry 2 backoff 1s }
+  return r
+}
+
+test "ErrorA, ErrorB, ErrorC, ErrorB" {
+  run main(id: "t") as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"ErrorA\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorC\"\}\}" then fails "500 \{\"error\": \{\"code\": \"ErrorB\"\}\}"
+  expect result == "Z: ErrorB after 2"
+  expect event wait.started 3 times
+}
+test "all but the timeout" {
+  run all_but(id: "t", codes: []) as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"States.Timeout\"\}\}"
+  expect result == "gave up 1"
+}
+test "three times more for any other" {
+  run all_but(id: "t", codes: []) as owner
+  tool x fails "500 \{\"error\": \{\"code\": \"Else\"\}\}"
+  expect result == "gave up 4"
+}

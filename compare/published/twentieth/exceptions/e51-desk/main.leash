@@ -1,0 +1,48 @@
+// The desk: three components, each a workflow. `book` is an aggregator: it waits for the checked order and for its payment.
+use roles { owner, bus, till }
+type Order { id: Text, what: Text }
+type Bill { id: Text, text: Text }
+signal order_checked: Order
+signal order_paid: Order
+signal booked: Order
+signal billed: Bill
+
+events broker {
+  url: BROKER_URL
+  source: "https://desk.example"
+  trail: shared
+  hear "r2-e51/checked" as bus { on any o: Order emit order_checked(o) { id: "c-{o.id}" } }
+  send billed to "r2-e51/billed"
+}
+
+workflow book(o: Order) -> Text {
+  on signal order_checked as bus
+  wait for signal order_paid where p.id == o.id timeout 1d -> p
+  emit booked(o) { id: "b-{o.id}" }
+  return "booked"
+}
+workflow bill(o: Order) -> Text {
+  on signal booked as bus
+  emit billed(Bill { id: o.id, text: "One {o.what}" }) { id: "bill-{o.id}" }
+  return (received(o)?.trail ?? []).map(h => "{h.name}<-({h.after.join("+")})").join(" > ")
+}
+workflow pay(id: Text) -> Text {
+  emit order_paid(Order { id: id, what: "" }) { id: "p-{id}" }
+  return "paid"
+}
+
+test "the bill knows both ways that led to it, and the body does not" {
+  run bill from signal booked(Order { id: "A7", what: "mug" }) { id: "b-A7" }
+  expect emitted billed(id: "A7", text: "One mug")
+  expect result == "booked<-()"
+}
+test "what came from another program is in it, in its place" {
+  run book from events broker "r2-e51/checked" {
+    specversion: "1.0", id: "x1", type: "order.checked", source: "https://checker.example",
+    trail: r"""[{"name": "order_placed", "id": "A7", "by": "sell", "at": "2026-01-04T09:00:00Z"},
+                {"name": "order_checked", "id": "x1", "by": "checker.py", "at": "2026-01-04T09:00:02Z", "after": ["A7"]}]""",
+    data: { id: "A7", what: "mug" }
+  }
+  signal order_paid(Order { id: "A7", what: "" })
+  expect emitted booked(id: "A7")
+}

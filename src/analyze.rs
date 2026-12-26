@@ -1097,7 +1097,9 @@ fn path_of(e: &Expr) -> Option<String> {
 fn cut_from(e: &Expr) -> Option<(String, String)> {
     match e {
         Expr::Call(of, name, _) => match name.as_str() {
-            "last_chars" | "first_chars" | "sha256" => Some((path_of(of)?, name.clone())),
+            "last_chars" | "first_chars" | "sha256" | "sha384" | "sha512" | "sha1" | "md5" => {
+                Some((path_of(of)?, name.clone()))
+            }
             _ => cut_from(of),
         },
         Expr::Field(of, _) => cut_from(of),

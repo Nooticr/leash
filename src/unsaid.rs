@@ -142,7 +142,13 @@ fn steps<'a>(
                         .unwrap_or_default(),
                     f.isolated
                         .as_ref()
-                        .map(|n| format!(" isolated as {n}{}", trip_said(f.trip)))
+                        .map(|n| {
+                            let trip = match f.trip.is_empty() {
+                                true => String::new(),
+                                false => format!(" {}", crate::ast::trip_said(&f.trip)),
+                            };
+                            format!(" isolated as {n}{trip}")
+                        })
                         .unwrap_or_default()
                 ));
                 match (&f.parallel, &f.isolated) {
@@ -169,11 +175,20 @@ fn steps<'a>(
                     out.push(format!("{pad}    it ends once so many items have yielded something; those still under way are stopped"));
                 }
                 if f.isolated.is_some() {
-                    out.push(match f.trip {
-                        crate::ast::Trip::Never => format!("{pad}    however many fail, each is set aside: no failure stops the loop"),
-                        crate::ast::Trip::InARow(n) => format!("{pad}    but {n} failing in a row, counted in the order of the list, stop it: no item after is begun and the run fails"),
-                        crate::ast::Trip::Share(p) => format!("{pad}    but once five have ended, {p}% of them failing, counted in the order of the list, stop it: no item after is begun and the run fails"),
-                    });
+                    if f.trip.is_empty() {
+                        out.push(format!("{pad}    however many fail, each is set aside: no failure stops the loop"));
+                    }
+                    for t in &f.trip {
+                        use crate::ast::TripAt;
+                        let n = &t.n;
+                        let when = match t.at {
+                            TripAt::InARow => format!("{n} failing in a row"),
+                            TripAt::InAll => format!("{n} failing in all"),
+                            TripAt::Share => format!("once five have ended, {n}% of them failing"),
+                            TripAt::ShareOfAll => format!("{n}% of all its items failing"),
+                        };
+                        out.push(format!("{pad}    but {when}, counted in the order of the list, stop it: no item after is begun and the run fails"));
+                    }
                 }
                 let mut inner = vec![];
                 steps(file, &f.steps, agent, policy, depth + 1, &mut inner, out);
@@ -851,13 +866,4 @@ fn said_plain(acts: &[Action]) -> String {
         }
     }
     parts.join(", then ")
-}
-
-/// How a loop's breaker is written, as the loop says it.
-fn trip_said(t: crate::ast::Trip) -> String {
-    match t {
-        crate::ast::Trip::Never => String::new(),
-        crate::ast::Trip::InARow(n) => format!(" trip {n}"),
-        crate::ast::Trip::Share(p) => format!(" trip {p}%"),
-    }
 }

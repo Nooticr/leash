@@ -1,0 +1,132 @@
+// P25: the page's own example: a general practitioner, a dermatologist, a pharmacist.
+use roles { owner, patient }
+
+tools clinic {
+  url: "http://127.0.0.1:23305/mcp"
+  tool symptoms_checker(symptoms: List<Text>) -> List<Text> reads "Checks symptoms against the medical knowledge base."
+  tool get_medication_info(drug_name: Text) -> Text reads "Availability and information about a medication."
+  tool knowledge_tool(condition: Text) -> Text reads "Diagnosis and treatment of skin conditions."
+}
+
+agent base {
+  provider: http  url: "http://127.0.0.1:23300/turn"  key: MADE_UP_KEY
+  on fail { retry 1  notify owner "The patient waits"  abort }
+}
+// the relationships, one way each: what an agent may call is among its own tools
+agent gp            from base { system: "You are a general practitioner."  tools: [symptoms_checker, ask_dermatologist, ask_pharmacist]  can: ["first contact"] }
+agent dermatologist from base { system: "You are a dermatologist."         tools: [knowledge_tool, ask_pharmacist]  can: ["skin"] }
+agent pharmacist    from base { system: "You are a pharmacist."            tools: [get_medication_info]  can: ["medicines"] }
+
+/// Asks the dermatologist, and gives back the answer.
+workflow ask_dermatologist(question: Text) -> Text {
+  return task "{question}" { by: dermatologist  ensure answer.words <= 120 else "at most 120 words" }
+}
+/// Asks the pharmacist, and gives back the answer.
+workflow ask_pharmacist(question: Text) -> Text {
+  return task "{question}" { by: pharmacist  ensure answer.words <= 120 else "at most 120 words" }
+}
+
+type Said { person: Text, text: Text }
+signal message: Said
+session talk by person { window 20 turns }
+
+// handoff: never. Only the first agent speaks with the patient.
+workflow never(person: Text, text: Text) -> Text {
+  task reply -> answer: Text {
+    by: gp  goal: "{text}"
+    reads: [talk(person)]  history: talk  remembers: talk(person) { user: text, assistant: answer }
+    ensure answer.words <= 120 else "at most 120 words"
+  }
+  say work(reply).by
+  return answer
+}
+
+// handoff: optional. An agent asks another, or gives it the whole conversation, for the messages to come too.
+workflow optional(person: Text) -> Text {
+  one per person
+  last = repeat up to 100 until text == "bye" {
+    let desk = previous(who) ?? gp
+    wait for signal message where m.person == person timeout 1d -> m
+    let text = m?.text ?? "bye"
+    task reply -> answer: Text {
+      by: desk  goal: "{text}"
+      reads: [talk(person)]  history: talk  remembers: talk(person) { user: text, assistant: answer }
+      handoffs: [gp, dermatologist, pharmacist] up to 3
+      ensure answer.words <= 120 else "at most 120 words"
+    }
+    say "{work(reply).by}: {answer}"
+    let who = work(reply).by
+    yield who
+  }
+  return "{last}"
+}
+
+test "never: the doctor asks, the dermatologist asks in turn, and the doctor answers" {
+  run never(person: "ana", text: "My skin itches.") as patient
+  task reply
+    calls symptoms_checker(symptoms: ["itch"])
+    then calls ask_dermatologist(question: "Itching skin. What is it?")
+    then returns "Eczema: use the cream, it is in stock."
+  tool symptoms_checker returns ["eczema"]
+  task answer when question.contains("Itching")
+    calls knowledge_tool(condition: "eczema")
+    then calls ask_pharmacist(question: "Is the cream in stock?")
+    then returns "Eczema. The cream, in stock."
+  tool knowledge_tool returns "cream"
+  task answer when question.contains("stock") calls get_medication_info(drug_name: "cream") then returns "Yes, in stock."
+  tool get_medication_info returns "in stock"
+  expect result == "Eczema: use the cream, it is in stock."
+  expect said "gp"
+  expect asked dermatologist 1 times
+  expect asked pharmacist 1 times
+}
+
+test "optional: the conversation goes over, and stays there" {
+  run optional(person: "ana") as owner
+  signal message(Said { person: "ana", text: "My skin itches." })
+  signal message(Said { person: "ana", text: "How long?" })
+  signal message(Said { person: "ana", text: "bye" })
+  task reply when text == "My skin itches."
+    calls ask_pharmacist(question: "Do we have creams?")
+    then hands over to dermatologist "It is the skin."
+    then calls knowledge_tool(condition: "eczema")
+    then returns "Eczema. Use the cream."
+  task answer returns "We have."
+  tool knowledge_tool returns "cream"
+  task reply when text == "How long?" returns "Two weeks."
+  task reply when text == "bye" returns "Goodbye."
+  expect said "dermatologist: Two weeks."
+  expect result == "dermatologist"
+}
+
+// handoff: always. No agent asks another: it can only give the whole conversation over.
+agent gp_          from gp            { tools: [symptoms_checker] }
+agent dermatologist_ from dermatologist { tools: [knowledge_tool] }
+workflow always(text: Text) -> Text {
+  task reply -> answer: Text {
+    by: gp_  goal: "{text}"
+    handoffs: [dermatologist_, pharmacist] up to 3
+    ensure answer.words <= 120 else "at most 120 words"
+  }
+  return "{work(reply).by}: {answer}"
+}
+test "always: only by giving it over" {
+  run always(text: "My skin itches.") as patient
+  task reply
+  hands over to dermatologist_ "It is the skin."
+    then calls knowledge_tool(condition: "eczema")
+    then hands over to pharmacist "Is the cream there?"
+    then returns "It is here for you."
+  tool knowledge_tool returns "cream"
+  expect result == "pharmacist: It is here for you."
+}
+// NOT AS THE PAGE SAYS: no relationship leads from the pharmacist to the dermatologist, and the page's pharmacist
+// "cannot initiate a discussion with the other agents". Here it gives the patient back: `handoffs` is one list for all.
+test "a link that was never drawn is there" {
+  run always(text: "My skin itches.") as patient
+  task reply
+  hands over to pharmacist "Medicines."
+    then hands over to dermatologist_ "Not mine."
+    then returns "Use the cream."
+  expect result == "dermatologist_: Use the cream."
+}

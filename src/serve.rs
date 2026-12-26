@@ -8217,7 +8217,11 @@ fn let_in_at(
             .filter(|_| e.page)
             .ok_or_else(|| no("you are not signed in here any more"))?
     } else {
-        use crate::signed::{asked, get, person, request, No};
+        use crate::signed::{asked, person, No};
+        let certs = crate::tls::Certs::of(&server.program.file);
+        let get = |u: &str| crate::signed::get(&certs, u);
+        let request =
+            |u: &str, h: Option<&str>, f: Option<&str>| crate::signed::request(&certs, u, h, f);
         let who = match s.introspect.as_ref().map(|i| i.now()) {
             None => person(&issuer, &audience, token, &get),
             Some(Some(how)) => asked::person(&issuer, &audience, token, &how, &request),
@@ -8326,6 +8330,9 @@ fn signs_in(
         logged: Some(why),
     }
     };
+    let certs = crate::tls::Certs::of(&server.program.file);
+    let get = |u: &str| crate::signed::get(&certs, u);
+    let ask = |u: &str, h: Option<&str>, f: Option<&str>| crate::signed::request(&certs, u, h, f);
     match (req.method.as_str(), rest) {
         ("GET", [SIGN_IN]) => {
             let to = asked("to").unwrap_or_default();
@@ -8333,7 +8340,7 @@ fn signs_in(
             let sent = page_client(req, e)
                 .map_err(|why| broken(500, why))
                 .and_then(|c| {
-                    page_sign_in::begin(&c, secret, &at, &to, anew, now, &crate::signed::get)
+                    page_sign_in::begin(&c, secret, &at, &to, anew, now, &get)
                         .map_err(|why| broken(503, why))
                 });
             Some(match sent {
@@ -8347,8 +8354,7 @@ fn signs_in(
             let done = page_client(req, e)
                 .map_err(|why| broken(500, why))
                 .and_then(|c| {
-                    let (get, ask) = (&crate::signed::get, &crate::signed::request);
-                    page_sign_in::finish(&c, s, secret, &at, kept, &asked, now, get, ask)
+                    page_sign_in::finish(&c, s, secret, &at, kept, &asked, now, &get, &ask)
                 })
                 .and_then(|(who, to)| {
                     of_this_tenant(&server.tenant, s, &who).map_err(|_| page_sign_in::Not {
@@ -8527,10 +8533,14 @@ fn try_the_sign_ins(server: &Arc<Server>, tag: &str) {
     all.sort_by_key(of);
     all.dedup_by_key(|a| of(a));
     let tag = tag.to_string();
+    let certs = crate::tls::Certs::of(file);
     if !all.is_empty() {
         std::thread::spawn(move || {
+            let get = |u: &str| crate::signed::get(&certs, u);
+            let request =
+                |u: &str, h: Option<&str>, f: Option<&str>| crate::signed::request(&certs, u, h, f);
             for (at, how) in all {
-                use crate::signed::{asked, get, ready, request};
+                use crate::signed::{asked, ready};
                 let there = match &how {
                     None => ready(&at, &get),
                     Some(how) => asked::ready(&at, how, &request),

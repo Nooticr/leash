@@ -517,8 +517,18 @@ a model or a person; N is a number, or a value of the run (`parallel at_once`). 
 gives what the other items yielded, and `lost` lists the positions and
 reasons of those that failed. `trip 5` after it takes five failures in a
 row for the loop's, not each item's (a service that is down fails them
-all): the loop begins no more items and the run fails. `trip 40%` says a
-share of the items instead.
+all): the loop begins no more items and the run fails.
+
+| Written | The loop stops when |
+|---|---|
+| `trip 5` | five items in a row failed |
+| `trip 5 in all` | five failed, wherever they stand |
+| `trip 40%` | that share of the items that ended failed, looked at once five have ended |
+| `trip 10% of all` | that share of the whole list failed |
+| `trip 5 or 10% of all` | one of the two came |
+
+The number may be a value of the run, `trip most in all`. The failure has the code `tripped`, so that what
+stands around the loop [can tell it from another](ch10-02-kinds.md#the-engines-own-codes).
 
 ```leash,fragment
 notes = for name in names parallel 4 isolated as lost {

@@ -1,0 +1,22 @@
+use roles { owner }
+type Timestamp = Text {
+  require it.is_moment && it.matches(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+(Z|[+-]\d{2}:\d{2})$") else "a timestamp is written as 2016-03-14T01:59:00Z"
+}
+main(t: Timestamp) -> Text {
+  wait until t
+  return "past {t}"
+}
+test "timestamps as RFC 3339, with T and Z" {
+  run main(t: "2016-03-14T01:59:00Z") as owner
+  expect result == "past 2016-03-14T01:59:00Z"
+  expect "2016-03-14T01:59:00.123Z".is_moment
+  expect "2016-03-14T01:59:00+01:00".is_moment
+  expect !"2016-03-14T01:59:00".is_moment
+  expect !"2016-03-14".is_moment
+  expect !"2016-02-30T01:59:00Z".is_moment
+  expect "2016-03-14T01:59:00Z".time_until("2016-03-14T02:59:00+01:00") == 0s
+}
+test "small t" { run main(t: "2016-03-14t01:59:00Z") as owner  expect refused "a timestamp is written as" }
+test "small z" { run main(t: "2016-03-14T01:59:00z") as owner  expect refused "a timestamp is written as" }
+test "no zone" { run main(t: "2016-03-14T01:59:00") as owner  expect refused "a timestamp is written as" }
+test "with an offset" { run main(t: "2016-03-14T01:59:00-05:00") as owner  expect done }

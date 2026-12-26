@@ -1,0 +1,33 @@
+use roles { owner }
+
+type Order  from "order.yaml#/definitions/Order"      // JSON Schema, draft 7, in a file
+type Parcel from "parcel.avsc"                        // Avro
+type Msg    from "p.proto#P"                          // Protobuf
+type Bill   from r"""{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "required": ["cents"],
+                      "properties": {"cents": {"type": "integer", "minimum": 1}, "paid": {"type": "boolean"}}}"""
+
+api shop { url: "http://127.0.0.1:23140"  tool bill(o: Order) -> Bill reads post "/bill" body o "x"  tool parcel(id: Text) -> Parcel get "/parcel/{id}" "x" }
+
+// what comes in, what a step gives, what is kept for later steps, and what goes out are each held to a schema
+main(o: Order) -> Bill {
+  access { run: [owner] }
+  call bill(o: o) -> b: Bill
+  call parcel(id: o.id) -> p: Parcel
+  let m: Msg = Msg { id: p.id, k: "Y", lines: [], m: {} }
+  let raw: Json = {"cents": b.cents - 10, "paid": true}
+  return Bill.from_json(raw)
+}
+
+test "all hold" {
+  tool bill returns Bill { cents: 30 }
+  tool parcel returns Parcel { id: "x", when: "2024-01-02T03:04:05Z", kind: "A", tags: {"a": 1}, h: "ab" }
+  run main(o: Order { id: "A1", lines: [OrderLine { sku: "A-1", count: 1 }] }) as owner
+  expect result.cents == 20
+}
+test "what comes in" { run main(o: Order { id: "A1", lines: [OrderLine { sku: "a-1", count: 1 }] }) as owner  expect refused "sku" }
+test "what goes out" {
+  tool bill returns Bill { cents: 5 }
+  tool parcel returns Parcel { id: "x", when: "2024-01-02T03:04:05Z", kind: "A", tags: {"a": 1}, h: "ab" }
+  run main(o: Order { id: "A1", lines: [OrderLine { sku: "A-1", count: 1 }] }) as owner
+  expect failed "cents"
+}

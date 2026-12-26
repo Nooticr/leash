@@ -881,7 +881,7 @@ fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
     );
     refused(
         &with("events e { url: \"ftp://x\"  source: \"a\"  send paid }"),
-        "over https",
+        "over `https`",
     );
     refused(
         &with("events e { url: \"kafka://x\"  source: \"a\"  send paid }"),

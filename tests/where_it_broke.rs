@@ -301,3 +301,54 @@ main() -> Int {
     at_ensure(&d, "main/order/pay/ensure");
     assert!(d["reason"].as_str().unwrap().contains("not put right"));
 }
+
+/// A value of the run that a setting does not take is something that cannot
+/// be worked out: it has the code of one, wherever the setting stands, and an
+/// `on fail when failure_code == "expression"` is about it too.
+#[test]
+fn a_value_a_setting_does_not_take_has_the_code_of_what_cannot_be_worked_out() {
+    let steps = [
+        (
+            "let xs = for i in [1, 2] parallel n { yield i }",
+            "parallel",
+        ),
+        (
+            "let xs = for i in [1, 2] parallel 2 first n { yield i }",
+            "first",
+        ),
+        (
+            "repeat up to n until d > 1h { say \"once\" }",
+            "repeat up to",
+        ),
+        ("wait until t", "wait until"),
+        ("let r = random(5, n)", "random"),
+        ("r = try within d { yield 1 } on fail { abort }", "within"),
+    ];
+    for (step, word) in steps {
+        let src = format!(
+            r#"
+use roles {{ owner }}
+workflow inner(n: Int, d: Duration, t: Text) -> Int {{
+  {step}
+  return 1
+}}
+main() -> Text {{
+  got = try {{ run inner(-3, 0s - 3s, "nonsense") -> v  yield v }}
+    on fail when failure_code == "expression" {{ notify owner "told"  skip }}
+    on fail {{ skip }}
+  let f = work(got).failure
+  return "{{f?.code ?? "-"}}"
+}}
+"#
+        );
+        let p = load(&src);
+        let run = Engine::live(&p)
+            .without_sleeping()
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        let Outcome::Done(v) = run.outcome else {
+            panic!("`{word}`: {:?}", run.outcome)
+        };
+        assert_eq!(v, json!("expression"), "{word}: {step}");
+    }
+}

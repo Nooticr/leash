@@ -24,11 +24,28 @@ const GOES_ON: [&str; 9] = [
     "else", "require", "once", "by", "when", "where", "timeout", "within", "or",
 ];
 
+/// Under a `tool` that says what it takes on a line of its own: how it is done.
+const DONE_BY: [&str; 12] = [
+    "sql",
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "request",
+    "rpc",
+    "operation",
+    "reads",
+    "acts",
+    "untrusted",
+];
+
 /// Whether a line begins as no step and no setting does.
 fn goes_on(line: &str, first: &str, under: &str) -> bool {
     GOES_ON.contains(&first)
         // A webhook's `on "issues" e: IssueEvent`, and what it emits.
         || (under, first) == ("on", "emit")
+        || under == "tool" && DONE_BY.contains(&first)
         || line.starts_with(['"', '.', '+', '|', '&', '?', '='])
         || line.starts_with("->")
 }

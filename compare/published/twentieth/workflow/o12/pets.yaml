@@ -1,0 +1,33 @@
+asyncapi: 3.0.0
+info: { title: Pets, version: "1.0.0" }
+servers:
+  staging:
+    host: "{where}:21883"
+    protocol: mqtt
+    variables: { where: { default: "mq.example", enum: ["mq.example", "127.0.0.1"] } }
+channels:
+  pets:
+    address: "r1-pets/{status}"
+    parameters: { status: {} }
+    messages:
+      pet: { $ref: "#/components/messages/pet" }
+  orders:
+    address: "r1-orders"
+    messages:
+      order: { $ref: "#/components/messages/order" }
+operations:
+  findPetsByStatus: { action: receive, channel: { $ref: "#/channels/pets" } }
+  placeOrder: { action: send, channel: { $ref: "#/channels/orders" } }
+components:
+  messages:
+    pet: { payload: { $ref: "#/components/schemas/Pet" } }
+    order: { payload: { $ref: "#/components/schemas/Order" } }
+  schemas:
+    Pet:
+      type: object
+      required: [id, name, age]
+      properties: { id: { type: integer }, name: { type: string }, age: { type: integer } }
+    Order:
+      type: object
+      required: [petId]
+      properties: { petId: { type: integer }, note: { type: string } }

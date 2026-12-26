@@ -1,0 +1,59 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  tool do_the_task(input: Json) -> Json post "/echo" body input "DoTheTask"
+}
+type Grade { grade: Int }
+type Student { name: Text, course: List<Grade> }
+type Class { teacher: Text }
+
+fn product(xs: List<Int>, so_far: Int = 1) -> Int {
+  match xs.first { none => so_far, x => product(xs.skip(1), so_far * x) }
+}
+
+main() -> Json {
+  let student = Student { name: "Scotland", course: [{ grade: 34 }, { grade: 99 }, { grade: 76 }, { grade: 96 }] }
+  let class = Class { teacher: "Bert" }
+  let two = "the number 2"
+  call do_the_task(input: { student: student.name, classInfo: { teacher: class.teacher }, values: [1, two, "three"] }) -> got: Json
+  return { avg: student.course.map(c => c.grade.to_number).average ?? 0, num: student.course.len, got: got, elapsed: started.time_until(started).in_seconds }
+}
+
+// an expression inside an expression reads what stands there: $order[total > 10]
+workflow filtered(order: List<Json>) -> List<Json> {
+  return order.filter(o => (o.at("total")?.number ?? 0) > 10)
+}
+
+// one that cannot be worked out fails the step, with a word of its own; it is retried, and caught
+workflow caught(a: Int, b: Int, j: Json) -> Text {
+  r = try {
+    let n = a / b
+    yield "n is {n}"
+  } on fail when failure_code == "expression" { retry 2 skip }
+  if r != none { return r }
+  let f = work(r).failure
+  return "{f?.code ?? "?"}: {f?.reason ?? "?"} after {work(r).attempts}"
+}
+// what is not there, where something must be: x is a text, and a number was wanted
+type Want { this_field: Int }
+workflow missing(data: Json) -> Text {
+  r = try { let w = Want.from_json(data)  yield "{w.this_field}" } on fail { skip }
+  return r ?? "{work(r).failure?.code ?? "?"}"
+}
+// a value that a setting will not take
+workflow setting(secs: Int) -> Text {
+  r = try { try within secs * 1s { say "x" } on fail { abort }  yield "fine" } on fail { skip }
+  return r ?? "{work(r).failure?.code ?? "?"}: {work(r).failed ?? "?"}"
+}
+
+test "the page's example" {
+  run main() as owner
+  tool do_the_task when input.at("student")?.text == "Scotland" && input.at("values.2")?.text == "the number 2" returns { status: "done" }
+  expect result == { avg: 76.25, num: 4, got: { status: "done" }, elapsed: 0 }
+}
+test "five factorial" { run filtered(order: [{ total: 5 }, { total: 50 }]) as owner  expect result == [{ total: 50 }]  expect product(range(1, 5)) == 120 }
+test "divided by zero" { run caught(a: 7, b: 0, j: {}) as owner  expect result.starts_with("expression: ")  expect result.ends_with("after 3") }
+test "not there" { run missing(data: { other: 1 }) as owner  expect result == "wrong_type" }
+test "of the wrong type" { run missing(data: { this_field: "x" }) as owner  expect result == "wrong_type" }
+test "a setting refused" { run setting(secs: -3) as owner  expect !result.starts_with("fine") }

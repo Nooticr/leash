@@ -1,0 +1,24 @@
+use roles { owner }
+api lambda {
+  url: "http://127.0.0.1:23200"
+  tries: 1
+  // a task named by its address, with its arguments
+  tool hello(who: Text) -> Text post "/hello" "HelloWorld"
+  tool beat(gaps: List<Number>) -> Text post "/beat" "says that it is alive, at these intervals, then answers"
+}
+main(timeout: Int = 5, heartbeat: Int = 1, gaps: List<Number> = [0.5]) -> Text {
+  require heartbeat < timeout else "the heartbeat is shorter than the timeout"
+  call beat(gaps: gaps) -> said: Text? {
+    within: timeout * 1s
+    quiet: heartbeat * 1s
+    on fail when failure_code == "timed_out" || failure_code == "went_quiet" { skip }
+  }
+  return said ?? "caught {work(said).failure?.code ?? "?"}"
+}
+workflow retried(gaps: List<Number>) -> Text {
+  call beat(gaps: gaps) -> said: Text { quiet: 1s  on fail when failure_code == "went_quiet" { retry 2 backoff 1s }  on fail { abort } }
+  return said
+}
+test "in time" { run main() as owner  tool beat takes 500ms returns "done"  later 1s  expect result == "done" }
+test "too long" { run main(timeout: 60, heartbeat: 50) as owner  tool beat takes 10m returns "done"  later 2m  expect result.starts_with("caught") }
+test "a heartbeat longer than the timeout" { run main(timeout: 2, heartbeat: 3) as owner  expect refused "the heartbeat is shorter" }

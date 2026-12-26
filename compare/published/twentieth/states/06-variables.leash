@@ -1,0 +1,43 @@
+use roles { owner }
+
+// the variables of one execution, read by every state after the one that assigns
+type Vars { make: Text, model: Text, year: Int, x: Int, newOrOld: Int }
+notes v per run {
+  all: Vars = Vars { make: "", model: "", year: 0, x: 5, newOrOld: 0 }
+  outer: Json = ""
+}
+
+main() -> Text {
+  r = stages {
+    first { note v.all = Vars { ...v.all, make: "Infiniti", model: "G35", year: 2006 }  go to second }
+    second { say "{v.all.year} {v.all.make} {v.all.model}"  go to assigning }
+    // each expression sees the values as they were when the state was entered
+    assigning { note v.all = Vars { ...v.all, x: 42, newOrOld: v.all.x }  go to referencing }
+    referencing { yield "x {v.all.x}, newOrOld {v.all.newOrOld}" }
+  }
+  return r
+}
+
+// the scope example: outer is hello inside the map, and 2 after it
+workflow greet_everyone(people: List<Int> = [1, 2]) -> Text {
+  note v.outer = "hello"
+  said = for p in people parallel 2 {
+    let inner = "world"
+    let hi = v.outer
+    yield hi
+  }
+  note v.outer = 2
+  say "{said}"
+  return "{v.outer}"
+}
+
+test "assign, then read in a later state" {
+  run main() as owner
+  expect said "2006 Infiniti G35"
+  expect result == "x 42, newOrOld 5"
+}
+test "scopes" {
+  run greet_everyone() as owner
+  expect said "[\"hello\",\"hello\"]"
+  expect result == "2"
+}

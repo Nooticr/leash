@@ -156,8 +156,10 @@ impl Linker {
                     if let Some(by) = &mut t.by {
                         self.agent(by);
                     }
-                    let to = t.hands.iter_mut().flat_map(|h| &mut h.to);
-                    to.for_each(|r| self.agent(r));
+                    if let Some(h) = &mut t.hands {
+                        let from = h.links.iter_mut().filter_map(|l| l.from.as_mut());
+                        from.chain(&mut h.to).for_each(|r| self.agent(r));
+                    }
                     if let Some(acts) = &mut t.on_fail {
                         self.actions(acts);
                     }

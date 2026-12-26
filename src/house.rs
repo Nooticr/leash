@@ -217,6 +217,7 @@ fn settings(a: &AgentDecl) -> Vec<String> {
         ("top_p", a.top_p.is_some()),
         ("seed", a.seed.is_some()),
         ("stop", !a.stop.is_empty()),
+        ("parameters", !a.parameters.is_empty()),
     ]
     .iter()
     .filter(|(_, on)| *on)
@@ -235,6 +236,32 @@ fn settings(a: &AgentDecl) -> Vec<String> {
             _ if a.does.is_some() => refuse(k, "is for a model that writes words: this agent hears, speaks or draws"),
             _ => {}
         }
+    }
+    for (k, _) in &a.parameters {
+        let own = match k.as_str() {
+            "temperature" | "top_p" | "seed" | "stop" | "max_tokens" => format!("`{k}: ...`"),
+            "stop_sequences" => "`stop: [...]`".into(),
+            "max_completion_tokens" | "max_output_tokens" => "`max_tokens: ...`".into(),
+            "thinking"
+            | "reasoning_effort"
+            | "reasoning"
+            | "output_config"
+            | "chat_template_kwargs" => "`thinking: ...`".into(),
+            "model" | "system" | "tools" => format!("`{k}: ...`"),
+            "messages" | "tool_choice" | "stream" | "stream_options" | "response_format"
+            | "prompt_cache_key" | "n" => {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which the engine writes itself in each request"),
+                );
+                continue;
+            }
+            _ => continue,
+        };
+        refuse(
+            "parameters",
+            &format!("holds `{k}`, which is a setting of the agent: {own}"),
+        );
     }
     if let Some(p) = a.house.persona.first() {
         if a.provider == "remote" || a.does.is_some() {
@@ -804,6 +831,15 @@ pub enum Door {
 pub fn sampling(body: &mut serde_json::Value, a: &AgentDecl, door: Door) {
     use serde_json::json;
     let milli = |n: i64| json!(n as f64 / 1000.0);
+    let more = a.parameters.iter().cloned();
+    match door {
+        Door::Custom => {}
+        _ => {
+            for (k, v) in more.clone() {
+                body[k] = v;
+            }
+        }
+    }
     match door {
         Door::Anthropic => {
             if let Some(t) = a.temperature {
@@ -844,6 +880,7 @@ pub fn sampling(body: &mut serde_json::Value, a: &AgentDecl, door: Door) {
             if let Some(n) = a.seed {
                 s.insert("seed".into(), json!(n));
             }
+            s.extend(more);
             if !s.is_empty() {
                 body["settings"] = serde_json::Value::Object(s);
             }

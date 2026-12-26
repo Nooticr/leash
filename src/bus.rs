@@ -273,6 +273,7 @@ fn address(
     };
     let mut a = Address::read(url, key.as_deref())?;
     a.fence = Some(crate::data_policy::Fence::new(file, None, true));
+    a.certs = crate::tls::Certs::of(file);
     a.ws = crate::broker::Ws {
         header,
         first: d.subscribe.clone(),

@@ -1,0 +1,46 @@
+use roles { owner }
+tools hashes { allow: [md5sum, sha1sum, sha384sum, sha512sum] }
+main(a: Json = { a: { a1: 1, a2: 2 }, b: 2 }, b: Json = { a: { a3: 1, a4: 2 }, c: 3 }) -> Json {
+  let n = random(1, 999)
+  let id = uuid()
+  return {
+    enc: "Data to encode".to_base64,
+    dec: "RGF0YSB0byBlbmNvZGU=".from_base64 ?? "not a text",
+    sha256: "input data".sha256,
+    shallow: a.jq(r". + $b", b: b),
+    deep: a.jq(r". * $b", b: b),
+    random: n,
+    sum: 111 + -1,
+    split: "1,2,3,4,5".split(","),
+    uuid: id
+  }
+}
+// not in the language: a program of the machine, or a container, does it
+workflow hash_by_program(data: Text, algorithm: Text) -> Text {
+  h = match algorithm {
+    "MD5" => { call md5sum(args: [], stdin: data) -> x: Text  yield x }
+    "SHA-1" => { call sha1sum(args: [], stdin: data) -> x: Text  yield x }
+    "SHA-384" => { call sha384sum(args: [], stdin: data) -> x: Text  yield x }
+    "SHA-512" => { call sha512sum(args: [], stdin: data) -> x: Text  yield x }
+    _ => { yield data.sha256 }
+  }
+  return h.split(" ").first ?? ""
+}
+// a drawing that is the same for the same seed: made by the program, out of a hash
+fn seeded(from: Int, to: Int, seed: Int) -> Int {
+  let digits = "{seed}".sha256.split("").filter(c => c.matches(r"^\d$")).take(9).join("")
+  from + (digits.to_int ?? 0) % (to - from + 1)
+}
+test "the page's examples" {
+  run main() as owner
+  expect result.at("enc")?.text == "RGF0YSB0byBlbmNvZGU="
+  expect result.at("dec")?.text == "Data to encode"
+  expect result.at("shallow") == { a: { a3: 1, a4: 2 }, b: 2, c: 3 }
+  expect result.at("deep") == { a: { a1: 1, a2: 2, a3: 1, a4: 2 }, b: 2, c: 3 }
+  expect result.at("sum")?.int == 110
+  expect result.at("split") == ["1", "2", "3", "4", "5"]
+  expect (result.at("random")?.int ?? 0) >= 1 && (result.at("random")?.int ?? 0) <= 999
+  expect (result.at("uuid")?.text ?? "").matches(r"^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+  expect (result.at("sha256")?.text ?? "").len == 64
+}
+test "seeded" { run main() as owner  expect seeded(1, 999, 7) == seeded(1, 999, 7)  expect seeded(1, 999, 7) != seeded(1, 999, 8) }

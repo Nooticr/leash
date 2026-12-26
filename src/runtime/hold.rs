@@ -717,25 +717,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 .collect::<Vec<_>>())
                         }
                     },
-                    Making::Chance => {
+                    Making::Chance | Making::Seeded => {
+                        let sown = self.sown(u)?;
                         let mut ends = [0i64; 2];
-                        for (end, e) in ends.iter_mut().zip(&u.args) {
+                        let from = usize::from(sown.is_some());
+                        for (end, e) in ends.iter_mut().zip(&u.args[from..]) {
                             let v = self.eval(e).map_err(Stop::Failed)?;
                             *end = v.as_i64().ok_or_else(|| {
-                                Stop::Failed(format!(
+                                nap::not_taken(format!(
                                     "`random` draws between two whole numbers, not {v}"
                                 ))
                             })?;
                         }
                         let [low, high] = ends;
                         if low > high {
-                            return Err(Stop::Failed(format!(
+                            return Err(nap::not_taken(format!(
                                 "`random({low}, {high})`: there is no number between them"
                             )));
                         }
                         let v = self.said_or(u, |me| {
                             let seed = me.no_sleep.then(|| me.seed(&a));
-                            let n = crate::uuid::between(low, high, seed.as_deref());
+                            let seed = sown.as_deref().or(seed.as_deref());
+                            let n = crate::uuid::between(low, high, seed);
                             n.map(Value::from)
                                 .map_err(|m| Stop::Failed(format!("`random`: {m}")))
                         })?;
@@ -847,6 +850,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         all.iter().map(one).collect()
     }
 
+    /// What a draw with a `seed` is made of.
+    fn sown(&mut self, u: &'a Made) -> R<Option<String>> {
+        let Some(e) = u.seed() else { return Ok(None) };
+        let v = self.eval(e).map_err(Stop::Failed)?;
+        if v.is_null() {
+            let why = format!("`let {} = random(...)`: its `seed` is none", u.name);
+            return Err(Stop::Failed(why));
+        }
+        Ok(Some(expr::text(&v)))
+    }
+
     /// One of a list: drawn, or the one this step gave longest ago.
     fn one_of_list(&mut self, u: &'a Made, a: &str) -> R<Value> {
         let word = u.what.word();
@@ -906,8 +920,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             _ => {
                 let seed = self.no_sleep.then(|| self.seed(a));
+                let sown = self.sown(u)?;
+                let seed = sown.as_deref().or(seed.as_deref());
                 let last = there.len() as i64 - 1;
-                crate::uuid::between(0, last, seed.as_deref()).map_err(fail)? as usize
+                crate::uuid::between(0, last, seed).map_err(fail)? as usize
             }
         };
         let nth = there.get(nth).copied().unwrap_or(0);

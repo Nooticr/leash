@@ -868,3 +868,26 @@ workflow main() -> Text {
         ]
     );
 }
+
+/// A `leash run .` that names no folder keeps what is between its runs here:
+/// the commands that show it look here too, unless there is a `runs`.
+#[test]
+fn what_a_plain_run_keeps_is_found_by_the_commands_that_show_it() {
+    let d = scratch("kept-here");
+    let src = r#"
+use roles { owner }
+notes desk { seen: Int = 0 }
+main() -> Int { note desk.seen += 1  return desk.seen }
+"#;
+    std::fs::write(d.join("main.leash"), src).unwrap();
+    let (code, said) = leash_in(&d, &["run", ".", "--quiet", "yes"]);
+    assert_eq!((code, said.trim()), (0, "1"), "{said}");
+    let (code, said) = leash_in(&d, &["notes", "."]);
+    assert!(code == 0 && said.contains("seen"), "{said}");
+    // With a folder of runs that keeps something, that one is meant.
+    let (code, said) = leash_in(&d, &["run", ".", "--runs", "runs", "--quiet", "yes"]);
+    assert_eq!((code, said.trim()), (0, "1"), "{said}");
+    std::fs::write(d.join("board.json"), "{}").unwrap();
+    let (code, said) = leash_in(&d, &["notes", "."]);
+    assert!(code == 0 && said.contains("seen"), "{said}");
+}

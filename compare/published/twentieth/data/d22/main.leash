@@ -1,0 +1,51 @@
+// WDP-22 Case to environment, pull: each Handle Visa case answers the Immigration Department, whenever it asks.
+use roles { owner, clerk, immigration }
+
+type VisaState { passport: Text, stage: Text, score: Int?, purpose: Text }
+
+api checks {
+  url: "http://127.0.0.1:23160"
+  tool slow_check(seconds: Int) -> Text get "/slow/{seconds}" "A background check that takes its time."
+}
+
+workflow visa(id: Text, passport: Text, purpose: Text, seconds: Int = 1) -> Text {
+  one per id
+  shows VisaState
+  access { run: [owner]  watch: [owner, immigration]  decide: [owner] }
+  show VisaState { passport: passport, stage: "background check", score: none, purpose: purpose }
+  call slow_check(seconds: seconds)
+  show VisaState { passport: passport, stage: "interview", score: none, purpose: purpose }
+  ask clerk -> score: Int { label: "The interview: a mark of 0 to 10"  show: passport }
+  show VisaState { passport: passport, stage: "decision", score: score, purpose: purpose }
+  ask owner -> ok: Bool { label: "Grant the visa?"  show: score }
+  return if ok { "granted" } else { "refused" }
+}
+
+// The door the department asks at: any element of the case, by name, at any time.
+workflow visa_data(id: Text) -> HttpReply {
+  route get "/visas/{id}" as immigration { open: yes  reply: json }
+  access { run: [immigration]  decide: [owner] }
+  let v = visa.status(id)
+  let s = v.shown
+  if v.state == "none" { return HttpReply { status: 404  body: "\{\"error\": \"no such case\"}" } }
+  return HttpReply { status: 200  body: json({ case: id, state: v.state, stage: s?.stage, passport: s?.passport, score: s?.score, purpose: s?.purpose, result: v.result }) }
+}
+
+test "asked while the case waits for its interview" {
+  given visa("V-1") waiting shows VisaState { passport: "X1", stage: "interview", score: none, purpose: "study" }
+  run visa_data(id: "V-1") as immigration
+  expect result.status == 200
+  expect result.body.contains("\"stage\": \"interview\"")
+}
+test "a case nobody has" {
+  run visa_data(id: "V-9") as immigration
+  expect result.status == 404
+}
+test "the case says at each step what it has" {
+  run visa(id: "V-1", passport: "X1", purpose: "study") as owner
+  tool slow_check returns "ok"
+  answer score with provide 8 as clerk
+  answer ok with provide true as owner
+  expect result == "granted"
+  expect event run.shown 3 times
+}

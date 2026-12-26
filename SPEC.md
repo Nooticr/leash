@@ -761,6 +761,10 @@ agent backed from small {               // its own `on fail`: the base's is not 
 - `thinking: none` (also `tool_calls`, `max_tokens`, `max_turns`, `key`,
   `system`, `timeout`, `quiet`, `voice`, `size`, `language`, `serve`) says the agent
   leaves the setting unsaid, whatever its base says of it.
+- `+=` adds to what the base says, where `:` takes its place: `system += "Answer in French."`
+  puts the words after the base's, with a blank line between; `tools += [refund]`,
+  `knows += [policies]` and `can += ["repay"]` add to its lists what is not in them yet.
+  `parameters`, `metadata`, `headers`, `skills` and the [house rules](#house-rules-what-every-task-of-an-agent-must-respect) add up without it.
 - The base's inputs (§2, "What an agent is given") are the new agent's first
   inputs, and the new agent may take more after them:
   `agent poet(effort: Text = "high") from writer { thinking: effort }`.
@@ -910,6 +914,25 @@ the provider's refusal is the failure of the turn, with what it said, and a
 stuck attempt's retry still raises `temperature` by itself on a local model
 as it does without the setting. A setting is the agent's, never a run's: it
 is not given by an input.
+
+**What the provider takes and Leash has no word for** goes in `parameters`, which are sent
+as they are written at the top of each request of the model:
+
+```
+agent care {
+  provider: openai  model: "care-small"
+  parameters: { service_tier: "flex"  presence_penalty: 0.4  logit_bias: { "50256": -100 } }
+  metadata:   { owner: "support"  reviewed: "2026-11-02" }
+}
+```
+
+- Values are written out: texts, numbers, `true` and `false`, lists and blocks of them.
+- For `provider: http` they are part of its `settings`. An agent that is `remote`, and one that hears, speaks or draws, takes none.
+- A setting that has a word of its own is refused there (`temperature`, `max_tokens`, `thinking`, `stop`…), and so is what the
+  engine writes in each request (`messages`, `tool_choice`, `stream`…).
+- The engine does not know what they mean: `leash check` cannot say that one is misspelt. The provider's refusal is the failure of the turn.
+
+`metadata` is for people and other tools: it is sent to nobody, changes nothing in a run, and is shown by `leash doc`. `api`, `tools`, `db` and `handlers` may have it too.
 
 ### Several agents
 
@@ -1702,7 +1725,7 @@ that leaves `most` out sends 5, and one that leaves `topic` out sends none of it
 are then. The default is a value written out, of the input's type, a choice (`which: Which = "last"`) included. A `tool` the
 application answers may have them too.
 
-`tries: 2` in an `api` is how many times the engine sends one call at most while the
+`tries: 2` in an `api`, or in a set of `tools`, is how many times the engine sends one call at most while the
 service is busy or briefly down (§7, *The engine's own retries*): six when nothing is
 said, and `tries: 1` sends it once and hands its failure to the program. What a program
 adds with `retry` comes on top: `tries: 1` under `on fail { retry 2 }` is three requests
@@ -1918,6 +1941,31 @@ In place of `key:`, for a service that is asked with a name and a password.
   of what is written down. Either may be `per tenant`.
 - The compiler refuses them beside `key`, `oauth`, `header` or `query`, and for a server that is started on this machine.
 
+### A certificate of one's own: `tls`
+
+```
+tls bank {
+  hosts: ["api.bank.example", "*.internal.example"]
+  cert: BANK_CERT               // a variable: the certificate itself (PEM), or the path of its file; or a file: "certs/bank.pem"
+  key:  BANK_KEY                // a variable, always
+  ca:   "certs/bank-ca.pem"     // whose word is taken for these hosts, in place of the machine's authorities
+}
+```
+
+A service that lets in only those it knows by their certificate (mutual TLS), or whose own certificate is signed by an authority that
+the machine does not know. What goes to one of the `hosts` is sent that way: the calls of an `api` (gRPC too) and of an MCP server, models and `embeddings`,
+the tokens of an `oauth`, whom a server asks about its callers' tokens, message brokers and a schema registry.
+
+- **`hosts`** are names, without `https://`, path or port. `*.internal.example` is every host below it, at any depth; `*` alone is refused. Of two blocks that hold a host, the one that names it
+  most exactly is used; the same name in two is refused. If every address of the program is written out, a name that none of them is at is refused, with the nearest one.
+- **`cert` and `key`** go together. The certificate is followed by those that vouch for it, if the service wants them. The key is never written in a program, nor is where it is kept. **`ca`** may stand alone. With one, only
+  what it signed is believed at these hosts: the machine's authorities and `SSL_CERT_FILE` hold for the others.
+- A file is looked for beside the `.leash` file that names it, and kept with each version of the program. One that a variable names is read again when it has changed, so a renewed certificate needs no new start.
+- What cannot be read, and a key that is not the certificate's, fail the call, by the name of the block and of the variable, and nothing was sent.
+- `http://` to one of these hosts is refused, by `leash check` where the address is written out and at the call where it is not.
+- `leash doctor` lists the variables. A package's `tls` is for its own calls.
+- **Not there**: pages an agent fetches, `leash fetch`, `leash tools add`, models downloaded from the hub, and the collectors of [traces](#a-run-as-a-trace) go by the machine's authorities, and show nothing.
+
 ### Signing in: `oauth`
 
 ```
@@ -2022,6 +2070,7 @@ api calendar {
     issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"
     client: CALENDAR_ID  secret: CALENDAR_SECRET      // no secret: a public client; client: register: the service names it
     scopes: ["events"]
+    pkce: required                                    // refuses a place that does not say it checks the proof
   }
   tool book(title: Text) -> Text post "/events" once "Puts a meeting in the calendar."
 }
@@ -2048,6 +2097,8 @@ their own browser.
   begun. The question put to an approver names it. `once`, `once by` and `reuse` count for each person apart. `tool.called` says `account`.
 - **Where they sign in.** At the server that serves the run: `GET /connect/{ticket}` is a page that says the program, the person, the reason and the scopes, with a button; it sends the browser to
   the service (OAuth's code flow, PKCE, a `state` tied to that browser), which sends it back to `<the server's address>/connected`: register that address there. They have fifteen minutes from the button on.
+  The proof (PKCE, `S256`) is what makes a code that somebody else caught worthless, where the service checks it. A place whose `issuer` lists what it checks (`code_challenge_methods_supported`) without `S256` is
+  sent nobody: the sign-in is refused, and says so. One that lists nothing is taken at that, unless the block says `pkce: required`. The pages people sign in to (`signed_in`) are held to the same.
   The link lasts as long as the wait. Whoever began the run is given it: `connects: [{to, for, why, url, until}]` in what an endpoint answers, a card on its page, the state `auth-required` over
   A2A (`message` with the link), `connects` over MCP, a `CUSTOM` event `connect` over AG-UI. The operator reads it in `GET /runs/{id}`, and makes one for no run with
   `POST /accounts/{set}` `{"for", "minutes"?}` (an hour when unsaid, a week at most, good for one sign-in). On a page where people sign in (`page: yes` with `signed_in`), it
@@ -2161,14 +2212,14 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
   input as the message. A stream that does not end is over at the tool's `timeout`, and fails; `quiet: 30s` ends one that went still.
 - **It acts**, as a `post` does, unless it is marked `reads`: the file cannot be relied on to say. `tools add` marks one that says `idempotency_level = NO_SIDE_EFFECTS`, or that a gateway asks by a `get` (`google.api.http`).
 - **The address** is `https://` with a host and its port, and no path; `http://` for a service without TLS, which is given no key unless it is on this machine or its network. A proxy
-  the machine names is gone through (`CONNECT`). The certificates are the system's, or those of `SSL_CERT_FILE`.
+  the machine names is gone through (`CONNECT`). The certificates are the system's, or those of `SSL_CERT_FILE`, or of a [`tls` block](#a-certificate-of-ones-own-tls).
 - **Beside the message** goes what a header is elsewhere: the key (`authorization: Bearer …`), `headers`, an input `as header "x-region"`, and the key of a call that is `once` as `idempotency-key`. The time a call may take is told to
   the service (`grpc-timeout`), and one that nobody waits for any more (the other way of a `race` won, the run was cancelled) is called off there.
 - **A call that failed** is read as the HTTP status that says the same: `NOT_FOUND` 404 (none, for a tool that may give none), `INVALID_ARGUMENT`, `FAILED_PRECONDITION` and `OUT_OF_RANGE` 400, `UNAUTHENTICATED` 401, `PERMISSION_DENIED` 403,
   `ALREADY_EXISTS` and `ABORTED` 409, `RESOURCE_EXHAUSTED` 429, `UNIMPLEMENTED` 501, `UNAVAILABLE` 503, `DEADLINE_EXCEEDED` 504, the others 500: `on fail quota`, `failure_status` and `fails 409 as ok` hold for it. `failure_code` is the
   service's own name for what happened where it gives one (`google.rpc.ErrorInfo`), else the status's; `fails "OUT_OF_STOCK" as ok` reads either, and the message. It is asked again after `UNAVAILABLE` and `RESOURCE_EXHAUSTED`, after as long as it says (`google.rpc.RetryInfo`), and once
   the connection was lost, as any tool is.
-- **What is not there**: a program is no gRPC server (its workflows are asked over HTTP, MCP and A2A); a client's own certificate; the service's own list of its calls (`grpc.reflection`) in place of the file; an answer read as it comes.
+- **What is not there**: a program is no gRPC server (its workflows are asked over HTTP, MCP and A2A); the service's own list of its calls (`grpc.reflection`) in place of the file; an answer read as it comes.
 
 ### An agent as a service: `a2a`
 
@@ -2405,11 +2456,11 @@ by whoever runs the program, requests are not signed (a shop that asks for HTTP
 Message Signatures refuses them), and the token that pays comes from a wallet
 the program names. `examples/shop-checkout` is a whole purchase.
 
-### A database, read only: `db`
+### A database: `db`
 
 A `db` is a set of tools each of which is one query on a database the program
-names. Postgres, MySQL (and MariaDB) and SQLite are read; which one is said by
-the connection string.
+names: Postgres, MySQL (and MariaDB) or SQLite, as the connection string says.
+A query reads, unless its tool says that it is done `once` or that it `acts`.
 
 ```
 type Sale { name: Text  units: Int  active: Bool }
@@ -2433,8 +2484,10 @@ the SQL.
 
 - **Its inputs are bound, never spliced.** `{min}` is a parameter of the
   statement, sent apart from its text, so a value cannot change what the query
-  says. An input is a `Text`, an `Int`, a `Bool`, a `Url` or one of a type's
-  choices, or one of these optional (`null` when not given). Each input is in
+  says. An input is a `Text`, an `Int`, a `Number`, a `Bool`, a `Url` or one of a type's
+  choices, or one of these optional (`null` when not given); a list, a map, a
+  record or a `Json` goes in as its JSON, for the database's own functions to
+  open (`json_each({lines})`, `jsonb_to_recordset({lines})`, `json_table`). Each input is in
   the query, and the query names no `{x}` that is not an input. Braces inside
   a quoted text, a quoted name or a comment are the query's own. On Postgres a
   value goes in as the type of what it meets (`owner = {tenant}` where `owner`
@@ -2449,7 +2502,7 @@ the SQL.
   a quoted name does not count. The check sees that the query names the
   tenant, not what it does with it: `where {tenant} is not null` keeps no row
   to anyone, and that is the program's to get right.
-- **It only reads.** `leash check` refuses a query that is more than one
+- **It only reads**, where the tool says nothing else. `leash check` refuses a query that is more than one
   statement, that does not begin with `select`, `with` or `values`, that says
   a word only a write holds (`insert`, `update`, `delete`, `merge`, `create`,
   `alter`, `drop`, `truncate`, `grant`, `revoke`, `into`, `outfile`,
@@ -2476,7 +2529,56 @@ the SQL.
   do another way (an extension that opens its own connection, a file written
   by a user allowed to write files): **give a `db` a user that can only read**
   (`grant select`, no `FILE` on MySQL), and the rest is a second wall, not
-  the first. A tool of a `db` is neither `once` nor `acts`.
+  the first. A `db` whose tools change rows is best one of its own, with a user
+  that may change those tables and no others.
+- **A tool that changes rows says so before its `sql`**: `once`, `once by
+  <input>` or `acts`, with the meaning they have in any contract (above).
+
+  ```
+  db books {
+    url: BOOKS_DB
+    kind: postgres
+    tool add(name: Text) -> Account once
+      sql "insert into accounts (workspace_id, name) values ({tenant}, {name}) returning id, name"
+      "Opens an account."
+    tool pay(ref: Text, amount: Int) -> Int once by ref
+      sql "insert into payments (workspace_id, ref, amount) values ({tenant}, {ref}, {amount})"
+      "Writes a payment down."
+    tool credit(id: Int, by: Number) -> Int acts
+      sql "update accounts set credit = credit + {by} where workspace_id = {tenant} and id = {id}"
+      "Adds to what an account has."
+  }
+  ```
+
+  Its query is one statement that begins with `insert`, `update` or `delete`.
+  It changes rows and nothing else: a word that changes a table, a right or a
+  file (`create`, `alter`, `drop`, `truncate`, `grant`, `merge`, `outfile`, ...) is
+  refused, and so are the functions that act another way. An `update` or a `delete` has
+  a `where` of its own, outside every bracket (`where true` says all of them on
+  purpose). The rule on `{tenant}` is the same.
+- **What a change answers.** With `returning` at its end, the rows it says, as
+  a query that reads does. Without, `-> Int`: how many rows were changed (MySQL
+  counts those whose values became others). An answer that is not of the
+  output's type changes nothing: `-> Account` on an `update` that meets no row,
+  or two, fails, and the rows are as they were. MySQL has no `returning`
+  (MariaDB has).
+- **Done once, for certain.** For a tool that is `once`, the change and the
+  word that it was made are written in one transaction, in a table of that
+  database, `leash_once`: both are there, or neither. A process that dies
+  between the change and its journal, a call asked again under the same key, or
+  two machines that go on with the same run at once change the rows one time,
+  and the later is given the first's answer. (`once by ref` holds across runs, by the
+  board, as elsewhere; `leash once ... clear` lets a value be done again, under
+  a new key.) A tool that only `acts` has no such word: tried again, it is done
+  again. The table is made at the first such call. Where the database's user may
+  not make one, the call fails, changes nothing, and gives the statement for
+  somebody who may:
+  `leash_once (id, tool, answer, at)`. Leash never empties it. Rows older than
+  any run that could still go on may be deleted
+  (`delete from leash_once where at < ...`).
+- A change is under the policy as any call is (`approve tool_call books.pay by
+  owner`), can be put right by an `undo`, and is scripted by a test: no test
+  opens a database.
 - **What it answers is its output.** `-> List<T>` is the rows; `-> T` one row
   (none or more is a failure), `-> T?` one row or none. A row is a record when
   `T` is a record type, its columns named as its fields; it is one value when
@@ -2508,8 +2610,8 @@ the SQL.
   the string (or `PGSSLROOTCERT`). MySQL is reached over TLS when the string
   asks: `ssl=true`, or `root_cert_path=/path/ca.pem` for its own authority.
 
-A `db` reads. What changes the application's data goes through the
-application's own tools, where its rules are.
+One tool is one statement. What changes several tables together, or has rules
+that live in the application, goes through the application's own tools.
 
 A workflow of the program can be a tool too: named by its path in a task's
 `tools:`, it is offered to the agent under its own name, with its inputs for
@@ -5154,6 +5256,12 @@ task reply -> answer: Text {
   handoffs: [billing, tech] up to 4
   ensure answer.words <= 80
 }
+task sort -> answer: Text {
+  by: triage
+  goal: "{question}"
+  handoffs: [triage -> [billing, tech], tech -> billing] up to 4
+  ensure answer.words <= 80
+}
 task agree -> slogan: Text {
   by: editor
   goal: "A slogan for {product}"
@@ -5170,6 +5278,11 @@ task settle -> bank: Text {
 **`handoffs`.** The agent that has the task may give it to another of the group: those named, and the task's own agent. It does so with `hand_over(to, why)`, a tool the engine offers while the
 task may still change hands. What else that turn called is done first. The other goes on in the same conversation, with its own `system`, its own [tools and knowledge](#what-an-agent-brings-tools-knows) beside the task's, and
 none of the first one's. It reads the task, the words each agent wrote, under its name, and what each called, with the answers. Whoever has the task at the end hands in the result, held to every `ensure`.
+
+*Who may hand it to whom* is said with arrows. `[triage -> [billing, tech], tech -> billing]`: `triage` may hand it to either, `tech` to `billing` alone, and `billing` to nobody, so it finishes the task. As soon as
+one arrow is there, only what is written is possible; back to the first is an arrow too (`billing -> triage`). A name without one, in the same list, is one to whom whoever has the task may hand it.
+`hand_over` offers each agent those it may name, and is not offered to one that has none. An agent that took the place of the first by `escalate to` has the first one's arrows. Refused by `leash check`: an arrow from
+an agent to itself, one written twice, and an agent the task can never come to.
 
 **`speakers`.** The task's agent leads. It gives the floor to one of those named, with what it wants of them; that one reads the goal, what the task `reads:` and all that was said, may use the tools it brings itself,
 and answers in words, which are held to nothing. Then it is the leader's turn again. Only the leader hands in, and only it has the task's own tools. One has the floor at a time: a leader that names two in one turn gives it to the first, and reads who was not asked as its turn comes again.
@@ -6002,7 +6115,9 @@ each key), `.group_by(x => key)` (`List<(K, List<T>)>`, in the order keys come)
 and `.partition(x => …)` (`(kept, left)`: `let (paid, open) = xs.partition(…)`);
 and without a function: `.enumerate` (`List<(Int, T)>`, counted from 1, as
 lists are: `for (i, f) in files.enumerate`), `.zip(other)` (pairs, as long as the
-shorter), `.flatten` (a list of lists made one) and `.chunks(n)`; `.windows(n)`
+shorter), `.flatten` (a list of lists made one), `.chunks(n)` and
+`.chunks_by_bytes(n)` (lists that are each at most `n` bytes as JSON, for a service that takes no
+more in one request; an item larger than that stands alone); `.windows(n)`
 (every run of `n` items side by side), `.slice(from, n)` (from 1),
 `.take_last(n)` (the last `n`, in order); as sets, as
 Python's are: `.intersect(other)` and `.union(other)` (each item once, in the
@@ -6058,7 +6173,8 @@ if it cannot be. `(?i)` in front leaves capitals aside.
 `.first_chars(n)`, `.last_chars(n)`, `.pad_start(width, "0")` and
 `.pad_end(width, " ")` (one character to fill with), `.shortened(n)` (at most
 `n` characters, ending in `…` when cut), `.capitalized`, `.line_count`;
-`.sha256` (hexadecimal, of its UTF-8 bytes), `.to_base64` and `.from_base64`
+`.sha256`, `.sha384`, `.sha512`, `.sha1` and `.md5` (hexadecimal, of its UTF-8 bytes; the last two
+for a service that asks for them, and never to tell whether a text was changed), `.to_base64` and `.from_base64`
 (`Text?`: none when it is not base64 of UTF-8 text), `.url_encoded` and
 `.url_decoded` (`Text?`).
 
@@ -7008,10 +7124,17 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
 - **A breaker**, when the loop asks for one, tells an item's failure from
   one every item will meet (a service that is down, a key revoked): `trip 5`
   after `isolated as lost` (after `with kind` when it has one) takes five
-  items failing in a row for the loop's, not theirs; `trip 40%` takes that
-  share of the items that have ended, read once five have, whether the fifth failed or passed. No item after is
+  items failing in a row for the loop's, not theirs; `trip 5 in all` takes
+  five failures wherever they stand; `trip 40%` takes that
+  share of the items that have ended, read once five have, whether the fifth failed or passed;
+  `trip 10% of all` takes that share of all the items the list holds, as soon as so many have failed. Joined by `or`
+  (`trip 5 or 10% of all`), each once, the first of them that comes stops the loop. The number may be a
+  value of the run, worked out as the loop begins: a name, a field, or a sum in
+  brackets (`trip most in all`, `trip (n / 4) or limits.share%`). A count is 1
+  or more, a share more than 0 and no more than 100: anything else fails the
+  loop before its first item (`expression`). No item after is
   begun, `loop.tripped` is written (how many ended, failed and in a row, the
-  rule, the last reason), and the run fails, saying the loop, the rule, how
+  rule, the last reason), and the run fails with the code `tripped`, saying the loop, the rule, how
   many items were not begun and what the last failure said: `for p in
   prospects parallel 4 isolated as lost trip 5 { … }`. An item that passes
   starts the count in a row again. A loop that says nothing (or `trip
@@ -7028,8 +7151,8 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   and two failures on either side of it are not two in a row. (Once answered, the item is
   counted with what it gave; a loop that tripped failed its run, so no
   answer changes a trip.) With a breaker, no item is begun more than the
-  loop's width plus its count (`parallel 4 … trip 5`: nine; for a share,
-  width plus five) past the first item not counted yet, so a slow item at
+  loop's width plus its count (`parallel 4 … trip 5`: nine; for a share of those that ended,
+  width plus five; of several, the one that asks for the fewest) past the first item not counted yet, so a slow item at
   the front does not let the list be paid for before the count reaches
   it. The items under way when it trips end, and are not counted: what
   `loop.tripped` says (how many ended, how many in a row) is the count at
@@ -7341,7 +7464,7 @@ program tells one from another without reading a reason. The kinds are as in §7
 |---|---|
 | `wrong_type` | a value is not of the type it has to be: an answer of a tool or a model, an input, a result, what `T.from_json(…)` was given |
 | `ensure_failed` | an `ensure` does not hold |
-| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list |
+| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list, a value that a setting does not take (`parallel n`, `within d`, `wait until t`) |
 | `timed_out` | a `within` ran out, or the `timeout` of a question, a `wait until` or a `hold`; or a service did not answer in time |
 | `went_quiet` | nothing came for as long as `quiet` allows |
 | `unreachable` | nobody listens at the address, its host is not found, or the service is left alone for now (`rest`) |
@@ -7351,6 +7474,7 @@ program tells one from another without reading a reason. The kinds are as in §7
 | `rejected` | a person said no, to a question or to a call |
 | `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
 | `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
+| `tripped` | so many items of a loop failed that its `trip` stopped it |
 
 A service that answered has the last word: an HTTP 504 has its `status`, and the code its body gives or none. What the engine cannot name has no code.
 
@@ -11432,6 +11556,10 @@ another: two `Int` values, worked out if need be (`random(1, xs.len)`). It is on
 the workflow, which says so. In a test it is the same each time the test is played, and `given n = 4`
 says what it is; a number the step could not draw fails the test. `let who = random(team)` draws one of a list, each as likely as another.
 
+With `seed: x`, an `Int` or a `Text`, it is no chance: `random(1, 100, seed: customer)` and `random(team, seed: order.id)` give the same for the same
+seed and the same bounds (or a list as long), in every run, in a test and on another machine. So a customer stays in the group they were put in: `let arm = random(1, 10, seed: "autumn/{customer}")`, where the first word keeps
+one draw apart from the next. Whoever knows the seed knows what comes: it decides nothing that must not be guessed.
+
 `let who = in_turn(team)` gives the one of a list whose last turn is longest ago, over all the runs of the program: one that has had none first, in
 the order of the list. The turns are kept on the board, for each such step of the program and each tenant, and what was given is on the journal
 (`turn.given`), so a run killed and played again gives nobody a second turn. The items are texts, numbers, agents or a type of a few texts. Both
@@ -14921,7 +15049,7 @@ The same block with a broker's address. The program speaks to it itself, with no
   NATS subject that no stream keeps is heard only while the server runs, and a server says so. A queue of SQS or of AMQP 1.0 is shared by all who hear it, with no `group`. What comes belongs to the default tenant.
 - *What is in it is a stranger's*, as with a webhook, and so is its id.
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
-  clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`.
+  clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`, or for that broker alone in a [`tls` block](#a-certificate-of-ones-own-tls), which shows it a certificate too.
   Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), which signs each request and is not sent; the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
   `Authorization: Bearer`, or in the header that `header:` names. A WebSocket may also be signed in to with `oauth` or `basic`, as [over HTTP](#where-signals-go-besides-events), each time a connection is made; the other brokers take a `key` alone.
 - *`subscribe:`* is what is said to a WebSocket as each connection begins, one text or a list of them, as it stands: `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""`.

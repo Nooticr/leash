@@ -44,7 +44,8 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 47] = [
+const TOP: [&str; 48] = [
+    "tls",
     "workflow",
     "task",
     "agent",
@@ -110,7 +111,7 @@ const TESTS: [&str; 15] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 41] = [
+const AGENT: [&str; 43] = [
     "can",
     "provider",
     "model",
@@ -138,6 +139,8 @@ const AGENT: [&str; 41] = [
     "top_p",
     "stop",
     "seed",
+    "parameters",
+    "metadata",
     "rules",
     "ensure",
     "forbid",

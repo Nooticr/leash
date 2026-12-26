@@ -1,0 +1,61 @@
+// WDP-29 Copy in / copy out: Review Witness Statements copies the records in when it begins, and what it changed back when it is done.
+use roles { owner, clerk }
+agent reviewer { provider: openai  url: "http://127.0.0.1:23161/v1"  model: "m"  key: R2_KEY }
+
+type Case { id: Text, statements: List<Text>, reviewed: Int }
+type Review { statements: List<Text> }
+
+// (1) What the program itself keeps: a task says what it copies in and what goes back, and the engine does both.
+memory cases: Case by id { keep 365d }
+
+workflow review(id: Text) -> Int {
+  agent: reviewer
+  on fail { notify owner "the statements of {id} are as they were"  abort }
+  task go_over -> r: Review {
+    goal: "Go over the witness statements of {id}: correct the spelling, and leave out the ones said twice. {cases.statements.join(" / ")}"
+    reads:     [cases(id)]
+    remembers: cases(id) { statements  reviewed: cases.reviewed + 1 }
+    ensure r.statements.len >= 1 && r.statements.len <= cases.statements.len  else "no statement is made up"
+  }
+  return r.statements.len
+}
+
+test "copied in as it begins, copied back when it is done" {
+  given cases("c1") = Case { id: "c1", statements: ["I saw hm", "I saw hm"], reviewed: 0 }
+  run review(id: "c1") as owner
+  task go_over returns Review { statements: ["I saw him"] }
+  expect cases.first.statements == ["I saw him"]
+  expect cases.first.reviewed == 1
+}
+test "a review that is not taken copies nothing back" {
+  given cases("c1") = Case { id: "c1", statements: ["I saw hm"], reviewed: 0 }
+  run review(id: "c1") as owner
+  task go_over returns Review { statements: ["a", "b"] }
+  expect failed "no statement is made up"
+  expect cases.first.statements == ["I saw hm"]
+}
+
+// (2) The same for a person's task, over files of another program: no construct copies in or out, each is a step.
+use tools { read_file, write_file }
+workflow review_by_hand(file: Text) -> Text {
+  call read_file(path: file) -> mine: Text                       // in
+  ask clerk -> after: Text { label: "Go over the statements"  show: mine }
+  call read_file(path: file) -> now: Text                        // was it changed meanwhile? by the program's own check
+  if now != mine { fail "{file} was changed by somebody else" }
+  call write_file(path: file, text: after)                       // out
+  return after
+}
+test "in at the start, out at the end" {
+  run review_by_hand(file: "case.txt") as owner
+  tool read_file returns "I saw hm"
+  tool write_file returns "written"
+  answer after with provide "I saw him" as clerk
+  expect called write_file(path: "case.txt", text: "I saw him") 1 times
+}
+test "changed meanwhile" {
+  run review_by_hand(file: "case.txt") as owner
+  tool read_file returns "I saw hm" then returns "I saw her"
+  answer after with provide "I saw him" as clerk
+  expect failed "somebody else"
+  expect !called write_file
+}

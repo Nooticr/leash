@@ -180,7 +180,7 @@ punctuation."
   "Words that declare something run: a function name follows.")
 
 (defconst leash--structure-words
-  '("agent" "tools" "api" "handlers" "skill" "package" "workspace" "lock" "type" "enum" "trait"
+  '("agent" "tools" "api" "handlers" "tls" "skill" "package" "workspace" "lock" "type" "enum" "trait"
     "signal")
   "Words that declare something of a kind: a type name follows.")
 

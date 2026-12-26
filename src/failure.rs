@@ -261,8 +261,9 @@ pub const DECLINED: &str = "model_declined";
 pub const REJECTED: &str = "rejected";
 pub const NOT_ALLOWED: &str = "not_allowed";
 pub const LIMIT_REACHED: &str = "limit_reached";
+pub const TRIPPED: &str = "tripped";
 
-pub const CODES: [&str; 12] = [
+pub const CODES: [&str; 13] = [
     WRONG_TYPE,
     ENSURE_FAILED,
     EXPRESSION,
@@ -275,6 +276,7 @@ pub const CODES: [&str; 12] = [
     REJECTED,
     NOT_ALLOWED,
     LIMIT_REACHED,
+    TRIPPED,
 ];
 
 /// The word of the engine's that this is, if it is one.

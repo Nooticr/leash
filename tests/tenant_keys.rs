@@ -527,14 +527,14 @@ api shop {{
   key: THEIR_TOKEN per tenant
   tool who(n: Int) -> Text reads get "/who" "Who."
 }}
-workflow main() -> Text {{
+workflow main(note: Text) -> Text {{
   parallel {{
     call who(n: 1) -> a: Text
     call who(n: 2) -> b: Text
   }}
   for n in [3, 4] parallel 2 {{ call who(n: n) -> c: Text  say c }}
   ask owner -> ok: Approval {{ label: "Go on?" }}
-  return "{{a}} {{b}}"
+  return "{{a}} {{b}} {{note}}"
 }}
 "#
     );
@@ -548,7 +548,7 @@ workflow main() -> Text {{
         String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
     };
     let at = ["--tenant", "acme", "--runs", "runs", "--journal", "r.jsonl"];
-    let begun = leash(&[&["run", "."], &at[..]].concat());
+    let begun = leash(&[&["run", ".", "note=it is acme-key-12345"], &at[..]].concat());
     assert!(begun.contains("waiting for a human"), "{begun}");
     let path = d.join("runs/tenants/acme/r.jsonl");
     let kept = || std::fs::read_to_string(&path).unwrap();
@@ -574,7 +574,11 @@ workflow main() -> Text {{
     let ended = leash(&[&["run", "."], &at[..]].concat());
     assert!(ended.contains("-- done"), "{ended}");
     assert!(!ended.contains("shared-key-1"), "{ended}");
-    assert_eq!(ended.matches("acme-key-12345").count(), 2, "{ended}");
+    // What the service said back of it was never the run's; what was given
+    // to the run is, as it was.
+    let result = ended.rsplit("-- done").next().unwrap();
+    assert_eq!(result.matches("[secret:THEIR_TOKEN]").count(), 2, "{ended}");
+    assert_eq!(result.matches("it is acme-key-12345").count(), 1, "{ended}");
     assert!(!kept().contains("acme-key-12345"), "{}", kept());
     let _ = std::fs::remove_dir_all(d);
 }

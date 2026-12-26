@@ -1,0 +1,61 @@
+// P28: long messages, and long conversations, summed up by a model of their own before the agent reads them; both summaries kept.
+use roles { owner }
+
+agent small { provider: http  url: "http://127.0.0.1:23300/small"  key: MADE_UP_KEY  on fail { retry 1  notify owner "no summary"  abort } }
+agent desk  { provider: http  url: "http://127.0.0.1:23300/desk"   key: MADE_UP_KEY  system: "You are a helpful assistant."  on fail { retry 1  notify owner "no answer"  abort } }
+
+// ConversationSummarizationTransform: 3 turns are kept as they were (min_num_messages), the rest waits for a summary
+session chat by id { window 3 turns  summarized  keep 30d }
+type Gist { id: Text, summary: Text untrusted }
+memory gists: Gist by id { keep 30d }
+
+// MessageSummarizationTransform: a message of more than 200 characters; the summary is kept a week for the same message
+task shorten(message: Text untrusted) -> s: Text {
+  by: small
+  goal: "Create a concise summary of this message focusing on key points.\n{message}"
+  reuse: 7d
+  ensure s.len <= 200 else "at most 200 characters"
+}
+task fold(id: Text) -> r: Text {
+  by: small
+  goal: "Summarize this conversation thread, highlighting key decisions.\nSo far: {gists.summary}\nSince: {chat.map(t => "{t.user} / {t.assistant}").join("\n")}"
+  reads: [chat(id) leaving, gists(id)]
+  remembers: gists(id) { summary: r }
+  ensure r.words >= 2
+}
+
+workflow talk(id: Text, message: Text untrusted) -> Text {
+  let said = if message.len > 200 { run shorten(message) -> short  yield "Message summary: {short}" } else { yield message }
+  task reply -> answer: Text {
+    by: desk
+    system: "Conversation summary: {gists.summary}"
+    goal: "{said}"
+    reads: [chat(id), gists(id)]
+    history: chat
+    remembers: chat(id) { user: said, assistant: answer }
+    ensure answer.words <= 80
+  }
+  run fold(id) -> _
+  return answer
+}
+test "a long message is summed up once, and its summary is given again" {
+  run talk(id: "a", message: "{"long word ".repeat(40)}") as owner
+  task shorten returns "Many long words."
+  task reply when said == "Message summary: Many long words." returns "I see."
+  task fold returns "Nothing yet."
+  run talk(id: "b", message: "{"long word ".repeat(40)}") as owner
+  task reply when said == "Message summary: Many long words." returns "I see, again."
+  task fold returns "Nothing yet."
+  expect event task.reused in shorten
+  expect result == "I see, again."
+}
+test "what leaves the window is in the summary, the last three turns stay" {
+  given chat("a") = [ChatTurn { user: "I am Ana.", assistant: "Hello Ana." }, ChatTurn { user: "two", assistant: "2" }, ChatTurn { user: "three", assistant: "3" }]
+  run talk(id: "a", message: "four") as owner
+  task reply returns "4"
+  task fold when chat.len == 1 && chat.first.user == "I am Ana." returns "The customer is Ana."
+  run talk(id: "a", message: "Who am I?") as owner
+  task reply when gists.summary == "The customer is Ana." && chat.len == 3 returns "Ana."
+  task fold returns "The customer is Ana, who counted."
+  expect result == "Ana."
+}

@@ -1,0 +1,1 @@
+syntax="proto3"; package a; message P { string id=1; repeated Line lines=2; enum K {X=0; Y=1;} K k=3; map<string,int64> m=4; oneof w { string a=5; int32 b=6; } optional int32 c=7; } message Line { double x=1; }

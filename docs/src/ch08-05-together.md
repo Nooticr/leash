@@ -127,6 +127,45 @@ ok    a question the front desk can answer stays there  (9 events)
 In a test, `hands over to billing "..."` is what an agent does, as `calls` and
 `returns` are. What stands after `then` is done by `billing`.
 
+### Who may hand it to whom
+
+As it is written above, whoever has the task may give it to any of the others. Often the way is known: the front desk sorts, the technician may find that it is
+a question of money, and nobody goes back. Say it with arrows:
+
+*Listing 8-26k: billing is where it ends*
+
+```leash
+use roles { owner }
+
+agent triage  { provider: anthropic  model: "claude-haiku-5-5"  can: ["opening hours"] }
+agent tech    { provider: anthropic  model: "claude-haiku-5-5"  can: ["services that are down"] }
+agent billing { provider: anthropic  model: "claude-haiku-5-5"  can: ["invoices"] }
+
+workflow help(question: Text) -> Text {
+  task reply -> answer: Text {
+    by: triage
+    goal: "Answer: {question}"
+    handoffs: [triage -> [tech, billing], tech -> billing] up to 4
+    ensure answer.words <= 80
+  }
+  return answer
+}
+
+test "a fault that was an unpaid invoice" {
+  run help(question: "My site is down") as owner
+  task reply
+    hands over to tech "a service is down"
+    then hands over to billing "it was stopped: invoice 7 is not paid"
+    then returns "Pay invoice 7, and it is back within the hour."
+  expect result.contains("invoice 7")
+}
+```
+
+`triage` may hand it to either, `tech` to `billing` alone, and `billing` to nobody: it is not offered `hand_over` at all, and finishes the task. The way back to the first is an arrow too, `billing -> triage`. As soon as there is one arrow, only what is written is
+possible. A name without an arrow in the same list, `[triage -> tech, manager]`, is an agent to whom whoever has the task may hand it.
+
+`leash check` refuses an arrow from an agent to itself, and an agent the task can never come to. A test that sends the task where no arrow goes fails.
+
 ### What the next agent reads
 
 `leash explain . --test refund` shows what each agent is sent. This is `billing`:
@@ -448,7 +487,8 @@ before it, so the text a model is sent grows with every turn.
 An agent may bring `tools` and `knows` of its own to every task it does. With
 `handoffs`, whoever has a task may give it to another agent, who goes on in the
 same conversation. With `speakers`, one agent leads and the others say their words; a role
-among them, or after `led by`, is a person. Both
+among them, or after `led by`, is a person. Arrows, `[triage -> tech, tech -> billing]`, say
+who may hand the task to whom. Both
 end after a number of turns the program names, are held to the same `ensure`s, and are
 played in a test with `hands over to` and `says`.
 

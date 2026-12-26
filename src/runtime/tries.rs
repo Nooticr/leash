@@ -380,6 +380,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 out.insert(k.into(), said);
             }
         }
+        // A loop that its breaker stopped: what the last item met is beside it.
+        let tripped = self.journal.with(|j| {
+            let mut all = j.of_kind("loop.tripped").rev();
+            all.any(|e| ends(e, "reason"))
+        });
+        if tripped {
+            out.insert("code".into(), json!(failure::TRIPPED));
+        }
         super::began::told(began, given, &mut out);
         Value::Object(out)
     }

@@ -698,7 +698,11 @@ which `later` lets it go by. The lines of a scripted task go on from one go of a
 `wait for signal a and b`, `client:` or `backoff n * 1s`, a `within` on a whole workflow, the headers of an MCP server in an `api`, a schema at an address, and a name read outside the `try` it was made in are each answered with what to write.
 
 **What the nineteenth readers met.** Five more rated all 39 things of the Open Workflow Specification, and the 14 patterns that were still called partly met. Of the 39, 29 in full, 10 in part, and none that Leash lacks; of the 14, 7 and 7
-([their words and programs](compare/published/README.md#the-nineteenth-the-whole-specification-once-more)). Most of what the ten and the seven lacked is above; nobody outside has rated it since.
+([their words and programs](compare/published/README.md#the-nineteenth-the-whole-specification-once-more)). Most of what the ten and the seven lacked is above; the next round rated it.
+
+**What the twentieth readers met.** Five more. Of what had been partly met, 11 of 18 things are whole now: of the 39 things of the Open Workflow Specification 36 in full and 3 in part, and of the 152 patterns of the Workflow Patterns Initiative 149 and 3. Eleven
+that had been whole, drawn at random, were whole to them too. Two languages were rated for the first time: of the Amazon States Language 26 things in full and 5 in part, of the Open Agent Specification 15 and 20. None is missing altogether
+([their words and programs](compare/published/README.md#the-twentieth-what-was-not-whole-and-two-more-languages)). Some of what they lacked is above; nobody outside has rated it since.
 
 **What the eighteenth readers met.** Five more rated 53 things: 41 that the seventeenth had not called whole, and 12 that they had. 20 in full, 31 in part, and 2 not at all, gRPC and AsyncAPI
 ([their words and programs](compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was)). Two of the twelve were not whole to them. Most of what is above came of it; nobody outside has rated it since.
@@ -2142,6 +2146,30 @@ before: no check, value or instruction is left out.
 - *A remote agent whose `timeout:` is over* fails as `transient`*, as the reference said: it was `other`, so an `on fail transient` never saw it.
 - *A `default` in a JSON Schema* is told of by `leash analyze`: nothing fills it in, and a field left out is `none`.
 - *Messages.* A `label:` that is a value or holds one is answered with `show:`; a refused `access` names the workflow to change; an `events` address of a broker there is not lists those there are; `break` in a named branch, a `.proto` written in a program, a signal read by its own name in a `where`, an answer over HTTP with the wrong name, and a negative time each say what to write.
+
+- *Two runs whose person's token had run out at the same moment*: the second to be refused gave up with HTTP 401, where it should have waited for the new one. (Not in 2.8.0, which has no such accounts.)
+
+**A program shows its own certificate: `tls bank { hosts: ["api.bank.example"]  cert: BANK_CERT  key: BANK_KEY }`.** ([A service that wants a certificate](docs/src/ch08-01-declaring.md#a-service-that-wants-a-certificate-tls))
+Many banks and public services let in only who shows one (mutual TLS). `ca:` says whose word is taken for these hosts, in place of the machine's authorities. It holds for all that goes there: the calls of an `api`, gRPC, a tool server, a model, a broker, the
+request for a token. A renewed file is read with no new start, a private key is never written in a program, and `http://` to such a host is refused.
+
+**Who may hand a task to whom: `handoffs: [triage -> [billing, tech], tech -> billing]`.** ([Who may hand it to whom](docs/src/ch08-05-together.md#who-may-hand-it-to-whom)) Until now, whoever had the task could give it to any of the others.
+
+**An agent says what its provider takes and Leash has no word for: `parameters: { service_tier: "flex" }`.** ([Settings](docs/src/ch05-01-declaring.md#settings)) `metadata: { owner: "support" }`, on an agent or a set of tools, is for people. A variant adds to
+what its base says with `system += "Answer in French."` and `tools += [refund]`; `knows` and `can` take it too.
+
+**A draw that is the same each time: `random(1, 100, seed: customer)`.** ([A number drawn](docs/src/ch12-04-locks.md#a-number-drawn-randoma-b-and-the-runs-own-name-run_id)) So a customer stays in the group they were put in.
+
+**A `db` can change rows, once for certain: `tool add(name: Text) -> User once sql "insert ... returning id, name" "Adds a user."`** ([A change, made once](docs/src/ch08-08-databases.md#a-change-made-once)) The row and the word that it was
+written go into the database in one transaction, so a run that is taken up after a crash, or on two machines at once, writes it one time. `acts` is for a change that may be made again. A tool that says neither still only reads.
+Tried on SQLite, Postgres, MySQL and MariaDB. Lists and records go into a query as their JSON.
+
+**A loop stops at so many failures in all: `trip 5 in all`, `trip 10% of all`, `trip most or share%`.** ([Several items at once](docs/src/ch03-05-control-flow.md#several-items-at-once)) Until now it counted failures in a row, or a share of those that ended, and
+took no number of the run. The failure has the code `tripped`.
+
+**Smaller things from the same round.** A value that a setting does not take (`parallel 0`, `within -3s`, `wait until "soon"`, worked out in the run) fails with the code `expression`, so an `on fail when` can catch it. `rows.chunks_by_bytes(500000)` cuts a list
+by how large it is sent. `leash fmt` keeps the `sql`, `get` or `post` of a tool under the tool, and `leash once`, `notes`, `memory` and the like find what a plain `leash run` kept in this folder. `tries: 1` in a set of `tools` sends a call once, as in an `api`. A text has `.sha384`, `.sha512`, and `.sha1` and `.md5` for services that ask for them. `pkce: required` in a person's sign-in refuses a place that does not say it checks the
+proof; one that says it does not is always refused. A test that sends a task to an agent it cannot go to there now fails, where the refused step was passed over.
 
 **How good an answer is, as a number, and as a judge sees it.** A `score` of an `eval` may be a number: `score "short": result.words at most 20` says what it comes to on average, how far it goes, and which runs are past it.
 A second `run` in an eval plays another workflow on each run that ended done, and the scores read what it says: `run graded(answer: result, want: case.want) -> close`, `score "close": close at least 0.8`. So a model may judge, or three of them, or one

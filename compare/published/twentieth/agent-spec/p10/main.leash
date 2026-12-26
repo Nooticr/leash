@@ -1,0 +1,66 @@
+use roles { owner, app }
+use tools { word_count }
+
+type Reading { temperature: Number   /// in degrees
+  unit: Text }
+type Asked { name: Text  place: Text }
+
+agent m { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY }
+
+/// A tool of the machine (run by the engine).
+tools box { allow: [expr]  reads: [expr] }
+
+/// A remote one, that needs a yes before it is used.
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text) -> Text once post "/refunds" "Gives an order's money back."
+}
+policy { approve tool_call shop.refund by owner, refused skip "not this time" }
+
+/// Reads the sensor of the user's own device. The caller of the run does it and gives the answer back.
+workflow read_sensor(place: Text) -> Reading {
+  access { run: [app, owner]  decide: [app] }
+  ask app -> answer: Reading { label: "read_sensor"  show: Asked { name: "read_sensor", place: place }  timeout 10m then abort }
+  return answer
+}
+
+/// Makes a sentence of a reading: a flow of several steps.
+workflow in_words(temperature: Number, unit: Text) -> Text {
+  let warm = if temperature > 20 { "warm" } else { "cold" }
+  call word_count(text: "it is {warm}") -> n: Int
+  return "it is {warm} ({temperature} {unit}, {n} words)"
+}
+
+workflow help(q: Text) -> Text {
+  access { run: [app, owner]  decide: [owner] }
+  expose "/help" as app { key: APP_KEY }
+  agent: m
+  on fail { retry 1  notify owner "no answer"  abort }
+  task t -> r: Text { goal: "{q}"  tools: [read_sensor, in_words, expr, refund]  ensure r.words <= 100 }
+  return r
+}
+
+test "the caller reads the sensor, two values come back apart" {
+  run help(q: "how warm is it in the attic?") as app
+  task t calls read_sensor(place: "attic") then calls in_words(temperature: 21.5, unit: "C") then returns "warm"
+  answer answer with provide Reading { temperature: 21.5, unit: "C" } as app
+  expect result == "warm"
+}
+test "what the caller gives is held to the type" {
+  run read_sensor(place: "attic") as app
+  answer answer with provide { temperature: "hot", unit: "C" } as app
+  expect waiting
+}
+test "a refund waits for a yes" {
+  run help(q: "give A1 back") as app
+  task t calls refund(order: "A1") then returns "done"
+  tool refund returns "ok"
+  expect waiting
+}
+test "and is not made on a no" {
+  run help(q: "give A1 back") as app
+  task t calls refund(order: "A1") then returns "not done"
+  answer t with reject as owner
+  expect !called refund
+  expect result == "not done"
+}
