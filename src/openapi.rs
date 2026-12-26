@@ -536,6 +536,10 @@ struct Writer<'a> {
     looser: Vec<String>,
     /// The fields that must be there and may be `null`, by their type.
     musts: Vec<(String, String)>,
+    /// Whether what a schema says a property is by itself is what the field is
+    /// (`with defaults`), and those that were found.
+    fills: bool,
+    usual: Vec<(String, String, Value)>,
 }
 
 impl<'a> Writer<'a> {
@@ -876,7 +880,14 @@ impl<'a> Writer<'a> {
         for (k, v) in here.into_iter().filter(|(k, _)| named(k)) {
             let (ty, null) = self.ty(v, &format!("{name} {k}"));
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
-            let may_miss = null || !must.contains(k.as_str()) || ty == name || self.not_needed(v);
+            // (That of a property that must be there is never asked for.)
+            let usual = Some(v.get("default").unwrap_or(&own["default"]));
+            let usual = usual.filter(|d| self.fills && !d.is_null() && !must.contains(k.as_str()));
+            if let Some(d) = usual {
+                self.usual.push((name.clone(), k.clone(), d.clone()));
+            }
+            let there = must.contains(k.as_str()) || usual.is_some();
+            let may_miss = null || !there || ty == name || self.not_needed(v);
             if null && must.contains(k.as_str()) {
                 self.musts.push((name.clone(), k.clone()));
             }
@@ -2145,6 +2156,8 @@ fn written(
         exact: None,
         looser: vec![],
         musts: vec![],
+        fills: false,
+        usual: vec![],
         met: Default::default(),
         read: Default::default(),
     };

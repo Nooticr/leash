@@ -27,6 +27,8 @@ struct Said {
     /// A program of another language in a text, and the bytes of it that the
     /// error is about.
     within: Option<(String, usize, usize)>,
+    /// It is the default of this field, in the type that stands on the line.
+    default_of: Option<String>,
 }
 
 thread_local! {
@@ -65,8 +67,55 @@ pub(crate) fn note_given(error: &str, e: &Expr, field: Option<&str>) {
             braces: field.is_none() && matches!(e, Expr::Struct(name, _) if name.is_empty()),
             of_field: field.is_some() && known,
             within: None,
+            default_of: None,
         });
     });
+}
+
+/// The error `line N: message` is about the default a type gives a field.
+pub(crate) fn note_default(error: &str, field: &str) {
+    let Some((line, message)) = parts(error) else {
+        return;
+    };
+    SAID.with(|s| {
+        s.borrow_mut().push(Said {
+            line,
+            message: message.to_string(),
+            words: vec![],
+            braces: false,
+            of_field: false,
+            within: None,
+            default_of: Some(field.to_string()),
+        });
+    });
+}
+
+/// Where the default of a field stands, in these words of the type it is of.
+fn default_in(toks: &[crate::lexer::Token], field: &str) -> Option<(usize, usize)> {
+    let is =
+        |i: usize, s: &str| matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Sym(x)) if *x == s);
+    let mut depth = 0i64;
+    let mut of = false;
+    let mut from = None;
+    let mut end = 0;
+    for (i, t) in toks.iter().enumerate() {
+        let next = depth == 1 && matches!(t.tok, Tok::Ident(_)) && is(i + 1, ":");
+        match &t.tok {
+            Tok::Sym("{" | "[" | "(") => depth += 1,
+            Tok::Sym("}" | "]" | ")") => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 && end > 0 || next || depth == 1 && t.tok == Tok::Sym(",") {
+            if from.is_some() {
+                break;
+            }
+            of = next && t.tok == Tok::Ident(field.into());
+        } else if of && depth == 1 && from.is_none() && t.tok == Tok::Sym("=") {
+            from = Some(toks.get(i + 1)?.start);
+        }
+        end = t.end;
+    }
+    from.map(|a| (a, end))
 }
 
 /// The error `line N: message` is about a word of a program written in a text.
@@ -87,6 +136,7 @@ pub(crate) fn note_in(error: &str, program: &str, place: usize) {
             braces: false,
             of_field: false,
             within: Some((program.to_string(), place, place + word.max(one))),
+            default_of: None,
         });
     });
 }
@@ -98,7 +148,7 @@ fn parts(error: &str) -> Option<(usize, &str)> {
 
 /// The bytes of `all` the error is about, said of `line` of it.
 pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, usize)> {
-    let (words, braces, of_field, within) = SAID.with(|s| {
+    let (words, braces, of_field, within, default_of) = SAID.with(|s| {
         let s = s.borrow();
         let one = s.iter().find(|x| x.line == line && x.message == message)?;
         Some((
@@ -106,6 +156,7 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
             one.braces,
             one.of_field,
             one.within.clone(),
+            one.default_of.clone(),
         ))
     })?;
     let begins = |line: usize| match line {
@@ -114,6 +165,11 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
     };
     if let Some((program, a, b)) = within {
         return word_of(all, begins(line)?, &program, a, b);
+    }
+    if let Some(field) = default_of {
+        let from = begins(line)?;
+        let toks = crate::lexer::lex(&all[from..]).ok()?;
+        return default_in(&toks, &field).map(|(a, b)| (from + a, from + b));
     }
     if words.is_empty() {
         return None;

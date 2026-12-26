@@ -6474,6 +6474,31 @@ there: to the agent that has the workflow as a tool, to whoever reads the card
 of an exposed one, and beside its box on a page (`page: yes`, §12). `//` is a
 comment for people and is told to no one.
 
+### What a field is where nothing says it: `gift: Bool = false`
+
+```
+type Order {
+  id: Text
+  gift: Bool = false
+  qty: Int = 1
+  note: Text untrusted = "none given"
+  tags: List<Text> = []
+  from: Address = { city: "Lyon" }
+}
+```
+
+A field may have a default, after its type and its marks. A value of the type has it from the moment it comes to be, wherever that is, so nothing that reads the field asks whether it was said:
+
+- **In a record the program writes**, a field with a default may be left out: `Order { id: "a" }`, and `{ id: "a" }` where an `Order` is wanted. What a record is made of (`Order { ...o, id: "b" }`) brings its own
+  values. A record written with no type and handed on under a name (`let r = { id: "a" }`, then `f(r)`) is not given them: `leash check` says so, and it is written `Order { ... }`.
+- **In a value from outside** a field that is not there has its default: an input, what a model or a tool answers, what a person provides, a signal, `from_json`, `from_xml` (an element that is not there or says nothing),
+  `from_csv` (a column that is not there; an empty cell, but for a `Text`, which is then `""`). `null` for a field that is never none is the same as nothing said. A field with a `?` and a default may be said to be `none`.
+- **In what was kept before the field was there**: a memory, a note, an item of a queue. So a field may be added to a type in use.
+- **To whoever fills it in** it is a field that may be left out, with its default beside it: a model, a caller of an `expose` (`default` in its description), a page, whose box holds it.
+
+The default is the same for every value, and written out: a number, a text, a word of a choice, `none`, a list, a record, a shape of an `enum`, `0.00 EUR`. What is worked out (`now()`, `1 + 2`, `"a {b}"`) is refused, and so are a default that is not of the
+field's type or breaks its `require`, one of a `Secret`, and a type whose default holds another of itself without end. What a default holds has the defaults of its own type: `{ city: "Lyon" }` has the `land` of an `Address`. A part of an `enum`'s shape has none.
+
 ### On its way out: `Deprecated:`
 
 ```
@@ -6643,6 +6668,8 @@ other, as if it had been written out:
   record in one form and a list or a text in another is a `Json` held to it.
   One that may be `null` is what it is besides: write `Order?` where it may be
   none, as `leash analyze` says.
+- **A `default` is what the schema tells its reader**, and fills nothing in: a property that may be left out is `none` then, and `leash analyze` names it. `type Order from "schemas/order.json" with defaults` takes them: each property that has one, and is not in
+  `required`, is a field with [that default](#what-a-field-is-where-nothing-says-it-gift-bool--false). It is refused where there are none.
 - **A field whose name is no name here** has it in quotes, `order."line-items"`.
 - **What is not held to** is no secret: a `format` that JSON Schema does not
   define, a pattern that cannot be read, and what is written in a way that says nothing (`"minimum": "3"`, a text; draft 3's

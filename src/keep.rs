@@ -284,7 +284,10 @@ fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
         }
     }
     TypeDecl {
-        held: Default::default(),
+        held: crate::ast::Held {
+            defaults: t.held.defaults.clone(),
+            ..Default::default()
+        },
         guards: vec![],
         from: None,
         name: q.item_type(),
@@ -3370,7 +3373,8 @@ pub fn begins_for(file: &File, l: &crate::ast::ReadyListen, item: &Value, now: u
 /// What a run is given of an item of this queue.
 pub(crate) fn seen_as(file: &File, q: &QueueDecl, item: &Value, now: u64) -> Value {
     let own = crate::testing::own_fields(file, q);
-    view_as(item, now, q.owner.as_deref().unwrap_or(""), &own)
+    let owner = q.owner.as_deref().unwrap_or("");
+    crate::expr::whole(view_as(item, now, owner, &own), &q.ty, file)
 }
 
 /// The workflows that begin when work is ready: each with the role it

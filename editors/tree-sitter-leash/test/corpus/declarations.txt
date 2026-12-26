@@ -600,3 +600,39 @@ type Person { "first-name": Text  require it."first-name" != "" else "a name" }
           (string))
         (string
           (string_content))))))
+
+================================================================================
+A field with a default, and the defaults of a schema
+================================================================================
+
+type Order {
+  gift: Bool = false
+  note: Text untrusted = "none"
+}
+
+type Item from "item.json" with defaults
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)
+        (boolean))
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier)
+        (identifier)
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (identifier)
+    (string
+      (string_content))
+    (identifier)))

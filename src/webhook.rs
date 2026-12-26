@@ -1066,9 +1066,9 @@ fn said_in_test(file: &File, said: &crate::ast::Emit, now: u64) -> Result<Signal
     let of = &mut |e: &crate::ast::Expr| crate::testing::eval_in(file, e, &Value::Null);
     let name = &said.signal;
     let at = |m: String| format!("signal `{name}`: {m}");
-    let value = of(&said.value).map_err(at)?;
+    let mut value = of(&said.value).map_err(at)?;
     if let Some(d) = file.signal(name) {
-        crate::expr::conform(&value, &d.ty, file).map_err(at)?;
+        crate::expr::fit(&mut value, &d.ty, file).map_err(at)?;
     }
     let (id, about) = said.about(now, None, of).map_err(at)?;
     let id = id.unwrap_or_else(|| format!("{name}-test-1"));

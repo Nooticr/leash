@@ -354,14 +354,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let fail = |m: String| Stop::Failed(format!("`{label}`: {m}"));
         match &k.op {
             KeepOp::Show { value } => {
-                let v = self.ev(value)?;
+                let mut v = self.ev(value)?;
                 let ty = self
                     .file
                     .workflow(&self.kept_wf)
                     .and_then(|w| w.body.shows.as_ref())
                     .map(|(t, _)| t);
                 if let Some(ty) = ty {
-                    conform(&v, ty, self.file).map_err(fail)?;
+                    expr::fit(&mut v, ty, self.file).map_err(fail)?;
                 }
                 self.emit(a, p, event, 0, json!({"value": v, "def": k.def}));
             }

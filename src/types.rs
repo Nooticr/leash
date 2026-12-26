@@ -18,6 +18,10 @@ use std::collections::{HashMap, HashSet};
 type Ty = Option<Type>;
 type Scopes = Vec<HashMap<String, Ty>>;
 
+/// A record written with no type: the one it is, where that is known, and those
+/// it is written for, each with its line.
+type Loosely = (Option<String>, Vec<(String, usize)>);
+
 struct Typer<'a> {
     f: &'a File,
     errs: Vec<String>,
@@ -38,6 +42,11 @@ struct Typer<'a> {
     /// What a loop gave that ends only on a value: typed as one, though a
     /// program that still asks whether it is none is not refused for it.
     surely: HashSet<String>,
+    /// What each record written with no type is, by the place of it, with
+    /// the types it is written for; and which of them are given the defaults
+    /// of theirs, on which line: what is handed on under a name is not.
+    made_of: HashMap<usize, Loosely>,
+    filled: HashSet<(String, String, usize)>,
     /// What is read was written out of a schema (`type Order from "..."`),
     /// which may ask twice whether a value is there.
     by_schema: bool,
@@ -508,6 +517,8 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         stands_in: vec![],
         yield_mix: vec![],
         surely: HashSet::new(),
+        made_of: HashMap::new(),
+        filled: HashSet::new(),
         by_schema: false,
         lit: None,
         few_ways: HashMap::new(),
@@ -2574,19 +2585,24 @@ impl<'a> Typer<'a> {
                 let (Some(its), Some(d)) = (its, self.record(w)) else {
                     return;
                 };
-                let mut missing = vec![];
+                let (mut missing, mut usual) = (vec![], vec![]);
                 for (f, want) in &d.fields {
                     match its.iter().find(|(g, _)| g == f) {
                         Some((_, t)) if choices_of(base(want)).is_none() => {
                             self.fits(&Some(t.clone()), want, line, &format!("`{f}` of {w}"))
                         }
-                        None if !matches!(want, Type::Optional(_)) => missing.push(f.as_str()),
+                        None if !d.may_leave(f, want) => missing.push(f.as_str()),
+                        None if !matches!(want, Type::Optional(_)) => usual.push(f.as_str()),
                         _ => {}
                     }
                 }
                 if !missing.is_empty() {
                     let missing = missing.join(", ");
                     self.err(line, format!("this {w} is missing: {missing}"));
+                } else if !usual.is_empty() && !self.filled.contains(&(n.clone(), w.clone(), line))
+                {
+                    let usual = usual.join(", ");
+                    self.err(line, format!("this {w} is missing: {usual}: a record is given the defaults of its type where it is written, `{w} {{ ... }}`"));
                 }
             }
             _ => {}
@@ -2607,9 +2623,73 @@ impl<'a> Typer<'a> {
         };
         let must = |d: &TypeDecl| {
             let mut all = d.fields.iter();
-            all.any(|(_, t)| !matches!(t, Type::Optional(_)))
+            all.any(|(f, t)| !d.may_leave(f, t))
         };
         n.is_empty() && items.is_empty() && self.record(w).is_some_and(|d| must(&d))
+    }
+
+    /// The records written with no type in this expression, where a value of
+    /// this type is wanted: each is given the defaults of its own.
+    fn usual_in(&mut self, e: &Expr, want: &Type, line: usize) {
+        if !self.f.has_defaults() {
+            return;
+        }
+        match (e, want.solid()) {
+            (Expr::If(..) | Expr::Match(..), want) => {
+                for (value, _) in ways(e, &[]) {
+                    self.usual_in(value, want, line);
+                }
+            }
+            (Expr::List(items), Type::List(t)) => {
+                items.iter().for_each(|x| self.usual_in(x, t, line));
+            }
+            (Expr::Tuple(items), Type::Tuple(parts)) => {
+                for (x, t) in items.iter().zip(parts) {
+                    self.usual_in(x, t, line);
+                }
+            }
+            (Expr::Struct(_, items), Type::Map(t)) => {
+                for it in items {
+                    if let StructItem::Field(_, x) = it {
+                        self.usual_in(x, t, line);
+                    }
+                }
+            }
+            (Expr::Struct(name, items), Type::Named(n)) if name.is_empty() => {
+                let Some(d) = self.record(n) else { return };
+                self.with_usual(e, items, &d, line);
+                for it in items {
+                    let StructItem::Field(f, x) = it else {
+                        continue;
+                    };
+                    if let Some((_, t)) = d.fields.iter().find(|(g, _)| g == f) {
+                        self.usual_in(x, t, line);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The defaults that a record written with no type is given by the type
+    /// it is written for: what it says of a field stands.
+    fn with_usual(&mut self, e: &Expr, items: &[StructItem], d: &TypeDecl, line: usize) {
+        let said = |f: &str| {
+            let is = |i: &StructItem| matches!(i, StructItem::Field(g, _) if g == f);
+            items.iter().any(is)
+        };
+        let usual = d.held.usual.iter().filter(|(f, _)| !said(f));
+        let usual: Vec<_> = usual.cloned().collect();
+        if usual.is_empty() {
+            return;
+        }
+        let at = e as *const Expr as usize;
+        let to = self.made_of.entry(at).or_default();
+        to.1.push((d.name.clone(), line));
+        if let Some(key) = to.0.clone() {
+            self.filled.insert((key, d.name.clone(), line));
+        }
+        self.settled.fills.insert(at, usual);
     }
 
     /// The fields of a record written with no type, where this one is wanted:
@@ -2626,7 +2706,7 @@ impl<'a> Typer<'a> {
             items.iter().any(is)
         };
         let must = d.fields.iter();
-        let must = must.filter(|(f, t)| !matches!(t, Type::Optional(_)) && !has(f));
+        let must = must.filter(|(f, t)| !d.may_leave(f, t) && !has(f));
         let missing: Vec<&str> = must.map(|(f, _)| f.as_str()).collect();
         if !missing.is_empty() {
             let missing = missing.join(", ");
@@ -2940,6 +3020,7 @@ impl<'a> Typer<'a> {
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         if let Some(want) = want {
             self.mix_for(e, want);
+            self.usual_in(e, want, line);
             self.fields_for(e, want, line);
         }
         // A text written out, with nothing worked into it.
@@ -3738,6 +3819,9 @@ impl<'a> Typer<'a> {
                 if value.is_hole() {
                     map(given[1].clone().unwrap_or_else(Type::hole))
                 } else {
+                    if let Some(x) = exprs.get(1) {
+                        self.usual_in(x, value, line);
+                    }
                     self.fits(&given[1], value, line, "the value `.with` puts in the map");
                     map(value.clone())
                 }
@@ -4366,6 +4450,7 @@ impl<'a> Typer<'a> {
                     if let Some((_, want)) =
                         declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
                     {
+                        self.usual_in(a, want, line);
                         self.fits(
                             &got,
                             want,
@@ -4500,6 +4585,7 @@ impl<'a> Typer<'a> {
                 for (i, a) in args.iter().enumerate() {
                     let got = self.expr(a, scopes, locals, line);
                     if let Some(p) = rule.and_then(|r| r.params.get(i)) {
+                        self.usual_in(a, &p.ty, line);
                         self.fits(
                             &got,
                             &p.ty,
@@ -5310,6 +5396,13 @@ impl<'a> Typer<'a> {
                     .join(", ")
             );
             LOOSE.with(|l| l.borrow_mut().insert(key.clone(), fields));
+            if self.f.has_defaults() {
+                let to = self.made_of.entry(e as *const Expr as usize).or_default();
+                to.0 = Some(key.clone());
+                for (name, line) in to.1.clone() {
+                    self.filled.insert((key.clone(), name, line));
+                }
+            }
             return Some(Type::Named(key));
         }
         let d = decl?;
@@ -5323,16 +5416,21 @@ impl<'a> Typer<'a> {
                     StructItem::Spread(_) => None,
                 })
                 .collect();
-            if let Some(why) = out.and_then(|v| crate::expr::never(d, &v, self.f)) {
+            let whole = |mut v: serde_json::Map<String, serde_json::Value>| {
+                let usual = d.held.usual.iter().filter(|(f, _)| !given.contains(f));
+                v.extend(usual.cloned());
+                v
+            };
+            if let Some(why) = out.and_then(|v| crate::expr::never(d, &whole(v), self.f)) {
                 self.err(line, format!("this {name} can never be made: {why}"));
             }
         }
         if !open {
-            // What may be none may be left out.
+            // What may be none may be left out, and what has a default.
             let missing: Vec<&str> = d
                 .fields
                 .iter()
-                .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                .filter(|(f, ty)| !d.may_leave(f, ty))
                 .map(|(f, _)| f.as_str())
                 .filter(|f| !given.iter().any(|g| g == f))
                 .collect();
@@ -8134,6 +8232,7 @@ impl<'a> Typer<'a> {
                 self.expr(&w.key, &inner, &mut vec![], w.line);
                 let got = self.expr(&w.value, &inner, &mut vec![], w.line);
                 if let Some(sig) = self.f.signal(&w.signal) {
+                    self.usual_in(&w.value, &sig.ty, w.line);
                     self.fits(
                         &got,
                         &sig.ty,
@@ -8257,6 +8356,7 @@ impl<'a> Typer<'a> {
                     // in it is held now, whatever stands beside it.
                     self.written_in(e, t, scopes, &[], *line);
                     self.mix_for(e, t);
+                    self.usual_in(e, t, *line);
                     self.as_it_runs = true;
                     self.fields_for(e, t, *line);
                     self.as_it_runs = false;
@@ -8466,6 +8566,7 @@ impl<'a> Typer<'a> {
                                 }
                                 (t, _) => t.clone(),
                             };
+                            self.usual_in(value, &want, k.line);
                             self.fits(
                                 &got,
                                 &want,
@@ -8747,6 +8848,7 @@ impl<'a> Typer<'a> {
             Step::Post(po) => {
                 let got = self.expr(&po.value, scopes, &mut vec![], po.line);
                 if let Some(m) = self.f.metric(&po.metric) {
+                    self.usual_in(&po.value, &m.ty, po.line);
                     self.fits(
                         &got,
                         &m.ty,

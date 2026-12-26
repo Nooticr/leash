@@ -209,7 +209,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
     };
     let mut out = Map::new();
     for f in &decl.fields {
-        let v = match (obj.get(&f.name), &f.default) {
+        let mut v = match (obj.get(&f.name), &f.default) {
             (Some(v), _) if !v.is_null() => v.clone(),
             (_, Some(d)) => crate::expr::eval(d, &env, &[], &mut crate::host::NoHost)
                 .map_err(|m| format!("{shown}: the default of `{}`: {m}", f.name))?,
@@ -223,7 +223,7 @@ pub fn resolve(file: &File, id: &str, given: &Value) -> Result<Value, String> {
                 ))
             }
         };
-        crate::expr::conform(&v, &f.ty, file)
+        crate::expr::fit(&mut v, &f.ty, file)
             .map_err(|m| format!("{shown}: field `{}`: {m}", f.name))?;
         out.insert(f.name.clone(), v);
     }

@@ -203,6 +203,7 @@ pub mod unchecked;
 pub mod unrecorded;
 pub mod unsaid;
 pub mod until;
+pub mod usual;
 pub mod uuid;
 mod vectors;
 pub mod versions;
@@ -359,6 +360,11 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     // What a value is given to is settled before anything is checked.
     if errs.is_empty() {
         errs = link::link(file);
+    }
+    // What a field is where nothing says it, before a value of the type is
+    // read or made.
+    if errs.is_empty() {
+        errs = usual::settle(file);
     }
     // What each agent holds its tasks to is written into them before their
     // checks are read.
@@ -5503,6 +5509,7 @@ pub fn signal_from_outside(
             known.join(", ")
         )
     })?;
+    let value = &expr::whole(value.clone(), &sig.ty, &program.file);
     expr::conform(value, &sig.ty, &program.file).map_err(|m| format!("signal `{signal}`: {m}"))?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

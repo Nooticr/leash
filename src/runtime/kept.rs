@@ -245,6 +245,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.clock(),
             )
             .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+            let all: Vec<Value> = all
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+                .map(|mut s| {
+                    if s["erased"] != true && !s["value"].is_null() {
+                        s["value"] = self.as_now(s["value"].take(), &r.name);
+                    }
+                    s
+                })
+                .collect();
+            let all = Value::Array(all);
             let mut held: Vec<&Value> = all
                 .as_array()
                 .into_iter()
@@ -352,6 +365,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .iter()
             .map(|s| s["value"].clone())
             .filter(|v| *v != json!({"erased": true}))
+            .map(|v| self.as_now(v, &r.name))
             .collect();
         for v in &values {
             conform(v, &ty, file).map_err(|m| {
@@ -838,11 +852,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What was kept, with what its type says of a field it was kept without:
+    /// a record written before the program had the field has it all the same.
+    fn as_now(&self, mut held: Value, name: &str) -> Value {
+        let ty = match self.file.has_defaults() {
+            true => crate::memory::read_type(self.file, name),
+            false => None,
+        };
+        let Some(ty) = ty else { return held };
+        if self.file.memory(name).is_some() {
+            return expr::whole(held, &ty, self.file);
+        }
+        for part in ["turns", "leaving"] {
+            if let Some(turns) = held.get_mut(part) {
+                *turns = expr::whole(turns.take(), &ty, self.file);
+            }
+        }
+        held
+    }
+
     /// What is held, or, where nothing is, what a memory or a session holds
     /// before anything is written.
     fn or_blank(&self, held: Value, name: &str, key: &str) -> Value {
         if !held.is_null() {
-            return held;
+            return self.as_now(held, name);
         }
         match self.file.memory(name) {
             Some(m) => crate::memory::start(m, self.file, key).unwrap_or(Value::Null),

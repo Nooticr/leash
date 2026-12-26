@@ -174,7 +174,8 @@ pub fn of(doc: &Value, at: &str) -> Slips {
                 TYPES.map(|t| format!("{t:?}")).join(", ")
             ));
         }
-        // A default is a note to who reads the schema: nothing fills it in.
+        // A default is a note to who reads the schema: nothing fills it in,
+        // unless the program says so.
         if let (false, Some(fields)) = (service, all.get("properties").and_then(Value::as_object)) {
             let must = all.get("required").and_then(Value::as_array);
             let must = |f: &str| must.is_some_and(|l| l.iter().any(|x| x == f));
@@ -183,7 +184,7 @@ pub fn of(doc: &Value, at: &str) -> Slips {
                     continue;
                 };
                 out.empty.push(format!(
-                    "`{f}` has the default {}, which nobody fills in: left out, it is `none`, and the program says what then holds (`x.{f} ?? ...`)",
+                    "`{f}` has the default {}, which nobody fills in: left out, it is `none`, and the program says what then holds (`x.{f} ?? ...`), or takes them from the schema (`type ... from \"...\" with defaults`)",
                     crate::expr::short(d, 40)
                 ));
             }

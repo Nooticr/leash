@@ -698,6 +698,7 @@ pub fn cut(
         let sits = evs[..point.unwrap_or(total)].iter().rposition(of);
         let Some(i) = sits else {
             if let Some(was) = input(file, &mut evs[0], name, value)? {
+                let value = &evs[0]["data"]["inputs"][name];
                 now.push(json!({"input": name, "was": was, "now": value}));
                 changed.push((name.clone(), was));
                 continue;
@@ -735,7 +736,8 @@ pub fn cut(
                         None => (cut, goes_on) = (total, total),
                     }
                 }
-                crate::expr::conform(value, &g.ty, file).map_err(|why| {
+                let mut value = value.clone();
+                crate::expr::fit(&mut value, &g.ty, file).map_err(|why| {
                     format!(
                         "{} hands in a {}: {why}",
                         g.path,
@@ -745,7 +747,7 @@ pub fn cut(
                 let key = if g.kind == "run" { "run" } else { "addr" };
                 now.push(json!({key: g.addr, "now": value, "given": true}));
                 changed.push((g.addr.clone(), Value::Null));
-                given.push((g, value.clone()));
+                given.push((g, value));
                 continue;
             }
             let done = steps_of(&evs, ends);
@@ -760,7 +762,8 @@ pub fn cut(
                 "{path}: no such step in this program, so its result cannot be checked"
             ));
         };
-        crate::expr::conform(value, &ty, file)
+        let mut value = value.clone();
+        crate::expr::fit(&mut value, &ty, file)
             .map_err(|why| format!("{path} hands in a {}: {why}", crate::expr::type_name(&ty)))?;
         let addr = evs[i]["addr"].as_str().unwrap_or(name).to_string();
         let mut was = Value::Null;
@@ -869,14 +872,15 @@ fn input(
     else {
         return Ok(None);
     };
-    crate::expr::conform(value, &p.ty, file).map_err(|why| {
+    let mut value = value.clone();
+    crate::expr::fit(&mut value, &p.ty, file).map_err(|why| {
         format!(
             "input {name} is of type {}: {why}",
             crate::expr::type_name(&p.ty)
         )
     })?;
     let was = first["data"]["inputs"][name].take();
-    first["data"]["inputs"][name] = value.clone();
+    first["data"]["inputs"][name] = value;
     Ok(Some(was))
 }
 
@@ -932,13 +936,14 @@ fn a_let(
             "`{name}` is a `let`, which leaves no record of its own: say where the run goes on from too, with `--before <step>` or `--at <event>`"
         ));
     }
+    let mut value = value.clone();
     for (line, _) in lets {
         let Some(ty) = file.lets.get(&format!("{name}@{line}")) else {
             return Err(format!(
                 "what `{name}` holds is not known, so a value for it cannot be checked: say it in the program, `let {name}: Type = ...`"
             ));
         };
-        crate::expr::conform(value, ty, file)
+        crate::expr::fit(&mut value, ty, file)
             .map_err(|why| format!("`{name}` is a {}: {why}", crate::expr::type_name(ty)))?;
     }
     Ok(Some(json!({

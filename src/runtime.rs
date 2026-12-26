@@ -573,9 +573,8 @@ pub fn preflight(
         match (context.get(name), ty) {
             (None, Some(Type::Optional(_))) => {}
             (None, _) => return Err(format!("context value `{name}` is missing")),
-            (Some(v), Some(ty)) => {
-                conform(v, ty, file).map_err(|m| format!("context value `{name}`: {m}"))?
-            }
+            (Some(v), Some(ty)) => conform(&expr::whole(v.clone(), ty, file), ty, file)
+                .map_err(|m| format!("context value `{name}`: {m}"))?,
             (Some(_), None) => {}
         }
     }
@@ -2372,14 +2371,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         for name in &self.file.context {
-            self.globals.insert(name.clone(), context[name].clone());
+            let v = context[name].clone();
+            let v = match self.file.context_type(name) {
+                Some(ty) => expr::whole(v, ty, self.file),
+                None => v,
+            };
+            self.globals.insert(name.clone(), v);
         }
         let mut scope = HashMap::new();
         for p in &wf.params {
             if queued_or_refused {
                 break;
             }
-            let v = match (inputs.get(&p.name), &p.default) {
+            let mut v = match (inputs.get(&p.name), &p.default) {
                 (Some(v), _) => v.clone(),
                 (None, Some(d)) => match self.eval(d) {
                     Ok(v) => v,
@@ -2387,7 +2391,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 },
                 (None, None) => Value::Null,
             };
-            if let Err(m) = conform(&v, &p.ty, self.file) {
+            if let Err(m) = expr::fit(&mut v, &p.ty, self.file) {
                 return Outcome::Failed(format!("input `{}`: {m}", p.name));
             }
             scope.insert(p.name.clone(), v);
@@ -3397,8 +3401,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .filter(|h| !h["value"].is_null() || h.is_object());
             let (value, version) = match n_held {
                 Some(h) => {
-                    let v = h["value"].clone();
-                    if let Err(why) = conform(&v, &n.ty, self.file) {
+                    let mut v = h["value"].clone();
+                    if let Err(why) = expr::fit(&mut v, &n.ty, self.file) {
                         return Err(format!(
                             "note `{prefix}{}` of `{holder}` holds {}, which is not {} as the program now declares it ({why}): `leash notes <program> {holder} set {} '<value>'` writes one that is, `leash notes <program> {holder} clear {}` lets the note start again",
                             n.name,
@@ -3411,10 +3415,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     (v, h["version"].as_u64().unwrap_or(0))
                 }
                 None => {
-                    let v = self
+                    let mut v = self
                         .eval(&n.default)
                         .map_err(|m| format!("note `{prefix}{}`: its start: {m}", n.name))?;
-                    conform(&v, &n.ty, self.file).map_err(|m| {
+                    expr::fit(&mut v, &n.ty, self.file).map_err(|m| {
                         format!(
                             "note `{prefix}{}`: its start is not {}: {m}",
                             n.name,
@@ -3536,14 +3540,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(s) => format!("{s}.{name}"),
                     None => name.clone(),
                 };
-                let v = self.ev(value)?;
+                let mut v = self.ev(value)?;
                 let held = match (&decl.ty, add, &v) {
                     (crate::ast::Type::List(inner), true, one) if !one.is_array() => {
                         (**inner).clone()
                     }
                     (t, _, _) => t.clone(),
                 };
-                conform(&v, &held, self.file)
+                expr::fit(&mut v, &held, self.file)
                     .map_err(|m| fail(format!("it is not {}: {m}", expr::a_type(&held))))?;
                 let start = self.eval(&decl.default).map_err(&fail)?;
                 // One write of the run at a time, until its line is on the
@@ -3580,7 +3584,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     },
                 };
                 // What the note holds is held to its type once added to.
-                conform(&res["value"], &decl.ty, self.file).map_err(&fail)?;
+                expr::fit(&mut res["value"], &decl.ty, self.file).map_err(&fail)?;
                 self.emit(
                     &a,
                     &p,
@@ -4055,6 +4059,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     own,
                 };
                 let mut taken = crate::board::kept(&*board, &key, &op, now).map_err(fail)?;
+                // Each with what its type says of a field it was put there
+                // without.
+                for t in taken.as_array_mut().into_iter().flatten() {
+                    t["value"] = expr::whole(t["value"].take(), &q.ty, self.file);
+                }
                 // What `received(job)` gives in the loop.
                 if crate::attributes::comes_with_items(self.file) {
                     for t in taken.as_array_mut().into_iter().flatten() {
@@ -4102,8 +4111,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        let value = Value::Object(o);
-        conform(&value, &q.ty, self.file)?;
+        let mut value = Value::Object(o);
+        expr::fit(&mut value, &q.ty, self.file)?;
         let id = crate::keep::identity(&value, &q.by)?;
         Ok((id, value))
     }
@@ -4124,9 +4133,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         if let Some(e) = &w.evidence {
-            let v = self.ev(e)?;
+            let mut v = self.ev(e)?;
             let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
-            conform(&v, &want, self.file).map_err(|m| {
+            expr::fit(&mut v, &want, self.file).map_err(|m| {
                 Stop::Failed(format!("the evidence is not {}: {m}", expr::a_type(&want)))
             })?;
             out.insert("evidence".into(), v);
@@ -4230,9 +4239,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// A signal that is said later, for this run, with the value it has now.
     fn said_later(&mut self, (name, e): &(String, Expr)) -> R<Value> {
-        let v = self.ev(e)?;
+        let mut v = self.ev(e)?;
         let signal = self.file.signal(name).expect("checked at compile time");
-        conform(&v, &signal.ty, self.file)
+        expr::fit(&mut v, &signal.ty, self.file)
             .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
         Ok(json!({"name": name, "value": v}))
     }
@@ -4281,10 +4290,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut own = serde_json::Map::new();
             for (name, e) in &x.args {
                 let said = |m: String| format!("`{name}`, given to `{}`: {m}", x.tool);
-                let v = self.eval(e).map_err(said)?;
+                let mut v = self.eval(e).map_err(said)?;
                 let ty = takes.and_then(|c| c.inputs.iter().find(|(n, _)| n == name));
                 if let Some((_, ty)) = ty {
-                    conform(&v, ty, self.file).map_err(said)?;
+                    expr::fit(&mut v, ty, self.file).map_err(said)?;
                 }
                 own.insert(name.clone(), v);
             }
@@ -4450,7 +4459,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let mut values = HashMap::new();
         for (i, p) in decl.params.iter().enumerate() {
-            let v = match (r.args.get(i), &p.default) {
+            let mut v = match (r.args.get(i), &p.default) {
                 (Some(e), _) => self.eval(e)?,
                 (None, Some(d)) => self.eval(d)?,
                 (None, None) => {
@@ -4462,7 +4471,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ))
                 }
             };
-            conform(&v, &p.ty, file)
+            expr::fit(&mut v, &p.ty, file)
                 .map_err(|m| format!("agent `{}`, `{}`: {m}", decl.name, p.name))?;
             values.insert(p.name.clone(), v);
         }
@@ -5309,8 +5318,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             };
             // What a person said it hands in when the run was forked.
-            let v = self.handed_by_fork(addr).unwrap_or(v);
-            conform(&v, &wf.out_type, self.file)
+            let mut v = self.handed_by_fork(addr).unwrap_or(v);
+            expr::fit(&mut v, &wf.out_type, self.file)
                 .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
             Ok(v)
         });
@@ -5573,8 +5582,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let p = format!("{path}/{}{idx}", po.metric);
                     if self.journal.recorded(&a, "metric.posted", 0).is_none() {
                         self.stop_here()?;
-                        let v = self.ev(&po.value)?;
-                        conform(&v, &metric.ty, self.file)
+                        let mut v = self.ev(&po.value)?;
+                        expr::fit(&mut v, &metric.ty, self.file)
                             .map_err(|m| Stop::Failed(format!("`post {}`: {m}", po.metric)))?;
                         let board = self.board.clone().expect("set when the run began");
                         // Named by the run and the step: posted once, whatever is played again.
@@ -5599,13 +5608,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.refresh_figures();
                 }
                 Step::Let(name, e, _, ty) => {
-                    let v = match self.let_by_fork(name, addr, idx) {
+                    let mut v = match self.let_by_fork(name, addr, idx) {
                         Some(v) => v,
                         None => self.ev(e)?,
                     };
                     // Said to be of a type: held to it here.
                     if let Some(t) = ty {
-                        conform(&v, t, self.file).map_err(|m| {
+                        expr::fit(&mut v, t, self.file).map_err(|m| {
                             Stop::Failed(format!("`{name}` is not {}: {m}", expr::type_name(t)))
                         })?;
                     }
@@ -5762,8 +5771,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut own = HashMap::new();
                     for input in &w.params {
                         let Some(d) = &input.default else { continue };
-                        let v = self.ev(d)?;
-                        conform(&v, &input.ty, self.file).map_err(|m| {
+                        let mut v = self.ev(d)?;
+                        expr::fit(&mut v, &input.ty, self.file).map_err(|m| {
                             Stop::Failed(format!("`{}`, `{}`: {m}", w.name, input.name))
                         })?;
                         own.insert(input.name.clone(), v);
@@ -5802,7 +5811,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     let mut inputs = serde_json::Map::new();
                     for (i, (e, param)) in r.args.iter().zip(&target.params).enumerate() {
-                        let v = match param.ty {
+                        let mut v = match param.ty {
                             Type::Agent => self
                                 .agent_value(e, r.agents.get(i).and_then(|x| x.as_ref()))
                                 .map_err(|m| {
@@ -5813,7 +5822,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 })?,
                             _ => self.ev(e)?,
                         };
-                        conform(&v, &param.ty, self.file).map_err(|m| {
+                        expr::fit(&mut v, &param.ty, self.file).map_err(|m| {
                             Stop::Failed(format!("`spawn {}`, `{}`: {m}", r.target, param.name))
                         })?;
                         inputs.insert(param.name.clone(), v);
@@ -5901,7 +5910,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut scope = HashMap::new();
                     for (i, p) in target.params.iter().enumerate() {
                         let named = r.agents.get(i).and_then(|x| x.as_ref());
-                        let v = match (r.args.get(i).or(p.default.as_ref()), &p.ty) {
+                        let mut v = match (r.args.get(i).or(p.default.as_ref()), &p.ty) {
                             // An agent handed over: the one named here, with
                             // what it is given here.
                             (Some(e), Type::Agent) => self.agent_value(e, named).map_err(|m| {
@@ -5910,7 +5919,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             (Some(e), _) => self.ev(e)?,
                             (None, _) => Value::Null,
                         };
-                        conform(&v, &p.ty, self.file).map_err(|m| {
+                        expr::fit(&mut v, &p.ty, self.file).map_err(|m| {
                             Stop::Failed(format!("`run {}`, `{}`: {m}", r.target, p.name))
                         })?;
                         scope.insert(p.name.clone(), v);
@@ -13465,8 +13474,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 (_, Some(e)) => self.ev(e),
                 _ => Ok(Value::Null),
             };
-            let v = v.and_then(|v| {
-                conform(&v, &param.ty, self.file)
+            let v = v.and_then(|mut v| {
+                expr::fit(&mut v, &param.ty, self.file)
                     .map(|_| v)
                     .map_err(|m| Stop::Failed(format!("`{}`: {m}", param.name)))
             });
@@ -13797,6 +13806,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // is otherwise, a text that happens to be JSON included.
             let v = serde_json::from_str::<Value>(content.trim())
                 .ok()
+                .map(|v| expr::whole(v, &t.out_type, self.file))
                 .filter(|v| conform(v, &t.out_type, self.file).is_ok())
                 .unwrap_or_else(|| Value::from(content.trim()));
             if self.would_pass(t, &v) {
@@ -16053,7 +16063,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// no call to hand it in: nobody writes one of the very type by accident.
     fn as_its_json(&self, t: &Task, said: &str) -> Option<Value> {
         let v = whole_json(said).filter(|v| v.is_object() || v.is_array())?;
-        let fits = |v: &Value| conform(v, &t.out_type, self.file).is_ok();
+        let full = |v: Value| expr::whole(v, &t.out_type, self.file);
+        let fits = |v: &Value| conform(&full(v.clone()), &t.out_type, self.file).is_ok();
         // Under its name, or bare. What fits anything says nothing of what
         // it is, and nor does an empty one.
         if holds_anything(&t.out_type) {
@@ -16066,6 +16077,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .into_iter()
             .chain([v])
             .find(|v| (v.is_object() || v.is_array()) && !empty(v) && fits(v))
+            .map(full)
     }
 
     /// What an agent wrote where it had been told that it hands its result
@@ -16095,6 +16107,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         [named, json, Some(as_text)]
             .into_iter()
             .flatten()
+            .map(|v| expr::whole(v, &t.out_type, self.file))
             .find(|v| conform(v, &t.out_type, self.file).is_ok())
     }
 
@@ -16102,8 +16115,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// every check, which for a task that takes its answer from a tool cost
     /// nothing (the compiler sees to it). Nothing is written down.
     fn would_pass(&mut self, t: &'a Task, v: &Value) -> bool {
-        // Judged as it would be handed in: after the task's `fix`.
-        let v = &self.fix_quietly(t, v.clone());
+        // Judged as it would be handed in: with the defaults of its type,
+        // and after the task's `fix`.
+        let v = &self.fix_quietly(t, expr::whole(v.clone(), &t.out_type, self.file));
         if conform(v, &t.out_type, self.file).is_err() {
             return false;
         }
@@ -16313,7 +16327,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.journal.recorded(a, "signal.emitted", 0).is_some() {
             return Ok(());
         }
-        self.sayable(name, &v)?;
+        let v = self.sayable(name, v)?;
         let place: String = a
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -16473,16 +16487,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
-    /// Holds what is said to the type of the signal.
-    fn sayable(&self, name: &str, v: &Value) -> R<()> {
+    /// What is said, held to the type of the signal.
+    fn sayable(&self, name: &str, mut v: Value) -> R<Value> {
         let signal = self.file.signal(name).expect("checked at compile time");
-        conform(v, &signal.ty, self.file).map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))
+        match expr::fit(&mut v, &signal.ty, self.file) {
+            Ok(()) => Ok(v),
+            Err(m) => Err(Stop::Failed(format!("`emit {name}`: {m}"))),
+        }
     }
 
     /// The same in a `together` that is only gathered: it is said once all
     /// of the block is kept.
     fn would_say(&mut self, name: &str, (v, _, _): &Spoken) -> R<()> {
-        self.sayable(name, v)?;
+        self.sayable(name, v.clone())?;
         if let Some(w) = &mut self.whole {
             w.says += 1;
         }
@@ -17190,7 +17207,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let why = format!("{p}: declined by {by}{why}");
                 return Err(Stop::Failed(failure::coded(failure::REJECTED, why)));
             } else {
-                ans["value"].clone()
+                expr::whole(ans["value"].clone(), &s.out_type, self.file)
             };
             let declined = ans["answer"] == "reject";
             if let (Some((task, _)), false) = (&s.teaches, approval || declined) {

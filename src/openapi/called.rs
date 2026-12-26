@@ -608,7 +608,15 @@ impl Fits<'_> {
                 };
                 return Err(format!("has no field `{n}`, and `{name}` does{near}"));
             };
+            // What the program holds of a type always has what has a
+            // default; an answer may leave it out.
             let must = !matches!(doc, Type::Optional(_));
+            let usual = !self.giving && d.may_leave(n, own);
+            if usual && !must && !matches!(own, Type::Optional(_)) {
+                self.one(own, doc.solid())
+                    .map_err(|why| format!("has a field `{n}` that {why}"))?;
+                continue;
+            }
             if self.giving && must && matches!(own, Type::Optional(_)) {
                 return Err(format!("needs its `{n}`, and `{name}.{n}` may be none"));
             }

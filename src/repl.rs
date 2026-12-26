@@ -578,7 +578,7 @@ impl Session {
         for step in &wf.body.steps {
             match step {
                 Step::Let(name, e, _, ty) => {
-                    let v = crate::testing::eval_with(
+                    let mut v = crate::testing::eval_with(
                         &program.file,
                         e,
                         &Value::Object(vars.clone()),
@@ -589,7 +589,7 @@ impl Session {
                         None => why,
                     })?;
                     if let Some(t) = ty {
-                        crate::expr::conform(&v, t, &program.file)?;
+                        crate::expr::fit(&mut v, t, &program.file)?;
                     }
                     vars.insert(name.clone(), v.clone());
                     last = v;

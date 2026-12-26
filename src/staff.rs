@@ -14,6 +14,15 @@ use serde_json::{json, Value};
 /// the program and its tests write is held to it.
 pub fn settle(file: &mut File) -> Vec<String> {
     // What a file holds is what the program says it is.
+    if file.has_defaults() {
+        let mut texts = std::mem::take(&mut file.texts);
+        for t in &mut texts {
+            if let Some(ty) = &t.ty {
+                t.value = crate::expr::whole(t.value.take(), ty, file);
+            }
+        }
+        file.texts = texts;
+    }
     for t in &file.texts {
         if let Some(ty) = &t.ty {
             if let Err(m) = crate::expr::conform(&t.value, ty, file) {

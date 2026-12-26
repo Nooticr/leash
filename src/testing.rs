@@ -1553,7 +1553,7 @@ fn given_kept(
     }
     let ty = crate::memory::read_type(file, name)
         .ok_or_else(|| format!("no memory or session `{name}`"))?;
-    crate::expr::conform(&v, &ty, file)
+    crate::expr::fit(&mut v, &ty, file)
         .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&ty)))?;
     let stored = if file.session(name).is_some() {
         json!({"turns": v})
@@ -1702,8 +1702,8 @@ fn given_queue(
             Some(at) => moment(at, "expires")?,
             None => json!(long.filter(|_| open).map(|ms| now + ms.max(0) as u64)),
         };
-        let value = Value::Object(o);
-        crate::expr::conform(&value, &q.ty, file)
+        let mut value = Value::Object(o);
+        crate::expr::fit(&mut value, &q.ty, file)
             .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&q.ty)))?;
         let id = crate::keep::identity(&value, &q.by)?;
         let state = engine
@@ -1796,9 +1796,9 @@ fn given_run(
     let which = eval_in(file, &g.which, &Value::Null)?;
     let value = |e: &Option<Expr>, ty: Option<&Type>| -> Result<Value, String> {
         let Some(e) = e else { return Ok(Value::Null) };
-        let v = eval_in(file, e, &Value::Null)?;
+        let mut v = eval_in(file, e, &Value::Null)?;
         if let Some(ty) = ty {
-            crate::expr::conform(&v, ty, file)?;
+            crate::expr::fit(&mut v, ty, file)?;
         }
         Ok(v)
     };
@@ -1898,7 +1898,8 @@ fn scope_after(
         .unwrap_or_default();
         for n in &w.body.notes {
             if let Some(h) = kept.get(&n.name) {
-                scope.insert(n.name.clone(), h["value"].clone());
+                let v = crate::expr::whole(h["value"].clone(), &n.ty, file);
+                scope.insert(n.name.clone(), v);
             }
         }
     }
@@ -1915,7 +1916,7 @@ fn scope_after(
         let mut rec = Map::new();
         for n in &set.notes {
             let v = match kept.get(&n.name) {
-                Some(h) => h["value"].clone(),
+                Some(h) => crate::expr::whole(h["value"].clone(), &n.ty, file),
                 None => eval_in(file, &n.default, &Value::Null).unwrap_or(Value::Null),
             };
             rec.insert(n.name.clone(), v);
@@ -1945,7 +1946,8 @@ fn scope_after(
             .into_iter()
             .flatten()
             .map(|i| {
-                let mut v = crate::keep::view_as(i, now, &owner, &own);
+                let v = crate::keep::view_as(i, now, &owner, &own);
+                let mut v = crate::expr::whole(v, &q.ty, file);
                 if let Some(o) = v.as_object_mut() {
                     o.insert("id".into(), i["id"].clone());
                     o.insert("state".into(), i["state"].clone());
@@ -2009,7 +2011,13 @@ fn scope_after(
                 }
             })
             .collect();
-        scope.insert(name.clone(), Value::Array(list));
+        let list = match crate::memory::read_type(file, name) {
+            Some(ty) if file.session(name).is_none() => {
+                crate::expr::whole(list.into(), &Type::List(Box::new(ty)), file)
+            }
+            _ => Value::Array(list),
+        };
+        scope.insert(name.clone(), list);
     }
     let posted = board.read().unwrap_or_default();
     for m in file.team.iter().flat_map(|t| &t.metrics) {
@@ -2809,21 +2817,21 @@ fn play_run<'f>(
         }
         if let TestStep::Given(name, e) = s {
             match (eval_in(file, e, &Value::Null), file.metric(name)) {
-                (Ok(v), Some(metric)) => {
+                (Ok(mut v), Some(metric)) => {
                     use crate::board::Board;
-                    if let Err(m) = crate::expr::conform(&v, &metric.ty, file) {
+                    if let Err(m) = crate::expr::fit(&mut v, &metric.ty, file) {
                         fail(&mut report, format!("given `{name}`: {m}"));
                     }
                     let _ = board.post(&format!("given:{name}"), name, false, &v, &metric.start);
                 }
-                (Ok(v), None) => {
+                (Ok(mut v), None) => {
                     // A shared note (`given care.last_run = ...`), as an
                     // earlier run of any workflow left it.
                     let shared = name.split_once('.').and_then(|(set, note)| {
                         Some((set, file.note_decl("", Some(set), note)?, note))
                     });
                     if let Some((set, n, note)) = shared {
-                        if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
+                        if let Err(m) = crate::expr::fit(&mut v, &n.ty, file) {
                             fail(&mut report, format!("given `{name}`: {m}"));
                         }
                         let _ = crate::board::kept(
@@ -2837,7 +2845,7 @@ fn play_run<'f>(
                             0,
                         );
                     } else if let Some(n) = wf.body.notes.iter().find(|n| &n.name == name) {
-                        if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
+                        if let Err(m) = crate::expr::fit(&mut v, &n.ty, file) {
                             fail(&mut report, format!("given `{name}`: {m}"));
                         }
                         let _ = crate::board::kept(

@@ -288,7 +288,11 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                     let held = held.collect::<Vec<_>>().join("  ");
                     format!("type {} = {} {{ {held} }}", t.name, type_name(is))
                 } else {
-                    format!("type {} {{ {} }}", t.name, parts(&t.fields))
+                    let typed = |(n, ty): &(String, ast::Type)| {
+                        format!("{n}: {}", crate::usual::typed(ty, n, &t.held))
+                    };
+                    let fields: Vec<String> = t.fields.iter().map(typed).collect();
+                    format!("type {} {{ {} }}", t.name, fields.join(", "))
                 };
                 return Some((text, t.line));
             }

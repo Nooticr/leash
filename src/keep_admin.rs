@@ -129,6 +129,7 @@ pub fn note_set(
         .iter()
         .find(|n| n.name == name)
         .ok_or_else(|| format!("`{workflow}` keeps no note `{name}`"))?;
+    let value = &crate::expr::whole(value.clone(), &n.ty, file);
     crate::expr::conform(value, &n.ty, file)
         .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&n.ty)))?;
     kept(
@@ -503,6 +504,7 @@ pub fn act_at(
         None => json!({}),
         Some(e) => {
             let ty = q.evidence.clone().unwrap_or(Type::Text);
+            let e = &crate::expr::whole(e.clone(), &ty, file);
             crate::expr::conform(e, &ty, file)
                 .map_err(|m| format!("the evidence is a {}: {m}", crate::expr::type_name(&ty)))?;
             json!({"evidence": e})
@@ -602,12 +604,12 @@ pub fn empty(
     queue: &str,
     only: Option<&str>,
 ) -> Result<Value, String> {
-    if file.queue(queue).is_none() {
+    let Some(q) = file.queue(queue) else {
         return Err(format!("no queue `{queue}`"));
-    }
+    };
     let only = only.map(crate::worklist::condition).transpose()?;
     let fields = |i: &Value| {
-        let mut fields = i["value"].clone();
+        let mut fields = crate::expr::whole(i["value"].clone(), &q.ty, file);
         for k in ["state", "reason", "by", "attempts"] {
             if fields[k].is_null() && fields.is_object() {
                 fields[k] = i[k].clone();
@@ -730,6 +732,7 @@ fn add_with(
     let q = file
         .queue(queue)
         .ok_or_else(|| format!("no queue `{queue}`"))?;
+    let item = &crate::expr::whole(item.clone(), &q.ty, file);
     crate::expr::conform(item, &q.ty, file)
         .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&q.ty)))?;
     let id = crate::keep::identity(item, &q.by)?;

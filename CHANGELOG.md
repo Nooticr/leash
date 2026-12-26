@@ -2168,6 +2168,9 @@ Tried on SQLite, Postgres, MySQL and MariaDB. Lists and records go into a query 
 all a program has to know. What the server says is held to rules: it speaks of itself alone, leads only to `https://` addresses outside a private network that `egress` allows, and gets no secret of the program. A call that needs more than the person allowed
 says what was missing, and the next `connect` asks for it. A sign-in that reads who a program is at the program's own address is given that address. `leash connect` now refuses an answer that says it is from another place than the one asked, as the server's page does.
 
+**A field can have a default: `type Order { id: Text  gift: Bool = false }`.** ([A field with a default](docs/src/ch07-01-records.md#a-field-with-a-default)) What a caller, a model, a tool or a person does not say, the type does, so the program has no `none` to ask
+about. What a memory, a note or a queue kept before the field was there has it too: a type can grow while it is in use. `type Order from "order.json" with defaults` takes those of a schema. A record written with no type that is handed on under a name is not given them, and `leash check` says so.
+
 **What is to go says so: `/// Deprecated: use reserve`.** ([On its way out](docs/src/ch03-04-comments.md#on-its-way-out-deprecated)) `leash analyze` names each place that still uses it (a workflow, a type, an agent, a tool, ...), an editor strikes it through, and the
 document of an endpoint marks its operation.
 

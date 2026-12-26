@@ -249,6 +249,74 @@ list of them), and
 `Ticket.from_csv(text)` gives a `List<Ticket>`, one per row, matched to the
 fields by the column names. Both are in the [Standard library](std/functions.md).
 
+### A field with a default
+
+Most tickets are not urgent, and most callers do not say so. Written
+`urgent: Bool?`, the field has three answers, and every line that reads it
+has to say what `none` means. A **default** says it once, in the type:
+
+*Listing 7-7b: a ticket whose caller says what is unusual (main.leash)*
+
+```leash
+use roles { owner }
+
+type Ticket {
+  id: Text
+  urgent: Bool = false
+  labels: List<Text> = ["new"]
+  customer: Text?
+}
+
+workflow main(ticket: Ticket) -> Text {
+  let ours = Ticket { id: "T-9", urgent: true }
+  let all = [ticket, ours].filter(t => t.urgent)
+  return "{ticket.id} {ticket.labels.join(",")}, urgent: {all.len}"
+}
+
+test "what is not said has its default" {
+  run main(ticket: { id: "T-1" }) as owner
+  expect result == "T-1 new, urgent: 1"
+}
+```
+
+```bash
+leash run . --as owner --quiet yes --input '{"ticket": {"id": "T-1"}}'
+```
+
+```text
+T-1 new, urgent: 1
+```
+
+`urgent` is a `Bool`, not a `Bool?`: it is always there. The caller left it
+out, and so did line 11 with `labels`. The same holds wherever a ticket comes
+from: a model's answer, a tool's, a signal, a row of a CSV. A model is told
+that it may leave the field out, and what it is then.
+
+It also lets a type grow. Tickets that a [memory](ch12-01-memory.md) or a
+[queue](ch12-03-notes.md) kept before the field was there have the default
+when they are read.
+
+The default is one value, written in the type. What differs from one ticket
+to the next is worked out where the ticket is made:
+
+*Listing 7-7c: a default that is worked out*
+
+```leash,fails
+type Ticket { id: Text, opened: Text = now() }
+
+main {
+  say Ticket { id: "T-1" }.opened
+}
+```
+
+```text
+main.leash:1:40: the default of `Ticket.opened`: `now(...)` is worked out where a record is made. A default is the same for every record, and written out: `false`, `0`, `"new"`, `[]`
+       1 | type Ticket { id: Text, opened: Text = now() }
+         |                                        ^^^
+not checked until these are fixed: the rules of the language, the types, where each agent's failure goes, where text from outside goes
+1 error(s): nothing was run
+```
+
 ## What a field is for: `///`
 
 The reason records matter most in Leash is that a model can be asked for

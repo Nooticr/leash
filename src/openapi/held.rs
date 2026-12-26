@@ -34,6 +34,9 @@ pub struct Read {
     pub schemas: Vec<(String, Arc<Schema>)>,
     /// The fields of a type that must be there, be it as `null`.
     pub musts: Vec<(String, String)>,
+    /// What a field is where nothing says it, as the schema has it
+    /// (`type Pet from "pet.json" with defaults`).
+    pub usual: Vec<(String, String, Value)>,
 }
 
 impl Read {
@@ -57,6 +60,10 @@ impl Read {
                 .map(|(_, s)| Arc::clone(s));
             let musts = self.musts.iter().filter(|(n, _)| n == own);
             t.held.must = musts.map(|(_, k)| k.clone()).collect();
+            let usual = self.usual.iter().filter(|(n, ..)| n == own);
+            t.held.defaults = usual
+                .map(|(_, k, v)| (k.clone(), crate::ast::Expr::Lit(v.clone())))
+                .collect();
             for g in &mut t.guards {
                 g.line = t.line;
                 rules.insert(g.rule.clone(), t.line);
@@ -86,6 +93,8 @@ struct Asked {
     start: usize,
     end: usize,
     line: usize,
+    /// `with defaults`.
+    fills: bool,
 }
 
 impl Asked {
@@ -174,12 +183,14 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         };
         let public = i > 0 && word(i - 1) == Some("public");
         let from = from.replace(crate::lexer::OPEN, "{");
+        let fills = word(i + 4) == Some("with") && word(i + 5) == Some("defaults");
         let one = Asked {
+            fills,
             name: name.to_string(),
             public,
             from: from.replace(crate::lexer::CLOSE, "}"),
             start: toks[i - usize::from(public)].start,
-            end: toks[i + 3].end,
+            end: toks[if fills { i + 5 } else { i + 3 }].end,
             line: toks[i].line,
         };
         if root.is_some() || one.is_the_schema() {
@@ -256,12 +267,15 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         exact: None,
         looser: vec![],
         musts: vec![],
+        fills: false,
+        usual: vec![],
         met: Default::default(),
         read: Default::default(),
     };
     let mut text = String::new();
     let mut met = HashSet::new();
     for (a, r) in asked.iter().zip(&refs) {
+        w.fills = a.fills;
         let made = w.root(&a.name, r);
         if w.enough() {
             return Err(said(
@@ -270,6 +284,14 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
             ));
         }
         made.map_err(|why| said(a, why))?;
+        if a.fills && w.usual.is_empty() {
+            return Err(said(
+                a,
+                "it says `with defaults`, and no property there that may be left out has one"
+                    .into(),
+            ));
+        }
+        out.usual.append(&mut w.usual);
         let mut slips = crate::schema::slips::of(&doc, r);
         if let Some(why) = slips.wrong.drain(..).next() {
             return Err(said(a, why));
@@ -297,7 +319,9 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
             let whole = Schema::new(Arc::clone(&doc), r);
             looser.retain(|l| l.starts_with("that a value may be null"));
             looser.extend(whole.unread.iter().cloned());
-            looser.extend(slips.empty);
+            if !a.fills {
+                looser.extend(slips.empty);
+            }
             out.schemas.push((a.name.clone(), Arc::new(whole)));
         }
         out.musts.append(&mut w.musts);

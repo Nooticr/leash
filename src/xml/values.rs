@@ -10,7 +10,7 @@
 //! is one around all the others, and nothing it declares is known. It is
 //! written by somebody else, so it goes no deeper than [`DEEP`].
 
-use crate::ast::{File, Type};
+use crate::ast::{File, Type, TypeDecl};
 use crate::money::Money;
 use quick_xml::events::Event;
 use serde_json::{Map, Value};
@@ -462,7 +462,7 @@ impl Element {
                 Some(d) if !d.variants.is_empty() => Err(format!(
                     "`<{name}>`: `{n}` is one of several shapes, and XML does not say which"
                 )),
-                Some(d) if d.choices.is_empty() => self.record(&d.fields, f),
+                Some(d) if d.choices.is_empty() => self.record(d, f),
                 _ => self.plain(ty, f),
             },
             Type::Money => {
@@ -500,12 +500,32 @@ impl Element {
         cell(&self.words, ty, f).map_err(|e| format!("`<{}>`: {e}", self.name))
     }
 
-    fn record(&self, fields: &[(String, Type)], f: &File) -> Result<Value, String> {
+    fn record(&self, d: &TypeDecl, f: &File) -> Result<Value, String> {
         let mut out = Map::new();
-        for (field, ty) in fields {
-            out.insert(field.clone(), self.field(field, ty, f)?);
+        for (field, ty) in &d.fields {
+            let v = match d.held.usually(field) {
+                Some(usual) if !self.says(field, ty, f) => usual.clone(),
+                _ => self.field(field, ty, f)?,
+            };
+            out.insert(field.clone(), v);
         }
         Ok(Value::Object(out))
+    }
+
+    /// Whether it says anything of a field that has a default: `<qty/>` says
+    /// no number.
+    fn says(&self, field: &str, ty: &Type, f: &File) -> bool {
+        let words = matches!(f.solid(ty), Type::Text);
+        let empty = |e: &Element| {
+            !words && e.inside.is_empty() && e.words.trim().is_empty() && e.said.is_empty()
+        };
+        let its = of_field(field, &self.inside, |e| &e.name);
+        if !its.is_empty() {
+            return !matches!(its[..], [one] if empty(one));
+        }
+        let said: Vec<_> = self.attributes().cloned().collect();
+        let given = of_field(field, &said, |(n, _)| n);
+        (given.first()).map_or(field == "text", |(_, v)| words || !v.trim().is_empty())
     }
 
     fn field(&self, field: &str, ty: &Type, f: &File) -> Result<Value, String> {

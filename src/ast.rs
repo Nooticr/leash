@@ -5861,17 +5861,34 @@ pub struct Held {
     pub whole: Option<std::sync::Arc<crate::schema::Schema>>,
     /// Its fields that may be none and must be there all the same, as `null`.
     pub must: Vec<String>,
+    /// `gift: Bool = false`: what a field is where nothing says it, as it is
+    /// written.
+    pub defaults: Vec<(String, Expr)>,
+    /// The same, worked out (`crate::usual`).
+    pub usual: Vec<(String, serde_json::Value)>,
 }
 
 impl Held {
     /// What the conditions of such a type call the value.
     pub const IT: &'static str = "it";
+
+    /// What this field is where nothing says it.
+    pub fn usually(&self, field: &str) -> Option<&serde_json::Value> {
+        let its = self.usual.iter().find(|(f, _)| f == field);
+        its.map(|(_, v)| v)
+    }
 }
 
 impl TypeDecl {
     /// Whether a value of its form may still be refused.
     pub fn asks(&self) -> bool {
         !self.guards.is_empty() || self.held.whole.is_some()
+    }
+
+    /// Whether a value of it says this field, of this type, or is none: it
+    /// may be none, or has a default.
+    pub fn may_leave(&self, field: &str, ty: &Type) -> bool {
+        matches!(ty, Type::Optional(_)) || self.held.defaults.iter().any(|(f, _)| f == field)
     }
 }
 
@@ -8334,6 +8351,12 @@ impl File {
             .any(|i| i.of == of && i.by_trait.as_deref() == Some(by_trait))
     }
     /// The `enum` that has a shape of this name, and the shape.
+    /// Whether a type of the program says what a field of it is where nothing
+    /// says it.
+    pub fn has_defaults(&self) -> bool {
+        self.types.iter().any(|t| !t.held.usual.is_empty())
+    }
+
     pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {
         self.types
             .iter()

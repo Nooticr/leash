@@ -98,7 +98,11 @@ pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -
         .zip(args.iter().cloned())
         .collect();
     TypeDecl {
-        held: Default::default(),
+        held: Held {
+            defaults: base.held.defaults.clone(),
+            usual: base.held.usual.clone(),
+            ..Held::default()
+        },
         guards: vec![],
         from: None,
         name: name.to_string(),
@@ -791,6 +795,9 @@ pub struct Settled {
     /// Where an operator stands between two durations, by the place of the
     /// expression: they are held as texts, and only their type says so.
     pub spans: HashSet<usize>,
+    /// The defaults a record written with no type (`{ name: "x" }`) is given
+    /// by the type it is written for, by the place of the expression.
+    pub fills: std::collections::HashMap<usize, Vec<(String, serde_json::Value)>>,
     /// For each task (`name@line`), the names its `reads:` lists whose
     /// values are files (`Image`, `Audio`, `Video`, `Document`, `Model3D`,
     /// `File`) or hold some, and the type of each: what its model is shown.
@@ -821,9 +828,21 @@ pub fn settle(file: &mut File, mut settled: Settled) -> Vec<String> {
     let numbers = std::mem::take(&mut settled.numbers);
     let json = std::mem::take(&mut settled.json);
     let spans = std::mem::take(&mut settled.spans);
+    let fills = std::mem::take(&mut settled.fills);
     let mut reached: HashSet<usize> = HashSet::new();
     let place = |e: &mut Expr| {
         reached.insert(e as *const Expr as usize);
+        if let (Some(more), Expr::Struct(_, items)) =
+            (fills.get(&(e as *const Expr as usize)), &mut *e)
+        {
+            let more = more.iter();
+            let more = more.map(|(f, v)| StructItem::Field(f.clone(), Expr::Lit(v.clone())));
+            // What another record brings stands before them.
+            match items.iter().any(|i| matches!(i, StructItem::Spread(_))) {
+                true => drop(items.splice(0..0, more)),
+                false => items.extend(more),
+            }
+        }
         if maps.contains(&(e as *const Expr as usize)) {
             // A program's method of the same name was numbered: as written.
             unmark(e);
@@ -887,7 +906,8 @@ pub fn settle(file: &mut File, mut settled: Settled) -> Vec<String> {
     each_expr(file, &mut place);
     each_other(file, &mut place);
     let all = [&maps, &numbers, &json, &spans];
-    let left = all.into_iter().flatten().filter(|n| !reached.contains(n));
+    let all = all.into_iter().flatten().chain(fills.keys());
+    let left = all.filter(|n| !reached.contains(n));
     let left = left.count();
     file.fns.extend(settled.fns.into_iter().map(|d| *d));
     match left {

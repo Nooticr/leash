@@ -341,7 +341,11 @@ pub fn blank(ty: &Type, f: &File, depth: usize) -> Option<Value> {
             }
             let mut o = Map::new();
             for (name, t) in &d.fields {
-                o.insert(name.clone(), blank(t, f, depth + 1)?);
+                let its = match d.held.usually(name) {
+                    Some(v) => v.clone(),
+                    None => blank(t, f, depth + 1)?,
+                };
+                o.insert(name.clone(), its);
             }
             Some(Value::Object(o))
         }
@@ -653,7 +657,9 @@ fn blank_why(ty: &Type, f: &File, depth: usize) -> Option<String> {
             Some(d) if !d.variants.is_empty() => Some(format!(
                 "`{n}` is an enum, which has no value before one is written: make it `{n}?`"
             )),
-            Some(d) if depth < 4 => d.fields.iter().find_map(|(_, t)| blank_why(t, f, depth + 1)),
+            Some(d) if depth < 4 => (d.fields.iter())
+                .filter(|(n, _)| d.held.usually(n).is_none())
+                .find_map(|(_, t)| blank_why(t, f, depth + 1)),
             _ => None,
         },
         other => Some(format!(
@@ -759,6 +765,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                     _ => {}
                 }
                 for (n, ty) in t.fields.iter().filter(|(n, _)| n != &m.by) {
+                    if t.held.usually(n).is_some() {
+                        continue;
+                    }
                     if let Some(why) = blank_why(ty, f, 0) {
                         out.push((
                             m.line,

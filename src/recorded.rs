@@ -2149,7 +2149,13 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
             }
             let blank: Vec<String> = own
                 .iter()
-                .filter(|(f, t)| !fields.contains_key(f) && !matches!(t, Type::Optional(_)))
+                .filter(|(f, t)| {
+                    let q = match &q.ty {
+                        Type::Named(n) => w.file.type_decl(n),
+                        _ => None,
+                    };
+                    !fields.contains_key(f) && !q.is_some_and(|q| q.may_leave(f, t))
+                })
                 .map(|(f, _)| f.clone())
                 .collect();
             if !blank.is_empty() {

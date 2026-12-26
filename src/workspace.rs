@@ -886,10 +886,7 @@ pub(crate) fn bring_in(
                 said.line = 0;
                 said.variants.iter_mut().for_each(|v| v.line = 0);
                 said.guards.iter_mut().for_each(|g| g.line = 0);
-                // (One with nothing to hold to is said as it was before a
-                // type could say it: the plan of what waits is the same.)
-                let said = format!("{said:?}").replace("guards: [], from: None, ", "");
-                plan.push(format!("use {owner}::{name} {said}"));
+                plan.push(format!("use {owner}::{name} {said:?}"));
                 t.line = line;
                 t.variants.iter_mut().for_each(|v| v.line = line);
                 file.types.push(t);
@@ -966,7 +963,22 @@ pub(crate) fn bring_in(
         file.fns.extend(methods);
     }
     file.scoping = scoping;
-    Ok(plan)
+    Ok(plan.into_iter().map(as_it_was).collect())
+}
+
+/// What crossed, in the words 2.8.0 had for it, where it says nothing that
+/// version could not: the plan of a run that waits since then is the same.
+fn as_it_was(said: String) -> String {
+    let held = format!("held: {:?}, ", ast::Held::default());
+    [
+        "guards: [], ",
+        held.as_str(),
+        "from: None, ",
+        ", kept: None",
+        ", doc: None",
+    ]
+    .iter()
+    .fold(said, |said, new| said.replace(new, ""))
 }
 
 /// The code that crossed: its member, the names of the methods it calls

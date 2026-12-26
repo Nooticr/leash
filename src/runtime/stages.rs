@@ -120,12 +120,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     ) -> R<HashMap<String, Value>> {
         let mut scope = HashMap::new();
         for p in &stage.params {
-            let v = match (args.remove(&p.name), &p.default) {
+            let mut v = match (args.remove(&p.name), &p.default) {
                 (Some(v), _) => v,
                 (None, Some(e)) => self.ev(e)?,
                 (None, None) => Value::Null,
             };
-            conform(&v, &p.ty, self.file)
+            crate::expr::fit(&mut v, &p.ty, self.file)
                 .map_err(|m| Stop::Failed(format!("`{said}`, `{}`: {m}", p.name)))?;
             scope.insert(p.name.clone(), v);
         }

@@ -1209,12 +1209,13 @@ main(site: Url = "https://nord.example/about", count: Int = 2, sure: Bool = true
 
 ```leash,fragment
 type <Name> { <field>: <type>, <field>: <type>? , ... }
+type <Name> { <field>: <type> = <default> ... }
 type <Name><<T>> { <field>: <type>, ... }
 type <Name> { <field>: <type> ...  require <condition> else "<why>" }
 type <Name> { <field>: <type> ...  require no other field }
 type <Name> { "<a name of any kind>": <type> ... }
 type <Name> = <type> { require <condition on `it`> else "<why>" }
-type <Name> from "<schema>.json"
+type <Name> from "<schema>.json" [with defaults]
 type <Name> from "<schema>.yaml#/<place>"
 type <Name> from r"""<the schema itself, JSON or YAML>"""
 type <Name> from "<file>.proto#<Message>"
@@ -1226,6 +1227,9 @@ in `?` may be left out when a value is built, and is then `none`. Fields are
 read with `.`. A field read that does not exist is refused with the fields
 the type has. A type may hold itself (a list of itself, an optional of
 itself), as long as a value can end.
+
+`gift: Bool = false` gives a field a default: what it is wherever nothing says it, in a record the program writes, in what a caller, a model, a tool or a person gives, and in what was kept before the field was there. It is written out (`false`, `0`, `"new"`, `[]`,
+`{ city: "Lyon" }`), stands after the marks (`note: Text untrusted = "none"`), and is held to the field's type.
 
 `require` is a condition on the fields that every value of the type holds to: an input that breaks it is refused, a model's answer goes back to the model with
 the reason, and a value the program makes fails there. A type with one needs no `ensure` on the task that gives it. Not in a type that takes a type.
@@ -1243,12 +1247,12 @@ A field whose name is none of the language's stands in quotes, where it is decla
 and for what is said of the fields together (`if`, `not`, `dependentRequired`, `oneOf`, `anyOf`, `additionalProperties: false`).
 A `.proto` gives the type of a message, `"orders.proto#Order"`, and a schema of Avro that of a record or an enum, `"parcel.avsc"`.
 A record inside `Order` is a type named after both, `OrderLine`. Every value is also checked against the whole of the schema itself, and a schema of a list, a map,
-a number or a text gives a type that is that. `leash doc` shows them, and `leash analyze` says what no value is held to.
+a number or a text gives a type that is that. `with defaults` takes the `default` of each property that may be left out; without it they are `none`. `leash doc` shows them, and `leash analyze` says what no value is held to.
 
 **Example.**
 
 ```leash
-type Lead { company: Text, size: Int, note: Text? }
+type Lead { company: Text, size: Int = 1, note: Text? }
 type Folder { name: Text, inside: List<Folder> }
 
 main {

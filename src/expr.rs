@@ -774,9 +774,13 @@ pub(crate) fn record_made(
     let Some(decl) = file.type_decl(name) else {
         return Ok(Val::object(m));
     };
+    let its = |f: &str| match m.get(f) {
+        Some(v) => Some(v.clone()),
+        None => decl.held.usually(f).map(|v| Val::from(v.clone())),
+    };
     let made = Val::object(
         (decl.fields.iter())
-            .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
+            .filter_map(|(f, _)| its(f).map(|v| (f.clone(), v)))
             .collect(),
     );
     // And to what its type says its fields must meet.
@@ -1515,6 +1519,14 @@ fn read_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
         let mut obj = Map::new();
         for (field, fty) in &decl.fields {
             let at = columns.iter().position(|c| *c == key(field));
+            // No such column, or a cell with nothing in it where a text with
+            // nothing in it would be no value: what the field is by itself.
+            let blank = |i: usize| row.get(i).is_none_or(|c| c.trim().is_empty());
+            let says = at.is_some_and(|i| *f.solid(fty) == Type::Text || !blank(i));
+            if let (false, Some(usual)) = (says, decl.held.usually(field)) {
+                obj.insert(field.clone(), usual.clone());
+                continue;
+            }
             let cell = match at {
                 Some(i) => row.get(i).map(String::as_str).unwrap_or(""),
                 None if matches!(fty, Type::Optional(_)) => "",
@@ -2200,6 +2212,11 @@ pub fn plain_value(e: &Expr, f: &File) -> Result<Value, String> {
 /// The arguments of a call with what the tool's contract says of those it
 /// leaves out.
 pub fn with_defaults(args: &mut Map<String, Value>, t: &crate::ast::ApiTool, f: &File) {
+    for (name, ty) in &t.inputs {
+        if let Some(v) = args.get_mut(name) {
+            *v = whole(v.take(), ty, f);
+        }
+    }
     for (name, _) in &t.defaults {
         if !args.contains_key(name) {
             if let Some(v) = default_of(t, name, f) {
@@ -2524,10 +2541,23 @@ pub fn whole_inputs(w: &crate::ast::Workflow, inputs: &Value, f: &File) -> Value
     all
 }
 
+/// The value with the defaults of its type, held to it: what a run takes in,
+/// from the program or from what was kept before the program had the field.
+pub fn fit(v: &mut Value, ty: &Type, f: &File) -> Result<(), String> {
+    if f.has_defaults() {
+        *v = whole(v.take(), ty, f);
+    }
+    conform(v, ty, f)
+}
+
 /// The value, with `1.0` as the `1` it is wherever the type says `Int`: in
-/// JSON that is how many write a whole number.
+/// JSON that is how many write a whole number. And with what a field is where
+/// the value says nothing of it, or says `null` of one that is never none:
+/// every value that comes from outside the run is read here before it is held
+/// to its type.
 pub fn whole(v: Value, ty: &Type, f: &File) -> Value {
     let ty = f.under(ty);
+    let fills = f.has_defaults();
     fn broken(v: &Value) -> bool {
         match v {
             Value::Number(n) => n.is_f64(),
@@ -2560,12 +2590,38 @@ pub fn whole(v: Value, ty: &Type, f: &File) -> Value {
                         *x = of(x.take(), t, f);
                     }
                 }
-                Value::Object(m)
+                let left = |field: &str, t: &Type| match m.get(field) {
+                    None => true,
+                    Some(x) => x.is_null() && !matches!(t, Type::Optional(_)),
+                };
+                let its = |(field, t): &(String, Type)| {
+                    let usual = decl.held.usually(field).filter(|_| left(field, t))?;
+                    Some((field.clone(), usual.clone()))
+                };
+                let more: Vec<(String, Value)> = fields.iter().filter_map(its).collect();
+                if more.is_empty() {
+                    return Value::Object(m);
+                }
+                // Each where its type has it, and what the type does not
+                // name after them.
+                m.extend(more);
+                let mut all = Map::new();
+                for (field, _) in fields {
+                    if let Some(x) = m.remove(field) {
+                        all.insert(field.clone(), x);
+                    }
+                }
+                all.extend(m);
+                Value::Object(all)
+            }
+            (Type::Tuple(parts), Value::Array(all)) if parts.len() == all.len() => {
+                let each = all.into_iter().zip(parts);
+                each.map(|(x, t)| of(x, t, f)).collect()
             }
             (_, v) => v,
         }
     }
-    match broken(&v) {
+    match fills || broken(&v) {
         true => of(v, ty, f),
         false => v,
     }
@@ -2662,10 +2718,11 @@ pub fn agent_given<'f>(
             known.join(", ")
         ));
     };
-    for (input, value) in &given {
+    let mut given = given;
+    for (input, value) in &mut given {
         match decl.params.iter().find(|p| &p.name == input) {
             Some(p) => {
-                conform(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
+                fit(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
             }
             None => {
                 return Err(format!(
@@ -3147,13 +3204,17 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
                             if let Some((_, d)) = said {
                                 describe(&mut s, d);
                             }
+                            let usual = decl.held.usually(n).filter(|v| !v.is_null());
+                            if let (Some(v), Some(o)) = (usual, s.as_object_mut()) {
+                                o.insert("default".into(), v.clone());
+                            }
                             (n.clone(), s)
                         })
                         .collect();
                     let required: Vec<&String> = decl
                         .fields
                         .iter()
-                        .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                        .filter(|(n, ty)| !decl.may_leave(n, ty))
                         .map(|(n, _)| n)
                         .collect();
                     let mut shape =

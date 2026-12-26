@@ -327,7 +327,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     head: format!(
                         "{}: {}",
                         crate::names::as_written(n),
-                        crate::expr::type_name(ty)
+                        crate::usual::typed(ty, n, &t.held)
                     ),
                     notes,
                     doc: t.docs.iter().find(|(d, _)| d == n).map(|(_, d)| d.clone()),

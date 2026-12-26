@@ -171,7 +171,11 @@ module.exports = grammar({
         field('body', $.field_declaration_list),
         // `type Percent = Int { require it <= 100 else "..." }`
         seq('=', field('value', $.union_type), optional(field('body', $.requirement_list))),
-        seq(alias('from', $.identifier), field('from', choice($.string, $.raw_string))),
+        seq(
+          alias('from', $.identifier),
+          field('from', choice($.string, $.raw_string)),
+          optional(seq('with', alias('defaults', $.identifier))),
+        ),
       ),
     ))),
 
@@ -209,6 +213,8 @@ module.exports = grammar({
       ':',
       field('type', $._type),
       repeat(field('mark', $._mark)),
+      // `gift: Bool = false`
+      optional(seq('=', field('default', $._expression))),
     ),
 
     enum_declaration: $ => prec.dynamic(10, seq(

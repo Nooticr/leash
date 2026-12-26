@@ -155,8 +155,9 @@ fn pieces(p: &Partial, in_words: bool, t: &Task, f: &For, file: &File) -> Vec<Va
     if !crate::work::begun_whole(json, &t.out_name, &names) {
         items.pop();
     }
-    let good = |x: &&Value| conform(x, &of, file).is_ok();
-    items.iter().take_while(good).cloned().collect()
+    let good = |x: &Value| conform(x, &of, file).is_ok();
+    let items = items.into_iter().map(|x| crate::expr::whole(x, &of, file));
+    items.take_while(good).collect()
 }
 
 impl<'a> Runtime<'a, '_> {

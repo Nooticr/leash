@@ -8599,6 +8599,10 @@ impl<'s> Parser<'s> {
         if self.is_kw("from") && matches!(self.peek_n(1), Tok::Str(_)) {
             self.bump();
             let from = self.string()?;
+            if self.is_kw("with") && self.is_kw_at(1, "defaults") {
+                self.bump();
+                self.bump();
+            }
             if !params.is_empty() {
                 return Err(format!(
                     "line {line}: `{name}` is read from {from:?}: it takes no type"
@@ -8624,6 +8628,7 @@ impl<'s> Parser<'s> {
         self.type_params = params.clone();
         let mut fields = vec![];
         let mut guards = vec![];
+        let mut held = Held::default();
         let mut untrusted = vec![];
         let mut said_labels: Vec<(String, Labels)> = vec![];
         let mut docs: Vec<(String, String)> = vec![];
@@ -8641,14 +8646,17 @@ impl<'s> Parser<'s> {
             let f = self.field_name()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
-            if self.is_sym("=") {
-                let ty = crate::expr::type_name(&fields[fields.len() - 1].1);
-                return self.stop(&format!(
-                    "a field has no value until one is given: `{f}: {}?` may be left out, and `??` says what stands in for it where it is read, `x.{f} ?? ...`",
-                    ty.trim_end_matches('?')
-                ));
-            }
             let (marked, labels) = self.eat_marks()?;
+            if self.eat_sym("=") {
+                held.defaults.push((f.clone(), self.expr()?));
+                let mark = self.is_kw("untrusted") || self.is_kw("pii") || self.is_kw("secret");
+                if mark && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    return self.stop(&format!(
+                        "what is said of `{f}` stands before its default: `{f}: {} untrusted = ...`",
+                        crate::expr::type_name(&fields[fields.len() - 1].1)
+                    ));
+                }
+            }
             if marked {
                 untrusted.push(f.clone());
             }
@@ -8664,7 +8672,7 @@ impl<'s> Parser<'s> {
         self.type_params.clear();
         self.expect_sym("}")?;
         Ok(TypeDecl {
-            held: Default::default(),
+            held,
             guards,
             from: None,
             name,
