@@ -260,3 +260,19 @@ fn fee(sum: Money) -> Int {
                 (parenthesized_expression
                   (amount)))
               (integer))))))))
+
+============================================================
+A value that is named `match`
+============================================================
+
+let x = match ?? "none"
+
+------------------------------------------------------------
+
+(source_file
+  (let_statement
+    (identifier)
+    (binary_expression
+      (identifier)
+      (string
+        (string_content)))))

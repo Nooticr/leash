@@ -3541,6 +3541,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     add: *add,
                     expect,
                     start,
+                    was: k.was && !*add,
                     run: self.run_id.clone(),
                 };
                 let mut res = match alone {
@@ -3559,6 +3560,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     0,
                     {
                         let mut d = json!({"note": full, "add": add, "value": v, "now": res["value"], "version": res["version"], "def": k.def});
+                        if let Some(was) = res.get_mut("was") {
+                            d["was"] = was.take();
+                        }
                         if let Some(s) = set {
                             d["shared"] = json!(s);
                             if self.file.per_run(s) {
@@ -3675,6 +3679,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if !work.is_empty() {
                     data["work"] = work_v;
+                }
+                // Whose it is, for a run that goes on in the place of this one.
+                if k.was {
+                    data["by"] = json!(self.run_id);
                 }
                 self.emit(&a, &p, event, 0, data);
             }

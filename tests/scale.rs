@@ -204,6 +204,7 @@ fn a_when_holds_from_the_tenants_profile_and_the_notes() {
             expect: None,
             start: json!(""),
             run: "r1".into(),
+            was: false,
         },
         now as u64,
     )

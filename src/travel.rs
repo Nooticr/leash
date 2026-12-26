@@ -237,6 +237,16 @@ fn stands(file: &File, evs: &[Value], kept: &[Value]) -> Vec<String> {
         let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
         let acts = |tool: &str| (file.contract(tool)).is_none_or(crate::taint::acts);
         let what = match e["kind"].as_str().unwrap_or("") {
+            // Alone, it is of the steps it names and no other.
+            "undo.ready" if d["back"].is_array() => {
+                let (steps, own) = addr.rsplit_once('.').unwrap_or(("", addr));
+                let idx = own.trim_start_matches(|c: char| c.is_ascii_digit());
+                let back = d["back"].as_array().into_iter().flatten();
+                let of: Vec<String> = back.map(|n| format!("{steps}.{n}{idx}")).collect();
+                out.retain(|(a, _)| !of.iter().any(|x| x == a));
+                continue;
+            }
+            _ if d["back"] == true => continue,
             "undo.ready" => {
                 let steps = addr.rsplit_once('.').map_or("", |(before, _)| before);
                 let above = |a: &str| {

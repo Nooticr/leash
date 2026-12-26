@@ -2338,7 +2338,10 @@ pub fn fmt_event(ev: &Value) -> String {
         "note.written" => format!(
             "{} {} -> now {} (version {})",
             s(&d["note"]),
-            changed(d, ("+=", "-=")),
+            match d["back"] == true {
+                true => "put back".to_string(),
+                false => changed(d, ("+=", "-=")),
+            },
             match &d["items"] {
                 Value::Number(n) => format!("a list of {n}"),
                 _ => short(&d["now"], 40),
@@ -2357,9 +2360,10 @@ pub fn fmt_event(ev: &Value) -> String {
             }
         ),
         "memory.written" => format!(
-            "{} {}: now version {}",
+            "{} {}:{} now version {}",
             s(&d["memory"]),
             s(&d["key"]),
+            if d["back"] == true { " put back," } else { "" },
             d["version"]
         ),
         "memory.forgotten" => format!(

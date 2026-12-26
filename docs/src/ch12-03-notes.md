@@ -1401,7 +1401,8 @@ try {
 In the block stand the steps that write to the board or say something: `add`, `defer`, `close`, `mark`, `hand`, `refuse`, `note`
 of shared notes and of a workflow's own, and `emit`; and `let`, `if` and `for` around them. A tool, an agent or a person cannot
 be taken back in this way, so a `call`, a `task` or an `ask` in the block is refused: do it before, and write what came of it in
-the block. For what a tool did, there is [`undo`](ch10-01-on-fail.md).
+the block. For what a tool did, there is [`undo`](ch10-03-undo.md); alone under a `note`, an `add` or a `together`,
+[it puts back what they changed](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) when the workflow fails later on.
 
 A run that stops right after the change goes on, finds that it was kept, and says the signals that were still to be said. They
 are said once, also where the run was cancelled in that moment. The journal has the line `together.kept`, then a line for each

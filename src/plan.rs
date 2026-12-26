@@ -553,7 +553,10 @@ fn steps(
                     "undo",
                     "undo",
                     "undo    ",
-                    "if the workflow fails or is stopped".into(),
+                    match u.back.is_empty() {
+                        true => "if the workflow fails or is stopped".into(),
+                        false => "puts it back if the workflow fails or is stopped".into(),
+                    },
                     depth,
                     u.line,
                 );

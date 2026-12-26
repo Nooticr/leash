@@ -8222,7 +8222,7 @@ impl<'a> Checker<'a> {
                     .into(),
             );
         }
-        if u.steps.is_empty() {
+        if u.steps.is_empty() && u.back.is_empty() {
             self.err(
                 u.line,
                 "`undo` says what puts right what was done: `undo { call cancel(id: booking.id) }`"

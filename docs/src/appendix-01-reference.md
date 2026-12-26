@@ -6387,6 +6387,7 @@ main(names: List<Text> = ["ana", "louis"]) {
 
 ```leash,fragment
 undo { <steps> }
+undo                       // alone, under a `note`, a `remember`, an `add` or a `together`
 ```
 
 **Meaning.** How what was just done is taken back, or, written ahead of a call, what to do
@@ -6396,12 +6397,18 @@ read are kept. If the workflow then fails, or its run is stopped (`leash cancel`
 cancel`; a run that died is taken up again there. One that fails is told to those who
 decide, and the others are still played. A step that waits for a person, a signal or days
 is refused in it, and so is an `undo` in a way of a `race` or in a loop with `first`.
+
+Alone, it is of the step right above it, and the engine puts back what that step changed: what `+=` added to a note is
+taken out again, what `=` wrote over stands there again, each field a `remember` changed is as it was, and an item that was
+added is out of its queue. What somebody changed since stays as it is, and is said in the reason the workflow failed for.
+Under any other step it is refused.
 Journal: `undo.ready`, `undo.begun`, `undo.done`, `undo.failed`.
 
 **Example.**
 
 ```leash
 use roles { owner }
+notes trips { booked: Int = 0 }
 
 main(price: Int = 500) {
   say "Hotel booked"
@@ -6409,6 +6416,9 @@ main(price: Int = 500) {
 
   say "Flight booked"
   undo { say "Flight let go of" }
+
+  note trips.booked += 1
+  undo
 
   if price > 400 { fail "the card was refused for {price}" }
   return "Paid {price}"

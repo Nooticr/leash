@@ -63,7 +63,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &format!("{path}/undo{idx}"),
             "undo.ready",
             0,
-            json!({"with": with, "def": u.def}),
+            match u.back.is_empty() {
+                true => json!({"with": with, "def": u.def}),
+                false => json!({"with": {}, "def": u.def, "back": u.back}),
+            },
         );
     }
 
@@ -253,6 +256,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Where the workflow failed may be deep in it: none of what stood
         // around that step stands around this one.
         let depth = self.scopes.len();
+        if !u.back.is_empty() {
+            return self.put_back(u, addr, path, &idx);
+        }
         self.scopes.push(with);
         let item_at = self.item_at.take();
         let rounds = std::mem::take(&mut self.rounds);
@@ -263,6 +269,110 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.item_at = item_at;
         self.scopes.truncate(depth);
         r
+    }
+
+    /// `undo` alone: the engine puts back what it kept by the steps it is of,
+    /// the last one first. What somebody has changed since stays as it is, and
+    /// is said; the others are put back all the same.
+    fn put_back(&mut self, u: &'a Undo, addr: &str, path: &str, idx: &str) -> R<()> {
+        let at = format!("{addr}.{}{idx}", u.num);
+        let p = format!("{path}/undo{idx}");
+        let mut not = vec![];
+        for (i, num) in u.back.iter().rev().enumerate() {
+            let of = format!("{addr}.{num}{idx}");
+            let wrote = ["note.written", "memory.written", "queue.put"]
+                .iter()
+                .find_map(|k| self.journal.recorded(&of, k, 0));
+            // (It never came to that one.)
+            let Some(e) = wrote else { continue };
+            let done = match e["kind"].as_str() {
+                Some("note.written") => self.note_back(&e["data"], &at, &p, i as u32),
+                Some("memory.written") => self.memory_back(&e["data"], &at, &p, i as u32),
+                _ => self.item_back(&e["data"], &at, &p),
+            };
+            match done {
+                Err(Stop::Failed(why)) => not.push(why),
+                other => other?,
+            }
+        }
+        match not.is_empty() {
+            true => Ok(()),
+            false => Err(Stop::Failed(not.join("; "))),
+        }
+    }
+
+    fn note_back(&mut self, d: &Value, at: &str, p: &str, n: u32) -> R<()> {
+        let full = d["note"].as_str().unwrap_or("").to_string();
+        let (set, name) = match full.split_once('.') {
+            Some((set, name)) => (Some(set), name),
+            None => (None, full.as_str()),
+        };
+        if self.journal.recorded(at, "note.written", n).is_none() {
+            // Written by the program as it was, with no `undo` under it.
+            if d["add"] != true && d.get("was").is_none() {
+                return Err(Stop::Failed(format!(
+                    "`note {full}`: what stood there before was not written down"
+                )));
+            }
+            let op = crate::keep::Op::NoteBack {
+                workflow: set.unwrap_or(&self.holder).to_string(),
+                name: name.to_string(),
+                wrote: d["value"].clone(),
+                add: d["add"] == true,
+                was: d["was"].clone(),
+                run: self.run_id.clone(),
+            };
+            let key = format!("{}:{at}#back{n}", self.run_id);
+            let turn = self.noting.clone();
+            let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+            let res = self.kept_where(set, &key, &op);
+            let res = res.map_err(|m| Stop::Failed(format!("`note {full}`: {m}")))?;
+            let mut now = json!({"note": full, "add": false, "value": res["value"], "now": res["value"],
+                "version": res["version"], "back": true});
+            for k in ["shared", "per_run"] {
+                if !d[k].is_null() {
+                    now[k] = d[k].clone();
+                }
+            }
+            self.emit(at, p, "note.written", n, now);
+            drop(turn);
+            if let (Some(set), true) = (set, d["per_run"] != true) {
+                self.wrote(at, p, crate::when::Wrote::Notes(set))?;
+            }
+        }
+        let e = self.journal.recorded(at, "note.written", n);
+        let d = e.map(|e| e["data"].clone()).unwrap_or_default();
+        let version = d["version"].as_u64().unwrap_or(0);
+        self.hold_note(set, name, d["now"].clone());
+        self.version_seen(&full, version);
+        Ok(())
+    }
+
+    fn item_back(&mut self, d: &Value, at: &str, p: &str) -> R<()> {
+        let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+        let shown = format!("`add {}`", of("queue"));
+        if d["created"] != true {
+            // It was there before, and nothing was added.
+            if d["changed"] != true && d["newer"] != true {
+                return Ok(());
+            }
+            return Err(Stop::Failed(format!(
+                "{shown}: `{}` was there before this run wrote over it, and stays as it is",
+                of("id")
+            )));
+        }
+        let op = crate::keep::Op::ItemBack {
+            queue: of("queue"),
+            id: of("id"),
+            run: self.run_id.clone(),
+            by: of("by"),
+        };
+        let fail = |m: String| Stop::Failed(format!("{shown}: {m}"));
+        let board = self.board.clone();
+        let board = board.ok_or_else(|| fail("this run has nowhere to keep it".into()))?;
+        let key = format!("{}:{at}#back", self.run_id);
+        crate::board::kept(&*board, &key, &op, self.clock()).map_err(fail)?;
+        self.wrote(at, p, crate::when::Wrote::Queues)
     }
 
     /// Those written down by the workflow at `addr` (by its item `idx`) and

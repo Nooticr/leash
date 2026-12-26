@@ -78,7 +78,9 @@ module.exports = grammar({
     [$.arrow_binding, $.optional_type],
     [$.arrow_binding, $._type_name],
     [$._primary, $._type_name],
-    [$._clause_item, $.match_expression],
+    [$._clause_item, $._primary, $.match_expression],
+    [$.parameter, $._primary, $.match_expression],
+    [$._primary, $.match_expression],
     [$._clause_item, $._primary, $.task_expression],
     [$._clause_item, $._primary],
     [$._clause_item, $.for_expression],
@@ -397,7 +399,7 @@ module.exports = grammar({
       $.task_expression,
       // `task.done`, `tool.called`; `workflow main` in an `eval live`; an input
       // that is named `type`.
-      alias(choice('task', 'tool', 'workflow', 'agent', 'type', 'enum', 'trait', 'impl'), $.identifier),
+      alias(choice('task', 'tool', 'workflow', 'agent', 'type', 'enum', 'trait', 'impl', 'match'), $.identifier),
     ),
 
     unary_expression: $ => prec(PREC.unary, seq(

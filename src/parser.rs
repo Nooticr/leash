@@ -11716,6 +11716,7 @@ impl<'s> Parser<'s> {
                 b.hooks.push(Hook::Gate(pattern, e, src));
             } else {
                 b.steps.push(self.step(&mut n)?);
+                puts_back(&mut b.steps)?;
                 b.steps.append(&mut self.queued);
             }
             // Whatever was just read and is not a step frames the steps,
@@ -12709,6 +12710,7 @@ impl<'s> Parser<'s> {
             }
             let at = self.pos;
             let mut its = vec![self.step(&mut n)?];
+            puts_back(&mut its)?;
             its.append(&mut self.queued);
             for s in &its {
                 if let Err(what) = crate::around::stands(s) {
@@ -13271,7 +13273,10 @@ impl<'s> Parser<'s> {
             self.step_together(n, line)
         } else if self.is_kw("stop") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.step_stop(n, line)
-        } else if self.is_kw("undo") && matches!(self.peek_n(1), Tok::Sym("{")) {
+        } else if self.is_kw("undo")
+            && (!matches!(self.peek_n(1), Tok::Sym(s) if !matches!(*s, "{" | "}"))
+                || self.toks[self.pos + 1].line != line)
+        {
             self.step_undo(n, line)
         } else if self.is_kw("propose") && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule") {
             self.step_propose(n, line)
@@ -13463,6 +13468,7 @@ impl<'s> Parser<'s> {
         self.bump();
         let value = self.expr()?;
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Show { value },
             line,
             num: next_num(n),
@@ -14461,6 +14467,7 @@ impl<'s> Parser<'s> {
                 self.bump();
             }
             return some(Step::Keep(Keep {
+                was: false,
                 op: KeepOp::Count { queue, bind: name },
                 line,
                 num: next_num(n),
@@ -14481,6 +14488,7 @@ impl<'s> Parser<'s> {
             let key = self.expr()?;
             self.expect_sym(")")?;
             return some(Step::Keep(Keep {
+                was: false,
                 op: KeepOp::Look {
                     queue,
                     key,
@@ -14504,6 +14512,7 @@ impl<'s> Parser<'s> {
             self.bump();
             let which = self.which_run(&format!("{workflow}.status"))?;
             return some(Step::Keep(Keep {
+                was: false,
                 op: KeepOp::Stand {
                     workflow,
                     which,
@@ -14610,6 +14619,7 @@ impl<'s> Parser<'s> {
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: next_num(n),
@@ -15076,7 +15086,12 @@ impl<'s> Parser<'s> {
         let start = self.pos;
         self.bump();
         let num = next_num(n);
-        let steps = self.block(n)?;
+        // Alone, it is of the step above it (`puts_back`).
+        let steps = match self.is_sym("{") {
+            true => self.block(n)?,
+            false => vec![],
+        };
+        let alone = self.pos == start + 1;
         let mut words = std::collections::BTreeSet::new();
         for t in &self.toks[start..self.pos] {
             match &t.tok {
@@ -15094,6 +15109,7 @@ impl<'s> Parser<'s> {
         }
         Ok(Step::Undo(Undo {
             steps,
+            back: if alone { vec![num] } else { vec![] },
             words: words.into_iter().collect(),
             line,
             num,
@@ -15243,6 +15259,7 @@ impl<'s> Parser<'s> {
         }
         let because = self.expr()?;
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Propose {
                 name: format!("propose_{rule}"),
                 rule,
@@ -15272,6 +15289,7 @@ impl<'s> Parser<'s> {
         let (add, value) = self.new_value()?;
         let anyway = self.eat_kw("anyway");
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Note {
                 set,
                 name,
@@ -15346,6 +15364,7 @@ impl<'s> Parser<'s> {
             false => None,
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Move(Box::new(Moves {
                 how,
                 of,
@@ -15409,6 +15428,7 @@ impl<'s> Parser<'s> {
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: next_num(n),
@@ -15472,6 +15492,7 @@ impl<'s> Parser<'s> {
         }
         let (reason, work) = self.work(line, true)?;
         Ok(Step::Keep(Keep {
+            was: false,
             op: KeepOp::Hand {
                 from,
                 queue,
@@ -15607,6 +15628,7 @@ impl<'s> Parser<'s> {
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: next_num(n),
@@ -15719,6 +15741,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             between.push(step);
+            puts_back(&mut between)?;
             between.append(&mut self.queued);
         }
         self.expect_sym("->")?;
@@ -15942,6 +15965,7 @@ impl<'s> Parser<'s> {
         let mut steps = vec![];
         while !self.is_sym("}") {
             steps.push(self.step(n)?);
+            puts_back(&mut steps)?;
             steps.append(&mut self.queued);
         }
         self.expect_sym("}")?;
@@ -16519,6 +16543,7 @@ impl<'s> Parser<'s> {
                     }
                     let name = format!("{}\u{b7}ready{}", q, n);
                     take = Some(Step::Keep(Keep {
+                        was: false,
                         op: KeepOp::Take {
                             queue: q.clone(),
                             bind: name.clone(),
@@ -19303,4 +19328,59 @@ fn a_count(inner: &str) -> bool {
     inner
         .split_once(',')
         .is_some_and(|(from, to)| !from.is_empty() && digits(from) && digits(to))
+}
+
+/// An `undo` alone, the last of these steps, is of the one above it: what the
+/// engine keeps itself it can put back, and nobody else's.
+fn puts_back(steps: &mut [Step]) -> PResult<()> {
+    let Some((Step::Undo(u), above)) = steps.split_last_mut() else {
+        return Ok(());
+    };
+    if u.back.is_empty() {
+        return Ok(());
+    }
+    /// The number of a step whose doing can be put back, or why it cannot.
+    fn its(s: &mut Step) -> Result<usize, String> {
+        let what = s.label();
+        let Step::Keep(k) = s else {
+            return Err(match s {
+                Step::Undo(_) => "one `undo` is enough".into(),
+                Step::Emit(e) => format!("a signal that was said has been heard: say another, `undo {{ emit {}_off(...) }}`", e.signal),
+                Step::Call(_) => format!("only you know what puts `{what}` right: `undo {{ call ... }}`"),
+                Step::Run(_) => format!("only you know what puts `{what}` right: `undo {{ ... }}`, or an `undo` in that workflow, played where it fails"),
+                _ => format!("of `{what}` there is nothing to put back: `undo {{ ... }}` says steps of your own"),
+            });
+        };
+        let why = match &k.op {
+            KeepOp::Note { .. } | KeepOp::Remember { .. } => None,
+            KeepOp::Put { until: None, .. } => None,
+            KeepOp::Forget { .. } => {
+                Some("what is forgotten is gone for good, and is on no record to be put back")
+            }
+            KeepOp::Put { .. } | KeepOp::Close { .. } | KeepOp::Mark { .. } => {
+                Some("where the item stood is not kept: `undo { mark ... }`, or `undo { add ... }`")
+            }
+            _ => Some("`undo { ... }` says steps of your own"),
+        };
+        if let Some(why) = why {
+            return Err(format!("`{what}`: {why}"));
+        }
+        k.was = true;
+        Ok(k.num)
+    }
+    let line = u.line;
+    let told = |why: String| {
+        format!("line {line}: `undo` alone puts back a `note`, a `remember` or an `add`, the step above it: {why}")
+    };
+    let above = above
+        .last_mut()
+        .ok_or_else(|| told("there is none above it".into()))?;
+    u.back = match above {
+        Step::Hold(h) if h.whole => {
+            let all: Result<Vec<usize>, String> = h.steps.iter_mut().map(its).collect();
+            all.map_err(|e| told(format!("in this `together`, {e}")))?
+        }
+        one => vec![its(one).map_err(told)?],
+    };
+    Ok(())
 }

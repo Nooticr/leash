@@ -7518,6 +7518,31 @@ none. (Elsewhere this is called a saga, or compensation.)
 - **Where it is refused.** In a way of a `race` and in a loop with `first`, which
   give up on what they began: put the steps and the `undo` in a workflow, and `run`
   it there. One that is given up on is undone.
+- **Alone, it is of the step above it.** What the engine keeps itself it can put back itself. Under a `note`, a
+  `remember` or an `add`, `undo` with no block puts back what that step changed:
+
+  ```
+  note stock.taken += 2
+  undo
+  remember guests(who) { visits: guests.visits + 1 }
+  undo
+  add jobs Job { id: "J-7" }
+  undo
+  ```
+
+  - What `+=` added to a note is taken out again: the amount, or the last such items of a list. So it is right also where
+    others added to the note since. What `=` wrote over stands there again.
+  - Of a memory, each field that the step changed is as it was. A subject of which nothing was remembered before is
+    forgotten.
+  - An item that was added is out of its queue again.
+  - Under a `together`, all that it wrote is put back.
+  - **What somebody changed since stays as it is**: a note written over, a field of a memory, an item that is in hand or
+    that was closed. It is said (`undo.failed`, and in the reason the workflow failed for), and the rest is put back all the same.
+  - The value before is on the journal (`was`, of `note.written` and `memory.written`). Where a subject is erased, it is erased there too.
+    What was put back is a `note.written` or a `memory.written` with `back`, at the place of the `undo`.
+  - Under any other step it is refused, and why is said: what puts a `call` or a `run` right is the program's to say; a
+    signal that was said has been heard; what is forgotten is gone for good; where an item of a queue stood before a `close`, a
+    `mark` or a `defer` is not kept.
 - **A call that may have been made.** A service that fails without an answer may
   have done the thing. Write the `undo` *ahead* of such a call, with a key the
   program chose, and let the service say that there was nothing to undo:
@@ -14324,7 +14349,7 @@ it came from is not touched, and is not forked while a process plays it.
 - It is for who may fork and may cancel. A run that has ended, or that was replaced already, is refused, and which run goes on in its place is said.
 - It is one move. Where the machine stops in the middle, the same command goes on with it, under the same id.
 - `not_undone` in the answer, and lines of the command, name the steps after the point whose `undo` failed, or that acted and have none (called a tool that acts, wrote a
-  shared note or a memory, added to a queue, said a signal) with no `undo` below them in the same steps.
+  shared note or a memory, added to a queue, said a signal) with no `undo` below them in the same steps. An `undo` alone answers for the step above it only.
 
 Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
 `{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}`, or `{"failed": true, "as": "owner"}`, writes the

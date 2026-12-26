@@ -76,6 +76,7 @@ syn match   leashRepeat      "\<and\s\+each\s\+signal\>"
 syn match   leashStatement   "\%([(,]\s*\)\@<=one\s\+of\>"
 " `undo { ... }`, `begin again(...)`, `skip }` and `refused skip`: names elsewhere.
 syn match   leashStatement   "\<undo\>\ze\s*{"
+syn match   leashStatement   "\%(^\s*\|[{}]\s*\|\s\s\)\@<=undo\ze\s*\%(}\|$\|\s\s\)"
 syn match   leashStatement   "\<begin\s\+again\>\ze\s*("
 syn match   leashStatement   "\<skip\>\ze\s*}"
 syn match   leashStatement   "\%(\<refused\s\+\)\@<=skip\>"

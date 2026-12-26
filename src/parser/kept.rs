@@ -438,6 +438,7 @@ impl<'s> Parser<'s> {
             }
         };
         Ok(Step::Keep(Keep {
+            was: false,
             op,
             line,
             num: super::next_num(n),

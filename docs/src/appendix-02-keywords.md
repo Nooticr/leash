@@ -161,7 +161,7 @@ anywhere else: a value may be called `note` or `limit`.
 |---|---|---|
 | `agents` | a workflow's setting: several agents for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
 | `budget` | credits and time for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
-| `undo` | how a step is taken back when the workflow fails or is stopped | [Putting right what was done](ch10-03-undo.md) |
+| `undo` | how a step is taken back when the workflow fails or is stopped; alone, the engine puts back the `note`, `remember` or `add` above it | [Putting right what was done](ch10-03-undo.md) |
 | `system` | an agent's or a task's own instructions | [Declaring an agent](ch05-01-declaring.md) |
 | `from` | an agent that starts from another | [Variants, fallbacks and agent values](ch05-03-variants.md) |
 | `persona` | role, voice and language of an agent; the language is checked | [Declaring an agent](ch05-01-declaring.md) |

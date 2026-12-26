@@ -861,7 +861,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.bind(bind, v);
                 Ok(())
             }
-            KeepOp::Remember { write } => self.remember(write, a, p),
+            KeepOp::Remember { write } => self.remember(write, k.was, a, p),
             KeepOp::Forget { name, key, src } => {
                 let shown = format!("`forget {name}({src})`");
                 if self.journal.recorded(a, "memory.forgotten", 0).is_none() {
@@ -916,7 +916,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// record as it stands in the store, whoever wrote the others. A field
     /// another run changed since this one read it is not written over, unless
     /// what is written is worked out from what is there now.
-    fn remember(&mut self, w: &'a Remembers, a: &str, p: &str) -> R<()> {
+    fn remember(&mut self, w: &'a Remembers, was: bool, a: &str, p: &str) -> R<()> {
         let shown = format!("`remember {}({})`", w.name, w.src);
         let slot = |key: &str| format!("{}\u{0}{key}", w.name);
         if let Some(ev) = self.journal.recorded(a, "memory.written", 0) {
@@ -946,7 +946,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let id = format!("{}:{a}#remember", self.run_id);
         let mut tries = 0;
-        let (version, value) = loop {
+        let (version, value, before) = loop {
             let get = Mop::Get {
                 memory: w.name.clone(),
                 key: key.clone(),
@@ -994,10 +994,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 run: self.run_id.clone(),
             };
             match self.memorized(&id, put, &shown) {
-                Ok(r) if r["version"].as_u64() == Some(version + 1) => break (version + 1, value),
+                Ok(r) if r["version"].as_u64() == Some(version + 1) => {
+                    break (version + 1, value, got["value"].clone())
+                }
                 // Written already, before this process died: what is there is
                 // what this run knows of it.
-                Ok(_) => break (version, stored),
+                Ok(_) => break (version, stored, Value::Null),
                 Err(e) => {
                     let after = self.memorized("", get, &shown)?;
                     // Another run wrote it in between: once more, on what it
@@ -1015,8 +1017,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             "memory"
         };
-        let d =
+        let mut d =
             json!({"memory": w.name, "key": key, "kind": kind, "value": value, "version": version});
+        if was {
+            d["was"] = before;
+        }
         self.emit(a, p, "memory.written", 0, d);
         self.kept_seen
             .lock()
@@ -1024,6 +1029,102 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .insert(slot(&key), (version, value.clone()));
         self.wrote_record(a, p, &w.name, &value, 0);
         Ok(())
+    }
+
+    /// What a `remember` of this run wrote is put back (`undo`): each field it
+    /// changed as it was, where it still holds what this run gave it.
+    pub(super) fn memory_back(&mut self, d: &Value, at: &str, p: &str, n: u32) -> R<()> {
+        let of = |k: &str| d[k].as_str().unwrap_or("").to_string();
+        let (name, key) = (of("memory"), of("key"));
+        let shown = format!("`remember {name}({key})`");
+        let slot = format!("{name}\u{0}{key}");
+        let told = ["memory.written", "memory.forgotten"];
+        let again = |rt: &Self| told.iter().find_map(|k| rt.journal.recorded(at, k, n));
+        if again(self).is_none() {
+            let fail = |m: &str| Stop::Failed(format!("{shown}: {m}"));
+            let erased = json!({"erased": true});
+            if d.get("was").is_none() {
+                return Err(fail("what stood there before was not written down"));
+            }
+            if d["value"] == erased || d["was"] == erased {
+                return Err(fail("it was erased since, and stays so"));
+            }
+            let mut tries = 0;
+            loop {
+                let get = Mop::Get {
+                    memory: name.clone(),
+                    key: key.clone(),
+                };
+                let got = self.memorized("", get, &shown)?;
+                let version = got["version"].as_u64().unwrap_or(0);
+                let before = self.or_blank(d["was"].clone(), &name, &key);
+                if got["value"].is_null() {
+                    // As it was before: by a run that died here, or by others.
+                    if d["was"].is_null() {
+                        let mut seen = self.kept_seen.lock().unwrap();
+                        seen.insert(slot, (version, before));
+                        return Ok(());
+                    }
+                    return Err(fail("it was forgotten since, and stays so"));
+                }
+                let (value, others) = as_before(&got["value"], &d["value"], &before);
+                let id = format!("{}:{at}#back{n}", self.run_id);
+                // Nothing was remembered of it, and nobody added to it since.
+                let op = match d["was"].is_null() && value == before {
+                    true => Mop::Erase {
+                        memory: name.clone(),
+                        key: key.clone(),
+                        by: self.run_id.clone(),
+                    },
+                    false => Mop::Put {
+                        memory: name.clone(),
+                        key: key.clone(),
+                        value: value.clone(),
+                        expect: version,
+                        run: self.run_id.clone(),
+                    },
+                };
+                let forgets = matches!(op, Mop::Erase { .. });
+                match self.memorized(&id, op, &shown) {
+                    Ok(r) => {
+                        let (kind, mut d) = match forgets {
+                            true => ("memory.forgotten", json!({"existed": true, "journals": 0})),
+                            false => ("memory.written", json!({"kind": d["kind"], "value": value})),
+                        };
+                        d["memory"] = json!(name);
+                        d["key"] = json!(key);
+                        d["version"] = r["version"].clone();
+                        d["back"] = json!(true);
+                        if !others.is_empty() {
+                            d["others"] = json!(others);
+                        }
+                        self.emit(at, p, kind, n, d);
+                        break;
+                    }
+                    // Another run wrote it in between: once more.
+                    Err(e) => {
+                        tries += 1;
+                        if tries > 100 {
+                            return Err(e);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(tries.min(20)));
+                    }
+                }
+            }
+        }
+        let e = again(self).map(|e| e["data"].clone()).unwrap_or_default();
+        let held = self.or_blank(e["value"].clone(), &name, &key);
+        let version = e["version"].as_u64().unwrap_or(0);
+        self.kept_seen.lock().unwrap().insert(slot, (version, held));
+        let others = e["others"].as_array().into_iter().flatten();
+        let others: Vec<String> = others.map(|f| format!("`{}`", expr::text(f))).collect();
+        match others.is_empty() {
+            true => Ok(()),
+            false => Err(Stop::Failed(format!(
+                "{shown}: {} was written since, and stays as it is",
+                others.join(", ")
+            ))),
+        }
     }
 
     /// Writes what a task proposed, each held to the version the task read,
@@ -1165,6 +1266,23 @@ fn remembered(m: &crate::ast::MemoryDecl, all: &Value) -> Vec<String> {
         .filter(|s| s["erased"] != true && !s["value"].is_null())
         .map(|s| compared(m, &s["value"]))
         .collect()
+}
+
+/// A record as it is `now`, with every field that a run changed (it was
+/// `before`, and the run `wrote` it) as before; and the fields that somebody
+/// wrote after the run.
+fn as_before(now: &Value, wrote: &Value, before: &Value) -> (Value, Vec<String>) {
+    let (mut out, mut others) = (now.clone(), vec![]);
+    for (field, ours) in wrote.as_object().into_iter().flatten() {
+        if before[field] == *ours || now[field] == before[field] {
+            continue;
+        }
+        match now[field] == *ours {
+            true => out[field] = before[field].clone(),
+            false => others.push(field.clone()),
+        }
+    }
+    (out, others)
 }
 
 /// Texts as a policy lets them leave: masked, or refused.

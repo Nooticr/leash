@@ -130,12 +130,17 @@
   .
   (identifier)
   (#eq? @keyword.control.repeat "while"))
-; `undo { ... }` and `begin again(points: now)`: names anywhere else.
+; `undo { ... }`, `undo` alone and `begin again(points: now)`: names anywhere else.
 (clause
   .
   (identifier) @keyword.control.exception
   .
   (block)
+  (#eq? @keyword.control.exception "undo"))
+(clause
+  .
+  (identifier) @keyword.control.exception
+  .
   (#eq? @keyword.control.exception "undo"))
 (clause
   .

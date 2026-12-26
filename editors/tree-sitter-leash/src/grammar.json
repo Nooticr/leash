@@ -2291,6 +2291,10 @@
               {
                 "type": "STRING",
                 "value": "impl"
+              },
+              {
+                "type": "STRING",
+                "value": "match"
               }
             ]
           },
@@ -4338,6 +4342,16 @@
     ],
     [
       "_clause_item",
+      "_primary",
+      "match_expression"
+    ],
+    [
+      "parameter",
+      "_primary",
+      "match_expression"
+    ],
+    [
+      "_primary",
       "match_expression"
     ],
     [

@@ -374,6 +374,8 @@ pub enum Op {
         add: bool,
         expect: Option<u64>,
         start: Value,
+        /// The answer says what stood there before (`was`).
+        was: bool,
         run: String,
     },
     /// The items of a queue, in the order they were first carried.
@@ -504,6 +506,25 @@ pub enum Op {
         workflow: String,
         name: String,
         value: Value,
+    },
+    /// A write of a run, put back (`undo`): what it added is taken out again;
+    /// what it wrote over (`was`) stands there again, if nobody wrote it since.
+    NoteBack {
+        workflow: String,
+        name: String,
+        wrote: Value,
+        add: bool,
+        was: Value,
+        run: String,
+    },
+    /// An item a run added is taken out of its queue again, if nobody has done
+    /// anything with it since.
+    ItemBack {
+        queue: String,
+        id: String,
+        run: String,
+        /// The run that added it, where this one goes on in its place.
+        by: String,
     },
     NoteClear {
         workflow: String,
@@ -654,6 +675,7 @@ impl Op {
             Op::Notes { workflow }
             | Op::Write { workflow, .. }
             | Op::NoteSet { workflow, .. }
+            | Op::NoteBack { workflow, .. }
             | Op::NoteClear { workflow, .. } => vec![part(&["notes", workflow])],
             Op::Holders { workflow } => {
                 let of = format!("{workflow}(");
@@ -670,6 +692,7 @@ impl Op {
             | Op::ItemRelease { queue, id, .. }
             | Op::ItemReady { queue, id, .. }
             | Op::ItemClose { queue, id, .. }
+            | Op::ItemBack { queue, id, .. }
             | Op::ItemDrop { queue, id } => item(queue, id),
             Op::Load { queue, item: it } => item(queue, it["id"].as_str().unwrap_or("")),
             Op::Hand {
@@ -1328,6 +1351,7 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             add,
             expect,
             start,
+            was,
             run,
         } => {
             let notes = m["notes"]
@@ -1367,8 +1391,14 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             }
             let mut kept = json!({"version": version + 1, "at": now, "by": run});
             kept["value"] = now_value.clone();
-            notes[name] = kept;
             let mut out = json!({"version": version + 1});
+            if *was {
+                out["was"] = match held {
+                    Some(h) => h["value"].clone(),
+                    None => start.clone(),
+                };
+            }
+            notes[name] = kept;
             out["value"] = now_value;
             Ok(out)
         }
@@ -1800,6 +1830,61 @@ fn act(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             notes[name] =
                 json!({"value": value, "version": version + 1, "at": now, "by": "a person"});
             Ok(json!({"version": version + 1}))
+        }
+        Op::NoteBack {
+            workflow,
+            name,
+            wrote,
+            add,
+            was,
+            run,
+        } => {
+            let gone = || format!("note `{name}` is no longer there: somebody cleared it");
+            let held = m["notes"][workflow].get(name).cloned();
+            let held = held.ok_or_else(gone)?;
+            let value = match add {
+                true => taken_out(&held["value"], wrote)?,
+                false if held["value"] == *wrote => was.clone(),
+                false => {
+                    let by = match held["by"].as_str() {
+                        Some(r) if r == run => "this run itself".to_string(),
+                        Some(r) if r != "a person" => format!("run `{r}`"),
+                        _ => "a person".to_string(),
+                    };
+                    return Err(format!(
+                        "{by} wrote `{name}` since, at {}: it stays as it is",
+                        show(held["at"].as_u64().unwrap_or(0))
+                    ));
+                }
+            };
+            let version = held["version"].as_u64().unwrap_or(0) + 1;
+            m["notes"][workflow][name] =
+                json!({"value": value, "version": version, "at": now, "by": run});
+            Ok(json!({"value": value, "version": version}))
+        }
+        Op::ItemBack { queue, id, run, by } => {
+            let Some(it) = items(m, queue).get(id) else {
+                return Ok(json!({"dropped": 0}));
+            };
+            let history = it["history"].as_array().into_iter().flatten();
+            let other = history.map(|h| &h["run"]).find(|r| *r != run && *r != by);
+            let state = it["state"].as_str().unwrap_or("");
+            let why = match (state, other) {
+                ("ready", None) => {
+                    items(m, queue).remove(id);
+                    return Ok(json!({"dropped": 1}));
+                }
+                ("taken", _) => format!(
+                    "run `{}` has it in hand",
+                    it["taken_by"].as_str().unwrap_or("")
+                ),
+                (_, Some(r)) => format!(
+                    "`{}` had to do with it since, and it is `{state}`",
+                    r.as_str().unwrap_or("a person")
+                ),
+                _ => format!("it is `{state}`"),
+            };
+            Err(format!("`{id}` stays in `{queue}`: {why}"))
         }
         Op::NoteClear { workflow, name } => {
             let Some(notes) = m["notes"].get_mut(workflow).and_then(|n| n.as_object_mut()) else {
@@ -2376,6 +2461,34 @@ fn added(base: &Value, by: &Value) -> Result<Value, String> {
         (base, _) => Err(format!(
             "`+=` adds to a number, an amount or a list, and the note holds {base}"
         )),
+    }
+}
+
+/// What `+=` added, taken out again. What a list no longer holds is out of it.
+fn taken_out(held: &Value, by: &Value) -> Result<Value, String> {
+    use crate::{money::Money, number::Num};
+    match (held, by) {
+        (Value::Number(a), Value::Number(b)) => match a.as_i64().zip(b.as_i64()) {
+            Some((a, b)) => (a.checked_sub(b).map(Value::from))
+                .ok_or_else(|| "the note is too large to take from".to_string()),
+            None => Ok(Num::read(held)?.minus(&Num::read(by)?)?.value()),
+        },
+        (Value::Object(m), Value::Object(_)) if m.contains_key("money") => {
+            Ok(Money::read(held)?.minus(&Money::read(by)?)?.value())
+        }
+        (Value::String(_), Value::String(_)) => crate::span::worked("-", held, by),
+        (Value::Array(all), by) => {
+            let mut all = all.clone();
+            let one = std::slice::from_ref(by);
+            // As `added` has it: a list by its items.
+            for gone in by.as_array().map_or(one, |l| l).iter().rev() {
+                if let Some(at) = all.iter().rposition(|x| x == gone) {
+                    all.remove(at);
+                }
+            }
+            Ok(Value::Array(all))
+        }
+        (held, _) => Err(format!("the note holds {held} now")),
     }
 }
 

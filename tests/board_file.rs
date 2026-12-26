@@ -41,6 +41,7 @@ fn add(board: &FileBoard, key: &str, who: &str) -> Value {
         expect: None,
         start: json!(0),
         run: "r2".into(),
+        was: false,
     };
     kept(board, key, &op, 5).unwrap()["value"].clone()
 }
@@ -121,6 +122,7 @@ fn a_change_that_is_refused_leaves_the_board_as_it_was() {
         expect: Some(1),
         start: json!(0),
         run: "r3".into(),
+        was: false,
     };
     let log = read(dir.join("board.json.log"));
     assert!(kept(&board, "b", &stale, 5)
@@ -387,6 +389,7 @@ fn what_cannot_be_written_never_was_for_any_of_them() {
                     expect: None,
                     start: json!(0),
                     run: "r2".into(),
+                    was: false,
                 };
                 let board = FileBoard(dir.join("board.json"));
                 let said = kept(&board, &format!("k{t}"), &op, 5);

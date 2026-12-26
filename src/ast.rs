@@ -2182,6 +2182,10 @@ pub struct Wait {
 #[derive(Debug, Clone)]
 pub struct Undo {
     pub steps: Vec<Step>,
+    /// `undo` alone: the steps, by their numbers, whose doing the engine
+    /// itself puts back as it was, for it is the one that keeps it: a note, a
+    /// memory, an item of a queue. `steps` holds nothing then.
+    pub back: Vec<usize>,
     /// Every word of it that may be a name it reads: the values these have
     /// where it stands are written down with it.
     pub words: Vec<String>,
@@ -2973,6 +2977,8 @@ impl Moves {
 #[derive(Debug, Clone)]
 pub struct Keep {
     pub op: KeepOp,
+    /// An `undo` alone stands under it: what it writes over is written down.
+    pub was: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,

@@ -145,6 +145,74 @@ An `undo` written ahead may also be played though its call was never made: the r
 told to stop just before it. So let it call only what does no harm when there is nothing
 to take back, as a cancel by key does.
 
+## What Leash keeps, it puts back: `undo` alone
+
+You say what takes a booking back, for only you know the hotel. A [note](ch12-03-notes.md), a
+[memory](ch12-01-memory.md) and an item of a [queue](ch12-03-notes.md) are kept by Leash itself, so there `undo` needs no
+block. Alone on its line, it puts back what the step above it changed:
+
+*Listing 10-32: a lamp and a parcel put back by themselves (main.leash)*
+
+```leash
+use roles { owner }
+
+type Parcel { id: Text, to: Text }
+
+api stores {
+  url: "https://stores.example/api"
+  tool label(id: Text) -> Text post "/labels" "Prints the label of a parcel."
+}
+
+notes stock { lamps: Int = 40 }
+queue parcels: Parcel by id
+
+main(order: Text = "A-7", city: Text = "Lyon") -> Text {
+  sent = try {
+    note stock.lamps += -1
+    undo
+    add parcels Parcel { id: order, to: city }
+    undo
+    call label(id: order) -> printed: Text
+    yield printed
+  } on fail { retry 2 backoff 5s  skip }
+  let f = parcels.figures()
+  return "{sent ?? "not sent"}: {stock.lamps} lamps left, {f.ready} to pack"
+}
+
+test "the label is printed the second time: one lamp is gone" {
+  run main() as owner
+  tool label fails "503 busy" then returns "label 1"
+  expect result == "label 1: 39 lamps left, 1 to pack"
+}
+
+test "the label is never printed: nothing has changed" {
+  run main() as owner
+  tool label fails "503 busy"
+  expect result == "not sent: 40 lamps left, 0 to pack"
+}
+```
+
+```text
+ok    the label is printed the second time: one lamp is gone  (28 events)
+ok    the label is never printed: nothing has changed  (49 events)
+2 test(s), 0 failed
+```
+
+Without the two `undo`s, each of the tries would take a lamp: the first test would find 38 left, and the second 37, with
+one parcel to pack that has no label.
+
+What is put back is what this step did, and no more. Another run may have changed the same things in the meantime:
+
+- What `+=` added to a note is taken out again, and what others added stays.
+- What `=` wrote over stands there again, unless somebody has written it since: then it stays as it is.
+- So it is with a memory, field by field. A subject of which nothing was remembered before is forgotten.
+- An item that was added is out of the queue again, unless somebody has it in hand or has dealt with it.
+
+What could not be put back is said in the reason the workflow failed for, as with any `undo`.
+
+Under a `together`, `undo` puts back all that it wrote. Under any other step it is refused, and the compiler says why: a
+signal that was said has been heard, and what puts a `call` right is yours to write.
+
 ## What it may hold
 
 Any step that does not wait for somebody: a `call`, with its own `on fail`; a `say`; a
@@ -187,6 +255,7 @@ that is given up on undoes what it did.
 
 - `undo { … }` next to a step says how it is taken back; it is played if the workflow fails
   or is stopped, the last one first, each once, a crash included.
+- Alone under a `note`, a `remember`, an `add` or a `together`, it puts back what that step changed.
 - For a call that may fail without an answer, write it ahead of the call, with a key of the
   program's.
 - It waits for nobody, and one that fails is told to a person.

@@ -195,6 +195,11 @@ Besides, every value is checked against the schema itself, whole (`patternProper
 workflow, run and moment, and what each came after. The engine keeps it through signals, waits, queues, `spawn`, runs by name, workflows used as tools, `begin again`, and from member to member of a
 workspace: no program passes it on, and none can forget to. `received(job)` works for the item of a loop over `jobs.ready` too: who put it there, when, and by which way it came.
 
+**What Leash keeps, it puts back: `undo` alone.** ([`undo` alone](docs/src/ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone)) Under a `note`, a `remember`, an `add` or a `together`,
+`undo` with no block puts back what that step changed, when the workflow, a try or an item of an `isolated` loop fails, or the run is stopped or
+[replaced by another](docs/src/ch15-01-runs.md#the-same-case-again---instead). So a `try` that is played three times counts once. What `+=` added is taken out again, what `=` wrote over
+stands there again, and an item that was added leaves its queue. What somebody else changed since stays as it is, and is said.
+
 **It goes on from one program to the next: `trail: shared`.** ([From one program to the next](docs/src/ch15-02-serving.md#from-one-program-to-the-next-trail-shared)) In an `events` block, each event says where its signal has been, over HTTP
 or a message broker, and what the block hears goes on from there; in a `webhook … from cloudevents`, what comes does. Every line has the `source` of the program it is of, and one that comes of two events has both their histories.
 A program that is not in Leash reads it as JSON and adds a line of its own. Where nothing says so, an event tells nobody of it.

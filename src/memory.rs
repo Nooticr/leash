@@ -1285,6 +1285,9 @@ pub(crate) fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> 
                         if is_subject(&ev["data"], memory, key) =>
                     {
                         ev["data"]["value"] = gone.clone();
+                        if !ev["data"]["was"].is_null() {
+                            ev["data"]["was"] = gone.clone();
+                        }
                         touched = true;
                     }
                     // A recall names its memory once, and each subject it found.
