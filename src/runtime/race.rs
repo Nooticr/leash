@@ -152,7 +152,7 @@ impl<'a> Contest<'_, 'a> {
     }
 
     /// Whether this branch was told to stop.
-    fn told(&self, lane: usize) -> bool {
+    pub(super) fn told(&self, lane: usize) -> bool {
         self.stops.as_ref().is_some_and(|s| s.told(lane))
     }
 
@@ -1353,14 +1353,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         b.out.insert(lane);
                         b.waiting.push((lane, soon, LOOK_MS.0));
                     } else {
-                        w.settle(c, at, &mut b, lane);
+                        w.settle(c, at, &mut b, lane, w.skew_ms);
                     }
                     bell.notify_all();
                     continue;
                 }
                 let whole = matches!(r, Ok(Flow::Next));
                 if !waits && !(whole && w.ends(c, at, lane) || !whole && !of.told(lane)) {
-                    w.settle(c, at, &mut b, lane);
+                    w.settle(c, at, &mut b, lane, w.skew_ms);
                     bell.notify_all();
                     continue;
                 }

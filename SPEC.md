@@ -1754,7 +1754,7 @@ api partners {
 - In the host it is one label: letters, digits and `-`, 63 at most, with no `-` at either end. Anything else fails the call, and no request is made. In the path it is encoded as one segment.
 - After its last part to fill in, the host goes on with two names or more (`.shops.example`), or with `.localhost`. A scheme, a port or a password is not filled in.
   An `api` that speaks gRPC has no such part, nor has an address that a variable holds.
-- `hosts` names hosts as `egress allow` does, asked over `https` but on this machine: not `*`, and not every host of a top-level name (`*.com`). A call whose address is at none of them fails as one that `egress` refuses. With a key, no redirect is followed.
+- `hosts` names hosts as `egress allow` does, and parts of a service (`"https://hooks.friend.example/orders/"`), asked over `https` but on this machine: not `*`, and not every host of a top-level name (`*.com`). A call whose address is at none of them fails as one that `egress` refuses. With a key, no redirect is followed.
 - **Who says where a key goes.** Where something is sent that is for the service alone (`key`, `oauth`, `basic`, `digest`, `x402`, or a header held in a variable), the input that decides the host is
   the program's. An agent is not told of it: a task gives it (`tools: [orders(shop: shop)]`), and one that offers the tool without it is an error of `leash check`. Untrusted text there is an error too, in a `call`, a `check` and a
   task's list, unless it is `.vouch("…")`ed. Neither holds where the program has written out each host: the type of the input is a few words, or no line of `hosts` has a `*`.
@@ -4644,7 +4644,13 @@ machine: a value that a program names as a key (`key: NAME`, or a model's),
 or that a variable of the machine called `*_API_KEY`, `*_TOKEN`, `*_SECRET`
 or `*_PASSWORD` holds, is replaced by `[secret:NAME]` in an error before an
 agent or a person reads it, and an address in an error is shown without its
-name and password or its query.
+name and password or its query. In a tool's answer, what opened its own
+service is replaced the same way before the program has it, so that a service
+that says a request back shows a model no key: its `key:`, its password and
+the tokens of its sign-in, a header that holds a key, a secret given to the
+run, and a variable named `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD` that a
+program of the machine or an MCP server is given. Other words of an answer
+stay as they are, one that happens to be the key of another service too.
 
 **What it starts.** The model servers the engine builds are told to listen on
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
@@ -4723,9 +4729,22 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
-  the name itself); a path, a port or a name and password is not a
-  host and is refused, and so is a scheme but one: `"http://a.example"` is that host over plain http too, and
+  the name itself). `"http://a.example"` is that host over plain http too, and
   `"http://*"` any host over it, for a program that reads the pages people name.
+- *A part of a service.* `"https://api.crm.example/orders/"` lets what is below
+  that address and nothing else of the host: the scheme, the host (which may
+  begin with `*.`), the port (443 or 80 where none is written) and the
+  beginning of the path are held to. `/orders/` is what comes after that slash;
+  `/orders` is that address and what is below it, never `/orders-of-others`;
+  `"https://api.crm.example"` is the whole of it, over https alone. The path of
+  a request is read as a server reads it, so `/orders/../customers`,
+  `/orders/%2e%2e/customers` and `/orders/..%2Fcustomers` are not below
+  `/orders/`, and each redirect that is followed is held to the entry again.
+  A tool of an `api` is held to it with its path filled in; an MCP server, an
+  agent and handlers with their `url`, below which they are asked. Code in the
+  sandbox and programs in a container are let to a host, by its name: such an
+  entry lets them nothing, unless it is a whole service. An entry with a
+  query, or with a name and password, is refused.
 - *A list and a rule.* A host must be on every `egress allow` that holds for
   the call: the program's and, for an agent, its own (and its base's). An
   agent's list narrows the program's and cannot widen it. `egress deny
@@ -7873,7 +7892,7 @@ and watch while price, witness {
   let go of, a call that acts and was sent is waited for. A workflow under way in it is cancelled, with its `undo` and `on cancel`. A
   signal it had taken in a wait and done nothing with is there for the next. What it would have made is `none`, whole, and its type says so (`Int?`).
 - **For the others it has ended**: one that comes `after` it begins. It is not counted by `after 2 of`. One that had not begun is never
-  played. One that had come to its end stands, with what it made, and the `stop` does nothing.
+  played, and has ended once its own turn would have come: what is `after` it still waits for what it was waiting for, and reads what that made. One that had come to its end stands, with what it made, and the `stop` does nothing.
 - **`while a, b`**, after the `after` of a branch and before its `if`: once all of these have ended, however they did, this one is stopped. If it stopped one of them
   itself, it is let come to its end. They are written above it.
 - **No `timeout` is asked** of a wait in a branch that is stopped by one whose own waits all end, or that goes on `while` such branches do.
@@ -14201,14 +14220,15 @@ Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 | `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below |
 | `workflow <name>` started as a tool | a workflow an agent started (§4, *A workflow offered as a tool*), under the `execute_tool workflow.<name>` span of the call, its steps under it | `leash.offered`, `leash.workflow` (its path), `leash.call.key`, `leash.call.tool`, `leash.call.task`, `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`, `running`), `leash.call.waiting_on_person`; an event `leash.workflow.waiting` when it parks on a person |
 | `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
-| `attempt N` | each attempt of a task | the reason it was refused, as the span's error |
+| `attempt N` | each attempt of a task | why it was refused, as the span's error |
 | `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
 | `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
 | `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`: how long people take is the span's length |
 | `wait <time>` | a `wait`, parked or not | |
 
-A task, a workflow or the run that failed has status error with the reason;
-a refused check, a notification, a blocked tool, a set-aside item
+A task, a workflow or the run that failed has status error, with the kind of
+failure and the status and code a service gave (`capability, status 404`); a
+refused check, a notification, a blocked tool, a set-aside item
 (`leash.item.failed`) and a branch taken are events on the span they
 happened in. A step still open (a run waiting on a person, a process
 killed) ends where the journal does and is marked `leash.open`. The
@@ -14244,8 +14264,13 @@ Then a `chat` span has `gen_ai.system_instructions`, `gen_ai.input.messages`
 (what is new since the turn before) and `gen_ai.output.messages`, an
 `execute_tool` span `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments` and
 `gen_ai.tool.call.result`, in the form of OpenTelemetry's GenAI conventions,
-and the run `leash.inputs`. They are what the journal has: masked where a
-policy masks, absent for an agent of `record: result`. A text is cut at
+and the run `leash.inputs`. A failure then has its reason, which may quote
+what a service answered; a `notify` its message; and a question about a call
+the call's inputs, where a trace without words has `Allow this call to
+shop.refund?`. A question of the program's own has its label either way. What
+the policy masks before a model (`mask emails before model`, for any agent) is
+masked in the whole trace (`[email]`). An agent of `record: result` has
+nothing to send. A text is cut at
 20,000 characters. The names of a service's own: `--service`, or
 `OTEL_SERVICE_NAME`.
 

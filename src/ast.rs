@@ -6847,6 +6847,30 @@ impl Endpoint {
         all.filter(|v| *v != PER_RUN).collect()
     }
 
+    /// The variables whose values open it, and which none of its answers has
+    /// a reason to say: not the name of an account (`user`, `client`), which
+    /// may well be in one.
+    pub fn secrets(&self) -> Vec<&str> {
+        let named = self.oauth.iter().map(|o| &o.client.var);
+        let named = named.chain(
+            self.oauth
+                .iter()
+                .filter_map(|o| o.user.as_ref())
+                .map(|u| &u.var),
+        );
+        let named = named.chain(self.login.iter().map(|l| &l.user.var));
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let lined = self.headers.iter();
+        let lined = lined.filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]));
+        let env = self.env_set.iter().filter_map(|h| h.var.as_ref());
+        let env = env
+            .chain(&self.env)
+            .filter(|v| crate::net::names_a_secret(v));
+        let beside = lined.filter_map(|h| h.var.as_ref()).chain(env);
+        let all = self.keys().into_iter().chain(beside.map(String::as_str));
+        all.filter(|v| !named.contains(v)).collect()
+    }
+
     /// The name the set's server knows a tool by: the program's own, unless
     /// `use:` gives it another with `as`.
     pub fn remote_name<'a>(&'a self, name: &'a str) -> &'a str {

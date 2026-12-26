@@ -310,7 +310,7 @@ engine may send requests to for the program:
 
 ```leash,fragment
 policy {
-  egress allow [<host>, "*.<domain>", "http://<host>", ...]
+  egress allow [<host>, "*.<domain>", "https://<host>/<path>/", "http://<host>", ...]
   egress deny private
 }
 policy for <agent> { egress allow [<host>, ...] }
@@ -320,6 +320,11 @@ policy for <agent> { egress allow [<host>, ...] }
   under a domain, in quotes (`"*.shop.example"`, which does not include
   `shop.example` itself). An address that comes with a call is held to `https://`; `"http://old.example"` lets that host be
   asked without it, and `"http://*"` any public one.
+- `"https://api.crm.example/orders/"` names a part of a service: what is below
+  that address, over that scheme and port, and nothing else of the host. It
+  holds however an address is written: `/orders/../customers/1` and
+  `/orders/%2e%2e/customers/1` are refused, and so is a redirect that leads
+  there. Code in the sandbox can only be let to a whole host.
 - `egress deny private` refuses loopback, link-local (`169.254.169.254`,
   where clouds serve their credentials), private ranges and the like,
   however the address is written. It is checked again on the address a name

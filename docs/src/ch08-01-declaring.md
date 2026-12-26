@@ -730,7 +730,10 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
   any public host. A refused address fails at once, and is not tried again. `on fail { skip }` goes on without it, and an agent that
   chose the address is told why;
 - a `get` follows a redirect, five at most, and each is held to the same;
-- with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
+- with an `egress allow`, no host but those it names. To hold the addresses to a
+  part of a service, name that part: `egress allow ["https://api.crm.example/orders/"]`. A
+  `require to.starts_with("https://api.crm.example/orders/")` does not do it, as
+  `https://api.crm.example/orders/../customers` begins the same way. [Protecting data](ch08-03-data.md)
   says more of `egress`.
 
 ### A host that differs from call to call

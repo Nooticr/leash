@@ -46,12 +46,16 @@ fn service() -> (u16, Asked) {
                     std::thread::sleep(Duration::from_secs(3));
                 }
                 let named = path[1..].split('?').next().unwrap_or("");
-                let code: u16 = named.parse().unwrap_or(200);
+                let last = named.rsplit('/').next().unwrap_or("");
+                let code = last.parse().ok().filter(|c| *c > 99).unwrap_or(200u16);
+                // `/302?to=/elsewhere`
+                let on = path.split_once("?to=").map(|(_, to)| to);
+                let on = on.map_or(String::new(), |to| format!("location: {to}\r\n"));
                 let answer = json!(if named == "said" { &said } else { "ok" }).to_string();
                 let mut out = &s;
                 let _ = write!(
                     out,
-                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    "HTTP/1.1 {code} X\r\n{on}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
                     answer.len()
                 );
             });
@@ -458,6 +462,106 @@ fn an_address_comes_with_the_call() {
         "untrusted",
     );
     assert_eq!(lines(&asked).len(), 1);
+}
+
+/// An entry that names a part of a service lets nothing else of it be asked:
+/// by no other way of writing the address, and by no redirect.
+#[test]
+fn an_address_is_held_to_a_part_of_a_service() {
+    let (port, asked) = service();
+    let at = format!("http://127.0.0.1:{port}");
+    let program = |policy: &str, hosts: &str| {
+        format!(
+            r#"use roles {{ owner }}
+api orders {{ {hosts}  tool look(from: Url) -> Text get "{{from}}" "Reads an order." }}
+{policy}
+main(from: Url) -> Text {{ call look(from: from) -> r: Text  return r }}
+"#
+        )
+    };
+    let policy = program(&format!("policy {{ egress allow [\"{at}/orders/\"] }}"), "");
+    let hosts = program(
+        "policy { egress allow [\"127.0.0.1\"] }",
+        &format!("hosts: [\"{at}/orders/\"]"),
+    );
+    for src in [&policy, &hosts] {
+        let said = |path: &str| match play(src, json!({"from": format!("{at}{path}")})) {
+            Outcome::Done(v) => v.as_str().unwrap_or("").to_string(),
+            Outcome::Failed(why) => why,
+            other => panic!("{other:?}"),
+        };
+        asked.lock().unwrap().clear();
+        assert_eq!(said("/orders/7"), "ok");
+        assert_eq!(said("/orders/302?to=/orders/8"), "ok");
+        assert_eq!(lines(&asked).len(), 3);
+        asked.lock().unwrap().clear();
+        for path in [
+            "/customers/1",
+            "/orders",
+            "/orders/../customers/1",
+            "/orders/%2e%2e/customers/1",
+            "/orders/%252e%252e/customers/1",
+            "/orders/..%2Fcustomers%2F1",
+        ] {
+            let why = said(path);
+            assert!(
+                why.contains(" is not in `egress") || why.contains(" is none of"),
+                "{why}"
+            );
+        }
+        assert_eq!(lines(&asked), Vec::<String>::new());
+        // The first is let, and what it leads to is not.
+        for to in [
+            "/customers/1",
+            "/orders/../customers/1",
+            "//localhost/orders/1",
+        ] {
+            asked.lock().unwrap().clear();
+            let why = said(&format!("/orders/302?to={to}"));
+            assert!(why.contains("egress: "), "{why}");
+            assert_eq!(lines(&asked), [format!("GET /orders/302?to={to}")]);
+        }
+    }
+
+    // A tool with a path of its own is held to it before it is called, and by
+    // the compiler as far as its path is written.
+    let shop = |path: &str| {
+        format!(
+            r#"use roles {{ owner }}
+api shop {{ url: "{at}/v1"  tool look(what: Text) -> Text get "{path}" "Reads." }}
+policy {{ egress allow ["{at}/v1/orders/"] }}
+main(what: Text) -> Text {{ call look(what: what) -> r: Text  return r }}
+"#
+        )
+    };
+    let of = |path: &str| {
+        format!(
+            "{}",
+            match play(&shop(path), json!({"what": "orders"})) {
+                Outcome::Done(v) => v,
+                Outcome::Failed(why) => json!(why),
+                other => panic!("{other:?}"),
+            }
+        )
+    };
+    asked.lock().unwrap().clear();
+    assert_eq!(of("/orders/{what}"), "\"ok\"");
+    assert_eq!(of("/{what}/7"), "\"ok\"");
+    assert_eq!(lines(&asked), ["GET /v1/orders/orders", "GET /v1/orders/7"]);
+    assert!(of("/{what}").contains("is not in `egress allow"));
+    assert_eq!(lines(&asked).len(), 2);
+    refused(&shop("/customers/{what}"), "is not in `egress allow");
+    refused(&shop("/customers"), "is not in `egress allow");
+    // An agent and a server of tools are asked below their address.
+    let asks = |url: &str| {
+        format!(
+            "use roles {{ owner }}\nagent a {{ provider: openai  model: \"m\"  url: \"{url}\"  key: SOME_KEY }}\n\
+             policy {{ egress allow [\"https://llm.example/v1/\"] }}\nmain() {{ say \"x\" }}\n"
+        )
+    };
+    assert!(Program::parse(&asks("https://llm.example/v1")).is_ok());
+    refused(&asks("https://llm.example/v2"), "is not in `egress allow");
+    refused(&asks("https://llm.example"), "is not in `egress allow");
 }
 
 const TOLD: &str = r#"

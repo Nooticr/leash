@@ -4919,8 +4919,19 @@ impl LiveHost {
 }
 
 impl LiveHost {
-    /// One call of a tool, with everything it is given in hand.
+    /// One call of a tool, with everything it is given in hand. Its answer
+    /// does not say back what it was opened with. (The rows of a database are
+    /// what they are.)
     fn call_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        let mut answer = self.call_open(full, args, key)?;
+        let set = full.split_once('.').map_or("", |(set, _)| set);
+        if let Some(ep) = self.tools.get(set).filter(|e| !e.db && !e.builtin) {
+            crate::redact::said_back(&mut answer, set, &ep.secrets());
+        }
+        Ok(answer)
+    }
+
+    fn call_open(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
         let _quiet = Quiet::of(self.tools.get(set).and_then(|e| e.quiet.as_deref()));
         self.held_to_lock(set)?;
@@ -5878,6 +5889,11 @@ fn call_limit(ep: &Endpoint) -> Duration {
 
 /// The path of a request, or the address of a resource, with what the tool
 /// was given in its places; what went there is taken out of `args`.
+/// The path of a call, for whoever holds it to a rule before it is made.
+pub(crate) fn path_of(tool: &ApiTool, args: &Value) -> Result<String, String> {
+    filled(tool, &mut args.as_object().cloned().unwrap_or_default())
+}
+
 fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<String, String> {
     if let Some(name) = tool.whole_address() {
         let of = args.remove(name).unwrap_or_default();

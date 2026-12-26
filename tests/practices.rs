@@ -433,16 +433,17 @@ fn a_journal_is_one_trace_of_nested_spans() {
         "done"
     );
 
-    // The task that failed says so, with the reason; the others are fine.
-    let failed: Vec<&Value> = spans
-        .iter()
-        .filter(|s| s["name"] == "invoke_agent reply" && s["status"]["code"] == 2)
-        .collect();
-    assert_eq!(failed.len(), 1);
-    assert!(failed[0]["status"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("boom"));
+    // The task that failed says so, and why where the words are asked for;
+    // the others are fine.
+    let reasons = |spans: &[Value]| -> Vec<String> {
+        let failed = |s: &&Value| s["name"] == "invoke_agent reply" && s["status"]["code"] == 2;
+        let why = |s: &Value| s["status"]["message"].as_str().unwrap().to_string();
+        spans.iter().filter(failed).map(why).collect()
+    };
+    assert_eq!(reasons(&spans), ["output"]);
+    let told = leash::trace::otlp_with(&events, "support-desk", true).unwrap();
+    let told = reasons(&spans_of(&told));
+    assert!(told.len() == 1 && told[0].contains("boom"), "{told:?}");
 
     // The loop's own span carries the item that was set aside, and who was told.
     let wf = spans.iter().find(|s| s["name"] == "workflow main").unwrap();

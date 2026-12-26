@@ -104,7 +104,7 @@ fn the_next_raters_programs_still_pass() {
 /// The fifteenth's: the third time the same list was rated, by others again.
 #[test]
 fn the_third_raters_programs_still_pass() {
-    rated("fifteenth", 115, 374);
+    rated("fifteenth", 115, 375);
 }
 
 /// The sixteenth's: who works, what is known and what goes wrong once more, and for the first

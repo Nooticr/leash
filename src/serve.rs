@@ -9138,10 +9138,10 @@ fn may_go_to(file: &crate::ast::File, to: &str) -> bool {
         .strip_prefix("https://")
         .and_then(|r| r.split(['/', '?', '#', ':']).next())
         .unwrap_or("");
-    plain
-        && !host.is_empty()
-        && !host.contains('@')
-        && crate::egress::rules(file, None).names_host(host, false)
+    plain && !host.is_empty() && !host.contains('@') && {
+        let rules = crate::egress::rules(file, None);
+        rules.names_host(host, false) && rules.lets(to)
+    }
 }
 
 /// What a caller is told of a failure the program has no words for: the rest

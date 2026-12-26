@@ -2511,6 +2511,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if !marks.is_null() {
                     data["marks"] = marks;
                 }
+                let masks = crate::data_policy::masked_for_any(self.file);
+                if !masks.is_empty() {
+                    data["masks"] = json!(masks);
+                }
                 if !shared.is_empty() {
                     data["shared"] = Value::Object(shared);
                 }

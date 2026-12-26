@@ -1167,9 +1167,12 @@ waits for it. `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ..."` adds what
 the collector asks for.
 
 - **What was said is not sent** unless you ask: `--trace-words yes` adds what
-  the models and the tools were given, and what they answered. That is your
-  customers' text, going to another system. What a policy masks stays masked,
-  and an agent of `record: result` has nothing to send.
+  the models and the tools were given, what they answered, and the reason of
+  each failure. That is your customers' text, going to another system. What a
+  policy masks before a model is masked in the trace (`[email]`), and an agent
+  of `record: result` has nothing to send. Without the words, a failure is told
+  by its kind, status and code (`capability, status 404`), and a question about
+  a call by the name of the tool.
 - **A task that nobody outside should know of** says `trace: no`: neither it, nor its model turns, nor the tools it called are in
   the trace. They are in the journal, which stays with you.
 - **A call from your own service joins its trace.** Where a request has a

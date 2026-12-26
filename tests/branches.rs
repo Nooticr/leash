@@ -1057,6 +1057,134 @@ test "the outer goes on, the inner is stopped" {
     );
 }
 
+/// One stopped before it began is over when its turn would have come: what is
+/// after it still waits for what it waited for, and has what that made.
+#[test]
+fn what_comes_after_a_branch_stopped_early_waits_for_its_turn() {
+    plays(
+        r#"
+signal closed: Text
+workflow main() -> Text {
+  parallel dna {
+    ask owner -> w: Text { label: "w?" }
+  } and charge after dna {
+    ask owner -> x: Text { label: "x?" }
+  } and exhibits after charge {
+    ask owner -> y: Text { label: "y?" }
+  } and court after exhibits {
+    let had = "{w.len}{x.len}"
+    ask owner -> z: Text { label: "z?"  show: x }
+  } and watch while court {
+    wait for signal closed -> why
+    stop exhibits
+  }
+  return "{w} {x} {y ?? "-"} {z} {had}"
+}
+test "stopped before its turn" {
+  run main() as owner
+  signal closed("now")
+  answer w with provide "0"
+  answer x with provide "10"
+  answer z with provide "3"
+  expect result == "0 10 - 3 12"
+}
+test "court is not asked before its turn" {
+  run main() as owner
+  signal closed("now")
+  answer w with provide "0"
+  expect waiting
+  expect event ask.waiting 2 times
+}
+test "stopped in its turn" {
+  run main() as owner
+  answer w with provide "0"
+  answer x with provide "10"
+  signal closed("now")
+  answer z with provide "3"
+  expect result == "0 10 - 3 12"
+}
+test "stopped after its turn" {
+  run main() as owner
+  answer w with provide "0"
+  answer x with provide "10"
+  answer y with provide "2"
+  signal closed("now")
+  answer z with provide "3"
+  expect result == "0 10 2 3 12"
+}
+
+workflow timed() -> Text {
+  parallel first {
+    wait 1h
+    let a = "first"
+  } and second after first {
+    wait 5h
+  } and third after second {
+    wait 10m
+    let ends = now()
+    let b = "{a}, then {began.minutes_until(ends)}"
+  } and watch while third {
+    wait 90m
+    stop second
+  }
+  return b
+}
+test "what comes after it goes by the time it was stopped" {
+  run timed() as owner
+  expect result == "first, then 100"
+}
+"#
+        .replace(
+            "workflow timed() -> Text {",
+            "workflow timed() -> Text {\n  let began = now()",
+        )
+        .as_str(),
+    );
+}
+
+/// One left out by its `if` hands on what it would have had, and in a run
+/// that is picked up again it is over in its turn as it was then.
+#[test]
+fn what_comes_after_a_branch_left_out_has_what_that_would_have_had() {
+    plays(
+        r#"
+workflow main(go: Bool) -> Text {
+  parallel a {
+    ask owner -> x: Text { label: "x?" }
+  } and b after a if go {
+    let y = "de"
+  } and c after b {
+    let n = "{x.len}"
+    ask owner -> z: Text { label: "z?"  show: x }
+  } and d after c if x.len == 3 {
+    let m = "{n}{x}"
+  } and e after d {
+    let all = "{n} {x} {z}"
+  }
+  return "{all} {y ?? "-"} {m ?? "-"}"
+}
+test "left out" {
+  run main(go: false) as owner
+  answer x with provide "abc"
+  answer z with provide "end"
+  expect result == "3 abc end - 3abc"
+}
+test "two of them" {
+  run main(go: false) as owner
+  answer x with provide "ab"
+  answer z with provide "end"
+  expect result == "2 ab end - -"
+}
+test "played" {
+  run main(go: true) as owner
+  answer x with provide "abc"
+  answer z with provide "end"
+  expect result == "3 abc end de 3abc"
+}
+"#,
+    );
+}
+
 /// `while work`: the one that watches is not waited for once there is nothing
 /// left to watch, and plays to its end once it has stopped any of it.
 #[test]

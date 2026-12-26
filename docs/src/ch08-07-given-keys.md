@@ -86,7 +86,7 @@ main.leash:4:3: a `Secret` is written in no text: a run only gives it on, `conne
 
 The run's record has a name in its place, `secret:` and a number. What it is stands apart, in `secrets/` in the folder of the runs, readable by the server's user alone,
 and sealed where `LEASH_ACCOUNTS_KEY` is set. A run that is played again after a restart finds it there. It is deleted once every run that holds it
-is over. If a service says the key back in an error, the record has `[secret:given to the run]` where it stood.
+is over. If a service says the key back, in an error or in its answer, `[secret:given to the run]` stands in its place, for the record, the program and the model.
 
 ## As the person who signed in
 

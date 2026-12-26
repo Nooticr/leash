@@ -14,6 +14,7 @@
 //! was sent and what it answered is exported only where that is asked for: a
 //! trace goes to another system than the journal does.
 
+use crate::redact::{self, Kind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -135,6 +136,9 @@ struct Tracer {
     within: String,
     /// Whether what was said is written too.
     words: bool,
+    /// The kinds of personal data that the program's policy masks before a
+    /// model reads: masked in whatever is written here.
+    masks: Vec<Kind>,
     /// address -> what its model has not been shown yet: the task, then what
     /// its tools answered.
     unread: HashMap<String, Vec<Value>>,
@@ -258,6 +262,59 @@ impl Tracer {
         self.run
     }
 
+    /// Why something failed. A reason quotes what a service, a model or a
+    /// person wrote: it is written where what was said is, and otherwise what
+    /// the failure is called.
+    fn why(&self, d: &Value, said: &str) -> String {
+        if let (true, Some(why)) = (self.words, d[said].as_str()) {
+            return why.to_string();
+        }
+        let mut out = d["kind"].as_str().unwrap_or("failed").to_string();
+        if d["status"].is_i64() {
+            out += &format!(", status {}", d["status"]);
+        }
+        if let Some(code) = d["code"].as_str() {
+            out += &format!(", `{code}`");
+        }
+        out
+    }
+
+    /// The reason beside an event: a word of the engine's own (`egress`,
+    /// `approval`) says nothing of what was said.
+    fn reason(&self, d: &Value) -> Value {
+        self.word(&d["reason"])
+    }
+
+    fn word(&self, v: &Value) -> Value {
+        let plain = |s: &str| {
+            let of = |c: char| c.is_ascii_alphanumeric() || "_-. ".contains(c);
+            s.len() <= 40 && s.split(' ').count() <= 3 && s.chars().all(of)
+        };
+        match v.as_str() {
+            Some(s) if !self.words && !plain(s) => Value::Null,
+            _ => v.clone(),
+        }
+    }
+
+    fn if_words(&self, v: &Value) -> Value {
+        match self.words {
+            true => v.clone(),
+            false => Value::Null,
+        }
+    }
+
+    /// What a person was asked: a question of the program's own is its
+    /// `label`, which holds no value. One about a call quotes the call.
+    fn question(&self, addr: &str, d: &Value) -> Value {
+        if self.words || d["id"] == addr {
+            return d["message"].clone();
+        }
+        match d["context"]["tool"].as_str() {
+            Some(tool) => json!(format!("Allow this call to {tool}?")),
+            None => Value::Null,
+        }
+    }
+
     /// What a turn's model was shown since its last one, and what it said.
     fn said(&mut self, s: usize, addr: &str, d: &Value) {
         let (shown, said) = match d["judge"] == true {
@@ -371,6 +428,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         offered: HashMap::new(),
         within: String::new(),
         words,
+        masks: masks_of(events),
         unread: HashMap::new(),
         asked: HashMap::new(),
         ids: HashMap::new(),
@@ -500,7 +558,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         if d["ok"] == true { "done" } else { "failed" },
                     );
                     if d["ok"] != true && t.spans[s].error.is_none() {
-                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                        t.spans[s].error = Some(t.why(d, "reason"));
                     }
                 }
             }
@@ -508,7 +566,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 if let Some(&s) = t.workflows.get(addr) {
                     t.close(s, ts);
                     if kind == "workflow.failed" {
-                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                        t.spans[s].error = Some(t.why(d, "reason"));
                     }
                     if kind == "workflow.cancelled" {
                         t.spans[s].error = Some("cancelled".into());
@@ -585,7 +643,9 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
                     t.attr(at, "leash.handed.to", d["to"].clone());
-                    t.attr(at, "leash.handed.why", d["why"].clone());
+                    if t.words {
+                        t.attr(at, "leash.handed.why", d["why"].clone());
+                    }
                 }
             }
             "task.attempt_failed" | "task.attempt_interrupted" => {
@@ -598,7 +658,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         "task.attempt_interrupted" if d["failed"] != true => {
                             "the process died during this attempt".into()
                         }
-                        _ => d["reason"].as_str().unwrap_or("failed").to_string(),
+                        _ => t.why(d, "reason"),
                     });
                 }
             }
@@ -606,7 +666,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
                     if kind == "task.failed" {
-                        t.spans[at].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                        t.spans[at].error = Some(t.why(d, "reason"));
                     }
                 }
                 if let Some(&s) = t.tasks.get(addr) {
@@ -614,7 +674,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     if kind == "task.done" {
                         t.attr(s, "leash.attempts", d["attempt"].clone());
                     } else {
-                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                        t.spans[s].error = Some(t.why(d, "reason"));
                     }
                 }
             }
@@ -745,7 +805,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     if d["ok"] == false {
                         t.attr(s, "leash.failure.kind", d["kind"].clone());
                         t.attr(s, "leash.failure.status", d["status"].clone());
-                        t.spans[s].error = Some(d["result"].as_str().unwrap_or("failed").into());
+                        t.spans[s].error = Some(t.why(d, "result"));
                     }
                 }
             }
@@ -761,8 +821,8 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     "notify.sent" => (
                         "leash.notify",
                         vec![
-                            ("leash.to", d["to"].clone()),
-                            ("leash.message", d["message"].clone()),
+                            ("leash.to", t.word(&d["to"])),
+                            ("leash.message", t.if_words(&d["message"])),
                         ],
                     ),
                     "ensure.failed" => (
@@ -777,7 +837,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         "leash.item.failed",
                         vec![
                             ("leash.item", json!(d["item"].as_u64().unwrap_or(0) + 1)),
-                            ("leash.reason", d["reason"].clone()),
+                            ("leash.reason", t.reason(d)),
                         ],
                     ),
                     "branch.taken" => ("leash.branch", vec![("leash.taken", d["taken"].clone())]),
@@ -839,7 +899,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                                 "leash.way",
                                 json!(d["way"].as_u64().or(d["lane"].as_u64()).unwrap_or(0) + 1),
                             ),
-                            ("leash.reason", d["reason"].clone()),
+                            ("leash.reason", t.reason(d)),
                         ],
                     ),
                     "loop.enough" => (
@@ -858,7 +918,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                             ("leash.of", d["of"].clone()),
                             ("leash.attempts", d["tries"].clone()),
                             ("leash.skipped", d["skipped"].clone()),
-                            ("leash.reason", d["reason"].clone()),
+                            ("leash.reason", t.reason(d)),
                         ],
                     ),
                     "loop.tripped" => (
@@ -866,7 +926,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                         vec![
                             ("leash.trip", d["trip"].clone()),
                             ("leash.failed", d["failed"].clone()),
-                            ("leash.reason", d["reason"].clone()),
+                            ("leash.reason", t.reason(d)),
                         ],
                     ),
                     // The item (from 1) or the round a `break` left the loop in.
@@ -894,7 +954,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                             _ => "leash.run.spawned",
                         },
                         vec![
-                            ("leash.reason", d["reason"].clone()),
+                            ("leash.reason", t.reason(d)),
                             ("leash.tool", d["tool"].clone()),
                             ("leash.child", d["child"].clone()),
                         ],
@@ -918,7 +978,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 );
                 t.attr(s, "leash.ask.id", id.clone());
                 t.attr(s, "leash.ask.roles", roles.join(","));
-                t.attr(s, "leash.ask.message", d["message"].clone());
+                t.attr(s, "leash.ask.message", t.question(addr, d));
                 t.asks.insert(id, s);
                 t.ask_addrs.insert(s, addr.to_string());
                 t.of_step(s, addr);
@@ -1043,16 +1103,16 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             "run.failed" => {
                 t.close(root, ts);
                 t.attr(root, "leash.run.status", "failed");
-                t.spans[root].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                t.spans[root].error = Some(t.why(d, "reason"));
             }
             "run.cancelled" => {
                 t.close(root, ts);
                 t.attr(root, "leash.run.status", "cancelled");
-                t.spans[root].error = Some(format!(
-                    "cancelled by {}: {}",
-                    d["by"].as_str().unwrap_or(""),
-                    d["reason"].as_str().unwrap_or("")
-                ));
+                let by = d["by"].as_str().unwrap_or("");
+                t.spans[root].error = Some(match (t.words, d["reason"].as_str()) {
+                    (true, Some(why)) => format!("cancelled by {by}: {why}"),
+                    _ => format!("cancelled by {by}"),
+                });
             }
             _ => {}
         }
@@ -1128,6 +1188,9 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             if let Some(p) = &s.parent {
                 v["parentSpanId"] = json!(p);
             }
+            if !t.masks.is_empty() {
+                mask(&mut v, &t.masks);
+            }
             v
         })
         .collect();
@@ -1143,6 +1206,42 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             "spans": spans,
         }],
     }]}))
+}
+
+/// The kinds of personal data that are masked in this trace: those the policy
+/// of the run's program masks for any model, and those a model's turn was
+/// masked of (the run of an engine that did not write the first down).
+fn masks_of(events: &[Value]) -> Vec<Kind> {
+    let first = events.iter().find(|e| e["kind"] == "run.started");
+    let said = first.and_then(|e| e["data"]["masks"].as_array());
+    let said = said.into_iter().flatten();
+    let seen = events.iter().filter(|e| e["kind"] == "data.masked");
+    let words = said.chain(seen.map(|e| &e["data"]["kind"]));
+    let mut out: Vec<Kind> = vec![];
+    for k in words.filter_map(|w| Kind::named(w.as_str()?)) {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// The texts of a span with those kinds of personal data taken out.
+fn mask(span: &mut Value, kinds: &[Kind]) {
+    fn attributes(list: &mut Value, kinds: &[Kind]) {
+        for a in list.as_array_mut().into_iter().flatten() {
+            redact::walk(&mut a["value"], &mut |s| redact::personal(s, kinds));
+        }
+    }
+    attributes(&mut span["attributes"], kinds);
+    for e in span["events"].as_array_mut().into_iter().flatten() {
+        attributes(&mut e["attributes"], kinds);
+    }
+    // The name of a lock is worked out in the run: `lock account(who)`.
+    redact::walk(&mut span["name"], &mut |s| redact::personal(s, kinds));
+    if let Some(m) = span["status"]["message"].as_str() {
+        span["status"]["message"] = json!(redact::personal(m, kinds));
+    }
 }
 
 /// OTLP's `AnyValue` for each attribute.

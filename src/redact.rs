@@ -291,6 +291,24 @@ pub fn value(v: &mut Value) {
     }
 }
 
+/// The answer of a tool, without what opens the service it came from: the
+/// values of these variables, the tokens of its sign-in, and the secrets the
+/// run was given. A service that says them back tells them to no model, and
+/// to nobody the run writes to.
+pub fn said_back(v: &mut Value, set: &str, vars: &[&str]) {
+    let its = |name: &str| {
+        vars.contains(&name)
+            || name == "account token"
+            || name.starts_with(crate::secrets::GIVEN)
+            || name.strip_prefix(set).is_some_and(|n| n.starts_with(' '))
+    };
+    let mut keys = keys();
+    keys.retain(|(name, _)| its(name));
+    if !keys.is_empty() {
+        walk(v, &mut |s| text_with(s, &keys));
+    }
+}
+
 /// Every text of a value, replaced by what `f` makes of it.
 pub fn walk(v: &mut Value, f: &mut dyn FnMut(&str) -> String) {
     match v {

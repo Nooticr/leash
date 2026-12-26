@@ -205,9 +205,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 _ => counts[lane],
             };
-            let begins = match left_out {
-                true => Begins::Never(String::new()),
-                false => self.begins(list, lane, count, &before, at, b),
+            // One that was left out is over in its turn, as when it was: those
+            // after it have what it would have had.
+            let begins = match (&one.after, left_out) {
+                (After::All(of), true) if !of.iter().all(|j| b.ended.contains_key(j)) => {
+                    Begins::NotYet
+                }
+                (_, true) => Begins::Never(String::new()),
+                (_, false) => self.begins(list, lane, count, &before, at, b),
             };
             let after = match &begins {
                 Begins::NotYet => {
@@ -217,9 +222,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Begins::With(after, _) => after.clone(),
                 Begins::Never(_) => vec![],
             };
-            // What there is for it: what those made, and what those had.
-            let mut there: Vec<usize> = after.clone();
-            for a in &after {
+            // What there is for it: what those made, and what those had. One
+            // that was left out or stopped made nothing, and hands on what it
+            // would have had.
+            let through = match &one.after {
+                After::All(of) => of,
+                _ => &after,
+            };
+            let played = |j: &&usize| b.ended.get(j).is_some_and(|e| e.played);
+            let mut there: Vec<usize> = through.iter().filter(played).copied().collect();
+            for a in through {
                 there.extend(b.there.get(a).into_iter().flatten());
             }
             let mut scope: HashMap<String, Value> = HashMap::new();
@@ -237,6 +249,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let clocks = clocks.iter().filter_map(|j| b.ended.get(j));
             let starts = clocks.map(|e| e.clock).max().unwrap_or(0);
             let mut w = self.worker(&mut *host);
+            if w.over_unplayed(c, at, lane) {
+                b.there.insert(lane, there);
+                w.settle(c, at, b, lane, starts);
+                continue;
+            }
             let mut d = json!({"seq": c.seq, "def": one.def, "branch": lane, "of": list.len(),
                 "name": one.name});
             let mut why = match begins {
@@ -285,6 +302,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     d["why"] = json!(why);
                     w.emit(&own, at.path, "branch.skipped", key, d);
                 }
+                b.there.insert(lane, there);
                 b.ended.insert(
                     lane,
                     Ended {
@@ -323,7 +341,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             _ => vec![],
         };
         // It began in an earlier play of the run: with what it had then.
-        if let Some(d) = before.as_ref().map(|e| &e["data"]) {
+        let all = matches!(list[lane].after, After::All(_));
+        if let Some(d) = before.as_ref().filter(|_| !all).map(|e| &e["data"]) {
             let after = numbers(&d["after"]).unwrap_or_default();
             let items = numbers(&d["items"]);
             if after.iter().all(played) && items.iter().flatten().all(|i| came.contains(i)) {
@@ -511,20 +530,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             need.sort_unstable();
             for one in need {
-                // What was stopped made nothing, and is not begun again.
-                if c.stops.as_ref().is_some_and(|s| s.told(one)) {
-                    self.settle(c, at, &mut b, one);
-                    continue;
-                }
+                let told = c.told(one);
                 if list[one].waits() {
                     b.held = vec![one];
                     let host = std::mem::replace(&mut self.host, race::nobody());
                     self.let_begin(&mut *host, c, at, &mut b);
                     self.host = host;
+                    if told {
+                        b.ready.clear();
+                    }
                     // Left out, or it had not begun.
-                    if b.ready.pop_front().is_none() && one != lane {
+                    if b.ready.pop_front().is_none() && one != lane && !told {
                         continue;
                     }
+                }
+                // What was stopped made nothing, and is not begun again.
+                if told {
+                    if !b.ended.contains_key(&one) {
+                        self.settle(c, at, &mut b, one, self.skew_ms);
+                    }
+                    continue;
                 }
                 let played = self.lane_alone(c, at, one, None);
                 if one == lane {

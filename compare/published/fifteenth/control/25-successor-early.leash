@@ -9,10 +9,18 @@ workflow prosecution() -> Text {
   and guard while match_prints { wait for signal halt -> h  stop match_prints }
   return "{i} {m ?? "-"} {w}"
 }
-test "the file is to be written although the interview is not over" {
+// Changed since: the test said that the file is to be written although the interview is not over.
+test "the file is not to be written before the interview is over" {
   run prosecution() as owner
   signal halt("database")
   expect waiting
   expect event ask.done 0 times
-  expect event ask.waiting in w 1 times
+  expect event ask.waiting in w 0 times
+}
+test "and is once it is" {
+  run prosecution() as owner
+  signal halt("database")
+  answer i with provide "a red van"
+  answer w with provide "written"
+  expect result == "a red van - written"
 }

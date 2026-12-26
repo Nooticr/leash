@@ -113,6 +113,20 @@ pub fn masked(f: &File, agent: &str) -> Vec<Kind> {
     out
 }
 
+/// The kinds it masks for any agent, by their words.
+pub fn masked_for_any(f: &File) -> Vec<&'static str> {
+    if f.data_lines.iter().all(|l| l.verb != DataVerb::Mask) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for k in f.agents.iter().flat_map(|a| masked(f, &a.name)) {
+        if !out.contains(&k.word()) {
+            out.push(k.word());
+        }
+    }
+    out
+}
+
 fn net_denied(layer: &[&DataLine], to: impl Fn(&DataTo) -> bool) -> Vec<DataKind> {
     let mut denied: Vec<DataKind> = vec![];
     for l in layer
@@ -690,7 +704,7 @@ impl Fence {
     /// Whether an address may be spoken to: the handler of a hook, the
     /// model of an agent. Its resolved address is pinned for the call.
     pub fn url(&self, what: &str, url: &str) -> Result<Option<crate::egress::Pin>, Refusal> {
-        if let Some(why) = self.egress.refuses_url(url) {
+        if let Some(why) = self.egress.refuses_below(url) {
             return Err(Refusal {
                 reason: "egress",
                 why: format!("{what} is at {}: {why}", crate::net::hide(url)),

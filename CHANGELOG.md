@@ -18,6 +18,8 @@
 | `DELETE /memory/<name>/<subject>` answers 200 and erases nothing where the subject is written as an address writes it (`ana%40shop.com`, `Jos%C3%A9`) | see that the answer says `"existed": true`; erase with `leash memory . erase <name> <subject> --runs runs`, and again what was asked to be erased this way |
 | A service asked over `https://` that hangs up while a large request is being sent to it ends the whole of `leash`, with every run it is playing | have what starts the server start it again: its runs go on |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
+| A service that says in its answer the key it was sent (`"you sent Bearer …"`) gives that key to the program and the model: only the run's record has `[secret:NAME]` in its place | do not give an agent a tool of such a service |
+| `leash trace`, and `--trace`, send the reasons of failures (a service's own words among them) and the text of a question about a call, with its inputs, to the collector | send traces only where you would send the runs' records |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
 as they are: tried with a server of 2.8.0 that was stopped and one of this version begun on its folder.
@@ -37,6 +39,7 @@ What stopped the others, and what else a program may meet:
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
+- *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
 - *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
 - *In a client.* A caller sends a file and never names one. A wrong answer to a question is a `400`, where it was recorded and the question asked again. A tenant nobody
@@ -81,6 +84,16 @@ that takes a file, nor one whose agents are shown a caller's text and can see pi
 asked. `isolated as lost` handed them on as clean text, so that an agent with tools that act could be shown them. **2.8.0 has this
 too.** They are untrusted now: **a program that gives a `lost` reason to a tool that acts, or to a task with one, is refused** until it says
 what it does about it (a choice type, `.vouch("…")`, an approval).
+
+**Security: a key said back, words in a trace, and an address that climbs out of its folder.**
+- A service that says in its answer what it was sent gave the program its own key back, and with it the model and the terminal (in 2.8.0 too). What opened a tool's
+  own service is cut out of its answer now, `[secret:SHOP_KEY]`, before the program has it: its `key:`, its password, the tokens of its sign-in, a header that holds a key and
+  a secret given to the run.
+- A trace carried the words of a failure and of a question about a call without being asked for them (in 2.8.0 too): the name and the address of a customer could stand in either. Without `--trace-words yes` they
+  are a kind, a status, a code and a tool's name; with it, what the policy masks for an agent is masked in the whole of the trace.
+- `egress allow ["https://api.crm.example/orders/"]` holds an address that comes with a call to a part of a service: its scheme, host, port and the beginning of its path, as a server reads it.
+  A `require to.starts_with("https://api.crm.example/orders/")` lets `/orders/../customers/1` through, and a redirect; the list lets neither. `hosts:` of an `api` takes the same.
+  ([Protecting data](docs/src/ch08-03-data.md#where-the-engine-may-go-egress))
 
 **Security: tenants that strangers made, and words sent on that nobody meant to send.**
 - **At a door that is open to anyone, a stranger could make tenants** (`/tenants/<any name>/hello`): each had a folder of its own and a fresh count of the door's

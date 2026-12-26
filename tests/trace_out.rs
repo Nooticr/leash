@@ -224,27 +224,57 @@ fn runs_are_sent_together() {
     assert!(*to.asked.lock().unwrap() < 40);
 }
 
-#[test]
-fn what_was_said_is_in_a_trace_only_when_asked_for() {
-    let events: Vec<Value> = [
-        ("run.started", "1", json!({"id": "r1", "workflow": "main", "inputs": {"id": "A-1"}, "by": "owner", "origin": null})),
-        ("workflow.started", "1", json!({})),
-        ("task.started", "1.1", json!({"attempt": 1, "agent": "clerk", "model": "m", "system": "You are the clerk.", "goal": "Where is A-1?"})),
-        ("agent.turn", "1.1", json!({"turn": 0, "ms": 1, "input_tokens": 1, "output_tokens": 1, "reply": {"text": "I look.", "calls": [{"id": "c1", "name": "order", "args": {"id": "A-1"}}]}})),
-        ("tool.called", "1.1", json!({"tool": "shop.order", "args": {"id": "A-1"}})),
-        ("tool.returned", "1.1", json!({"tool": "shop.order", "ok": true, "result": "shipped"})),
-        ("agent.turn", "1.1", json!({"turn": 1, "ms": 1, "input_tokens": 1, "output_tokens": 1, "reply": {"text": "It has left.", "calls": []}})),
-        ("task.done", "1.1", json!({"output": "It has left.", "attempt": 1})),
-        ("workflow.done", "1", json!({})),
-        ("run.done", "1", json!({"output": "It has left."})),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (kind, addr, data))| {
+/// The lines of a journal: what happened, at which address.
+fn lines(all: Vec<(&str, &str, Value)>) -> Vec<Value> {
+    let line = |(i, (kind, addr, data)): (usize, (&str, &str, Value))| {
         let path = if addr == "1" { "main" } else { "main/look" };
         json!({"k": format!("{addr}|{kind}|1|{i}"), "kind": kind, "addr": addr, "path": path, "ts": 1000 + i, "plan": "p", "data": data})
-    })
-    .collect();
+    };
+    all.into_iter().enumerate().map(line).collect()
+}
+
+#[test]
+fn what_was_said_is_in_a_trace_only_when_asked_for() {
+    let events = lines(vec![
+        (
+            "run.started",
+            "1",
+            json!({"id": "r1", "workflow": "main", "inputs": {"id": "A-1"}, "by": "owner", "origin": null}),
+        ),
+        ("workflow.started", "1", json!({})),
+        (
+            "task.started",
+            "1.1",
+            json!({"attempt": 1, "agent": "clerk", "model": "m", "system": "You are the clerk.", "goal": "Where is A-1?"}),
+        ),
+        (
+            "agent.turn",
+            "1.1",
+            json!({"turn": 0, "ms": 1, "input_tokens": 1, "output_tokens": 1, "reply": {"text": "I look.", "calls": [{"id": "c1", "name": "order", "args": {"id": "A-1"}}]}}),
+        ),
+        (
+            "tool.called",
+            "1.1",
+            json!({"tool": "shop.order", "args": {"id": "A-1"}}),
+        ),
+        (
+            "tool.returned",
+            "1.1",
+            json!({"tool": "shop.order", "ok": true, "result": "shipped"}),
+        ),
+        (
+            "agent.turn",
+            "1.1",
+            json!({"turn": 1, "ms": 1, "input_tokens": 1, "output_tokens": 1, "reply": {"text": "It has left.", "calls": []}}),
+        ),
+        (
+            "task.done",
+            "1.1",
+            json!({"output": "It has left.", "attempt": 1}),
+        ),
+        ("workflow.done", "1", json!({})),
+        ("run.done", "1", json!({"output": "It has left."})),
+    ]);
     let plain = leash::trace::otlp(&events, "desk").unwrap().to_string();
     for word in ["A-1", "clerk.", "I look", "shipped", "left"] {
         assert!(!plain.contains(word), "{word}: {plain}");
@@ -287,6 +317,159 @@ fn what_was_said_is_in_a_trace_only_when_asked_for() {
         of("chat m", 1, "gen_ai.output.messages")[0]["finish_reason"],
         "stop"
     );
+}
+
+/// A failure's reason quotes a service, a question about a call quotes the
+/// call, and a word to a person quotes the run. They are what was said too.
+#[test]
+fn what_failed_is_told_by_its_kind_unless_words_are_asked_for() {
+    let events = lines(vec![
+        (
+            "run.started",
+            "1",
+            json!({"id": "r1", "workflow": "main", "inputs": {}, "by": "owner", "origin": null, "masks": ["emails"]}),
+        ),
+        ("workflow.started", "1", json!({})),
+        (
+            "task.started",
+            "1.1",
+            json!({"attempt": 1, "agent": "clerk", "model": "m", "goal": "Find ana@shop.example, order 7"}),
+        ),
+        (
+            "agent.turn",
+            "1.1",
+            json!({"turn": 0, "ms": 1, "input_tokens": 1, "output_tokens": 1, "reply": {"text": "I look for order 7.", "calls": []}}),
+        ),
+        (
+            "tool.called",
+            "1.1",
+            json!({"tool": "shop.order", "args": {"who": "ana@shop.example"}}),
+        ),
+        (
+            "tool.returned",
+            "1.1",
+            json!({"tool": "shop.order", "ok": false, "kind": "capability", "status": 404, "code": "no_order",
+            "result": "HTTP 404 from GET http://shop: no order of ana@shop.example, order 7"}),
+        ),
+        (
+            "tool.denied",
+            "1.1",
+            json!({"tool": "shop.order", "reason": "egress"}),
+        ),
+        (
+            "output.rejected",
+            "1.1",
+            json!({"reason": "order 7 is not a number: \"ana@shop.example\""}),
+        ),
+        (
+            "notify.sent",
+            "1.1",
+            json!({"to": "owner", "message": "order 7 of ana@shop.example is gone"}),
+        ),
+        (
+            "ask.waiting",
+            "1.1",
+            json!({"id": "1.1!ab", "roles": ["owner"], "message": "Allow this call to shop.refund? {\"order\":\"order 7\"}",
+            "context": {"tool": "shop.refund", "args": {"order": "order 7"}}}),
+        ),
+        (
+            "ask.answered",
+            "1.1",
+            json!({"id": "1.1!ab", "answer": "approve", "by": "owner"}),
+        ),
+        (
+            "task.attempt_failed",
+            "1.1",
+            json!({"attempt": 1, "kind": "capability", "status": 404, "code": "no_order", "reason": "no order of ana@shop.example, order 7"}),
+        ),
+        (
+            "task.failed",
+            "1.1",
+            json!({"reason": "no order of ana@shop.example, order 7", "kind": "capability"}),
+        ),
+        (
+            "ask.waiting",
+            "1.2",
+            json!({"id": "1.2", "roles": ["owner"], "message": "Is that well?", "context": {}}),
+        ),
+        (
+            "workflow.failed",
+            "1",
+            json!({"reason": "no order of ana@shop.example, order 7", "kind": "capability", "status": 404}),
+        ),
+        (
+            "run.failed",
+            "1",
+            json!({"reason": "no order of ana@shop.example, order 7", "kind": "capability", "status": 404, "code": "no_order"}),
+        ),
+    ]);
+    let plain = leash::trace::otlp(&events, "desk").unwrap();
+    let text = plain.to_string();
+    for word in ["order 7", "ana@", "http://shop"] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+    let spans = |t: &Value| -> Vec<Value> {
+        let all = &t["resourceSpans"][0]["scopeSpans"][0]["spans"];
+        all.as_array().unwrap().clone()
+    };
+    let error = |t: &Value, name: &str| -> String {
+        let all = spans(t);
+        let s = all.iter().find(|s| s["name"] == name).unwrap();
+        s["status"]["message"].as_str().unwrap_or("").to_string()
+    };
+    assert_eq!(
+        error(&plain, "run main"),
+        "capability, status 404, `no_order`"
+    );
+    assert_eq!(
+        error(&plain, "execute_tool shop.order"),
+        "capability, status 404, `no_order`"
+    );
+    // The engine's own word for why, and a question of the program's own.
+    for word in ["egress", "Is that well?", "Allow this call to shop.refund?"] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+
+    // Asked for, the words are there, and the addresses are masked as they
+    // are before a model.
+    let told = leash::trace::otlp_with(&events, "desk", true).unwrap();
+    let text = told.to_string();
+    assert!(!text.contains("ana@"), "{text}");
+    assert_eq!(error(&told, "run main"), "no order of [email], order 7");
+    for word in [
+        "Find [email], order 7",
+        "order 7 of [email] is gone",
+        "Allow this call to shop.refund? {",
+    ] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+}
+
+/// What the policy masks before a model is not in a trace of the words, and
+/// the journal says so once, where the run began.
+#[test]
+fn a_trace_of_the_words_masks_what_the_policy_masks() {
+    let p = leash::Program::parse(
+        "use roles { owner }\npolicy { mask emails, cards before model }\nagent clerk { model: \"m\" provider: openai url: \"http://127.0.0.1:9\" key: NO_KEY_AT_ALL }\n\
+         workflow main(mail: Text) -> Text {\n  access { run: [owner]  decide: [owner] }\n  say \"Written to {mail}\"\n  return mail\n}\n",
+    );
+    let p = p.unwrap();
+    let at = std::env::temp_dir().join(format!("leash-trace-masked-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&at);
+    let out = leash::Engine::live(&p).journal(at.to_str().unwrap()).run(
+        None,
+        &json!({"mail": "ana@shop.example"}),
+        &json!({}),
+        "owner",
+    );
+    assert!(out.is_ok(), "the run ends");
+    let events = leash::trace::read(at.to_str().unwrap()).unwrap();
+    assert_eq!(events[0]["data"]["masks"], json!(["emails", "cards"]));
+    let told = leash::trace::otlp_with(&events, "desk", true)
+        .unwrap()
+        .to_string();
+    assert!(!told.contains("ana@"), "{told}");
+    assert!(told.contains("[email]"), "{told}");
 }
 
 #[test]

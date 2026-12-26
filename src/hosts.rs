@@ -155,7 +155,7 @@ pub fn may_be_let(f: &File, url: &str) -> bool {
     };
     let end = end.split(':').next().unwrap_or("");
     let mut allowed = f.egress.iter().flat_map(|l| &l.allow);
-    allowed.any(|p| crate::egress::bare(p).ends_with(end))
+    allowed.any(|p| crate::egress::place(p).ends_with(end))
 }
 
 /// The same address for the rules of `egress`, which read it before the
@@ -178,11 +178,15 @@ pub fn refusal(ep: &Endpoint, url: &str) -> Option<String> {
     if ep.hosts.is_empty() {
         return None;
     }
-    let host = crate::net::host_of(url);
-    let known = |p: &String| crate::egress::host_matches(p, &host);
+    let known = |p: &String| crate::egress::lets(p, url);
     (!ep.hosts.iter().any(known)).then(|| {
+        let whole = ep.hosts.iter().any(|p| crate::egress::is_address(p));
+        let shown = match whole {
+            true => crate::net::hide(url),
+            false => crate::net::host_of(url),
+        };
         format!(
-            "`{host}` is none of the `hosts` of `{}` ({})",
+            "`{shown}` is none of the `hosts` of `{}` ({})",
             ep.name,
             ep.hosts.join(", ")
         )
@@ -343,17 +347,19 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
         ));
     }
     for h in &e.hosts {
-        let why = match crate::egress::pattern_problem(h) {
+        let named = crate::egress::place(h);
+        let clear = h.starts_with("http://") && !crate::net::is_local(h);
+        let why = match crate::egress::entry_problem(h) {
             Some(why) => Some(why),
-            None if h == "*" => {
+            None if named == "*" => {
                 Some("`*` is every host there is: name those the key is for".into())
             }
-            None if h.starts_with("http://") => {
+            None if clear || h.starts_with("http://") && !crate::egress::is_address(h) => {
                 Some(format!("`{h}`: a host alone, asked over https"))
             }
-            None if h.starts_with("*.") && h.matches('.').count() < 2 => Some(format!(
+            None if named.starts_with("*.") && named.matches('.').count() < 2 => Some(format!(
                 "`{h}` is every host of `{}`: name a domain of yours, or of the service",
-                &h[1..]
+                &named[1..]
             )),
             None => None,
         };

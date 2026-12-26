@@ -97,7 +97,13 @@ machine: a value that a program names as a key (`key: NAME`, or a model's),
 or that a variable of the machine called `*_API_KEY`, `*_TOKEN`, `*_SECRET`
 or `*_PASSWORD` holds, is replaced by `[secret:NAME]` in an error before an
 agent or a person reads it, and an address in an error is shown without its
-name and password or its query.
+name and password or its query. In a tool's answer, what opened its own
+service is replaced the same way before the program has it, so that a service
+that says a request back shows a model no key: its `key:`, its password and
+the tokens of its sign-in, a header that holds a key, a secret given to the
+run, and a variable named `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD` that a
+program of the machine or an MCP server is given. Other words of an answer
+stay as they are, one that happens to be the key of another service too.
 
 **What it starts.** The model servers the engine builds are told to listen on
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
@@ -180,9 +186,22 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
-  the name itself); a path, a port or a name and password is not a
-  host and is refused, and so is a scheme but one: `"http://a.example"` is that host over plain http too, and
+  the name itself). `"http://a.example"` is that host over plain http too, and
   `"http://*"` any host over it, for a program that reads the pages people name.
+- *A part of a service.* `"https://api.crm.example/orders/"` lets what is below
+  that address and nothing else of the host: the scheme, the host (which may
+  begin with `*.`), the port (443 or 80 where none is written) and the
+  beginning of the path are held to. `/orders/` is what comes after that slash;
+  `/orders` is that address and what is below it, never `/orders-of-others`;
+  `"https://api.crm.example"` is the whole of it, over https alone. The path of
+  a request is read as a server reads it, so `/orders/../customers`,
+  `/orders/%2e%2e/customers` and `/orders/..%2Fcustomers` are not below
+  `/orders/`, and each redirect that is followed is held to the entry again.
+  A tool of an `api` is held to it with its path filled in; an MCP server, an
+  agent and handlers with their `url`, below which they are asked. Code in the
+  sandbox and programs in a container are let to a host, by its name: such an
+  entry lets them nothing, unless it is a whole service. An entry with a
+  query, or with a name and password, is refused.
 - *A list and a rule.* A host must be on every `egress allow` that holds for
   the call: the program's and, for an agent, its own (and its base's). An
   agent's list narrows the program's and cannot widen it. `egress deny

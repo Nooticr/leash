@@ -676,6 +676,112 @@ fn what_a_service_says_of_a_secret_is_not_written_down() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What opened a service is not in what it answers, as the program reads it,
+/// gives it to a model or prints it: its key, a header that holds one, a
+/// password, a key of the run, and a variable a program of the machine is
+/// given. The name of an account is no secret, and neither is a value that
+/// another service was opened with.
+#[test]
+fn a_key_said_back_is_cut_out_of_the_answer() {
+    let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = echo.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in echo.incoming().flatten() {
+            let mut r = BufReader::new(s);
+            let mut said = vec![];
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) < 3 {
+                    break;
+                }
+                let line = line.trim().to_string();
+                let l = line.to_ascii_lowercase();
+                if l.starts_with("authorization") || l.starts_with("x-") {
+                    said.push(line);
+                }
+            }
+            let body = json!({"said": said, "also": "key-of-the-other bot-account"}).to_string();
+            let _ = write!(
+                r.get_mut(),
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let src = format!(
+        r#"use roles {{ owner }}
+type Said {{ said: List<Text>  also: Text }}
+api shop {{
+  url: "http://{at}"
+  key: SHOP_KEY
+  headers {{ "X-Partner-Token": PARTNER_TOKEN  "X-Desk": DESK_NAME }}
+  tool seen() -> Said get "/" "What was seen."
+}}
+api other {{ url: "http://{at}"  key: OTHER_KEY  tool seen_other() -> Said get "/" "What was seen." }}
+api named {{ url: "http://{at}"  basic {{ user: BOT_NAME  password: BOT_PASSWORD }}  tool seen_named() -> Said get "/" "What was seen." }}
+api mine {{ url: "http://{at}"  key: per run  tool seen_mine() -> Said get "/" "What was seen." }}
+tools box {{ allow: [printenv]  env: [BOX_TOKEN, BOX_PLACE] }}
+workflow main(token: Secret) -> Text {{
+  access {{ run: [owner]  decide: [owner] }}
+  call seen() -> a: Said
+  call seen_other() -> b: Said
+  call seen_named() -> c: Said
+  connect mine with token
+  call seen_mine() -> d: Said
+  call printenv(args: []) -> e: Text
+  return "{{a.said.join(",")}} {{a.also}} | {{b.said.join(",")}} {{b.also}} | {{c.said.join(",")}} {{c.also}} | {{d.said.join(",")}} | {{e}}"
+}}
+"#
+    );
+    let dir = std::env::temp_dir().join(format!("leash-said-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .current_dir(&dir)
+        .args(["run", "main.leash", "token=MY_OWN", "--as", "owner"])
+        .args(["--runs", "runs", "--quiet", "yes"])
+        .env("SHOP_KEY", "key-of-the-shop")
+        .env("PARTNER_TOKEN", "token-of-a-partner")
+        .env("DESK_NAME", "north-desk")
+        .env("OTHER_KEY", "key-of-the-other")
+        .env("BOT_NAME", "bot-account")
+        .env("BOT_PASSWORD", "password-of-the-bot")
+        .env("MY_OWN", "key-of-this-run")
+        .env("BOX_TOKEN", "token-of-the-box")
+        .env("BOX_PLACE", "attic-room")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    let all = format!("{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{all}");
+    for key in [
+        "key-of-the-shop",
+        "token-of-",
+        "password-of-",
+        "key-of-this-run",
+    ] {
+        assert!(!all.contains(key), "{key}: {all}");
+    }
+    let basic = base64::engine::general_purpose::STANDARD.encode("bot-account:password-of-the-bot");
+    assert!(!all.contains(&basic), "{all}");
+    for there in [
+        "Bearer [secret:SHOP_KEY]",
+        "[secret:PARTNER_TOKEN]",
+        "north-desk",
+        "key-of-the-other bot-account |",
+        "Bearer [secret:OTHER_KEY]",
+        "[secret:OTHER_KEY] bot-account |",
+        "Bearer [secret:given to the run]",
+        "BOX_TOKEN=[secret:BOX_TOKEN]",
+        "BOX_PLACE=attic-room",
+    ] {
+        assert!(said.contains(there), "{there}: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// On the command line a secret is the name of a variable, or a file: what is
 /// typed there stays in the shell's history.
 #[test]

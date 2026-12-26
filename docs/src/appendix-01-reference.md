@@ -2543,7 +2543,7 @@ main(site: Text = "https://nord.example/about") {
 
 ```leash,fragment
 api <name> {
-  url: "<base address, with {input}>" | <VARIABLE>   // or hosts: ["<host>" | "*.<domain>", ...]
+  url: "<base address, with {input}>" | <VARIABLE>   // or hosts: ["<host>" | "*.<domain>" | "https://<host>/<path>/", ...]
   [key: <VARIABLE> [per tenant]
    | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
    | oauth: <name> | basic: <name> | digest: <name>
@@ -3016,7 +3016,7 @@ main(mail: Mail = Mail { id: "m1", from: "ana@nord.example", body: "Refund me" }
 
 ```leash,fragment
 policy {
-  egress allow [<host>, "*.<domain>", "http://<host>", ...]
+  egress allow [<host>, "*.<domain>", "https://<host>/<path>/", "http://<host>", ...]
   egress deny private
 }
 policy for <agent> { egress allow [<host>, ...] }
@@ -3025,7 +3025,9 @@ policy for <agent> { egress allow [<host>, ...] }
 **Meaning.** Where the engine may send the requests it makes for the program:
 the `url` of a set of tools or handlers, the `url` of an agent, and every
 argument a tool's contract types `Url`. A host is a name (`api.crm.example`),
-or `"*.shop.example"` for every name below one (not the name itself). A host
+or `"*.shop.example"` for every name below one (not the name itself), or a part
+of a service, `"https://api.crm.example/orders/"`: what is below that address,
+with its scheme and port, by no other way of writing it and by no redirect. A host
 must be on every list that holds for the call: an agent's list narrows the
 program's. `egress deny private` refuses loopback, link-local
 (`169.254.169.254`), RFC 1918 and the like, however the address is written,
@@ -5188,7 +5190,7 @@ there once the block ends, by its name.
 - `and report after news, size { … }`: this branch begins once those have ended, and reads what they made. They are written above it.
 - `after 2 of a, b, c`: once two have ended; the third goes on. What any of them makes may be `none` in this branch.
 - `if long`: whether the branch is played, asked as it would begin. What one that is left out would make is `none`, and has a type that says so (`Text?`). A
-  branch that comes after it is played all the same.
+  branch that comes after it is played all the same, in its turn: once what the stopped one was waiting for has ended.
 - `stop price, witness`, inside a branch, however deep: the branches of those names in a `parallel` around it go no further. What they
   would have made is `none`, and the rest goes on. Each is wound up as a cancelled run is: its workflows play their `undo` and
   `on cancel`, its locks are let go of, its questions are withdrawn. One that had ended stands as it is.

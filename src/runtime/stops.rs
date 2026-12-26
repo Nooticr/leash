@@ -175,8 +175,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    /// The branches that were stopped: one that had not begun is over, and
-    /// one that waits is played once more, to be wound up.
+    /// The branches that were stopped: one that waits is played once more, to
+    /// be wound up. One whose turn has not come stays where it is
+    /// (`let_begin`): those after it wait for what it waited for.
     pub(super) fn take_stopped(
         &self,
         host: &mut dyn Host,
@@ -191,11 +192,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if b.ended.contains_key(&lane) || b.under_way.contains(&lane) || b.out.contains(&lane) {
                 continue;
             }
+            if b.held.contains(&lane) {
+                continue;
+            }
             if self.settled(c, at, lane) || !b.begun.contains(&lane) {
-                b.held.retain(|l| *l != lane);
                 b.ready.retain(|l| *l != lane);
                 b.waiting.retain(|w| w.0 != lane);
-                self.worker(&mut *host).settle(c, at, b, lane);
+                self.worker(&mut *host).settle(c, at, b, lane, self.skew_ms);
             } else if let Some(i) = b.waiting.iter().position(|w| w.0 == lane) {
                 b.waiting.remove(i);
                 b.ready.push_front(lane);
@@ -224,8 +227,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         true
     }
 
+    /// A branch whose turn would come now, had it not been stopped: it is over
+    /// before it began. (One that had begun in an earlier play of the run, and
+    /// is still to be wound up, is played for that.)
+    pub(super) fn over_unplayed(&self, c: &Contest, at: &Place, lane: usize) -> bool {
+        let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
+        let begun = || {
+            self.journal
+                .recorded(&at.own(), "branch.begun", key)
+                .is_some()
+        };
+        c.told(lane) && (self.settled(c, at, lane) || !begun())
+    }
+
     /// A branch that was stopped has ended.
-    pub(super) fn settle(&mut self, c: &Contest, at: &Place, b: &mut Board, lane: usize) {
+    pub(super) fn settle(
+        &mut self,
+        c: &Contest,
+        at: &Place,
+        b: &mut Board,
+        lane: usize,
+        clock: u64,
+    ) {
         if !self.settled(c, at, lane) {
             let Of::Branches(list, _) = c.of else { return };
             let key = key_of(&[&c.seq.to_string(), &lane.to_string()]);
@@ -241,7 +264,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let ended = Ended {
             played: false,
             made: HashMap::new(),
-            clock: 0,
+            clock,
         };
         b.ended.insert(lane, ended);
     }
