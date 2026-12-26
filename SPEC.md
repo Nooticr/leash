@@ -581,7 +581,7 @@ import "https://texts.acme.example/clean.py" as clean_py
   the variable that holds it: `leash fetch --key texts.acme.example=TEXTS_KEY`
   sends `Authorization: Bearer ...` to that host and to no other, also after a
   redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
-  Several are written with commas. No name and password stand in an address.
+  `--key localhost:8080=TEXTS_KEY` is for one port. Each further host has a `--key` of its own. No name and password stand in an address.
 - **Code is a package.** A `.leash` file is not imported from an address: it is
   read from a repository, at a commit (`package`, above).
 - **A file that is a program of its own** shares its folder's lock with the
@@ -6307,6 +6307,9 @@ other, as if it had been written out:
 **From a `.proto`**, `type Order from "protos/orders.proto#shop.v1.Order"` reads a message of a [gRPC service](#a-service-that-speaks-grpc-proto), by its whole name or as much of its end as tells
 it apart (`#Order`, `#Order.Line`).
 
+**From a schema of Avro**, `type Parcel from "parcel.avsc"` reads a record or an enum, and `"parcel.avsc#Address"` one that is named inside it. A name that the file does not define is looked for beside it, in `Address.avsc` or
+`com.acme.Address.avsc`. A `long` is an `Int`, a `decimal` a `Number` of so many places, `["null", T]` a `T?`, a date or a moment a text that is held to being one, `bytes` and `fixed` a text in base64. A record may hold itself. Its values go in Avro too, in an [`events` block](#a-message-broker-events-that-sends-and-hears) that says so.
+
 **The schema may stand in the program itself**, in JSON or YAML, between quotes
 as any text of several lines. What is wrong in it is said at its own line:
 
@@ -8206,8 +8209,8 @@ log = listen timeout 12h quiet 2h {
   asked after each round; `timeout`, how long in all; `quiet`, how long nothing may come, counted anew from the end of each round; a `break`. None of
   them is a failure. `continue` goes on to the next signal, `return` ends the workflow.
 - It has a `timeout` or a `quiet` (1 second to 10 years, and either may be worked out), unless it stands in a way of a `race`, or in a branch that another one stops.
-- **What it gives** is the list of what its steps yielded, in that order, all of one type; a round that yields nothing adds nothing. In its steps and in its
-  condition its own name reads the list so far, and `round` is which signal this is, from 1.
+- **What it gives** is the list of what its steps yielded, in that order, all of one type; a round that yields nothing adds nothing. In its steps, in its
+  condition and in the `where` of a line its own name reads the list so far, and `round` is which signal this is, from 1.
 - `listen from now …` leaves out what came before it began. Without it, it hears what a `wait for signal` would.
 - No more than `limit rounds` (§8) signals: past it, the run fails.
 - **On record**: `listen.begun` (what it hears, until when), for each round a `signal.waiting` for each of them and the one
@@ -8524,7 +8527,7 @@ answer in time), the words are the engine's own, and no `fails` with words reads
 
 **A tool can answer with the whole reply: `-> HttpReply`.** `status`, `body` (as it was sent, a text),
 `type` (its media type), `location` and `headers` (`Map<Text, Text>?`: names in small letters, one said several times joined by `, `, `set-cookie` left out,
-the values of the program's keys masked), for a program that goes one way on a 422 and another on a 409. Any
+the values of the program's keys masked), and `file` (`File?`: the answer itself where its bytes are no text, kept under `out/files/`, with `body` empty), for a program that goes one way on a 422 and another on a 409. Any
 `4xx` is then an answer, and no failure, and so is a redirect (`302`, with where it leads in `location`), which is not followed. A `429` and a `5xx` are asked again as for any tool, and fail if they stay.
 The program has the type once it has such a tool, or a route. A tool may be a `head` (which has no body, and is always `-> HttpReply`) or an `options`: both only read.
 
@@ -8767,7 +8770,7 @@ around call, run when step.name != "clock.now" {
   any step that keeps something (`note`, `add`, `close`, `remember` …). A workflow declared as a `task` is one of kind `task` where it is run. A `let`, an `if`, a `return` and an `ensure` are none.
 - **`when`** picks among them as the program is read, and so reads `step.kind` and `step.name` alone. What a run decides is an `if` inside.
 - **`proceed`** is the step itself, once, among the steps and in no block of them. It is all of the step: its `on fail` with the retries, its `within`.
-- **What its steps read.** `step.kind`; `step.name` (a call's tool with its set, `shop.reserve`; the workflow, the task, the signal, the figure; what a question or a block gives its name to, and else its kind); `step.given`, a `Json` (the inputs of a
+- **What its steps read.** `step.kind`; `step.name` (a call's tool with its set, `shop.reserve`; the workflow, the task, the signal, the figure; what a question or a block gives its name to, and else its kind); `step.given`, read by its fields or, with `.at("sku")`, as a `Json` (the inputs of a
   `call`, a `run` and a `spawn` by their names, without agents; the value of an `emit` or a `post`; `{}` for the others); after `proceed`, `step.output`, of the step's own type, `none` where it gives nothing. In a workflow, its inputs too; and what they made
   themselves, before `proceed` as after. Not what the other steps of the workflow make: not each of the places it is written at has it.
 - **What they may be.** A `call`, a `run`, a `let`, `uuid()` and `now()`, a `say`, a `notify`, an `emit`, a `post`, a step that keeps something, a `wait`, an `if`, a `try`, an `ensure`, a `fail`. A task, a question or a loop stands in a workflow
@@ -14564,7 +14567,7 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
 
 ```
 events shop {
-  url:    BROKER_URL                    // mqtt(s)://  amqp(s)://  nats://  tls://  kafka(s)://
+  url:    BROKER_URL                    // mqtts://  amqps://  nats://  kafkas://  rediss://  sqs://  wss:// …
   key:    BROKER_KEY                    // optional: name:password
   source: "https://shop.example"
   send order_placed o as "com.example.order.placed" to "orders/{o.city}"
@@ -14584,10 +14587,18 @@ The same block with a broker's address. The program speaks to it itself, with no
 | `amqp://`, `amqps://` (`/vhost` after the host) | AMQP 0-9-1, as RabbitMQ has it | an exchange and a routing key, `shop/orders.eu`; or a queue, `orders` | a queue there is, `orders`; or an exchange and a key, `shop/orders.*` (`#` is any number of words), for which it makes a queue of its own |
 | `nats://`, `tls://` | NATS, with JetStream where a stream keeps the subject | a subject, `orders.eu` | a subject; `*` is one word, `>` the rest |
 | `kafka://`, `kafkas://` (several hosts, with commas between) | Kafka 2.1 and later | a topic, `orders` | a topic, whole |
+| `mqtt5://`, `mqtt5s://` | MQTT 5, QoS 1 | as in 3.1.1 | as in 3.1.1 |
+| `amqp1://`, `amqp1s://` | AMQP 1.0: Azure Service Bus, ActiveMQ, Artemis, Qpid | what the broker calls an address: a queue, `orders`; `topic://orders` of ActiveMQ | a queue; `topic/Subscriptions/desk` of Service Bus. Of RabbitMQ, a queue (`/queue/orders`) |
+| `redis://`, `rediss://` (`/2`: the database) | a stream of Redis (5 and later) | a stream, `orders` | a stream, whole |
+| `redis+pubsub://`, `rediss+pubsub://` | a channel of Redis, which keeps nothing | a channel, `orders` | a channel; `*` and `?` as `PSUBSCRIBE` reads them |
+| `sqs://sqs.eu-west-1.amazonaws.com/123456789012` | Amazon SQS | a queue, `orders`, `orders.fifo` | a queue |
+| `sns://sns.eu-west-1.amazonaws.com/123456789012` | Amazon SNS | a topic | not there: SNS gives to a queue, which is heard |
+| `pubsub://pubsub.googleapis.com/my-project` | Google Cloud Pub/Sub | a topic, `orders` | a topic, for which it makes a subscription of its own; or `orders/desk`, one that has a name |
+| `ws://`, `wss://` | a WebSocket of a service, which keeps nothing | a path of the address, `/orders` | a path, `/feed?of=eur`: each is a connection |
 
 - *`to`* is needed for each `send`. It is one text. What it reads of the value, `o`, is one word of the place: a
-  value that holds the broker's own signs (`/`, `+`, `#`; `.`, `*`, `>`) or a blank is not sent, and written down as refused. Nobody who writes a value chooses another topic with it.
-- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says; `form: plain` sends the value alone, and `headers { … }` after `to` says headers of its own (neither headers over MQTT 3.1.1, which has none).
+  value that holds the broker's own signs (`/`, `+`, `#`; `.`, `*`, `>`; `:` in Redis) or a blank is not sent, and written down as refused. Nobody who writes a value chooses another topic with it.
+- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says; `form: plain` sends the value alone, and `headers { … }` after `to` says headers of its own (neither over MQTT 3.1.1, a channel of Redis or a WebSocket, which have none). In a stream of Redis the headers are names of the entry, and the body is its `data`.
   The attribute `partitionkey` of a signal is Kafka's key: events with one key stay in order.
   It is sent once the broker says that it has it (`PUBACK`, a confirm, an `ack`), at least once and in order, as over HTTP. A topic, queue or exchange that is not there is waited for.
 - *`hear`* says the place, or several, and as which role. Its lines are those of a [webhook](#what-another-service-says-webhook): the first whose event and `where` fit says the signal, and what no
@@ -14597,15 +14608,44 @@ The same block with a broker's address. The program speaks to it itself, with no
   the id the broker gives it (`message-id`, the place in a stream or a Kafka topic). A plain message over MQTT has none, and may begin two runs.
 - *A message that cannot be read* as the line's type is written, whole and with the reason, in `runs/events/<name>.refused.jsonl`, and the next one comes. RabbitMQ is told that it was refused, and puts it where dead letters go.
 - *Who hears.* `leash serve`; of several servers over one folder, one at a time, and another when it is gone. The broker keeps the place under a name of the folder's own (`runs/events/<name>.id`): what comes while the
-  server is down is heard when it is back. It begins with what is sent from the first time it listens. With `group:`, all the servers that name it share what comes, each message going to one. A
-  NATS subject that no stream keeps is heard only while the server runs, and a server says so. What comes belongs to the default tenant.
+  server is down is heard when it is back; a channel of Redis and a WebSocket keep nothing, and a server says so. It begins with what is sent from the first time it listens. With `group:`, all the servers that name it share what comes, each message going to one. A
+  NATS subject that no stream keeps is heard only while the server runs, and a server says so. A queue of SQS or of AMQP 1.0 is shared by all who hear it, with no `group`. What comes belongs to the default tenant.
 - *What is in it is a stranger's*, as with a webhook, and so is its id.
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
   clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`.
+  Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), which signs each request and is not sent; the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
+  `Authorization: Bearer`, or in the header that `header:` names.
+- *`subscribe:`* is what is said to a WebSocket as each connection begins, one text or a list of them, as it stands: `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""`.
 - `policy { egress allow […] }` holds each host, those that a cluster names included. The connection is a direct one: no `HTTPS_PROXY` is asked.
 - A signal that goes to a place where the program hears it and says it again is refused by the compiler: whoever listens would be told twice.
 - *In a test*, `run follow from events shop "parcels/7" "com.carrier.parcel" { number: "P1", state: "out" }` is the event that comes at that topic; with no type, `run follow from events shop "parcels/raw" Parcel { … }`
   is a message of that value. `events shop "parcels/7" … { … }` is one that comes while the run waits.
+
+**A value in Avro or Protobuf.** `data: avro` or `data: protobuf` says what the values of a block go in; without it, they are JSON:
+
+```
+type Parcel from "parcel.avsc"               // or "parcel.proto#Parcel"
+
+events depot {
+  url:      BROKER_URL
+  form:     plain                            // or headers, or the event whole
+  data:     avro
+  registry: SCHEMAS_URL                      // optional: a schema registry
+  send parcel_done p to "done"
+  hear "parcels" as depot { on any p: Parcel emit parcel_seen(p) }
+}
+```
+
+- Each type that the block sends or hears is read from a schema of that sort ([`type … from`](#a-type-kept-in-a-schema-type-order-from-schemasorderjson)), and `leash check` says which is not. The schema is part of the plan and is kept with it: a server never reads the file again.
+- With no registry, the bytes are the value and nothing else, and what comes is read by the program's own schema: Avro's bytes do not say what wrote them. Those with Avro's own mark before them (`C3 01` and the sum of a schema) are read where the sum is that of the program's.
+- *`registry:`* is the address of a schema registry as Confluent has it (Apicurio, Karapace and Redpanda answer the same way), or a variable that holds it, with `name:password@` before the host where it wants one. Before each value stands the number of its schema. What comes is read by the schema
+  of that number, and made into the program's by Avro's own rules: a field that the program does not know is left, one that was not written has its `default`, an `int` is a `long`.
+  What goes says the number of the program's own schema under `<topic>-value`, of any version. **A program never registers one**: a message whose schema is not there waits, and the server says so.
+- A line of a type is for messages of that record. One of another record is passed over by it, and refused, with its name, where no line is left. A line `p: Json` of a block with Avro and a registry takes whatever comes, as it was written.
+- A message says itself what it is in: one with the content type `application/json` is read as JSON in such a block too. JSON with a number of a registry before it is read without that number.
+- Over SQS and SNS, whose messages are texts, and MQTT 3.1.1, leave `form` out: the value then goes inside the event, in base64.
+- *In a test* the value is written as any other. It is put in the bytes of its schema and read from them, so that a value that cannot go fails the test.
+- *Not read:* files of many values (`.avro`), the marks of AWS Glue, and CloudEvents that are themselves in Avro or Protobuf (`application/cloudevents+avro`).
 
 **Held to an AsyncAPI document.** `asyncapi: "shop.yaml"` in the block names the document that describes the broker (AsyncAPI 2.x and 3.x, JSON or YAML; a file of the program, or an address that [`leash fetch`](#documents-kept-at-an-address) reads).
 It is read with the files that its `$ref`s name, is part of the plan, and `leash check` holds the block to it:
@@ -14622,15 +14662,15 @@ events desk {
 ```
 
 - *Where the broker is.* A block with no `url` speaks to the server that `server:` names, or to the only one there is. A variable of its address that is not said is what the document says it usually is, and is one of its `enum`. The protocols are `mqtt`,
-  `mqtts` (`secure-mqtt`), `amqp`, `amqps`, `nats`, `kafka`, `kafka-secure`, `http` and `https`; any other is refused by name. A `url` of the block's own wins, and is of a protocol that a server of the document speaks. Where the server asks for a sign-in, a block without a `key` is refused.
+  `mqtts` (`secure-mqtt`), `mqtt5`, `amqp`, `amqps`, `amqp1`, `nats`, `kafka`, `kafka-secure`, `redis`, `rediss`, `sqs`, `sns`, `googlepubsub`, `ws`, `wss`, `http` and `https`. `jms`, `ibmmq` and `solace` do not say how the broker is spoken to, and need a `url` of the block's own. Any other is refused by name. A `url` of the block's own wins, and is of a protocol that a server of the document speaks. Where the server asks for a sign-in, a block without a `key` is refused.
 - *Which places there are.* Each `to` is the address of a channel, a part of the value standing where the address has a parameter (and one that is written out is one of the parameter's `enum`). Each `hear` takes in one channel at least. The exchange, the queue and the Kafka topic of a channel's
   bindings are read.
 - *What a message holds.* The type of a signal that goes to a channel, and that of each line that hears one, is held to the payload of one of its messages, as the [types of an `api`](#held-to-an-openapi-document) are to an OpenAPI document; a line `on "…"` to those of its type or its place.
   A message whose payload has `specversion`, or whose content type says so, is a CloudEvent: its `type` and its `data` are held to, and the block leaves `form` out. To any other goes `form: plain`, or `form: headers`. A header that the message `required`s is said.
-  A payload in Avro or Protobuf is refused where a signal goes to it.
+  A payload in Avro or Protobuf asks for a block with that `data:`. Avro's schema is compared with the program's by the rules by which one is read as the other; of a `.proto`, it is asked that it has the message.
 - *Not held to:* which way a message goes, since a document may be written from either side; a channel whose address is `null`; what the document says of `correlationId`, replies and bindings beside those above.
 
-Not spoken: MQTT 5, AMQP 1.0 (Azure Service Bus, ActiveMQ), Avro and Protobuf in a message, and the brokers of the clouds that are reached by their own APIs (SQS, Pub/Sub): the first by a bridge, the last by an `api`.
+Not spoken: STOMP, Pulsar, Mercure and Amazon's EventBridge and Kinesis: by a bridge, or by an `api`.
 
 ### A workflow reached from outside: `expose`
 
@@ -15257,7 +15297,7 @@ Text a caller sends is untrusted, as an exposed workflow's is.
 
 **The answer.** The result, as `reply:` says: JSON, or a `Text` sent as
 `text/html` or `text/plain`. A workflow that returns `HttpReply { status: Int, body: Text,
-location: Text?, type: Text?, headers: Map<Text, Text>? }`, a type the program has once it has a route, says the status itself, from 200
+location: Text?, type: Text?, headers: Map<Text, Text>?, file: File? }`, a type the program has once it has a route, says the status itself, from 200
 to 599, where a `3xx` leads, and what the body is where `reply:` does not say it (`type: "text/csv"`; not a page, which `reply: html` is). `location` is a path of this server or an `https` address of a host in the policy's `egress
 allow`; any other makes the answer a 500, and is not sent. Of `headers`, `etag`, `last-modified`, `expires`, `vary`, `allow`, `link`, `retry-after`,
 `content-disposition` and `content-language` are sent, where the value is one plain line; the others are the server's own. Under `reply: json`, a body that is JSON already is sent as it
@@ -16236,8 +16276,11 @@ prints the command if it is not; `leash deploy` never stores credentials.
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
-  went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka and Redis they
+  went through the brokers themselves on one machine. Google Pub/Sub was tried with Google's own emulator, Amazon's SQS and SNS with a stand-in (moto), a WebSocket with a service written with another
+  library; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
+- **Avro and Protobuf values** in an `events` block went both ways through each of those brokers, and through Kafka with Confluent's own Python library and a schema registry of Apicurio's. 24,000 random schemas and values of Avro
+  were written and read as the library `fastavro` does. No registry in service was asked. Files of Avro, the marks of AWS Glue and Azure, and CloudEvents that are themselves in Avro or Protobuf are not read.
 - **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.
   None of those services was asked. A schema's rules on a value (`maxLength`, `pattern`) are not held to there; a type kept in a schema (§6) holds to them.
 - **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without

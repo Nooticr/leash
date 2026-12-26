@@ -376,12 +376,14 @@ main() -> Text {
         why.contains("`Json.from_xml`: the text is not XML"),
         "{why}"
     );
-    let why = fails("main() -> Text { return [1, 2].to_xml(\"a\") }");
-    assert!(
-        why.contains("`.to_xml`: a list is written as one element for each item"),
-        "{why}"
-    );
     let wrong = |src: &str| Program::parse(src).err().unwrap_or_default().join("\n");
+    for list in ["[1, 2]", "(1, 2)"] {
+        let why = wrong(&format!("main() -> Text {{ return {list}.to_xml(\"a\") }}"));
+        assert!(
+            why.contains("`.to_xml`: a list is written as one element for each item"),
+            "{why}"
+        );
+    }
     assert!(wrong("main() -> Text { return 1.to_xml }").contains("to_xml"));
     assert!(
         wrong("type K = \"a\" | \"b\"\nmain() -> Text { return \"{K.from_xml(\"<a/>\")}\" }")

@@ -9,7 +9,9 @@
 //! tells it.
 
 use super::*;
+use crate::coded::Wire;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What a file of the program says of types it reads from elsewhere.
 #[derive(Debug, Default)]
@@ -25,6 +27,8 @@ pub struct Read {
     pub looser: Vec<(usize, String)>,
     /// The files that were read, and what is in them.
     pub files: Vec<(PathBuf, String)>,
+    /// How the values of a type go as bytes, where its file says that.
+    pub wires: Vec<(String, Arc<Wire>)>,
 }
 
 impl Read {
@@ -39,6 +43,10 @@ impl Read {
             };
             t.line = off + line;
             t.from = Some(from.clone());
+            let own = t.name.rsplit("::").next().unwrap_or(&t.name);
+            if let Some((_, w)) = self.wires.iter().find(|(n, _)| n == own) {
+                f.wires.insert(t.name.clone(), w.clone());
+            }
             for g in &mut t.guards {
                 g.line = t.line;
                 rules.insert(g.rule.clone(), t.line);
@@ -192,19 +200,18 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
     let mut refs = vec![];
     for a in &asked {
         if a.is_the_schema() {
-            let key = kept.given(&a.from, dir).map_err(|why| said(a, why))?;
-            refs.push(format!("#/files/{key}"));
+            let (key, at, wire) = kept.given(&a.from, dir).map_err(|why| said(a, why))?;
+            refs.push(format!("#/files/{key}{at}"));
+            (out.wires).extend(wire.map(|w| (a.name.clone(), Arc::new(w))));
             continue;
         }
         let (file, at) = a.from.split_once('#').unwrap_or((&a.from, ""));
-        let (key, at) = match file.ends_with(".proto") {
-            true => kept.proto(file, dir, at).map_err(|why| said(a, why))?,
-            false => (
-                (kept.at(file, dir, false).and_then(|p| kept.read(&p)))
-                    .map_err(|why| said(a, why))?,
-                at.to_string(),
-            ),
+        let read = match file.ends_with(".proto") {
+            true => kept.proto(file, dir, at),
+            false => kept.schema(file, dir, at),
         };
+        let (key, at, wire) = read.map_err(|why| said(a, why))?;
+        (out.wires).extend(wire.map(|w| (a.name.clone(), Arc::new(w))));
         let at = at.as_str();
         refs.push(format!("#/files/{key}{}", percent(at)));
     }
@@ -359,6 +366,10 @@ struct Kept<'a> {
     base: Option<String>,
 }
 
+/// The name a file has in the document, where in it the type is, and how its
+/// values go as bytes.
+type Found = (String, String, Option<Wire>);
+
 /// See `Kept::old`.
 fn is_old(doc: &Value) -> bool {
     let of = |k: &str| doc[k].as_str().unwrap_or("").to_string();
@@ -369,9 +380,14 @@ fn is_old(doc: &Value) -> bool {
 }
 
 impl Kept<'_> {
-    /// A schema that stands in the program; gives the name it has.
-    fn given(&mut self, text: &str, dir: &Path) -> Result<String, String> {
+    /// A schema that stands in the program; gives the name it has, and where
+    /// in it the type is.
+    fn given(&mut self, text: &str, dir: &Path) -> Result<Found, String> {
         let mut doc = value_of(text)?;
+        if crate::avro::is_one(&doc) {
+            let key = format!("written {}", self.docs.len());
+            return self.avro(&doc, key, "", None);
+        }
         if !doc.is_object() {
             return Err("a schema is an object, and this is none".into());
         }
@@ -381,7 +397,89 @@ impl Kept<'_> {
         self.old = is_old(&doc);
         self.point(&mut doc, &key, dir, 0)?;
         self.docs.insert(key.clone(), doc);
-        Ok(key)
+        Ok((key, String::new(), None))
+    }
+
+    /// Reads a schema that is no `.proto`: one of JSON Schema, or of Avro.
+    fn schema(&mut self, file: &str, dir: &Path, at: &str) -> Result<Found, String> {
+        let path = self.at(file, dir, false)?;
+        if let Some((doc, text)) = self.avro_at(&path)? {
+            let real = path.canonicalize().map_err(|e| format!("{file}: {e}"))?;
+            let key = match self.keys.get(&real) {
+                Some(k) => k.clone(),
+                None => format!("avro{}", self.keys.len()),
+            };
+            self.keys.insert(real.clone(), key.clone());
+            self.take(real.clone(), text);
+            return self.avro(&doc, key, at, real.parent());
+        }
+        Ok((self.read(&path)?, at.to_string(), None))
+    }
+
+    fn take(&mut self, path: PathBuf, text: String) {
+        if !self.files.iter().any(|(p, _)| p == &path) {
+            self.files.push((path, text));
+        }
+    }
+
+    /// A file, if it is a schema of Avro's.
+    fn avro_at(&self, path: &Path) -> Result<Option<(Value, String)>, String> {
+        let address = crate::documents::address_of(path);
+        let name = address.clone().unwrap_or(path.display().to_string());
+        let own = [".avsc", ".avpr"].iter().any(|e| name.ends_with(e));
+        let Ok(real) = path.canonicalize() else {
+            return Ok(None);
+        };
+        // (Said where any other file is read.)
+        if address.is_none() && !real.starts_with(self.folder()?) {
+            return Ok(None);
+        }
+        let text = crate::documents::text(&real)?;
+        if !own && !["\"record\"", "\"enum\""].iter().any(|w| text.contains(w)) {
+            return Ok(None);
+        }
+        Ok(match value_of(&text) {
+            Ok(v) if own || crate::avro::is_one(&v) => Some((v, text)),
+            Err(why) if own => return Err(why),
+            _ => None,
+        })
+    }
+
+    /// A schema of Avro's, with those beside it that it names: `Address` is
+    /// in `Address.avsc`, or `com.acme.Address.avsc`.
+    fn avro(
+        &mut self,
+        doc: &Value,
+        key: String,
+        at: &str,
+        beside: Option<&Path>,
+    ) -> Result<Found, String> {
+        let mut more = vec![];
+        let whole = crate::avro::Schema::with(doc, &mut |name| {
+            let Some(dir) = beside else { return Ok(None) };
+            let last = name.rsplit('.').next().unwrap_or(name);
+            for n in [name, last] {
+                let path = dir.join(format!("{n}.avsc"));
+                if let Some((v, text)) = self.avro_at(&path)? {
+                    more.push((path, text));
+                    return Ok(Some(v));
+                }
+            }
+            Ok(None)
+        })?;
+        for (path, text) in more {
+            let real = path.canonicalize().unwrap_or(path);
+            self.take(real, text);
+        }
+        let one = whole.at(at)?;
+        let (mut doc, keys) = whole.document();
+        let place = match keys.get(&one.name()) {
+            Some(k) => format!("/$defs/{k}"),
+            None => return Err("it is no record and no enum".into()),
+        };
+        self.point(&mut doc, &key, Path::new("."), 0)?;
+        self.docs.insert(key.clone(), doc);
+        Ok((key, place, Some(Wire::Avro(one))))
     }
 
     fn folder(&self) -> Result<&Path, String> {
@@ -392,14 +490,16 @@ impl Kept<'_> {
 
     /// Reads a `.proto`, with what it imports; gives the name it has, and
     /// where in it the message is that `at` names.
-    fn proto(&mut self, file: &str, dir: &Path, at: &str) -> Result<(String, String), String> {
+    fn proto(&mut self, file: &str, dir: &Path, at: &str) -> Result<Found, String> {
         let read = crate::proto::read(file, dir, self.folder()?)?;
         let mut doc = read.document();
         let place = read.place(&doc, at)?;
+        let wire = read.message_at(&doc, &place);
+        let wire = wire.map(|(m, text)| Wire::Message(m, text));
         let real = self.at(file, dir, false)?.canonicalize();
         let real = real.map_err(|e| format!("{file}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
-            return Ok((key.clone(), place));
+            return Ok((key.clone(), place, wire));
         }
         let key = format!("proto{}", self.keys.len());
         self.keys.insert(real, key.clone());
@@ -410,7 +510,7 @@ impl Kept<'_> {
                 self.files.push(f.clone());
             }
         }
-        Ok((key, place))
+        Ok((key, place, wire))
     }
 
     /// The file that `name` stands for: beside `dir`, or what was fetched

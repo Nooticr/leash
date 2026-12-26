@@ -209,6 +209,59 @@ test "the new ones" {
 
 /// The other way of a `race`, and a branch that is stopped, end one that says
 /// no end of its own.
+/// What it hears may depend on what it has heard: the list and the number of
+/// the signal, as they stand when it waits.
+#[test]
+fn its_condition_reads_what_was_heard_so_far() {
+    plays(
+        r#"
+signal bpm: Int
+main() -> List<Int> {
+  chart = listen timeout 1d {
+    on bpm where b > (chart.last ?? 0) && round < 4 -> b { yield b }
+    until chart.len >= 3
+  }
+  return chart
+}
+test "only what is higher than the last" {
+  run main() as owner
+  signal bpm(70)
+  signal bpm(60)
+  signal bpm(80)
+  signal bpm(79)
+  signal bpm(81)
+  expect result == [70, 80, 81]
+}
+"#,
+    );
+}
+
+/// The steps that stand around each wait, and each step, leave the waiting
+/// of its own lines alone.
+#[test]
+fn steps_around_a_wait_are_not_around_its_lines() {
+    for kind in ["wait", "listen", "step"] {
+        plays(&format!(
+            r#"
+signal go: Text
+around {kind} {{ say "before {{step.kind}}"  proceed  say "after {{step.kind}}" }}
+workflow w() -> Text {{
+  wait 1s
+  heard = listen timeout 2h {{ on go -> g {{ say "got {{g}}"  yield g }} until heard.len >= 2 }}
+  return heard.join("+")
+}}
+test "it hears" {{
+  run w() as owner
+  signal go("x")
+  signal go("y")
+  expect result == "x+y"
+  expect said "got y"
+}}
+"#
+        ));
+    }
+}
+
 #[test]
 fn it_may_be_ended_from_outside() {
     plays(

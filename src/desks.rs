@@ -131,7 +131,13 @@ impl Writing<'_> {
                     Some((_, who)) if who.contains(name) => {}
                     Some((_, who)) => who.push(name.clone()),
                     // The task's own: whoever does it has it.
-                    None if t.tools.contains(tool) => {}
+                    None if t.tools.contains(tool) => {
+                        match t.both.iter_mut().find(|(n, _)| n == tool) {
+                            Some((_, who)) if who.contains(name) => {}
+                            Some((_, who)) => who.push(name.clone()),
+                            None => t.both.push((tool.clone(), vec![name.clone()])),
+                        }
+                    }
                     None => {
                         t.tools.push(tool.clone());
                         t.theirs.push((tool.clone(), vec![name.clone()]));
@@ -558,6 +564,8 @@ pub fn floor(t: &Task) -> Task {
     own.answer_from.clear();
     own.example = None;
     own.best = None;
-    own.tools.retain(|n| t.theirs.iter().any(|(x, _)| x == n));
+    own.theirs.append(&mut own.both);
+    let theirs = &own.theirs;
+    own.tools.retain(|n| theirs.iter().any(|(x, _)| x == n));
     own
 }

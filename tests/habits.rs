@@ -1477,3 +1477,24 @@ fn an_input_given_by_its_name_after_the_flag_is_told_how() {
         "{said}"
     );
 }
+
+/// The attributes of what came in are named without `-` and capitals.
+#[test]
+fn an_attribute_is_named_as_it_is_kept() {
+    points(
+        "attribute-name",
+        "use roles { owner }\ntype P { id: Text }\nsignal parcel: P\nworkflow w(p: P) -> Text {\n  on signal parcel as owner\n  return received(p)?.attributes?.get(§\"X-Status\"§) ?? \"none\"\n}\n",
+        "`.get(\"xstatus\")`",
+    );
+}
+
+#[test]
+fn a_program_is_named_without_quotes() {
+    for name in ["§\"shop\"§.\"orders\"", "shop.§\"late\"§"] {
+        points(
+            "program-name",
+            &format!("program {name} {{ version: \"1\" }}\nmain() -> Text {{ return \"a\" }}\n"),
+            "`program shop.late-orders { version: \"1.2\" }`",
+        );
+    }
+}

@@ -590,7 +590,8 @@ pub fn preflight(
     }
     for p in &wf.params {
         match inputs.get(&p.name) {
-            Some(v) => conform(v, &p.ty, file).map_err(|m| format!("input `{}`: {m}", p.name))?,
+            Some(v) => conform(&expr::whole(v.clone(), &p.ty, file), &p.ty, file)
+                .map_err(|m| format!("input `{}`: {m}", p.name))?,
             None if p.default.is_none() => return Err(format!("input `{}` is missing", p.name)),
             None => {}
         }
@@ -2334,6 +2335,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(Err(m)) => return Outcome::Failed(m),
             None => {}
         }
+        // (`{"n": 1.0}` is a whole number too.)
+        let inputs = &expr::whole_inputs(wf, inputs, self.file);
         // A run a queued call was handed to: it asks, and makes that call.
         // It is given nothing of the workflow's: it plays none of it.
         let queued = self

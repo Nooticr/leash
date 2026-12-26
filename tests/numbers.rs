@@ -255,3 +255,63 @@ fn a_program_may_have_its_own_number() {
     let src = "type Number { digits: Text }\nmain {\n  let n = Number { digits: \"12\" }\n  return n.digits\n}\n";
     assert_eq!(said(src), "");
 }
+
+/// `1.0` is how many write a whole number in JSON: where an `Int` is wanted
+/// it is read as the number it is, wherever the value comes in. `1.5` is not.
+#[test]
+fn a_whole_number_written_with_a_point_is_an_int() {
+    let src = r#"
+use roles { owner }
+type Line { sku: Text, qty: Int, more: List<Int>, left: Int? }
+enum Move { Up(by: Int)  Stay }
+signal counted: Line
+tools shop { url: "http://127.0.0.1:9"  tool line(sku: Text) -> Line reads "A line." }
+main(n: Int, moves: List<Move>) -> Text {
+  let up = moves.map(m => match m { Up(by) => by  Stay => 0 }).sum
+  return "{n + up}"
+}
+workflow asks() -> Int {
+  call line(sku: "a") -> l: Line
+  wait for signal counted timeout 1d -> c
+  return l.qty + l.more.sum + (c?.qty ?? 0)
+}
+workflow reads(t: Text) -> Text { return "{Line.from_json(t).qty}" }
+test "a tool and a signal" {
+  tool line returns Json.from_json(r"""{ "sku": "a", "qty": 2.0, "more": [1.0, 3], "left": null }""")
+  run asks() as owner
+  signal counted(Line { sku: "a", qty: 1, more: [] })
+  expect result == 7
+}
+test "a text" { run reads(t: r"""{ "sku": "a", "qty": 2.0, "more": [1e1] }""") as owner  expect result == "2" }
+workflow finds(t: Text) -> Int { return Json.from_json(t).at("qty")?.int ?? 0 }
+test "a json" { run finds(t: r"""{ "qty": 2.0 }""") as owner  expect result == 2 }
+test "a json of a half" { run finds(t: r"""{ "qty": 2.5 }""") as owner  expect result == 0 }
+test "half is none" { run reads(t: r"""{ "sku": "a", "qty": 2.5, "more": [] }""") as owner  expect failed "expected Int, got 2.5" }
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+    let given = |inputs: serde_json::Value| {
+        leash::Engine::live(&p)
+            .run(None, &inputs, &serde_json::json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    let up = serde_json::json!([{"is": "Up", "by": 2.0}, {"is": "Stay"}]);
+    match given(serde_json::json!({"n": 40.0, "moves": up})) {
+        leash::Outcome::Done(v) => assert_eq!(v, serde_json::json!("42")),
+        other => panic!("{other:?}"),
+    }
+    match given(serde_json::json!({"n": 40.5, "moves": []})) {
+        leash::Outcome::Failed(why) => {
+            assert!(why.contains("input `n`: expected Int, got 40.5"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+}

@@ -491,7 +491,7 @@ fn has(low: &str, words: &[&str]) -> bool {
 /// A rule of the tool's own declaration is read first; then the status; then
 /// the words; what none of them place is `other`.
 pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
-    let status = status_of(msg);
+    let status = status_of(msg).or_else(|| crate::grpc::named(msg));
     for r in rules {
         if r.matches(status, msg) {
             if let FailClass::Kind(k) = r.class {

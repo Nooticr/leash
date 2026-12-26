@@ -477,7 +477,7 @@ test "nothing for half a day" {
 - **It is over** with the signal of an `until signal`, which may have steps of its own; when the condition of `until` holds, which is asked after each round; after the
   `timeout`, however much comes; once it was `quiet` for so long; or with a `break`. The run goes on after it either way. It needs a `timeout` or a `quiet`, or
   another way of a `race` to end it.
-- **What it gives** is the list of what was yielded. The steps and the condition read it under its own name while it grows (`chart.len`), and `round` is which
+- **What it gives** is the list of what was yielded. The steps, the condition and the `where` of a line read it under its own name while it grows (`chart.len`), and `round` is which
   signal this is, from 1. A `continue` goes on to the next.
 - `listen from now timeout 1h { … }` leaves out what came before it began.
 

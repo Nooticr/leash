@@ -520,6 +520,23 @@ impl TestHost<'_> {
         what: &str,
     ) -> Result<Option<usize>, String> {
         lines.sort_by_key(|(i, _)| !self.test.own.contains(i));
+        // An input that the call leaves out is read as `none`.
+        let tool = what.strip_prefix("tool ");
+        let mut whole = None;
+        if let (Some(c), Some(given)) = (
+            tool.and_then(|n| match self.file.full_tool(n) {
+                Some(full) => self.file.contract(&full),
+                None => self.file.contract(n),
+            }),
+            scope.as_object(),
+        ) {
+            let mut all = given.clone();
+            for (n, _) in &c.inputs {
+                all.entry(n.clone()).or_insert(Value::Null);
+            }
+            whole = Some(Value::Object(all));
+        }
+        let scope = whole.as_ref().unwrap_or(scope);
         for (i, when) in &lines {
             let Some(cond) = when else { continue };
             match eval_in(self.file, &as_given(cond, scope), scope) {

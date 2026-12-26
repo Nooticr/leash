@@ -326,6 +326,39 @@ test "there and back, and refused once" {
     ));
 }
 
+/// Who is given the floor has every tool it brings, and of the task's own
+/// none but those: also where the leader is offered the same one.
+#[test]
+fn a_speaker_keeps_a_tool_the_leader_has_too() {
+    let talk = |more: &str| {
+        format!(
+            r#"
+use roles {{ owner }}
+tools parks {{ url: "http://127.0.0.1:9"  tool width(of: Text) -> Text reads "How wide."  tool shut(what: Text) -> Text reads "Shut." }}
+agent chair {{ provider: anthropic  model: "m" }}
+agent ecology {{ provider: anthropic  model: "m"  tools: [width] }}
+workflow talk() -> Text {{
+  task t3 -> f: Text {{ by: chair  goal: "Go"  tools: [width, shut]  speakers: [ecology] up to 4  ensure f.words >= 2 else "x" }}
+  return f
+}}
+test "it asks" {{
+  tool width returns "2 m"
+  tool shut returns "yes"
+  task t3 hands over to ecology "how wide is it?" then calls {more} then says "2 m, they say." then returns "It is 2 m."
+  run talk() as owner
+  expect result == "It is 2 m."
+}}
+"#
+        )
+    };
+    all_pass(&talk("width(of: \"path\")"));
+    let shut = talk("shut(what: \"path\")");
+    let p = Program::parse(&shut).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let journal = &p.test()[0].journal;
+    let denied = |e: &&Value| e["kind"] == "tool.denied" && e["data"]["tool"] == "shut";
+    assert_eq!(journal.iter().filter(denied).count(), 1);
+}
+
 #[test]
 fn a_talk_is_led_by_one() {
     let talk = r#"

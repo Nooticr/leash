@@ -128,8 +128,14 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
             starts.extend(a.char_indices().skip(1).map(|(i, _)| &a[i..]));
         }
         // `/* a remark */ SELECT 1` is a query, and no path.
-        let rooted =
-            |s: &&str| s.starts_with(['~', '\\']) || (s.starts_with('/') && !s.starts_with("/* "));
+        // `x=\$HOME`, `id=\d+`: a path begins so on Windows alone.
+        let back = |s: &str| {
+            let after = s.strip_prefix('\\');
+            after.is_some_and(|r| cfg!(windows) || r.starts_with(['/', '\\', '~', '.']))
+        };
+        let rooted = |s: &&str| {
+            s.starts_with('~') || back(s) || (s.starts_with('/') && !s.starts_with("/* "))
+        };
         let outside = climbs(a) || a.contains('\0') || starts.iter().any(rooted);
         if outside {
             return Err(format!(
@@ -535,6 +541,19 @@ mod tests {
         assert!(!ok("http://example.org/../x"));
         assert!(!ok("--output=/etc/x"));
         assert!(!ok("/etc/passwd"));
+    }
+
+    /// A backslash begins a path on Windows, and before a `/` that it hides.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_backslash_before_a_word_is_not_a_path() {
+        let ok = |a: &str| arguments(&json!({"args": [a]})).is_ok();
+        for a in [r"x=\$HOME; echo ok", r"id=\d+", r"\bword\b"] {
+            assert!(ok(a), "{a}");
+        }
+        for a in [r"x=\/etc/passwd", r"\\host\share", r"f=\~/x"] {
+            assert!(!ok(a), "{a}");
+        }
     }
 
     /// Two dots between two names are a range, of versions; dots that climb

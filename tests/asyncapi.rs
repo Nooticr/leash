@@ -353,7 +353,7 @@ fn channels_messages_and_headers_of_the_newer_form() {
     no(
         "shop/orders.{o.city}",
         "notes",
-        "is kept in Avro, and the program speaks JSON and text",
+        "is kept in Avro: `data: avro` in the block",
     );
     // A CloudEvent, whole, is what the document of the parcels asks for.
     let out = |form: &str, kind: &str| {
@@ -387,8 +387,8 @@ fn a_document_that_is_none_or_that_nothing_here_speaks_is_said() {
         "it is of AsyncAPI 1.2.0, and 2.x and 3.x are read",
     );
     no(
-        &OLD.replace("mqtts", "wss"),
-        "it speaks `wss`, which an `events` block does not",
+        &OLD.replace("mqtts", "stomp"),
+        "it speaks `stomp`, which an `events` block does not",
     );
     no(
         &OLD.replace("{ default: eu, enum: [eu, us] }", "{ enum: [eu] }"),

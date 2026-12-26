@@ -25,6 +25,16 @@ struct Times {
     from: Value,
 }
 
+/// What its lines read of the rounds before: the list under its name, and
+/// which signal this is.
+fn so_far(l: &Hearing, all: &[Value], round: usize) -> HashMap<String, Value> {
+    let mut scope = HashMap::from([("round".to_string(), json!(round + 1))]);
+    if let Some(b) = &l.bind {
+        scope.insert(b.clone(), Value::Array(all.to_vec()));
+    }
+    scope
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     #[inline(never)]
     pub(super) fn listen(&mut self, l: &'a Hearing, addr: &str, path: &str, idx: &str) -> R<Flow> {
@@ -41,7 +51,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut round = 0;
         let (why, last) = loop {
             let ridx = format!("{idx}[{round}]");
-            let k = match self.which_came(l, addr, path, &ridx, &times)? {
+            // (A `where` may read what was heard so far, and which this is.)
+            self.scopes.push(so_far(l, &all, round));
+            let came = self.which_came(l, addr, path, &ridx, &times);
+            self.scopes.pop();
+            let k = match came? {
                 Heard::Over(why) => break (why, None),
                 Heard::Ear(k) => k,
             };
@@ -52,11 +66,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )));
             }
             let ear = &l.ears[k];
-            let mut scope = HashMap::from([("round".to_string(), json!(round + 1))]);
-            if let Some(b) = &l.bind {
-                scope.insert(b.clone(), Value::Array(all.clone()));
-            }
-            self.scopes.push(scope);
+            self.scopes.push(so_far(l, &all, round));
             let around = self.item_at.replace(self.scopes.len() - 1);
             self.scopes.push(HashMap::new());
             self.yields.push(vec![]);

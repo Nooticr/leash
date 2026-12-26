@@ -191,11 +191,12 @@ pub fn signal_for(
             known.join(", ")
         )
     })?;
-    crate::expr::conform(value, &decl.ty, file).map_err(|m| format!("signal `{name}`: {m}"))?;
+    let value = crate::expr::whole(value.clone(), &decl.ty, file);
+    crate::expr::conform(&value, &decl.ty, file).map_err(|m| format!("signal `{name}`: {m}"))?;
     Ok(Signal {
         id: id.to_string(),
         name: name.to_string(),
-        value: value.clone(),
+        value,
         at,
         nth: next(),
         by: by.to_string(),

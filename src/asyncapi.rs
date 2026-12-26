@@ -11,6 +11,7 @@
 
 use crate::ast::{EventsDecl, Expr, File, Form, Part, Type, Webhook};
 use crate::broker::Kind;
+use crate::coded::Sort;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,6 +72,8 @@ struct Message {
     /// What it holds, as a type of a file of its own; none, where the document
     /// does not say.
     holds: Result<Option<Arc<File>>, String>,
+    /// It is no JSON: in what, and by which schema.
+    coded: Option<(Sort, Value)>,
 }
 
 const VERSIONS: &str =
@@ -208,14 +211,32 @@ impl<'d> On<'d> {
             Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest.to_string()),
             None => (None, at),
         };
+        let version = &s["protocolVersion"];
+        let version = version
+            .as_str()
+            .map_or_else(|| version.to_string(), String::from);
+        let five = protocol.contains("mqtt") && version.starts_with('5');
         let scheme = match protocol.as_str() {
+            "mqtt" if five => Some("mqtt5"),
+            "mqtts" | "secure-mqtt" if five => Some("mqtt5s"),
             "mqtt" => Some("mqtt"),
             "mqtts" | "secure-mqtt" => Some("mqtts"),
+            "mqtt5" => Some("mqtt5"),
+            "mqtt5s" | "secure-mqtt5" => Some("mqtt5s"),
             "amqp" => Some("amqp"),
             "amqps" => Some("amqps"),
+            "amqp1" => Some("amqp1"),
             "nats" => Some("nats"),
             "kafka" => Some("kafka"),
             "kafka-secure" => Some("kafkas"),
+            // (`redis+pubsub` is the address's own to say.)
+            "redis" => Some("redis"),
+            "rediss" | "redis-secure" => Some("rediss"),
+            "sqs" => Some("sqs"),
+            "sns" => Some("sns"),
+            "googlepubsub" => Some("pubsub"),
+            "ws" => Some("ws"),
+            "wss" => Some("wss"),
             "http" => Some("http"),
             "https" => Some("https"),
             _ => None,
@@ -223,13 +244,23 @@ impl<'d> On<'d> {
         // `mqtts://` of a server that says `protocol: mqtt`.
         let of = |s: &str| crate::broker::kind_of(&format!("{s}://x"));
         let scheme = match (scheme, given.as_deref()) {
-            (Some(p), Some(g)) if of(p) == of(g) && g.ends_with('s') => Some(g.to_string()),
+            (Some("mqtt5"), Some(g)) if g.ends_with('s') => Some("mqtt5s".into()),
+            (Some("amqp1"), Some(g)) if g.ends_with('s') => Some("amqp1s".into()),
+            (Some(p), Some(g)) if of(p) == of(g) && (g.ends_with('s') || g.contains("+http")) => {
+                Some(g.to_string())
+            }
             (Some("nats"), Some("tls")) => Some("tls".into()),
+            (Some("redis" | "rediss"), Some(g)) if g.starts_with("redis") && of(g).is_some() => {
+                Some(g.to_string())
+            }
             (p, _) => p.map(String::from),
         };
         let url = match scheme {
             _ if rest.is_empty() => Err("the document does not say where it is".to_string()),
             Some(s) => Ok(format!("{s}://{rest}")),
+            None if ["jms", "ibmmq", "ibmmq-secure", "solace"].contains(&protocol.as_str()) => Err(format!(
+                "`{protocol}` does not say how it is spoken to: `url:` of the block does, with a protocol that the broker takes, as `\"amqp1s://{rest}\"`"
+            )),
             None => Err(format!(
                 "it speaks `{protocol}`, which an `events` block does not: {} and `https`",
                 crate::broker::NAMES,
@@ -355,15 +386,14 @@ impl<'d> On<'d> {
             true => part("data").cloned().unwrap_or_default(),
             false => payload,
         };
+        let sort = Sort::of_content(&format).or(Sort::of_content(&content));
+        // (Avro's own types may be said with no other word than theirs.)
+        let coded = sort.map(|s| (s, held.clone()));
         let holds = match () {
-            _ if odd.is_some() && !held.is_null() => Err(format!(
-                "is kept in {}, and the program speaks JSON and text",
-                match odd {
-                    Some(&"avro") => "Avro",
-                    Some(&"protobuf") => "Protobuf",
-                    _ => "another form",
-                }
-            )),
+            _ if coded.is_some() => Ok(None),
+            _ if odd.is_some() && !held.is_null() => {
+                Err("is kept in another form, and the program speaks JSON and text".into())
+            }
             _ if held.is_null() || held == json!({}) || held == json!(true) => Ok(None),
             _ => {
                 asked.push(held);
@@ -376,6 +406,7 @@ impl<'d> On<'d> {
             event: event.then(|| types.unwrap_or_default()),
             headers: texts(&self.at(&headers)["required"]),
             holds,
+            coded,
         }
     }
 }
@@ -388,7 +419,9 @@ fn texts(v: &Value) -> Vec<String> {
 /// The signs between the words of a place.
 fn words(kind: Option<Kind>, place: &str) -> Vec<String> {
     let of = match kind {
-        Some(Kind::Mqtt) => '/',
+        Some(Kind::Mqtt | Kind::Mqtt5 | Kind::Ws | Kind::Sqs | Kind::Sns | Kind::PubSub) => '/',
+        Some(Kind::Redis | Kind::RedisChannel) => ':',
+        Some(Kind::Amqp1) if place.contains('/') => '/',
         Some(_) => '.',
         None if place.contains('/') => '/',
         None => '.',
@@ -436,14 +469,14 @@ fn is_place(
         return at.is_empty();
     };
     let one = match kind {
-        Some(Kind::Mqtt) => first == "+",
-        Some(Kind::Kafka) => false,
+        Some(Kind::Mqtt | Kind::Mqtt5) => first == "+",
+        Some(k) if !k.has_filters() => false,
         Some(_) => first == "*",
         None => first == "+" || first == "*",
     };
     let rest = match kind {
         Some(Kind::Nats) => first == ">",
-        Some(Kind::Kafka) => false,
+        Some(k) if !k.has_filters() => false,
         Some(_) => first == "#",
         None => first == "#" || first == ">",
     };
@@ -461,6 +494,20 @@ impl Channel {
     /// Whether what the program names is this one.
     fn is_at(&self, kind: Option<Kind>, place: &str, hears: bool) -> bool {
         let is = |place: &str, at: &str| {
+            // (Its `*` is any text, over several words too.)
+            if hears && kind == Some(Kind::RedisChannel) {
+                let one = at.replace(['{', '}'], "");
+                return crate::broker::fits(Kind::RedisChannel, place, &one);
+            }
+            // A topic of Google's by its whole name; it is heard from a
+            // subscription of it, too.
+            let (place, at) = match kind {
+                Some(Kind::PubSub) => (
+                    place.split('/').next().unwrap_or(place),
+                    at.split_once("/topics/").map_or(at, |(_, t)| t),
+                ),
+                _ => (place, at),
+            };
             let (p, a) = (words(kind, place), words(kind, at));
             is_place(kind, &p, &a, hears, &self.params)
         };
@@ -624,10 +671,12 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
     }
     let kind = read.kind(d);
     if let (Some(url), false) = (&d.url, read.servers.is_empty()) {
-        let same = |s: &Server| {
-            s.url
-                .as_ref()
-                .is_ok_and(|u| crate::broker::kind_of(u) == kind)
+        // Some names are of a product or an interface, which is spoken to in
+        // one of these.
+        let any = ["jms", "ibmmq", "ibmmq-secure", "solace"];
+        let same = |s: &Server| match &s.url {
+            Ok(u) => crate::broker::kind_of(u) == kind,
+            Err(_) => any.contains(&s.protocol.as_str()) && kind.is_some(),
         };
         if !read.servers.iter().any(same) {
             let all: Vec<&str> = read.servers.iter().map(|s| s.protocol.as_str()).collect();
@@ -687,7 +736,7 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
                     "needs the header `{h}`: `headers {{ \"{h}\": ... }}` after where it goes"
                 ));
             }
-            held(f, m, ty, true)
+            held(f, d, m, ty, true)
         };
         let all: Vec<&Message> = its.iter().flat_map(|c| &c.messages).collect();
         let said = all.iter().map(|m| (*m, fits(m)));
@@ -749,7 +798,7 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
                 ));
                 continue;
             }
-            let said = mine.iter().map(|(_, m)| (*m, held(f, m, &l.ty, false)));
+            let said = mine.iter().map(|(_, m)| (*m, held(f, d, m, &l.ty, false)));
             let said: Vec<_> = said.collect();
             if said.iter().any(|(_, r)| r.is_ok()) {
                 continue;
@@ -794,7 +843,26 @@ fn told(what: &str, at: &[&Channel], bad: &[(&Message, String)]) -> Option<Strin
 }
 
 /// Whether a type is that of what a message holds.
-fn held(f: &File, m: &Message, ty: &Type, giving: bool) -> Result<(), String> {
+fn held(f: &File, d: &EventsDecl, m: &Message, ty: &Type, giving: bool) -> Result<(), String> {
+    match (&m.coded, d.data) {
+        (Some((sort, _)), own) if own != Some(*sort) => {
+            return Err(format!(
+                "is kept in {0}: `data: {1}` in the block, and a type read from its schema, {2}",
+                sort.name(),
+                sort.word(),
+                sort.declared("Parcel")
+            ))
+        }
+        (Some((_, schema)), _) => return in_bytes(f, schema, ty, giving),
+        (None, Some(sort)) => {
+            return Err(format!(
+                "is not kept in {}, and the block says `data: {}`",
+                sort.name(),
+                sort.word()
+            ))
+        }
+        (None, None) => {}
+    }
     let made = match &m.holds {
         Ok(Some(made)) => made,
         Ok(None) => return Ok(()),
@@ -806,6 +874,34 @@ fn held(f: &File, m: &Message, ty: &Type, giving: bool) -> Result<(), String> {
         return Ok(());
     }
     crate::openapi::called::answer_fits(f, made, ty, giving)
+}
+
+/// The same of one that is no JSON, where the document has its schema.
+fn in_bytes(f: &File, schema: &Value, ty: &Type, giving: bool) -> Result<(), String> {
+    use crate::avro::{self, Schema};
+    use crate::coded::{self, Wire};
+    // (That it has one is said by the block.)
+    match (coded::of(f, ty), schema) {
+        (Some(Wire::Avro(own)), v) if !v.is_null() => {
+            let theirs =
+                Schema::of(v).map_err(|m| format!("has a schema that cannot be read: {m}"))?;
+            let (w, r) = match giving {
+                true => (own, &theirs),
+                false => (&theirs, own),
+            };
+            avro::may_read(w, r).map_err(|m| format!("is of another schema: {m}"))
+        }
+        (Some(Wire::Message(m, own)), Value::String(text)) => {
+            match coded::same_messages(m, own, text) || coded::has_message(text, m.full_name()) {
+                true => Ok(()),
+                false => Err(format!(
+                    "is of a `.proto` that has no message `{}`",
+                    m.full_name()
+                )),
+            }
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

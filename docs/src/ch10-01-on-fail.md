@@ -1287,7 +1287,7 @@ The steps read four things of the one they stand around:
 |---|---|
 | `step.kind` | `call`, `run`, `task`, `ask`, `emit`… |
 | `step.name` | the tool with its set (`shop.reserve`), or the name of the workflow, the task, the signal |
-| `step.given` | what it was given, as `Json` |
+| `step.given` | what it was given, each input under its name: `step.given.sku`. Around steps whose inputs differ, it is read as a `Json`: `step.given.at("sku")?.text` |
 | `step.output` | what it gave, after `proceed` |
 
 This one stands at the top of the program, so it is around the calls of every workflow; `entered`, which it runs, is left out, or it would have no end. Written in a workflow, it is around

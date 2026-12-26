@@ -24,6 +24,7 @@
 //! order, and is sent again.
 
 pub mod hear;
+mod registry;
 
 use crate::ast::{EventsDecl, Expr, File, Form, Part, Sends};
 use crate::broker::{Address, Kind, Out, Sender, Who};
@@ -151,6 +152,7 @@ pub struct Bus {
     seen: HashMap<PathBuf, u64>,
     /// The connection to a message broker, by its address and key.
     line: Option<Open>,
+    registry: Option<registry::Registry>,
 }
 
 struct Open {
@@ -182,6 +184,7 @@ pub fn all(
             tenant: tenant.to_string(),
             seen: HashMap::new(),
             line: None,
+            registry: None,
         })
     };
     file.events.iter().map(of).collect()
@@ -205,7 +208,7 @@ fn var(name: &str) -> Option<String> {
 
 /// What a block lacks before it can send or hear: said as a server begins.
 pub fn lacks(file: &Arc<File>, d: &EventsDecl) -> Option<String> {
-    let names = [&d.url_var, &d.key].into_iter().flatten();
+    let names = [&d.url_var, &d.key, &d.registry_var].into_iter().flatten();
     let gone: Vec<String> = names
         .filter(|n| var(n).is_none())
         .map(|n| format!("`{n}`"))
@@ -240,6 +243,11 @@ fn url(d: &EventsDecl) -> Result<String, String> {
 fn address(file: &Arc<File>, d: &EventsDecl, url: &str) -> Result<Address, String> {
     let mut a = Address::read(url, hear::key(d)?.as_deref())?;
     a.fence = Some(crate::data_policy::Fence::new(file, None, true));
+    a.ws = crate::broker::Ws {
+        header: d.header.clone(),
+        first: d.subscribe.clone(),
+        whole: d.form == Form::Whole,
+    };
     Ok(a)
 }
 
@@ -263,6 +271,8 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
         let word = match () {
             _ if d.hears > 0 => "hear",
             _ if d.group.is_some() => "group",
+            _ if !d.subscribe.is_empty() => "subscribe",
+            _ if d.registry.is_some() || d.registry_var.is_some() => "registry",
             _ => {
                 // To the web, a place is a path of the address.
                 let own = |s: &Sends| s.to.as_ref().map(|to| (s.signal.clone(), begins(to)));
@@ -281,22 +291,43 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
             crate::broker::NAMES
         ));
     };
-    if d.header.is_some() {
+    if let (Some(_), Kind::RedisChannel) = (&d.group, kind) {
+        return Some("`group`: a channel of Redis gives each message to all who listen, and keeps none. Servers share the messages of a stream: `redis://`".into());
+    }
+    if let (Some(_), Kind::Amqp1) = (&d.group, kind) {
+        return Some("`group`: with AMQP 1.0, servers share the messages of a queue as it is: each of them hears the same one".into());
+    }
+    if let (Some(_), Kind::Ws) = (&d.group, kind) {
+        return Some(
+            "`group`: a WebSocket gives each message to all who listen, and keeps none".into(),
+        );
+    }
+    if !d.subscribe.is_empty() && (kind != Kind::Ws || d.hears == 0) {
+        return Some(match kind {
+            Kind::Ws => "`subscribe` is what is said first where the program listens, and it hears nothing: `hear \"/feed\" as feed { ... }`".into(),
+            _ => format!("`subscribe` is of a WebSocket, `wss://`: of {}, `hear` says it all", kind.name()),
+        });
+    }
+    if d.header.is_some() && kind != Kind::Ws {
         return Some(format!(
             "`header` says where the key goes in a web request: to a broker of {} it goes as the name and the password (`{}` holds `name:password`)",
             kind.name(),
             d.key.as_deref().unwrap_or("EVENTS_KEY"),
         ));
     }
-    if d.form == Form::Headers && kind == Kind::Mqtt {
-        return Some("`form: headers`: a message of MQTT 3.1.1 has none. Leave `form` out: the event is whole in the message".into());
+    let bare = kind.is_bare();
+    if let (Form::Headers, Some(of)) = (d.form, bare) {
+        return Some(format!(
+            "`form: headers`: {of} has none. Leave `form` out: the event is whole in the message"
+        ));
+    }
+    if let (Some(sort), Kind::Sqs | Kind::Sns, true) = (d.data, kind, d.form != Form::Whole) {
+        let word = sort.word();
+        return Some(format!("`data: {word}`: a message of {} is a text. Leave `form` out: the value then goes in base64, inside the event", kind.name()));
     }
     if let Some(s) = d.sends.iter().find(|s| !s.headers.is_empty()) {
-        if kind == Kind::Mqtt {
-            return Some(format!(
-                "`send {}`: a message of MQTT 3.1.1 has no headers",
-                s.signal
-            ));
+        if let Some(of) = bare {
+            return Some(format!("`send {}`: {of} has no headers", s.signal));
         }
     }
     for s in &d.sends {
@@ -345,6 +376,8 @@ fn beneath(url: &str, path: &str) -> String {
 /// of it: who writes the value does not say to which other topic it goes.
 fn place(file: &File, kind: Option<Kind>, s: &Sends, value: &Value) -> Result<String, String> {
     let to = s.to.as_ref().ok_or("it names no place on the broker")?;
+    // A path is written as one, of the web and of a WebSocket.
+    let path = matches!(kind, None | Some(Kind::Ws));
     let whole = match (fixed(to), to) {
         (Some(p), _) => p,
         (None, Expr::Str(parts)) => {
@@ -360,18 +393,18 @@ fn place(file: &File, kind: Option<Kind>, s: &Sends, value: &Value) -> Result<St
                         let v = crate::testing::eval_in(file, e, &vars)?;
                         let text = crate::expr::text(&v);
                         let why = match kind {
-                            Some(kind) => crate::broker::bad_part(kind, &text),
-                            None if matches!(text.as_str(), "" | "." | "..") => {
+                            Some(kind) if !path => crate::broker::bad_part(kind, &text),
+                            _ if matches!(text.as_str(), "" | "." | "..") => {
                                 Some("is no part of a path".into())
                             }
-                            None => None,
+                            _ => None,
                         };
                         if let Some(why) = why {
                             return Err(format!("{text:?}, which is to stand in it, {why}"));
                         }
-                        match kind {
-                            Some(_) => out.push_str(&text),
-                            None => out.push_str(&crate::live::encoded(&text)),
+                        match path {
+                            false => out.push_str(&text),
+                            true => out.push_str(&crate::live::encoded(&text)),
                         }
                     }
                 }
@@ -602,7 +635,12 @@ impl Bus {
             (_, crate::tenant::DEFAULT) => env.id.trim_start_matches(':').to_string(),
             (_, t) => format!("{t}~{}", env.id.trim_start_matches(':')),
         };
+        let bytes = match self.decl.data {
+            None => None,
+            Some(sort) => Some((sort.content(), self.in_bytes(env, sort)?)),
+        };
         let sent = Sent {
+            bytes,
             id: &id,
             source: &self.decl.source,
             // (The signal says which, where one line sends several sorts.)
@@ -684,6 +722,40 @@ impl Bus {
             400 | 413 | 415 | 422 => Err(Not::Refused(why())),
             _ => Err(Not::Yet(why(), wait)),
         }
+    }
+
+    /// The value of an event in the bytes the block sends, with the number of
+    /// its schema where there is a registry.
+    fn in_bytes(&mut self, env: &Envelope, sort: crate::coded::Sort) -> Result<Vec<u8>, Not> {
+        let file = self.file.clone();
+        let ty = file.signal(&env.signal).map(|s| &s.ty);
+        let wire = ty.and_then(|t| crate::coded::of(&file, t));
+        let wire = wire.filter(|w| w.sort() == sort).ok_or_else(|| {
+            Not::Refused(format!(
+                "its type is not read from a schema of {}",
+                sort.name()
+            ))
+        })?;
+        let bytes = (wire.encoded(&env.value))
+            .map_err(|m| Not::Refused(format!("it does not go in {}: {m}", sort.name())))?;
+        if self.decl.registry.is_none() && self.decl.registry_var.is_none() {
+            return Ok(bytes);
+        }
+        let yet = |m: String| Not::Yet(crate::redact::text(&m), None);
+        if self.registry.is_none() {
+            self.registry = registry::Registry::of(&file, &self.decl).map_err(yet)?;
+        }
+        let kind = url(&self.decl)
+            .ok()
+            .and_then(|u| crate::broker::kind_of(&u));
+        let line = (self.decl.sends(&env.signal)).ok_or_else(|| yet("it is not sent".into()))?;
+        let to = place(&file, kind, line, &env.value)
+            .map_err(|m| Not::Refused(format!("where it goes: {m}")))?;
+        let name = ty.map(crate::expr::type_name).unwrap_or_default();
+        let registry = self.registry.as_mut();
+        let registry = registry.ok_or_else(|| yet("it has no registry".into()))?;
+        let id = registry.id(&to, &name, wire).map_err(yet)?;
+        Ok(wire.numbered(id, bytes))
     }
 
     /// Gives a message to the broker, over the connection there is, or a new

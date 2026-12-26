@@ -108,6 +108,11 @@ pub fn may_be_sent(reply: &serde_json::Value) -> Result<(), String> {
     {
         return Err(format!("{REPLY}.status: {s}, and it is from 200 to 599"));
     }
+    if reply["file"].is_string() && reply["body"].as_str().is_some_and(|b| !b.is_empty()) {
+        return Err(format!(
+            "{REPLY}: it has a `body` and a `file`, and one of them is sent: leave the `body` empty"
+        ));
+    }
     match reply["type"].as_str().filter(|t| !media_type(t)) {
         Some(t) => Err(format!(
             "{REPLY}.type: {t:?}, and it is written as in \"text/xml\" or \"text/plain; version=0.0.4\""
@@ -664,6 +669,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         fields: vec![
             field("status", Type::Int),
             field("body", Type::Text),
+            field("file", Type::Optional(Box::new(Type::File))),
             field("location", Type::Optional(Box::new(Type::Text))),
             field("type", Type::Optional(Box::new(Type::Text))),
             field(
@@ -674,6 +680,10 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         docs: vec![
             doc("status", "the status of the answer: 200, 303, 404..."),
             doc("body", "what is sent, as the route's `reply` says"),
+            doc(
+                "file",
+                "what was sent where it is no text (a picture, a PDF), kept under `out/files/`: its `body` is then empty",
+            ),
             doc(
                 "location",
                 "where a browser goes next, with a status of 301 to 308",
@@ -1351,7 +1361,12 @@ fn as_it_stands(
             // Told under a name, it is for a program that follows the run.
             Some("said") if e["data"]["name"].is_null() => said.push(e["data"]["text"].clone()),
             Some("fail.given") => {
-                given.push(e["data"]["reason"].as_str().unwrap_or("").to_string());
+                let d = &e["data"];
+                // Of a failure the program made itself: what a service of its
+                // own answered is no matter of its caller's.
+                let status = d["status"].as_u64().filter(|_| d["tool"].is_null());
+                let words = d["reason"].as_str().unwrap_or("").to_string();
+                given.push((words, status.filter(|s| (400..600).contains(s))));
             }
             Some("ensure.failed") => {
                 held_up = e["data"]["ensure"].as_str().unwrap_or("").to_string();
@@ -1392,15 +1407,20 @@ fn as_it_stands(
         // The words the program has for it (`ensure … else "a depth from 1 to
         // 5"`), beside the check they are of: those are for a person.
         let reason = s["reason"].as_str().unwrap_or("");
+        let own = given
+            .into_iter()
+            .rfind(|(w, _)| !w.is_empty() && reason.ends_with(w));
         let words = (!held_up.is_empty())
             .then(|| crate::steps::else_words(reason, &held_up))
-            .flatten()
-            // Or those of its `fail "…"`.
-            .or_else(|| {
-                given
-                    .into_iter()
-                    .rfind(|w| !w.is_empty() && reason.ends_with(w))
-            });
+            .flatten();
+        // Or those of its `fail "…"`, with the status it gave.
+        let (words, status) = match (words, own) {
+            (None, Some((w, s))) => (Some(w), s),
+            (words, _) => (words, None),
+        };
+        if let Some(status) = status {
+            v["status"] = json!(status);
+        }
         if let Some(words) = words {
             v["why"] = json!(words);
         }

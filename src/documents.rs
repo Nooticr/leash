@@ -400,6 +400,28 @@ impl Need {
     }
 }
 
+/// The key that goes along to an address: that of its host and port,
+/// `localhost:8080`, before that of its host.
+fn key_of<'k>(keys: &'k HashMap<String, String>, address: &str) -> Option<&'k String> {
+    let host = crate::net::host_of(address);
+    let port = url::Url::parse(address)
+        .ok()
+        .and_then(|u| u.port_or_known_default());
+    let whole = port.and_then(|p| keys.get(&format!("{host}:{p}")));
+    whole.or_else(|| keys.get(&host))
+}
+
+/// The keys that no address of the program wants, by their hosts.
+fn idle<'k>(keys: &'k HashMap<String, String>, asked: &[String]) -> Vec<&'k String> {
+    let wanted = |k: &&String| {
+        let own = HashMap::from([((*k).clone(), String::new())]);
+        asked.iter().any(|a| key_of(&own, a).is_some())
+    };
+    let mut idle: Vec<&String> = keys.keys().filter(|k| !wanted(k)).collect();
+    idle.sort();
+    idle
+}
+
 /// Reads an address. `keys`: what goes along to a host, and to no other.
 fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
     let mut at = address.to_string();
@@ -417,7 +439,7 @@ fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
             false => client,
         };
         let mut ask = client.build().get(&at).set("accept", "*/*");
-        if let Some(k) = keys.get(&host) {
+        if let Some(k) = key_of(keys, &at) {
             ask = match k.contains(' ') {
                 // `Basic ...`, `token ...`: as it is.
                 true => ask.set("authorization", k),
@@ -425,7 +447,7 @@ fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
             };
         }
         let answer = ask.call().map_err(|e| match e {
-            ureq::Error::Status(n @ (401 | 403), _) if !keys.contains_key(&host) => {
+            ureq::Error::Status(n @ (401 | 403), _) if key_of(keys, &at).is_none() => {
                 format!("it answered {n}. If it wants a key: `leash fetch --key {host}=NAME_OF_A_VARIABLE`")
             }
             ureq::Error::Status(n, _) => format!("it answered {n}"),
@@ -594,6 +616,10 @@ pub fn fetch(
             });
         }
     }
+    let asked: Vec<String> = lock.keys().cloned().collect();
+    lines.extend(idle(keys, &asked).into_iter().map(|host| {
+        format!("--key {host}: no document of this program is at that address, and the key went nowhere")
+    }));
     if alone {
         for (a, l) in prior {
             lock.entry(a).or_insert(l);

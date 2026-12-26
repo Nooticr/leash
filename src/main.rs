@@ -335,7 +335,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
-  leash fetch  [program] [--update yes] [--key HOST=VARIABLE]
+  leash fetch  [program] [--update yes] [--key HOST[:PORT]=VARIABLE ...]
                                          fetch the program's packages from git, and the documents it
                                          names by an https:// address (schemas, OpenAPI, .proto, texts),
                                          into .leash and write packages.lock (each package at its commit,
@@ -556,9 +556,9 @@ fn real_main() -> i32 {
                 .filter(|n| !n.starts_with("--"))
                 .filter(|_| !SWITCHES.contains(&name));
             let value = next.cloned().unwrap_or_else(|| "yes".to_string());
-            // `--filter a --filter b` is `--filter a,b`.
+            // `--filter a --filter b` is `--filter a,b`, and so is a `--key`.
             match flags.get_mut(name) {
-                Some(was) if name == "filter" => *was = format!("{was},{value}"),
+                Some(was) if matches!(name, "filter" | "key") => *was = format!("{was},{value}"),
                 // Each `--set a=1` is one more of them.
                 Some(was) if name == "set" => *was = format!("{was}\u{1f}{value}"),
                 _ => {

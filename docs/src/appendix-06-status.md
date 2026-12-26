@@ -313,8 +313,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT, AMQP, NATS and Kafka they
-  went through the brokers themselves on one machine. Over gRPC they are not spoken. Data that is no JSON is heard as a text.
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka and Redis they
+  went through the brokers themselves on one machine. Google Pub/Sub was tried with Google's own emulator, Amazon's SQS and SNS with a stand-in (moto), a WebSocket with a service written with another
+  library; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
+- **Avro and Protobuf values** in an `events` block went both ways through each of those brokers, and through Kafka with Confluent's own Python library and a schema registry of Apicurio's. 24,000 random schemas and values of Avro
+  were written and read as the library `fastavro` does. No registry in service was asked. Files of Avro, the marks of AWS Glue and Azure, and CloudEvents that are themselves in Avro or Protobuf are not read.
 - **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.
   None of those services was asked. A schema's rules on a value (`maxLength`, `pattern`) are not held to there; a type kept in a schema ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) holds to them.
 - **gRPC** services are called, by their `.proto`. It was tried against the official server library for Go, all four kinds of call, with and without

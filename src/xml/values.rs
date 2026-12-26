@@ -68,15 +68,16 @@ fn is_plain(v: &Value) -> bool {
     }
 }
 
+/// Why a list alone is no document.
+pub fn one_element(root: &str) -> String {
+    format!("a list is written as one element for each item, and a document is one element: give the list a name inside it, as in `Map {{ \"item\": items }}.to_xml(\"{root}\")`")
+}
+
 /// A value as the element of a name, with all it holds inside.
 pub fn written(root: &str, v: &Value) -> Result<String, String> {
     let mut out = String::new();
     match v {
-        Value::Array(_) => {
-            return Err(format!(
-                "a list is written as one element for each item, and a document is one element: give the list a name inside it, as in `Map {{ \"item\": items }}.to_xml(\"{root}\")`"
-            ))
-        }
+        Value::Array(_) => return Err(one_element(root)),
         Value::Null => {
             named(root)?;
             out = format!("<{root}/>");

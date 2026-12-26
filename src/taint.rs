@@ -81,6 +81,14 @@ pub fn kind_words(bits: u8) -> Vec<&'static str> {
     out
 }
 
+/// What is called a number, and not a text, where it may not go.
+fn is_a_number(t: &Type) -> bool {
+    matches!(
+        t.solid(),
+        Type::Int | Type::Number | Type::Money | Type::Duration
+    )
+}
+
 impl T {
     fn of(origin: impl Into<String>) -> T {
         T {
@@ -2823,11 +2831,14 @@ impl<'f> Taint<'f> {
                 continue;
             };
             if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
+                let number = is_a_number(ty);
                 self.err(
                         r.line,
                         format!(
-                            "`{how}{}` writes untrusted text into `{field}`: {o}. A memory is read by a later run as the program's own: mark `{field}` `untrusted` in `{base}`, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
-                            r.name
+                            "`{how}{}` writes {} into `{field}`: {o}. A memory is read by a later run as the program's own: mark `{field}` `untrusted` in `{base}`, {}or say why it is safe with `.vouch(\"...\")`",
+                            r.name,
+                            if number { "an untrusted number" } else { "untrusted text" },
+                            if number { "" } else { "narrow the text to a choice type, " },
                         ),
                     );
             }
@@ -3216,10 +3227,13 @@ impl<'f> Taint<'f> {
                 };
                 if let Some((o, d)) = decl.and_then(|d| Some((self.beyond(&v, &d.ty)?, d))) {
                     if !d.untrusted && !self.closed(&d.ty, 0) {
+                        let number = is_a_number(&d.ty);
                         self.err(
                             k.line,
                             format!(
-                                "`note {name}` is written untrusted text: {o}. A note is read by the next run as the program's own: mark it `{short}: ... untrusted` where it is declared, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`"
+                                "`note {name}` is written {}: {o}. A note is read by the next run as the program's own: mark it `{short}: ... untrusted` where it is declared, {}or say why it is safe with `.vouch(\"...\")`",
+                                if number { "an untrusted number" } else { "untrusted text" },
+                                if number { "" } else { "narrow the text to a choice type, " },
                             ),
                         );
                     }

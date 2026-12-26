@@ -577,6 +577,20 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
     for r in &mut file.rules {
         go(&mut r.body, f);
     }
+    for s in file.events.iter_mut().flat_map(|d| &mut d.sends) {
+        for e in s.to.iter_mut().chain(s.headers.iter_mut().map(|(_, e)| e)) {
+            go(e, f);
+        }
+    }
+    for l in file.webhooks.iter_mut().flat_map(|h| &mut h.lines) {
+        for e in l.said.iter_mut().flat_map(|s| s.exprs_mut()) {
+            go(e, f);
+        }
+        if let Some((cond, _)) = &mut l.cond {
+            go(cond, f);
+        }
+        go(&mut l.value, f);
+    }
     for d in &mut file.fns {
         fn_exprs(d, f);
     }
@@ -788,7 +802,11 @@ pub struct Settled {
 
 /// Puts in place what the types pass settled. After it, a method call is
 /// a call of an `fn`, and nothing is left numbered.
-pub fn settle(file: &mut File, mut settled: Settled) {
+///
+/// What the types pass saw and this does not reach would be worked out as if
+/// it had no type, and a division cut to a whole number: such a program is
+/// refused.
+pub fn settle(file: &mut File, mut settled: Settled) -> Vec<String> {
     file.files_read = std::mem::take(&mut settled.files_read);
     file.lets = std::mem::take(&mut settled.lets);
     let held = std::mem::take(&mut settled.agents_held);
@@ -800,8 +818,9 @@ pub fn settle(file: &mut File, mut settled: Settled) {
     let numbers = std::mem::take(&mut settled.numbers);
     let json = std::mem::take(&mut settled.json);
     let spans = std::mem::take(&mut settled.spans);
-    let mut placed = 0;
+    let mut reached: HashSet<usize> = HashSet::new();
     let place = |e: &mut Expr| {
+        reached.insert(e as *const Expr as usize);
         if maps.contains(&(e as *const Expr as usize)) {
             // A program's method of the same name was numbered: as written.
             unmark(e);
@@ -827,7 +846,6 @@ pub fn settle(file: &mut File, mut settled: Settled) {
             return;
         }
         if spans.contains(&(e as *const Expr as usize)) {
-            placed += 1;
             unmark(e);
             match e {
                 Expr::Binary(_, op, _) => *op = crate::span::marked(op),
@@ -841,7 +859,6 @@ pub fn settle(file: &mut File, mut settled: Settled) {
             return;
         }
         if numbers.contains(&(e as *const Expr as usize)) {
-            placed += 1;
             unmark(e);
             if let Expr::Binary(_, op, _) = e {
                 *op = crate::expr::as_numbers(op);
@@ -866,11 +883,14 @@ pub fn settle(file: &mut File, mut settled: Settled) {
     }
     each_expr(file, &mut place);
     each_other(file, &mut place);
-    // One left as written would be cut to a whole number, and nobody told.
-    debug_assert_eq!(
-        placed,
-        numbers.len() + spans.len(),
-        "a division, or an operator of two durations, was not reached"
-    );
+    let all = [&maps, &numbers, &json, &spans];
+    let left = all.into_iter().flatten().filter(|n| !reached.contains(n));
+    let left = left.count();
     file.fns.extend(settled.fns.into_iter().map(|d| *d));
+    match left {
+        0 => vec![],
+        n => vec![format!(
+            "{n} of its values stand where Leash does not work out their type: this is a fault of Leash's own, and the program is not run rather than worked out wrongly"
+        )],
+    }
 }

@@ -438,6 +438,7 @@ fn probe(file: &File) -> Vec<String> {
         without: vec![],
         tools: vec![],
         theirs: vec![],
+        both: vec![],
         hands: None,
         reads: vec![],
         fixed: vec![],

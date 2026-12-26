@@ -464,6 +464,22 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             agent: None,
             line: d.line,
         });
+        let (url, literal) = match (&d.registry, &d.registry_var) {
+            (Some(u), _) => (u.clone(), true),
+            (None, Some(v)) => match std::env::var(v) {
+                Ok(u) if !u.trim().is_empty() => (u, false),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        out.push(Dest {
+            what: format!("events {}, its `registry`", d.name),
+            url,
+            literal,
+            var: d.registry_var.clone(),
+            agent: None,
+            line: d.line,
+        });
     }
     // The search service of `leash.web_search`.
     for s in f.screens.iter().filter(|s| s.which == "web_search") {

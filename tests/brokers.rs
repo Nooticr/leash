@@ -33,14 +33,25 @@ fn who(own: &str, group: Option<&str>) -> Who {
 fn place(kind: Kind) -> (String, String) {
     let n = fresh("t");
     match kind {
-        Kind::Mqtt => (format!("{n}/eu/placed"), format!("{n}/+/placed")),
+        Kind::Mqtt | Kind::Mqtt5 => (format!("{n}/eu/placed"), format!("{n}/+/placed")),
         // (An exchange every RabbitMQ has.)
         Kind::Amqp => (
             format!("amq.topic/{n}.eu.placed"),
             format!("amq.topic/{n}.*.placed"),
         ),
+        // (As ActiveMQ names one.)
+        Kind::Amqp1 => (
+            format!("topic://{n}.eu.placed"),
+            format!("topic://{n}.*.placed"),
+        ),
         Kind::Nats => (format!("{n}.eu.placed"), format!("{n}.*.placed")),
         Kind::Kafka => (n.clone(), n),
+        Kind::Sqs | Kind::Sns => (n.clone(), n),
+        Kind::PubSub => (n.clone(), format!("{n}/{n}-desk")),
+        Kind::Redis => (format!("{n}:eu:placed"), format!("{n}:eu:placed")),
+        Kind::RedisChannel => (format!("{n}:eu:placed"), format!("{n}:*:placed")),
+        // (A service: `broker_events` has one of its own.)
+        Kind::Ws => (format!("/{n}"), format!("/{n}")),
     }
 }
 
@@ -87,6 +98,7 @@ fn goes_and_comes(a: &Address) {
     let mut h = broker::hearer(a, std::slice::from_ref(&at), &who1).unwrap();
     let hs = headers(&[
         ("content-type", "application/json"),
+        ("ce-specversion", "1.0"),
         ("ce-type", "com.example.placed"),
     ]);
     let mut say = |id: &str, body: &[u8]| {
@@ -110,14 +122,17 @@ fn goes_and_comes(a: &Address) {
         _ => &to,
     };
     assert_eq!(one.topic, sent);
-    if kind != Kind::Mqtt {
+    if kind.is_bare().is_none() {
         assert_eq!(
             one.headers["ce-type"], "com.example.placed",
             "{:?}",
             one.headers
         );
         assert_eq!(one.headers["content-type"], "application/json");
-        assert!(one.id.is_some() || kind == Kind::Nats, "{one:?}");
+        assert!(
+            one.id.is_some() || matches!(kind, Kind::Nats | Kind::Mqtt5),
+            "{one:?}"
+        );
     }
     h.took(&one.mark).unwrap();
     let two = next(h.as_mut());
@@ -128,7 +143,7 @@ fn goes_and_comes(a: &Address) {
     assert_eq!(three.body.len(), big.len());
     drop(h);
     say("4", b"four");
-    if kind == Kind::Nats && three.mark == Mark::None {
+    if matches!(kind, Kind::Nats | Kind::RedisChannel) && three.mark == Mark::None {
         return;
     }
     // It is given again, and what was sent while nobody listened.
@@ -142,7 +157,7 @@ fn goes_and_comes(a: &Address) {
     got.sort_by_key(|m| m.body.len());
     assert_eq!(got[0].body, b"four");
     assert_eq!(got[1].body.len(), big.len());
-    if kind != Kind::Mqtt {
+    if !matches!(kind, Kind::Mqtt | Kind::Mqtt5) {
         assert_eq!(got[1].id, three.id, "the same when it is given again");
     }
     quiet(h.as_mut());
@@ -216,6 +231,39 @@ fn at(var: &str) -> Address {
 fn mqtt() {
     goes_and_comes(&at("LEASH_TEST_MQTT"));
     shared(&at("LEASH_TEST_MQTT"));
+}
+
+#[test]
+#[ignore = "needs an MQTT 5 broker: LEASH_TEST_MQTT5=mqtt5://127.0.0.1:1883"]
+fn mqtt5() {
+    let a = at("LEASH_TEST_MQTT5");
+    goes_and_comes(&a);
+    shared(&a);
+    // The key goes beside it, and a header that is no event's as it is.
+    let topic = fresh("t");
+    let me = who(&fresh("l"), None);
+    let mut h = broker::hearer(&a, std::slice::from_ref(&topic), &me).unwrap();
+    broker::sender(&a, &me)
+        .unwrap()
+        .send(&Out {
+            to: &topic,
+            key: Some("ana"),
+            id: "1",
+            headers: &headers(&[("content-type", "text/plain"), ("shop", "eu")]),
+            body: b"x",
+        })
+        .unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.key.as_deref(), Some("ana"));
+    assert_eq!((m.headers["shop"].as_str(), m.headers.len()), ("eu", 2));
+    h.took(&m.mark).unwrap();
+    // Another of the same name takes its place, and the first is told so.
+    let _two = broker::hearer(&a, std::slice::from_ref(&topic), &me).unwrap();
+    let why = h.next(Duration::from_secs(5)).unwrap_err();
+    assert!(
+        why.contains("another program took this one's name"),
+        "{why}"
+    );
 }
 
 /// What a topic keeps is one message, however often somebody begins to listen.
@@ -318,6 +366,367 @@ fn nats_with_a_stream() {
 fn kafka() {
     goes_and_comes(&at("LEASH_TEST_KAFKA"));
     shared(&at("LEASH_TEST_KAFKA"));
+}
+
+/// Asks one of Amazon's services (or a stand-in, that takes any key).
+fn amazon(service: &str, target: &str, body: &str) -> String {
+    let at = at("LEASH_TEST_SQS");
+    let kind = match service {
+        "sqs" => "application/x-amz-json-1.0",
+        _ => "application/x-www-form-urlencoded",
+    };
+    let who = format!(
+        "AWS4-HMAC-SHA256 Credential=k/20261226/us-east-1/{service}/aws4_request, SignedHeaders=host, Signature=0"
+    );
+    let r = ureq::post(&format!("http://{}/", at.hosts[0]))
+        .set("content-type", kind)
+        .set("x-amz-target", target)
+        .set("authorization", &who)
+        .send_string(body);
+    r.unwrap().into_string().unwrap()
+}
+
+fn queue(name: &str) {
+    let fifo = name.ends_with(".fifo");
+    let body = serde_json::json!({"QueueName": name,
+        "Attributes": if fifo { serde_json::json!({"FifoQueue": "true"}) } else { serde_json::json!({}) }});
+    amazon("sqs", "AmazonSQS.CreateQueue", &body.to_string());
+}
+
+#[test]
+#[ignore = "needs an SQS and an SNS (moto, LocalStack): LEASH_TEST_SQS=sqs+http://k:s@127.0.0.1:4566/123456789012"]
+fn sqs_and_sns() {
+    let a = at("LEASH_TEST_SQS");
+    let me = who(&fresh("l"), None);
+    let say = |s: &mut dyn broker::Sender, to: &str, key: Option<&str>, id: &str, body: &[u8]| {
+        let hs = headers(&[("content-type", "text/plain"), ("ce-type", "x.y")]);
+        s.send(&Out {
+            to,
+            key,
+            id,
+            headers: &hs,
+            body,
+        })
+    };
+    let mut s = broker::sender(&a, &me).unwrap();
+    let one = fresh("q");
+    // One that is not there, for who sends and for who listens.
+    let Err(Not::Yet(m)) = say(s.as_mut(), &one, None, "1", b"x") else {
+        panic!("there is none")
+    };
+    assert!(
+        m.contains("NonExistentQueue") || m.contains("QueueDoesNotExist"),
+        "{m}"
+    );
+    assert!(broker::hearer(&a, std::slice::from_ref(&one), &me).is_err());
+    let two = fresh("r");
+    queue(&one);
+    queue(&two);
+    let topics = [one.clone(), two.clone()];
+    let mut h = broker::hearer(&a, &topics, &me).unwrap();
+    say(s.as_mut(), &one, Some("ana"), "1", b"one").unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(
+        (m.topic.as_str(), m.body.as_slice()),
+        (one.as_str(), &b"one"[..])
+    );
+    assert_eq!(m.headers["ce-type"], "x.y");
+    assert_eq!(m.key.as_deref(), Some("ana"));
+    h.took(&m.mark).unwrap();
+    say(s.as_mut(), &two, None, "2", b"two").unwrap();
+    let m = next(h.as_mut());
+    assert_eq!((m.topic.as_str(), m.by), (two.as_str(), Some(1)));
+    // It is heard, and not dealt with: the server stops, and it comes again.
+    let id = m.id.clone();
+    drop(h);
+    let mut h = broker::hearer(&a, &topics, &me).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.id, id);
+    h.took(&m.mark).unwrap();
+    quiet(h.as_mut());
+    assert!(matches!(
+        say(s.as_mut(), &one, None, "3", b""),
+        Err(Not::Refused(_))
+    ));
+    // A queue that keeps the order takes one id once.
+    let line = format!("{}.fifo", fresh("f"));
+    queue(&line);
+    for id in ["1", "1", "2"] {
+        say(s.as_mut(), &line, Some("ana"), id, id.as_bytes()).unwrap();
+    }
+    let mut f = broker::hearer(&a, std::slice::from_ref(&line), &me).unwrap();
+    for want in ["1", "2"] {
+        let m = next(f.as_mut());
+        assert_eq!(m.body, want.as_bytes());
+        f.took(&m.mark).unwrap();
+    }
+    quiet(f.as_mut());
+    // A topic gives what it is sent to the queue.
+    let url = url("LEASH_TEST_SQS").replace("sqs", "sns");
+    let t = Address::read(&url, None).unwrap();
+    let mut n = broker::sender(&t, &me).unwrap();
+    let topic = fresh("t");
+    assert!(matches!(
+        say(n.as_mut(), &topic, None, "1", b"x"),
+        Err(Not::Yet(_))
+    ));
+    let v = "Version=2010-03-31";
+    amazon("sns", "", &format!("Action=CreateTopic&Name={topic}&{v}"));
+    amazon(
+        "sns",
+        "",
+        &format!(
+            "Action=Subscribe&Protocol=sqs&TopicArn=arn:aws:sns:us-east-1:{0}:{topic}&Endpoint=arn:aws:sqs:us-east-1:{0}:{one}&{v}",
+            a.path
+        ),
+    );
+    say(n.as_mut(), &topic, None, "1", b"{\"a\": \"b & c\"}").unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.body, b"{\"a\": \"b & c\"}");
+    assert_eq!(m.headers["ce-type"], "x.y");
+    assert_eq!(m.headers["snstopic"], topic);
+    h.took(&m.mark).unwrap();
+}
+
+#[test]
+#[ignore = "needs a Pub/Sub (Google's emulator): LEASH_TEST_PUBSUB=pubsub+http://127.0.0.1:8085/shop"]
+fn pubsub() {
+    let a = at("LEASH_TEST_PUBSUB");
+    let me = who(&fresh("leash-"), None);
+    let topic = fresh("t");
+    let mut s = broker::sender(&a, &me).unwrap();
+    let hs = headers(&[("content-type", "text/plain"), ("ce-type", "x.y")]);
+    let mut say = |id: &str, body: &[u8]| {
+        s.send(&Out {
+            to: &topic,
+            key: Some("ana"),
+            id,
+            headers: &hs,
+            body,
+        })
+    };
+    let Err(Not::Yet(m)) = say("1", b"x") else {
+        panic!("there is none")
+    };
+    assert!(m.contains(&topic), "{m}");
+    let Err(m) = broker::hearer(&a, std::slice::from_ref(&topic), &me) else {
+        panic!("there is none")
+    };
+    assert!(m.contains(&topic), "{m}");
+    let base = format!("http://{}/v1/projects/{}", a.hosts[0], a.path);
+    ureq::put(&format!("{base}/topics/{topic}"))
+        .send_string("{}")
+        .unwrap();
+    // The topic itself, and a subscription with a name.
+    let named = format!("{topic}/{topic}-desk");
+    let mut h = broker::hearer(&a, std::slice::from_ref(&topic), &me).unwrap();
+    let mut d = broker::hearer(&a, std::slice::from_ref(&named), &me).unwrap();
+    say("1", b"one").unwrap();
+    say("2", &[0, 159, 146, 150]).unwrap();
+    for h in [h.as_mut(), d.as_mut()] {
+        let m = next(h);
+        assert_eq!(
+            (m.topic.as_str(), m.body.as_slice()),
+            (topic.as_str(), &b"one"[..])
+        );
+        assert_eq!(m.headers["ce-type"], "x.y");
+        assert_eq!(m.key.as_deref(), Some("ana"));
+        h.took(&m.mark).unwrap();
+    }
+    let m = next(h.as_mut());
+    assert_eq!(m.body, [0, 159, 146, 150]);
+    let id = m.id.clone();
+    drop(h);
+    say("3", b"three").unwrap();
+    // It is given again, and what was sent while nobody listened.
+    let mut h = broker::hearer(&a, std::slice::from_ref(&topic), &me).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.id, id);
+    h.took(&m.mark).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.body, b"three");
+    h.took(&m.mark).unwrap();
+    quiet(h.as_mut());
+    // The subscription is another topic's.
+    let other = format!("{topic}-other");
+    ureq::put(&format!("{base}/topics/{other}"))
+        .send_string("{}")
+        .unwrap();
+    let Err(m) = broker::hearer(&a, &[format!("{other}/{topic}-desk")], &me) else {
+        panic!("it is another's")
+    };
+    assert!(m.contains("is a subscription to"), "{m}");
+}
+
+#[test]
+#[ignore = "needs an ActiveMQ with its AMQP connector: LEASH_TEST_ACTIVEMQ=amqp1://user:password@127.0.0.1"]
+fn activemq() {
+    let a = at("LEASH_TEST_ACTIVEMQ");
+    goes_and_comes(&a);
+    queues(&a, &format!("queue://{}", fresh("q")));
+    let mut e = a.clone();
+    e.password = Some("not-it".into());
+    let Err(m) = broker::sender(&e, &who("x", None)) else {
+        panic!("it is let in")
+    };
+    assert!(m.contains("does not let this program in"), "{m}");
+}
+
+#[test]
+#[ignore = "needs an AMQP 1.0 broker (RabbitMQ with rabbitmq_amqp1_0): LEASH_TEST_AMQP1=amqp1://guest:guest@127.0.0.1"]
+fn amqp1_of_rabbitmq() {
+    let a = at("LEASH_TEST_AMQP1");
+    queues(&a, &format!("/queue/{}", fresh("q")));
+    // An address that is none.
+    let e = broker::sender(&a, &who("x", None)).unwrap().send(&Out {
+        to: "/exchange/no-such-exchange/x",
+        key: None,
+        id: "1",
+        headers: &[],
+        body: b"x",
+    });
+    let Err(Not::Yet(m)) = e else { panic!("{e:?}") };
+    assert!(m.contains("no-such-exchange"), "{m}");
+}
+
+/// A queue, which several servers share as it is.
+fn queues(a: &Address, q: &str) {
+    let q = q.to_string();
+    let me = who(&fresh("l"), None);
+    let mut h = broker::hearer(a, std::slice::from_ref(&q), &me).unwrap();
+    let mut two = broker::hearer(a, std::slice::from_ref(&q), &who(&fresh("k"), None)).unwrap();
+    let mut s = broker::sender(a, &me).unwrap();
+    let mut say = |id: &str, key: Option<&str>, hs: &[(String, String)], body: &[u8]| {
+        s.send(&Out {
+            to: &q,
+            key,
+            id,
+            headers: hs,
+            body,
+        })
+        .unwrap()
+    };
+    for i in 0..60 {
+        let id = i.to_string();
+        say(&id, None, &[], id.as_bytes());
+    }
+    let mut got = vec![];
+    while got.len() < 60 {
+        for h in [h.as_mut(), two.as_mut()] {
+            if let Some(m) = h.next(Duration::from_millis(100)).unwrap() {
+                h.took(&m.mark).unwrap();
+                got.push(m.id.unwrap());
+            }
+        }
+    }
+    got.sort_by_key(|i| i.parse::<i32>().unwrap());
+    assert_eq!(got, (0..60).map(|i| i.to_string()).collect::<Vec<_>>());
+    // A long one, its headers, and one that is given back when its server
+    // stops before it is dealt with.
+    drop(two);
+    let big = vec![b'x'; 700_000];
+    let hs = headers(&[
+        ("content-type", "application/json"),
+        ("ce-type", "com.example.placed"),
+    ]);
+    say("long", Some("ana"), &hs, &big);
+    let m = next(h.as_mut());
+    assert_eq!((m.body.len(), m.key.as_deref()), (big.len(), Some("ana")));
+    assert_eq!(m.headers["ce-type"], "com.example.placed");
+    drop(h);
+    let mut h = broker::hearer(a, std::slice::from_ref(&q), &me).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.id.as_deref(), Some("long"));
+    h.took(&m.mark).unwrap();
+    quiet(h.as_mut());
+    // One that cannot be read is not given again.
+    say("odd", None, &[], b"?");
+    let m = next(h.as_mut());
+    h.threw(&m.mark).unwrap();
+    quiet(h.as_mut());
+}
+
+#[test]
+#[ignore = "needs a Redis: LEASH_TEST_REDIS"]
+fn redis() {
+    goes_and_comes(&at("LEASH_TEST_REDIS"));
+    shared(&at("LEASH_TEST_REDIS"));
+    let url = url("LEASH_TEST_REDIS").replace("redis://", "redis+pubsub://");
+    goes_and_comes(&Address::read(&url, None).unwrap());
+}
+
+/// An entry another program wrote has the fields it likes.
+#[test]
+#[ignore = "needs a Redis: LEASH_TEST_REDIS"]
+fn redis_hears_a_record() {
+    use std::io::{Read, Write};
+    let a = at("LEASH_TEST_REDIS");
+    let (stream, me) = (fresh("made"), who(&fresh("l"), None));
+    let mut h = broker::hearer(&a, std::slice::from_ref(&stream), &me).unwrap();
+    let mut c = std::net::TcpStream::connect(&a.hosts[0]).unwrap();
+    c.write_all(format!("XADD {stream} * number P1 weight 3\r\n").as_bytes())
+        .unwrap();
+    c.read_exact(&mut [0; 8]).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.body, br#"{"number":"P1","weight":"3"}"#);
+    h.threw(&m.mark).unwrap();
+    // What is no stream, and a server that is no Redis.
+    let mut s = broker::sender(&a, &me).unwrap();
+    c.write_all(format!("SET {stream}x 1\r\n").as_bytes())
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let said = s.send(&Out {
+        to: &format!("{stream}x"),
+        key: None,
+        id: "1",
+        headers: &[],
+        body: b"x",
+    });
+    let Err(Not::Yet(m)) = said else {
+        panic!("it is a text")
+    };
+    assert!(m.contains("WRONGTYPE"), "{m}");
+    let mut wrong = a.clone();
+    wrong.password = Some("not-it".into());
+    let Err(m) = broker::sender(&wrong, &me) else {
+        panic!("it asks for none")
+    };
+    assert!(
+        m.contains("does not let us in") && !m.contains("not-it"),
+        "{m}"
+    );
+}
+
+/// What another of the group was given and never dealt with is taken over.
+#[test]
+#[ignore = "needs a Redis, and takes more than a minute: LEASH_TEST_REDIS"]
+fn redis_takes_over_what_a_dead_server_had() {
+    let a = at("LEASH_TEST_REDIS");
+    let (stream, group) = (fresh("left"), fresh("desks"));
+    let of = |own: &str| who(own, Some(&group));
+    let mut one = broker::hearer(&a, std::slice::from_ref(&stream), &of("one")).unwrap();
+    let mut two = broker::hearer(&a, std::slice::from_ref(&stream), &of("two")).unwrap();
+    let mut s = broker::sender(&a, &of("s")).unwrap();
+    s.send(&Out {
+        to: &stream,
+        key: None,
+        id: "1",
+        headers: &[],
+        body: b"left",
+    })
+    .unwrap();
+    let m = next(one.as_mut());
+    drop(one);
+    let until = Instant::now() + Duration::from_secs(100);
+    let again = loop {
+        if let Some(m) = two.next(Duration::from_secs(1)).unwrap() {
+            break m;
+        }
+        assert!(Instant::now() < until, "nobody took it over");
+    };
+    assert_eq!((again.id, again.body), (m.id, m.body));
+    two.took(&again.mark).unwrap();
+    quiet(two.as_mut());
 }
 
 #[test]

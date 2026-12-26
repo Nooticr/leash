@@ -16,9 +16,11 @@
 //! is known by its id. A message that nothing here can read is written down
 //! (`events/<name>.refused.jsonl`), and the next one comes.
 
+use super::registry::{No, Registry};
 use super::{folder, var};
 use crate::ast::{EventsDecl, File, Webhook};
 use crate::broker::{Address, Came, Hearer, Who};
+use crate::coded::{Raw, Sort};
 use crate::webhook::Event;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -171,6 +173,7 @@ impl Ears {
         up: &mut dyn FnMut(Up),
         take: &mut dyn FnMut(&Webhook, &Event) -> Took,
     ) -> Result<(), String> {
+        let mut registry = Registry::of(&self.file, &self.decl)?;
         let (a, topics, mut ears) = self.open()?;
         up(Up::Open(ears.note()));
         let mut well = false;
@@ -185,7 +188,7 @@ impl Ears {
                 ears.took(&m.mark)?;
                 continue;
             };
-            let events = match crate::webhook::of_message(&m) {
+            let mut events = match crate::webhook::of_message(&m, self.decl.data) {
                 Ok(all) => all,
                 Err(why) => {
                     self.refused(h, &m, &why)?;
@@ -194,7 +197,22 @@ impl Ears {
                 }
             };
             let mut why = None;
-            for e in &events {
+            if let Some(registry) = &mut registry {
+                for raw in events.iter_mut().filter_map(|e| e.raw.as_mut()) {
+                    match registry.open(raw) {
+                        Ok(()) => {}
+                        Err(No::Refused(m)) => why = why.or(Some(m)),
+                        Err(No::Yet(m)) => return Err(m),
+                    }
+                }
+            } else {
+                events
+                    .iter_mut()
+                    .filter_map(|e| e.raw.as_mut())
+                    .for_each(bare);
+            }
+            // (What cannot be read is no event.)
+            for e in events.iter().filter(|_| why.is_none()).collect::<Vec<_>>() {
                 match take(h, e) {
                     Took::Yes => {}
                     Took::Refused(m) => why = why.or(Some(m)),
@@ -311,6 +329,18 @@ impl Ears {
                 left -= one;
             }
         }
+    }
+}
+
+/// A Protobuf value never begins with a 0: one that does has the number of its
+/// schema before it, which nothing here asks about.
+fn bare(raw: &mut Raw) {
+    if raw.sort != Sort::Protobuf {
+        return;
+    }
+    let of = raw.bytes.as_deref().and_then(crate::coded::head);
+    if let Some((_, rest)) = of.and_then(|(_, rest)| crate::coded::steps(rest)) {
+        raw.bytes = Some(rest.to_vec());
     }
 }
 

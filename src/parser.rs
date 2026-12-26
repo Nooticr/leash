@@ -2093,9 +2093,22 @@ impl<'s> Parser<'s> {
     fn program_decl(&mut self) -> PResult<ProgramDecl> {
         let line = self.line();
         self.bump();
-        let mut name = self.ident()?;
-        while self.eat_sym(".") {
-            name = format!("{name}.{}", self.ident()?);
+        const NAMED: &str = "a program says its name, and between braces what it is: `program shop.late-orders { version: \"1.2\" }`. The name is words with `.` between them, without quotes, each of letters, digits, `_` and `-`";
+        let mut name = String::new();
+        loop {
+            match self.peek().clone() {
+                Tok::Ident(w) => name += &w,
+                Tok::Int(n) if name.ends_with('-') => name += &n.to_string(),
+                _ => return self.stop(NAMED),
+            }
+            self.bump();
+            match self.peek() {
+                Tok::Sym(".") => name.push('.'),
+                Tok::Sym("-") => name.push('-'),
+                Tok::Sym("{") => break,
+                _ => return self.stop(NAMED),
+            }
+            self.bump();
         }
         let mut p = ProgramDecl {
             name,
@@ -2320,10 +2333,7 @@ impl<'s> Parser<'s> {
                     under: vec![],
                     line,
                 });
-            } else if self.is_kw("program")
-                && matches!(self.peek_n(1), Tok::Ident(_))
-                && matches!(self.peek_n(2), Tok::Sym("{" | "."))
-            {
+            } else if self.is_kw("program") {
                 let at = self.pos;
                 let p = self.program_decl()?;
                 self.aside.push(at..self.pos);
@@ -3354,17 +3364,27 @@ impl<'s> Parser<'s> {
     /// string stand as they are written here, and a name in braces would be sent
     /// to as such. (A database's says its kind, and `db.rs` reads it.)
     fn address(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
-        self.address_of(what, false)
+        self.address_of(what, false, false)
     }
 
-    /// `parts`: whether a call may fill in some of it.
-    fn address_of(&mut self, what: &str, parts: bool) -> PResult<(Option<String>, Option<String>)> {
+    /// `parts`: whether a call may fill in some of it; `a_server`: it is that of
+    /// an MCP server, whose tools have no path.
+    fn address_of(
+        &mut self,
+        what: &str,
+        parts: bool,
+        a_server: bool,
+    ) -> PResult<(Option<String>, Option<String>)> {
         let line = self.line();
         let at = self.place(what)?;
         if let Some(said) = &at.0 {
             if said.contains('{') && !parts || !(said.contains("://") || said.is_empty()) {
                 return Err(format!(
-                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{{id}}\"`)"
+                    "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; {}",
+                    match a_server {
+                        true => "what differs from one to the next is an input of its tools, which the server asks for",
+                        false => "what differs from one to the next stands in the path of a tool (`post \"/orders/{id}\"`)",
+                    }
                 ));
             }
             let scheme = said.split("://").next().unwrap_or("").to_ascii_lowercase();
@@ -4386,7 +4406,7 @@ impl<'s> Parser<'s> {
             let line = self.line();
             if self.setting("url")? {
                 let what = format!("api `{}`", e.name);
-                (e.url, e.url_var) = self.address_of(&what, true)?;
+                (e.url, e.url_var) = self.address_of(&what, true, false)?;
             } else if self.setting("hosts")? {
                 if !e.hosts.is_empty() {
                     return Err(format!("line {line}: api `{}` has two `hosts`", e.name));
@@ -5863,7 +5883,7 @@ impl<'s> Parser<'s> {
                 "url" => {
                     served = true;
                     let what = format!("`{}`", e.name);
-                    (e.url, e.url_var) = self.address(&what)?;
+                    (e.url, e.url_var) = self.address_of(&what, false, true)?;
                 }
                 "ucp" if !handlers => {
                     let p = self.string()?;
@@ -10551,6 +10571,10 @@ impl<'s> Parser<'s> {
             document: None,
             own_ids: false,
             group: None,
+            subscribe: vec![],
+            data: None,
+            registry: None,
+            registry_var: None,
             sends: vec![],
             hears: 0,
             line,
@@ -10569,8 +10593,40 @@ impl<'s> Parser<'s> {
                 d.key = Some(self.key_name()?);
             } else if self.setting("group")? {
                 d.group = Some(self.string()?);
+            } else if self.setting("subscribe")? {
+                let several = self.eat_sym("[");
+                while !(several && self.is_sym("]")) {
+                    let s = self.raw_string()?;
+                    if s.contains(['{', '}']) {
+                        return Err(format!(
+                            "line {l}: {what}: `subscribe` is said as it stands, and nothing is filled in. Between `r\"\"\"` and `\"\"\"`, braces and quotes are its own: `subscribe: r\"\"\"{{\"op\": \"subscribe\"}}\"\"\"`"
+                        ));
+                    }
+                    (d.subscribe).push(s.replace(OPEN, "{").replace(CLOSE, "}"));
+                    if !several {
+                        break;
+                    }
+                    self.eat_sym(",");
+                }
+                if several {
+                    self.expect_sym("]")?;
+                }
             } else if self.setting("header")? {
                 d.header = Some(self.string()?);
+            } else if self.setting("registry")? {
+                (d.registry, d.registry_var) = self.address(&what)?;
+            } else if self.setting("data")? {
+                use crate::coded::Sort;
+                d.data = match self.ident()?.as_str() {
+                    "json" => None,
+                    "avro" => Some(Sort::Avro),
+                    "protobuf" => Some(Sort::Protobuf),
+                    other => {
+                        return Err(format!(
+                            "line {l}: {what}: `data` is `json`, `avro` or `protobuf`: what the value of a message is written in, not `{other}`"
+                        ))
+                    }
+                };
             } else if self.setting("source")? {
                 d.source = self.string()?;
                 fixed(&what, "source", &d.source, l, "a signal says one of its own: `emit order_placed(o) { source: \"https://shop.example/tills/{o.till}\" }`")?;
@@ -16811,6 +16867,7 @@ impl<'s> Parser<'s> {
             without: vec![],
             tools: vec![],
             theirs: vec![],
+            both: vec![],
             hands: None,
             reads: vec![list.clone()],
             fixed: vec![],
@@ -16942,6 +16999,7 @@ impl<'s> Parser<'s> {
             system: None,
             tools: vec![],
             theirs: vec![],
+            both: vec![],
             hands: None,
             reads: vec![],
             fixed: vec![],
@@ -18055,6 +18113,28 @@ impl<'s> Parser<'s> {
         self.postfix_on(e)
     }
 
+    /// `received(p).attributes.get("x-status")`, just read: no attribute has
+    /// such a name, and what comes under it has another.
+    fn no_attribute(&self, method: &str) -> Option<String> {
+        if !matches!(method, "get" | "has") || self.has_own_received() {
+            return None;
+        }
+        let first = self.pos.checked_sub(11)?;
+        let said: Vec<&Tok> = self.toks[first..self.pos].iter().map(|t| &t.tok).collect();
+        let [Tok::Ident(of), Tok::Sym("("), Tok::Ident(_), Tok::Sym(")"), Tok::Sym(_), Tok::Ident(field), Tok::Sym(_), Tok::Ident(_), Tok::Sym("("), Tok::Str(name), Tok::Sym(")")] =
+            said[..]
+        else {
+            return None;
+        };
+        if of != crate::attributes::RECEIVED || field != "attributes" {
+            return None;
+        }
+        let known = crate::webhook::attribute(name)?;
+        (known != *name).then(|| {
+            format!("an attribute's name is small letters and digits, so none is called `{name}`: a header of a message is there without its `-`, `_`, `.` and capitals, `.{method}(\"{known}\")`")
+        })
+    }
+
     fn postfix_on(&mut self, mut e: Expr) -> PResult<Expr> {
         loop {
             // `lead?.company`: the field when there is a lead, none when
@@ -18203,6 +18283,10 @@ impl<'s> Parser<'s> {
                 self.expect_sym(")")?;
                 if !named.is_empty() {
                     args.push(Arg::Expr(Expr::List(named)));
+                }
+                if let Some(why) = self.no_attribute(&name) {
+                    self.pos -= 2;
+                    return self.stop(&why);
                 }
                 e = Expr::Call(Box::new(e), name, args);
             } else {

@@ -756,7 +756,8 @@ log  (shared: read by put)
 The old run ends (`cancelled`, `goes on as: run b`), and first puts right what it did since that point, with its [`undo`](ch10-03-undo.md)s: the label
 is void. The reservation came before the point, so it stays, and is the new run's to give back should that one fail. Its open questions
 are gone from every worklist. `on cancel` and `on finalize` are not played, for the order is not off. If the workflow is `one per` something, the new run
-is now the one there is. An item it had taken from a [queue](ch12-03-notes.md) before that point, or a [lock](ch12-04-locks.md) it held there, is the new
+is now the one there is. What the old run wrote in [notes](ch12-03-notes.md) or put in a queue since that point stays as it is, unless an `undo` puts it
+right: here `log` has kept `label for Paris`. An item it had taken from a [queue](ch12-03-notes.md) before that point, or a [lock](ch12-04-locks.md) it held there, is the new
 run's from then on, and at no moment free for a third run to take.
 
 It is for a run that is still under way and waits; one that has ended is forked without it. The new journal lies beside the old one.

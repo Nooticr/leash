@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! events shop {
-//!   url: BROKER_URL                       // mqtt://  amqp://  nats://  kafka://
+//!   url: BROKER_URL                       // mqtt://  amqp://  nats://  kafka://  redis://
 //!   key: BROKER_KEY                       // user:password
 //!   source: "https://shop.example"
 //!   send order_placed as "com.example.order.placed" to "orders/placed"
@@ -25,10 +25,16 @@
 //! again, and the signal's id knows it.
 
 pub mod amqp;
+pub mod amqp1;
+pub mod aws;
+mod cloud;
 pub mod kafka;
 mod kafka_wire;
 pub mod mqtt;
 pub mod nats;
+pub mod pubsub;
+pub mod redis;
+pub mod ws;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -46,47 +52,109 @@ pub(crate) const MOST: usize = 16 * 1024 * 1024;
 /// Which protocol an address speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Version 3.1.1.
     Mqtt,
+    Mqtt5,
+    /// Version 0-9-1, RabbitMQ's.
     Amqp,
+    Amqp1,
     Nats,
     Kafka,
+    /// A stream of Redis.
+    Redis,
+    /// A channel of Redis, which keeps nothing.
+    RedisChannel,
+    /// A queue of Amazon SQS.
+    Sqs,
+    /// A topic of Amazon SNS.
+    Sns,
+    /// A topic of Google Cloud Pub/Sub.
+    PubSub,
+    /// A WebSocket, which keeps nothing.
+    Ws,
 }
 
 impl Kind {
     /// What a place on it is called.
     pub fn place(self) -> &'static str {
         match self {
-            Kind::Mqtt | Kind::Kafka => "topic",
+            Kind::Mqtt | Kind::Mqtt5 | Kind::Kafka | Kind::Sns | Kind::PubSub => "topic",
+            Kind::Sqs => "queue",
+            Kind::Amqp1 => "address",
+            Kind::Ws => "path",
             Kind::Amqp => "queue, or an exchange and a routing key (`\"orders/placed.eu\"`)",
             Kind::Nats => "subject",
+            Kind::Redis => "stream",
+            Kind::RedisChannel => "channel",
         }
+    }
+
+    /// What has no headers, in the words of a message: a message of it is its
+    /// body, and nothing beside.
+    pub fn is_bare(self) -> Option<&'static str> {
+        match self {
+            Kind::Mqtt => Some("a message of MQTT 3.1.1"),
+            Kind::RedisChannel => Some("a message of a Redis channel"),
+            Kind::Ws => Some("a message of a WebSocket"),
+            _ => None,
+        }
+    }
+
+    /// Whether a place that is heard may be several, by a sign of the
+    /// broker's.
+    pub fn has_filters(self) -> bool {
+        matches!(self, Kind::Mqtt | Kind::Mqtt5 | Kind::Amqp | Kind::Nats)
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Kind::Mqtt => "MQTT",
+            Kind::Mqtt => "MQTT 3.1.1",
+            Kind::Mqtt5 => "MQTT 5",
             Kind::Amqp => "AMQP 0-9-1 (RabbitMQ)",
+            Kind::Amqp1 => "AMQP 1.0",
             Kind::Nats => "NATS",
             Kind::Kafka => "Kafka",
+            Kind::Redis => "Redis streams",
+            Kind::RedisChannel => "Redis channels",
+            Kind::Sqs => "Amazon SQS",
+            Kind::Sns => "Amazon SNS",
+            Kind::PubSub => "Google Cloud Pub/Sub",
+            Kind::Ws => "WebSocket",
         }
     }
 }
 
 /// The schemes, whether each is TLS, and the port of one that names none.
-const SCHEMES: [(&str, Kind, bool, u16); 9] = [
+const SCHEMES: [(&str, Kind, bool, u16); 25] = [
     ("mqtt", Kind::Mqtt, false, 1883),
     ("mqtts", Kind::Mqtt, true, 8883),
+    ("mqtt5", Kind::Mqtt5, false, 1883),
+    ("mqtt5s", Kind::Mqtt5, true, 8883),
     ("amqp", Kind::Amqp, false, 5672),
     ("amqps", Kind::Amqp, true, 5671),
+    ("amqp1", Kind::Amqp1, false, 5672),
+    ("amqp1s", Kind::Amqp1, true, 5671),
     ("nats", Kind::Nats, false, 4222),
     ("tls", Kind::Nats, true, 4222),
     ("kafka", Kind::Kafka, false, 9092),
     ("kafkas", Kind::Kafka, true, 9093),
     ("kafka+ssl", Kind::Kafka, true, 9093),
+    ("redis", Kind::Redis, false, 6379),
+    ("rediss", Kind::Redis, true, 6379),
+    ("redis+pubsub", Kind::RedisChannel, false, 6379),
+    ("rediss+pubsub", Kind::RedisChannel, true, 6379),
+    ("sqs", Kind::Sqs, true, 443),
+    ("sqs+http", Kind::Sqs, false, 80),
+    ("sns", Kind::Sns, true, 443),
+    ("sns+http", Kind::Sns, false, 80),
+    ("pubsub", Kind::PubSub, true, 443),
+    ("pubsub+http", Kind::PubSub, false, 80),
+    ("ws", Kind::Ws, false, 80),
+    ("wss", Kind::Ws, true, 443),
 ];
 
 /// The names of the schemes, for a message.
-pub const NAMES: &str = "`mqtt`, `mqtts`, `amqp`, `amqps`, `nats`, `tls` (NATS), `kafka`, `kafkas`";
+pub const NAMES: &str = "`mqtt`, `mqtts`, `mqtt5`, `mqtt5s`, `amqp`, `amqps`, `amqp1`, `amqp1s`, `nats`, `tls` (NATS), `kafka`, `kafkas`, `redis`, `rediss`, `redis+pubsub`, `rediss+pubsub`, `sqs`, `sns`, `pubsub` (Google's), `ws`, `wss`";
 
 /// Which broker an address is of, or none: a web address.
 pub fn kind_of(url: &str) -> Option<Kind> {
@@ -109,12 +177,26 @@ pub struct Address {
     pub hosts: Vec<String>,
     /// What stands after the host: the virtual host of an AMQP address.
     pub path: String,
+    /// What stands after a `?`.
+    pub query: String,
     pub user: Option<String>,
     pub password: Option<String>,
     /// What the variable of `key:` holds, as it stands.
     pub key: Option<String>,
     /// What the program may speak to (`egress`).
     pub fence: Option<crate::data_policy::Fence>,
+    pub ws: Ws,
+}
+
+/// What only a WebSocket is told.
+#[derive(Clone, Default)]
+pub struct Ws {
+    /// Which header the key goes in; unsaid, `Authorization: Bearer`.
+    pub header: Option<String>,
+    /// What is said first where this program listens.
+    pub first: Vec<String>,
+    /// An event goes whole, as CloudEvents has it.
+    pub whole: bool,
 }
 
 /// Whether a password may cross a network in clear text: said once, by who
@@ -141,6 +223,8 @@ impl Address {
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let (authority, tail) = rest.split_at(end);
         let path = tail.strip_prefix('/').unwrap_or("");
+        let query = tail.split('#').next().unwrap_or("").split_once('?');
+        let query = query.map_or("", |(_, q)| q).to_string();
         let path = path.split(['?', '#']).next().unwrap_or("").to_string();
         let (who, hosts) = match authority.rsplit_once('@') {
             Some((w, h)) => (Some(w), h),
@@ -178,10 +262,12 @@ impl Address {
             tls,
             hosts: all,
             path,
+            query,
             user,
             password,
             key: key.map(String::from),
             fence: None,
+            ws: Ws::default(),
         })
     }
 
@@ -197,9 +283,17 @@ impl Address {
         }
         let with = match self.kind {
             Kind::Mqtt => "mqtts://",
+            Kind::Mqtt5 => "mqtt5s://",
+            Kind::Amqp1 => "amqp1s://",
             Kind::Amqp => "amqps://",
             Kind::Nats => "tls://",
             Kind::Kafka => "kafkas://",
+            Kind::Redis => "rediss://",
+            Kind::RedisChannel => "rediss+pubsub://",
+            Kind::Sqs => "sqs://",
+            Kind::Sns => "sns://",
+            Kind::PubSub => "pubsub://",
+            Kind::Ws => "wss://",
         };
         Err(format!(
             "the password would go to {host} in clear text, and anyone on the way could read it: use `{with}`, or, on a network you trust, set `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes`"
@@ -211,6 +305,11 @@ impl Address {
     pub fn fit(&self) -> Result<(), String> {
         match self.kind {
             Kind::Kafka => Ok(()),
+            // (What is signed with a secret does not hold it.)
+            Kind::Sqs | Kind::Sns => match (&self.user, &self.password) {
+                (Some(_), Some(_)) => Ok(()),
+                _ => Err(aws::lacks_key().into()),
+            },
             _ => self.hosts.iter().try_for_each(|h| self.clear(h)),
         }
     }
@@ -507,19 +606,30 @@ impl Who {
 
 pub fn sender(a: &Address, who: &Who) -> Result<Box<dyn Sender>, String> {
     Ok(match a.kind {
-        Kind::Mqtt => Box::new(mqtt::Sending::open(a, who)?),
+        Kind::Mqtt | Kind::Mqtt5 => Box::new(mqtt::Sending::open(a, who)?),
         Kind::Amqp => Box::new(amqp::Sending::open(a)?),
+        Kind::Amqp1 => Box::new(amqp1::Sending::open(a, who)?),
         Kind::Nats => Box::new(nats::Sending::open(a)?),
         Kind::Kafka => Box::new(kafka::Sending::open(a)?),
+        Kind::Redis | Kind::RedisChannel => Box::new(redis::Sending::open(a)?),
+        Kind::Sqs | Kind::Sns => Box::new(aws::Sending::open(a)?),
+        Kind::PubSub => Box::new(pubsub::Sending::open(a)?),
+        Kind::Ws => Box::new(ws::Sending::open(a)?),
     })
 }
 
 pub fn hearer(a: &Address, topics: &[String], who: &Who) -> Result<Box<dyn Hearer>, String> {
     Ok(match a.kind {
-        Kind::Mqtt => Box::new(mqtt::Hearing::open(a, topics, who)?),
+        Kind::Mqtt | Kind::Mqtt5 => Box::new(mqtt::Hearing::open(a, topics, who)?),
         Kind::Amqp => Box::new(amqp::Hearing::open(a, topics, who)?),
+        Kind::Amqp1 => Box::new(amqp1::Hearing::open(a, topics, who)?),
         Kind::Nats => Box::new(nats::Hearing::open(a, topics, who)?),
         Kind::Kafka => Box::new(kafka::Hearing::open(a, topics, who)?),
+        Kind::Redis => Box::new(redis::Hearing::open(a, topics, who)?),
+        Kind::RedisChannel => Box::new(redis::Listening::open(a, topics)?),
+        Kind::Sqs | Kind::Sns => Box::new(aws::Hearing::open(a, topics, who)?),
+        Kind::PubSub => Box::new(pubsub::Hearing::open(a, topics, who)?),
+        Kind::Ws => Box::new(ws::Hearing::open(a, topics)?),
     })
 }
 
@@ -542,10 +652,14 @@ pub fn bad_part(kind: Kind, part: &str) -> Option<String> {
         return Some("is empty".into());
     }
     let ends: &[char] = match kind {
-        Kind::Mqtt => &['/', '+', '#'],
+        Kind::Mqtt | Kind::Mqtt5 => &['/', '+', '#'],
         Kind::Nats => &['.', '*', '>'],
         Kind::Amqp => &['.', '*', '#', '/'],
-        Kind::Kafka => &[],
+        Kind::Amqp1 => &['.', '*', '#', '>', '/', ':'],
+        Kind::Kafka | Kind::Sqs | Kind::Sns | Kind::PubSub => &['/'],
+        Kind::Redis | Kind::RedisChannel => &[':'],
+        // (It is written as a part of an address is.)
+        Kind::Ws => &[],
     };
     let bad = |c: &char| c.is_control() || c.is_whitespace() || ends.contains(c);
     let c = part.chars().find(bad)?;
@@ -556,10 +670,14 @@ pub fn bad_part(kind: Kind, part: &str) -> Option<String> {
 /// reads one.
 pub fn fits(kind: Kind, filter: &str, topic: &str) -> bool {
     match kind {
-        Kind::Mqtt => mqtt::fits(filter, topic),
+        Kind::Mqtt | Kind::Mqtt5 => mqtt::fits(filter, topic),
         Kind::Nats => crate::transport::subject_matches(filter, topic),
         Kind::Amqp => amqp::fits(filter, topic),
-        Kind::Kafka => filter == topic,
+        Kind::Kafka | Kind::Redis | Kind::Sqs | Kind::Sns | Kind::Amqp1 | Kind::Ws => {
+            filter == topic
+        }
+        Kind::PubSub => filter.split('/').next() == Some(topic),
+        Kind::RedisChannel => redis::fits(filter, topic),
     }
 }
 
@@ -572,7 +690,20 @@ pub fn may_fit(kind: Option<Kind>, filter: &str, topic: &str) -> bool {
     }
 }
 
-const ALL: [Kind; 4] = [Kind::Mqtt, Kind::Amqp, Kind::Nats, Kind::Kafka];
+const ALL: [Kind; 12] = [
+    Kind::Mqtt,
+    Kind::Mqtt5,
+    Kind::Amqp,
+    Kind::Amqp1,
+    Kind::Nats,
+    Kind::Kafka,
+    Kind::Redis,
+    Kind::RedisChannel,
+    Kind::Sqs,
+    Kind::Sns,
+    Kind::PubSub,
+    Kind::Ws,
+];
 
 /// What is wrong with the name of a place to send to, or to hear at.
 pub fn bad_place(kind: Kind, place: &str, hears: bool) -> Option<String> {
@@ -584,10 +715,10 @@ pub fn bad_place(kind: Kind, place: &str, hears: bool) -> Option<String> {
         return Some("it holds a character that is not seen".into());
     }
     match kind {
-        Kind::Mqtt if !hears && place.contains(['+', '#']) => Some(format!(
+        Kind::Mqtt | Kind::Mqtt5 if !hears && place.contains(['+', '#']) => Some(format!(
             "`+` and `#` are for who hears: a message goes to one {of} topic"
         )),
-        Kind::Mqtt if hears => mqtt::bad_filter(place),
+        Kind::Mqtt | Kind::Mqtt5 if hears => mqtt::bad_filter(place),
         Kind::Nats if place.contains(char::is_whitespace) => {
             Some(format!("a {of} subject has no spaces"))
         }
@@ -606,6 +737,9 @@ pub fn bad_place(kind: Kind, place: &str, hears: bool) -> Option<String> {
         {
             Some("a Kafka topic is letters, digits, `.`, `_` and `-`".into())
         }
+        Kind::Ws => ws::bad_path(place),
+        Kind::Amqp1 => amqp1::bad_address(place, hears),
+        Kind::Sqs | Kind::Sns | Kind::PubSub => cloud::bad_name(kind, place, hears),
         Kind::Amqp if place.len() > 400 => Some("it is too long".into()),
         _ => None,
     }

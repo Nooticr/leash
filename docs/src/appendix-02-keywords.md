@@ -250,7 +250,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
 | `verify` | in a `webhook`: the word a service first asks with, to know the address is yours | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
 | `events`, `send`, `to` | where the program's signals go besides: a web address, or a message broker | [Serving](ch15-02-serving.md#events-between-programs-cloudevents) |
-| `hear`, `group` | in an `events` block: what the program listens to at a broker (MQTT, RabbitMQ, NATS, Kafka), and the servers that share it | [Serving](ch15-02-serving.md#a-message-broker-mqtt-rabbitmq-nats-kafka) |
+| `hear`, `group` | in an `events` block: what the program listens to at a broker (Kafka, RabbitMQ, MQTT, SQS and others), and the servers that share it | [Serving](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others) |
+| `data`, `registry`, `subscribe` | in an `events` block: values in Avro or Protobuf, the registry of their schemas, and what is said first over a WebSocket | [Serving](ch15-02-serving.md#avro-protobuf-and-a-schema-registry) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
 | `zone` | at the top: the time zone of the run's day; in a `schedule`, the zone of its clock | [Time and durations](std/time.md#the-day-the-run-began-today-and-started) |
 | `gather`, `until`, `skip`, `urgent` | on a signal: wait and take several at once, or as soon as there is enough; pass some over; begin at once for some | [Waiting](ch11-02-waiting.md) |

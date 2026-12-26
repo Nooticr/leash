@@ -1130,7 +1130,7 @@ type Row { a: Int, b: Text? }
 main(printed: Text) -> Int { let rows = List<Row>.from_json(printed)  return rows.map(r => r.a).sum }
 test "two" { run main(printed: "[\{\"a\": 1\}, \{\"a\": 2, \"b\": \"x\"\}]") as owner  expect result == 3 }
 test "none" { run main(printed: "[]") as owner  expect result == 0 }
-test "a wrong one" { run main(printed: "[\{\"a\": 1\}, \{\"b\": \"x\"\}]") as owner  expect failed "item 1: Row has no `a`" }"#,
+test "a wrong one" { run main(printed: "[\{\"a\": 1\}, \{\"b\": \"x\"\}]") as owner  expect failed "item 2: Row has no `a`" }"#,
     );
     refused(
         "type Row { a: Int }\nmain(t: Text) { let r = List<Row>.from_csv(t)  return \"{r.len}\" }\n",
@@ -1249,4 +1249,27 @@ test "told" {{
     let of_none = says("green");
     assert!(of_none.contains("never told \"green\""), "{of_none}");
     assert!(!of_none.contains("answered it"), "{of_none}");
+}
+
+/// A tool's line that reads an input which the call leaves out does not
+/// answer it, and the next one is looked at.
+#[test]
+fn an_input_left_out_is_none_to_the_line_that_reads_it() {
+    plays(
+        r#"
+use roles { owner }
+use tools { run_python }
+main() -> Text {
+  call run_python(code: "a", stdin: "in") -> a: Text
+  call run_python(code: "b") -> b: Text
+  return "{a}{b}"
+}
+test "by its input" {
+  run main() as owner
+  tool run_python when stdin == "in" returns "1"
+  tool run_python returns "2"
+  expect result == "12"
+}
+"#,
+    );
 }

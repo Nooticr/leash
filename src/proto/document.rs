@@ -75,6 +75,16 @@ impl Read {
         out
     }
 
+    /// The message at a place of the document, and the text of its file.
+    pub fn message_at(&self, doc: &Value, place: &str) -> Option<(MessageDescriptor, String)> {
+        let name = doc.pointer(place)?["x-name"].as_str()?;
+        let m = self.pool.get_message_by_name(name)?;
+        let file = m.parent_file().name().to_string();
+        let text = self.files.iter().find(|(p, _)| p.ends_with(&file));
+        let text = text.map(|(_, t)| t.clone()).unwrap_or_default();
+        Some((m, text))
+    }
+
     /// Where the document has the message or the words a program names:
     /// `shop.v1.Order`, `Order`, `Order.Line`.
     pub fn place(&self, doc: &Value, name: &str) -> Result<String, String> {

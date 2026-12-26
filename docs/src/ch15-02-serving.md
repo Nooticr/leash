@@ -610,7 +610,7 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
   An event you hear has the same two in `received(o).attributes`, and a signal declared as a `Text` is given its data as they came, unread.
 - A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
 
-## A message broker: MQTT, RabbitMQ, NATS, Kafka
+## A message broker: Kafka, RabbitMQ, MQTT, SQS and others
 
 Give an `events` block the address of a broker, and the program speaks to it itself. `to` says where a signal goes there, and `hear` what the program listens to:
 
@@ -671,8 +671,16 @@ test "an order is told" {
 | `amqps://mq.example/shop` (RabbitMQ) | `"shop/orders.{o.city}"`: an exchange, and a routing key | `"shop/parcels.*"`, or a queue there is, `"parcels"` |
 | `tls://nats.example` | `"orders.{o.city}"` | `"parcels.>"` |
 | `kafkas://k1.example,k2.example` | `"orders"` | `"parcels"` |
+| `mqtt5s://mq.example` (MQTT 5) | `"orders/{o.city}"` | `"parcels/#"` |
+| `amqp1s://shop.servicebus.windows.net` (AMQP 1.0: Azure Service Bus, ActiveMQ) | `"orders"` | `"parcels"`, or `"parcels/Subscriptions/desk"` |
+| `rediss://cache.example` (a stream of Redis) | `"orders:{o.city}"` | `"parcels"` |
+| `rediss+pubsub://cache.example` (a channel of Redis) | `"orders:{o.city}"` | `"parcels:*"` |
+| `sqs://sqs.eu-west-1.amazonaws.com/123456789012` | `"orders"` | `"parcels"`: a queue |
+| `sns://sns.eu-west-1.amazonaws.com/123456789012` | `"orders"`: a topic | in the queue of SQS it gives to |
+| `pubsub://pubsub.googleapis.com/my-project` (Google Cloud) | `"orders"` | `"parcels"`, or a subscription by its name, `"parcels/desk"` |
+| `wss://feed.example/v1` (a WebSocket) | `"/orders"` | `"/feed?of=eur"` |
 
-The key is `name:password`. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, for Google's the JSON of a service account, and for a WebSocket the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
 
 - **An event or a plain message.** A CloudEvent is known by its `type`. Anything else is an event of the name of its topic: `on "parcels/raw"`, or `on any`. Its value is what is in it, JSON or a text.
 - **Nothing is lost between the two.** The broker is told that a message was taken once its signal is on disk. If the server stops, the broker keeps what comes, and it is heard when the server is back.
@@ -681,9 +689,11 @@ The key is `name:password`. Use the address with the `s` (for NATS, `tls://`): a
 - **Several servers.** Of those that share a folder, one listens. For servers with folders of their own, write `group: "desks"`: each message goes to one of them.
 - **Kafka's order.** `emit order_placed(o) { attributes: Map { "partitionkey": o.id } }` keeps the events of one order in order.
 - **A value cannot choose a topic.** A city called `lyon/#` is not sent, and the block's file says why.
-- **NATS** keeps messages where you made a stream for the subject. Where there is none, only who listens at that moment hears, and the server says so as it begins.
+- **Some keep nothing.** NATS keeps messages where you made a stream for the subject. Where there is none, and with a channel of Redis or a WebSocket, only who listens at that moment hears. The server says so as it begins.
 
 What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can write. `received(p)?.attributes?.get("topic")` says where a message came.
+Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (In a workflow that begins with `on signal`, or after
+`wait for signal`, there always was a message: write `received(p).attributes.get("topic")`.)
 
 ### A message that is its value alone
 
@@ -698,7 +708,7 @@ events desk {
 }
 ```
 
-A header whose value is none is left out. MQTT 3.1.1 has no headers, and a block that says some for it is refused. A signal that is a `Text` goes as the text it is. Without an event around it, a message has
+A header whose value is none is left out. MQTT 3.1.1, a channel of Redis and a WebSocket have no headers, and a block that says some for them is refused. A signal that is a `Text` goes as the text it is. Without an event around it, a message has
 no `type`, no `source` and no id of its own: who hears it knows it by its topic. Prefer the CloudEvent, the default, where you write both sides.
 
 The same goes for a web address: there `to "/orders/{o.city}"` is a path under the block's `url`, and what the value puts in it stays one part of that path.
@@ -812,6 +822,105 @@ main.leash:15:39: events desk: `on any`: in the document the message `moved` at 
 [`leash fetch`](ch13-04-documents.md) reads it.
 
 A document is written from the side of the service, or of who uses it, and does not say which. So the block is not held to which way a message goes: that is for you to read.
+
+### A feed over a WebSocket
+
+Many services say what happens over a WebSocket: prices, trades, the state of a job. Most want to be told first what you are interested in, and `subscribe` says it:
+
+*Listing 15-3h: a desk that watches a price (market/main.leash)*
+
+```leash
+use roles { desk, feed }
+
+type Price { of: Text, is: Number }
+
+signal priced: Price
+
+events market {
+  url:       FEED_URL
+  key:       FEED_KEY
+  form:      plain
+  subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""
+  hear "/prices" as feed {
+    on any p: Price where p.is > 1.2 emit priced(p)
+  }
+}
+
+workflow look(p: Price) -> Text {
+  on signal priced as feed
+  return "{p.of} is at {p.is}"
+}
+
+test "a price above the line begins a run" {
+  run look from events market "/prices" Price { of: "eur", is: 1.25 }
+  expect result == "eur is at 1.25"
+}
+```
+
+`FEED_URL` is `wss://feed.example/v1`, and `/prices` a path under it. The key goes as `Authorization: Bearer`; `header: "X-Api-Key"` puts it in a header of the service's own. When the connection ends, the server
+makes another and says `subscribe` again. What was said in between is lost: a WebSocket keeps nothing. Where each message counts, ask the service for what you missed, or use a broker that keeps.
+
+### Avro, Protobuf and a schema registry
+
+On many a Kafka the values are not in JSON. They are bytes, written by a schema that both sides have. This is `parcel.avsc`, in Avro:
+
+```json
+{
+  "type": "record", "name": "Parcel", "namespace": "com.acme",
+  "fields": [
+    {"name": "number", "type": "string", "doc": "On its label."},
+    {"name": "weight", "type": {"type": "bytes", "logicalType": "decimal", "precision": 9, "scale": 2}},
+    {"name": "state", "type": {"type": "enum", "name": "State", "symbols": ["OUT", "DONE"]}},
+    {"name": "seen", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "note", "type": ["null", "string"], "default": null}
+  ]
+}
+```
+
+*Listing 15-3i: a depot whose parcels come and go in Avro (depot/main.leash)*
+
+```leash,with=parcel.avsc
+use roles { depot }
+
+type Parcel from "parcel.avsc"
+
+signal parcel_seen: Parcel
+signal parcel_done: Parcel
+
+events depot {
+  url:      BROKER_URL
+  key:      BROKER_KEY
+  form:     plain
+  data:     avro
+  registry: SCHEMAS_URL
+  send parcel_done to "parcels-done"
+  hear "parcels" as depot { on any p: Parcel where p.state == "OUT" emit parcel_seen(p) }
+}
+
+workflow close(p: Parcel) -> Text {
+  on signal parcel_seen as depot
+  emit parcel_done({ ...p, state: "DONE", note: "closed" })
+  return "{p.number}, {p.weight} kg, seen {p.seen}"
+}
+
+test "a parcel is closed" {
+  run close from events depot "parcels" {
+    "number": "P1", "weight": 2.5, "state": "OUT", "seen": "2026-05-01T09:30:00Z"
+  }
+  expect result == "P1, 2.5 kg, seen 2026-05-01T09:30:00Z"
+}
+```
+
+`type Parcel from "parcel.avsc"` reads the type from the schema, so that the two cannot differ. A `decimal` is a `Number`, a moment is a text, and what may be `null` may be none. `data: avro` says that the values of the block go in it. With a
+`.proto`, write `type Parcel from "parcel.proto#Parcel"` and `data: protobuf`.
+
+`registry` is the address of the schema registry, if you have one:
+
+- **What comes** has the number of the schema it was written by. The server asks the registry for that schema, and makes the value into the program's type: a field your program does not know is left out, and one that was not written has its `default`.
+- **What goes** has the number of your own schema. It must be registered under the topic, as `parcels-done-value`. A program never registers one: until somebody does, the message waits, and the server says so.
+- **What cannot be read**, or is of another record, is in `runs/events/depot.refused.jsonl` with the reason.
+
+In a test you write the value as any other. It is put in Avro and read back, so a value that its schema cannot hold fails the test.
 
 ## Stopping
 
@@ -1862,7 +1971,8 @@ allow`: a stranger who chooses part of an address cannot send your visitors else
 | 401, 403 | the key is missing or wrong; the page that asks is of another site |
 | 404, 405 | nothing is there; it is asked with another method |
 | 429 | over the `limit` |
-| 500 | the run failed. It says the words after the `else` of the check that failed, and nothing else |
+| 500 | the run failed. It says the words after the `else` of the check that failed, or of its `fail`, and nothing else |
+| the `status` of its `fail` | the run failed by a failure the program made: `fail Failure { kind: "validation", reason: "the name is taken", status: 409 }` answers 409, with those words |
 | 202 | the run is not done after `wait` (20 seconds, unless it says otherwise): `{"state": "accepted"}`, and it goes on |
 
 What a visitor may get wrong is worth an answer of its own: return a 400 with your words, and keep

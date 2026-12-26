@@ -326,6 +326,15 @@ impl Weaver<'_> {
                     });
                 }
             }
+            // The wait of each line is the listening itself, not a step.
+            Step::Listen(l) => {
+                for ear in &mut l.ears {
+                    let does = ear.steps.split_off(1.min(ear.steps.len()));
+                    for s in does {
+                        self.step(s, &mut ear.steps);
+                    }
+                }
+            }
             // What undoes a step, and what a task needs, are no steps of the
             // workflow's own; nor is what holds a `run`.
             Step::Undo(_) | Step::Task(_) => {}
@@ -440,6 +449,10 @@ impl Weaver<'_> {
                     Some("kind") => *e = Expr::Lit(kind.into()),
                     Some("name") => *e = Expr::Lit(name.into()),
                     Some("given") => *e = given.clone(),
+                    Some(BY_KEY) => {
+                        let text = Expr::Call(Box::new(given.clone()), "to_json".into(), vec![]);
+                        *e = Expr::Rule("from_json".into(), vec![Expr::Lit("Json".into()), text]);
+                    }
                     Some("output") if past => *e = gave.clone(),
                     Some("output") => wrong.push("`step.output` is there once the step is over: read it after `proceed`".to_string()),
                     Some(f) => wrong.push(format!("`step.{f}`: of the step it stands around it reads `step.kind`, `step.name`, `step.given` and, after `proceed`, `step.output`")),
@@ -458,12 +471,23 @@ impl Weaver<'_> {
     }
 }
 
+/// `step.given.at("id")`: what it was given, read as a `Json`, for steps that
+/// stand around many whose inputs have other names.
+const BY_KEY: &str = "given, by a key";
+
 /// Each name an expression reads, and each `step.<part>` of it whole.
 fn reads(e: &mut Expr, covered: &[String], f: &mut dyn FnMut(&mut Expr, Option<&str>)) {
     if let Expr::Field(of, part) = e {
         if matches!(of.as_ref(), Expr::Var(n) if n == STEP && !covered.contains(n)) {
             let part = part.clone();
             return f(e, Some(&part));
+        }
+    }
+    if let Expr::Call(of, method, _) = e {
+        let its = |x: &Expr| matches!(x, Expr::Var(n) if n == STEP && !covered.contains(n));
+        let given = matches!(of.as_ref(), Expr::Field(x, part) if part == "given" && its(x));
+        if given && matches!(method.as_str(), "at" | "get" | "without") {
+            f(of, Some(BY_KEY));
         }
     }
     if let Expr::Var(n) = e {

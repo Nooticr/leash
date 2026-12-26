@@ -707,6 +707,12 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
             return Some(Err("`.flatten` is asked of a list of lists".into()));
         }
     }
+    if name == "to_xml" && matches!(recv, Type::List(_) | Type::Tuple(_)) {
+        return Some(Err(format!(
+            "`.to_xml`: {}",
+            crate::xml::values::one_element("name")
+        )));
+    }
     if given != m.params.len() {
         return Some(Err(format!(
             "`.{name}` takes {} value(s), got {given}",

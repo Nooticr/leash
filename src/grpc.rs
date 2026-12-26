@@ -89,6 +89,16 @@ const CODES: [(&str, u16); 17] = [
     ("UNAUTHENTICATED", 401),
 ];
 
+/// The status that says the same as the word a failure begins with, as a test
+/// may write it: `INVALID_ARGUMENT: no such size`. (Those that are ordinary
+/// words, `OK` or `UNKNOWN`, are not read so.)
+pub fn named(msg: &str) -> Option<u16> {
+    let word = msg.split([':', ' ']).next()?;
+    let one = CODES.iter().find(|(n, _)| *n == word)?;
+    (word.contains('_') || matches!(word, "UNAVAILABLE" | "UNIMPLEMENTED" | "UNAUTHENTICATED"))
+        .then_some(one.1)
+}
+
 pub(crate) const NOT_FOUND: u32 = 5;
 pub(crate) const EXHAUSTED: u32 = 8;
 pub(crate) const UNAVAILABLE: u32 = 14;

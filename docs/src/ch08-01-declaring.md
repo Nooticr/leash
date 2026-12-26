@@ -849,7 +849,7 @@ api prices { url: "https://prices.erp.example.com"  oauth: erp  … }
 `basic legacy { … }` and `digest old { … }` have names in the same way (`basic: legacy`). In a module, `public oauth erp` is there for the others.
 
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
-refused. The token is asked for once, kept in memory while it is good, and is on no journal. A tool server
+refused. The token is asked for once, kept in memory while it is good, and is on no journal, unless it has fewer than eight characters: one so short is not looked for, for it would be found in ordinary words. A tool server
 (`tools`) takes `oauth` and `basic` too. In a test nothing is signed in to: `tool left returns 12` answers.
 
 ### A service that takes a form: `as form`
@@ -1478,6 +1478,9 @@ are in small letters: `r.headers?.get("x-total-count")`, `r.headers?.get("etag")
 answer, and so is a redirect, which is not followed. A service that is busy or broken (`429`, `5xx`) is still asked again, and still fails,
 unless a line says otherwise (`fails 500 as ok`).
 
+An answer that is no text, such as a PDF or a picture, is kept as a [file](ch03-02-types.md) under `out/files/`: `r.file` is it, and `r.body` is empty. A workflow that
+returns the reply from a [route](ch15-02-serving.md#pages-and-calls-of-your-own-route) sends the file on.
+
 A `head` asks for the headers alone, and an `options` what may be asked at an address. A `head` has no body to be read
 as anything else, so its tool is always `-> HttpReply`. Both only read:
 
@@ -1802,7 +1805,7 @@ use tools { calc, word_count, read_file }
 | `diff_files`, `diff_text` | `a: Text, b: Text`; `old: Text, new: Text` | a unified diff, `""` when the same |
 | `file_info` | `path: Text` | size, lines, when it was changed |
 | `moderate`, `injection_scan` | `text: Text` | `ok`, or what was found ([next section](ch08-02-untrusted.md#the-engines-screens-moderate-and-injection_scan)) |
-| `start_process`, `process_output`, `wait_process`, `stop_process` | `program`, `args`; `id` | a process of a listed program, followed and stopped ([below](#programs-of-the-machine)) |
+| `start_process`, `process_output`, `wait_process`, `stop_process` | `program`, `args`; `id`, and for `wait_process` the `seconds` | a process of a listed program, followed and stopped ([below](#programs-of-the-machine)) |
 | `which`, `machine_info` | `program: Text`; nothing | where a program is; what the machine is |
 
 Every model task is offered `calc` whether or not it is listed (except on

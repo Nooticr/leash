@@ -102,17 +102,20 @@ fn with_it(name: &str) -> HashSet<String> {
 pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
         let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut before: Vec<usize> = vec![];
         let mut row: Vec<usize> = (0..=b.len()).collect();
         for i in 1..=a.len() {
-            let mut prev = row[0];
-            row[0] = i;
+            let mut next = vec![i; b.len() + 1];
             for j in 1..=b.len() {
-                let cur = row[j];
-                row[j] = (prev + usize::from(a[i - 1] != b[j - 1]))
+                next[j] = (row[j - 1] + usize::from(a[i - 1] != b[j - 1]))
                     .min(row[j] + 1)
-                    .min(row[j - 1] + 1);
-                prev = cur;
+                    .min(next[j - 1] + 1);
+                // Two letters the wrong way round are one slip.
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    next[j] = next[j].min(before[j - 2] + 1);
+                }
             }
+            before = std::mem::replace(&mut row, next);
         }
         row[b.len()]
     }
@@ -3451,10 +3454,61 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `data: avro`: each value of the block is of a type that says how it goes
+    /// so.
+    fn in_bytes(&mut self, d: &EventsDecl) {
+        let what = format!("events {}", d.name);
+        let registry = d.registry.is_some() || d.registry_var.is_some();
+        let Some(sort) = d.data else {
+            if registry {
+                self.err(d.line, format!("{what}: `registry` is where the schemas of its values are numbered, and these go as JSON: `data: avro` or `data: protobuf` says what they go in. (JSON that has such a number before it is heard without a registry)"));
+            }
+            return;
+        };
+        let f = self.f;
+        let why = |ty: &Type| -> Option<String> {
+            let own = crate::coded::of(f, ty);
+            if own.is_some_and(|w| w.sort() == sort) {
+                return None;
+            }
+            let name = crate::expr::type_name(ty);
+            Some(match own {
+                Some(w) => format!("`data: {}`, and `{name}` is read from a schema of {}: a block has its values in one or the other", sort.word(), w.sort().name()),
+                None => format!(
+                    "`data: {}`, and `{name}` does not say how it goes in {}: a type read from such a schema does, {}",
+                    sort.word(),
+                    sort.name(),
+                    sort.declared(match ty.solid() {
+                        Type::Named(n) => n.rsplit("::").next().unwrap_or(n),
+                        _ => "Parcel",
+                    })
+                ),
+            })
+        };
+        for s in &d.sends {
+            if let Some(m) = f.signal(&s.signal).and_then(|x| why(&x.ty)) {
+                self.err(s.line, format!("{what}: `send {}`: {m}", s.signal));
+            }
+        }
+        for l in (f.webhooks.iter().filter(|h| h.of(&d.name))).flat_map(|h| &h.lines) {
+            // (What it was written by says what it is.)
+            if registry && sort == crate::coded::Sort::Avro && l.ty == Type::Json {
+                continue;
+            }
+            if let Some(m) = why(&l.ty) {
+                self.err(l.line, format!("{what}: `{}: ...`: {m}", l.bind));
+            }
+        }
+    }
+
     /// An `events` block: signals there are, each once, from a source that is
     /// said.
     fn events_out(&mut self) {
         let mut seen: Vec<&str> = vec![];
+        let says = match self.f.events.is_empty() {
+            true => vec![],
+            false => crate::workspace::facts(self.f).says,
+        };
         for d in &self.f.events {
             let what = format!("events {}", d.name);
             if seen.contains(&d.name.as_str()) {
@@ -3484,6 +3538,7 @@ impl<'a> Checker<'a> {
                 self.err(d.line, format!("{what}: {m}"));
             }
             self.at_broker(d);
+            self.in_bytes(d);
             for (line, why) in crate::asyncapi::misfits(self.f, d) {
                 self.err(line, format!("{what}: {why}"));
             }
@@ -3517,6 +3572,16 @@ impl<'a> Checker<'a> {
                     self.err(*line, format!("{what}: no signal `{signal}`{hint}"));
                 } else if d.sends[..i].iter().any(|s| &s.signal == signal) {
                     self.err(*line, format!("{what}: `{signal}` is sent already"));
+                }
+                // What goes out is what the runs say.
+                let mut said = says.iter().filter(|x| &x.signal == signal);
+                let from_outside = |x: &&crate::workspace::Says| {
+                    x.workflow.starts_with("events ") || x.workflow.starts_with("webhook ")
+                };
+                if let Some(x) = said.next().filter(from_outside) {
+                    if said.all(|x| from_outside(&x)) {
+                        self.err(*line, format!("{what}: `{signal}` would never be sent: what goes out is what a run says with `emit`, and this signal is said by `{}` alone. Have a workflow take what came and say it: `workflow pass(it: ...) {{ on signal came as ...  emit {signal}(...) }}`", x.workflow));
+                    }
                 }
                 if kind.as_ref().is_some_and(|k| !plain(k)) {
                     self.err(

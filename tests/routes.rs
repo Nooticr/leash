@@ -99,6 +99,21 @@ workflow whose(browser: Text?, times: Int = 1, lang: Text) -> Text {
   return "{browser ?? "none"} {times} {lang}"
 }
 
+api stock { url: "https://pay.example.com"  tool left(id: Text) -> Text get "/left/{id}" "What is left." }
+
+workflow taken(name: Text) -> Text {
+  route get "/taken/{name}" as visitor { open: yes  reply: json  limit: 1000 per minute }
+  access { run: [visitor, owner]  decide: [owner] }
+  match name {
+    "ana" => { fail Failure { kind: "other"  reason: "the name is taken", status: 409 } }
+    "odd" => { fail Failure { kind: "other"  reason: "no status of a failure", status: 204 } }
+    "words" => { fail "not today" }
+    "stock" => { fail Failure { kind: "other"  reason: "no such thing in stock", status: 404, tool: "stock.left" } }
+    _ => {}
+  }
+  return "{name} is free"
+}
+
 workflow slow(what: Text) -> Text {
   route post "/slow" as visitor { open: yes  body: what  wait: 0s  limit: 1000 per minute }
   access { run: [visitor, owner]  decide: [owner] }
@@ -454,6 +469,23 @@ fn a_header_is_an_input_where_the_route_says_so() {
         of("POST", "/whose", &mine, body),
         (200, "theirs 2 de".into())
     );
+}
+
+/// A failure the program made says its status; one of a service it called, or
+/// a status that is none of a failure, is a 500.
+#[test]
+fn a_failure_of_the_programs_own_answers_with_its_status() {
+    for (name, code, words) in [
+        ("ana", 409, "the name is taken"),
+        ("odd", 500, "no status of a failure"),
+        ("words", 500, "not today"),
+        ("stock", 500, "no such thing in stock"),
+        ("bo", 200, "bo is free"),
+    ] {
+        let said = ask("GET", &format!("/taken/{name}"), &[], None);
+        assert_eq!(said.code, code, "{name}: {}", said.text);
+        assert!(said.text.contains(words), "{name}: {}", said.text);
+    }
 }
 
 #[test]

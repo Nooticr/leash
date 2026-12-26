@@ -222,9 +222,9 @@ pub fn redirected(url: &str, r: &ureq::Response) -> Option<String> {
         return None;
     }
     Some(format!(
-        "{} answered {} and sent the request on to {}: a redirect is not followed, so that a key goes only where the program addressed it. Write the address it points to",
-        hide(url),
+        "HTTP {} from {}, which sends the request on to {}: a redirect is not followed, so that a key goes only where the program addressed it. Write the address it points to",
         r.status(),
+        hide(url),
         hide(r.header("location").unwrap_or("somewhere else"))
     ))
 }

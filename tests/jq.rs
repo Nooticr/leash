@@ -296,3 +296,20 @@ fn a_value_that_doubles_ends_its_run_only() {
         assert!(said.contains("512 million bytes"), "{fns}: {said}");
     }
 }
+
+/// The functions of numbers that few use give what jq 1.8 gives.
+#[test]
+fn the_rarer_functions_of_a_number() {
+    for (of, wanted) in [
+        ("[1, 0.5, 2] | map(sinh, cosh, tanh, asinh)", "[1.1752011936438,1.54308063481524,0.761594155955765,0.881373587019543,0.521095305493747,1.12762596520638,0.46211715726001,0.481211825059603,3.62686040784702,3.76219569108363,0.964027580075817,1.44363547517881]"),
+        ("[0.5 | asin, acos, atanh, expm1, log1p]", "[0.523598775598299,1.0471975511966,0.549306144334055,0.648721270700128,0.405465108108164]"),
+        ("[10 | logb, significand, frexp, modf]", "[3,1.25,[0.625,4],[0,10]]"),
+        ("[ldexp(3; 2), scalb(3; -1), copysign(3; -1), fdim(5; 3), drem(10; 3), fma(2; 3; 4)]", "[12,1.5,-3,2,1,10]"),
+    ] {
+        gives(&format!("Json.from_json(\"1\").jq(r\"{of}\") ?? 0"), wanted);
+    }
+    // One that is without end is no number of the language.
+    let src = with_order("return \"{o.id.jq(r\". - 7 | atanh, (. + 1 | atanh)\") ?? 0}\"");
+    let said = run(&src);
+    assert!(said.is_ok() || said.unwrap_err().contains("without end"));
+}

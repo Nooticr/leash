@@ -634,7 +634,7 @@ leash run payment 'p={"amount":3,"by":"card","crad":"4242"}'
 A type of your own closes the same way, with the line `require no other field`.
 
 A few things a schema can say are not held to, such as `patternProperties` and
-the rarer `format`s. `leash analyze` names each of them.
+the rarer `format`s. `leash analyze` names them.
 
 ## Choice types
 

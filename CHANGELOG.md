@@ -452,13 +452,28 @@ the workflow it ran had an `approved` of its own, and a `notify` told of the wro
 - A signal taken back (`leash signals . drop paid A2`) before it was sent does not go, and what had gone by then is said.
 - A `{` in the fixed `source`, `type` or sign-in address of a block is refused: it was sent as it stood.
 
-**Message brokers: MQTT, RabbitMQ, NATS and Kafka.** ([A message broker](docs/src/ch15-02-serving.md#a-message-broker-mqtt-rabbitmq-nats-kafka)) An `events` block takes the address of a broker (`mqtts://`, `amqps://`, `tls://`, `kafkas://`), says where each signal goes there,
+**Message brokers: MQTT, RabbitMQ, NATS and Kafka.** ([A message broker](docs/src/ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)) An `events` block takes the address of a broker (`mqtts://`, `amqps://`, `tls://`, `kafkas://`), says where each signal goes there,
 `send order_placed o to "orders/{o.city}"`, and hears: `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit parcel_moved(p) }`. A bridge had to stand between.
 - A message is taken once its signal is on disk, and what comes while the server is down is heard when it is back. One that comes twice begins one run. What cannot be read is written to `runs/events/<name>.refused.jsonl`.
 - Of servers over one folder one listens, and `group: "desks"` shares what comes between servers with folders of their own.
 - A part of a place that comes from a value is one word of it: nobody who writes a value chooses another topic. A password does not cross a network in clear text.
 - `run follow from events shop "parcels/7" "com.carrier.parcel" { … }` tries it in a test, with no broker.
 - Tried against the brokers themselves on one machine, Kafka 2.8 to 4.2 among them; not against a cluster, or one in the cloud.
+
+**Eight more brokers and channels: MQTT 5, AMQP 1.0, streams and channels of Redis, Amazon SQS and SNS, Google Pub/Sub, and WebSockets.** ([A message broker](docs/src/ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)) The address says which: `mqtt5s://`, `amqp1s://` (Azure
+Service Bus, ActiveMQ), `rediss://`, `rediss+pubsub://`, `sqs://`, `sns://`, `pubsub://`, `wss://`. The block is written as for the four others.
+- `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""` is what is said first over a WebSocket, and again each time the connection is made anew ([A feed over a WebSocket](docs/src/ch15-02-serving.md#a-feed-over-a-websocket)).
+- What a channel of Redis or a WebSocket says while the server is down is lost, and the server says so as it begins.
+- An AsyncAPI document may name these protocols too.
+- Tried with Redis, mosquitto, ActiveMQ and RabbitMQ themselves, Google's emulator of Pub/Sub, a stand-in for Amazon's services, and a WebSocket service written with another library. Not tried in any cloud, nor with Azure Service Bus.
+
+**Messages in Avro and Protobuf: `data: avro`, with a schema registry where there is one.** ([Avro, Protobuf and a schema registry](docs/src/ch15-02-serving.md#avro-protobuf-and-a-schema-registry)) On many a Kafka the values are bytes, and a program could neither hear nor send them.
+- `type Parcel from "parcel.avsc"` reads a type from a schema of Avro, as `from "parcel.proto#Parcel"` does from a `.proto`, and `leash check` holds each type of the block to be one. A test puts its values in the same bytes.
+- `registry: SCHEMAS_URL` is a schema registry as Confluent has it. What comes is read by the schema it was written by and made into the program's type; what goes has the number of the program's own schema. A program registers none itself: a message whose schema is not there waits.
+- An AsyncAPI document whose messages are in Avro is compared by Avro's rules.
+- Tried through Kafka both ways with Confluent's own Python library and Apicurio's registry, through nine brokers, and on 24,000 random schemas and values against the library `fastavro`.
+
+**A sum or a method in a line of `hear` or `webhook` is worked out like any other.** `on any p: Price where p.is / 10 > 1` crashed the compiler, where `p.is` is a `Number`.
 
 **The channel of a broker is held to its document: `events desk { asyncapi: "shop.yaml"  server: "live"  … }`.** ([Held to the broker's own document](docs/src/ch15-02-serving.md#held-to-the-brokers-own-document)) An AsyncAPI document, 2.x or 3.x, says
 where a broker is, which topics it has and what a message on each holds. `leash check` holds to it where the block's signals go, what it listens to, the types of both, and the headers a message needs, and names what differs. The block needs no `url`: it is the document's.
@@ -1970,6 +1985,24 @@ before: no check, value or instruction is left out.
 - **`leash check` warns of a `call` that acts in a workflow that says `autonomy: ask`**, where nobody was asked. `autonomy` holds tasks, and the book read as if it held every step.
 - *Messages.* Over a dozen name what was meant: `and` for `&&`, `x with { ... }`, `until` reading the round, a topic of a broker, `notes` inside a workflow, headers after a path, a call
   that leaves out the names of its inputs.
+
+**What the readers of the nineteenth outside round found.** Those marked * are in 2.8.0 too.
+
+- *A wrong result.* In a workspace, a workflow of one member that begins `on signal sold and packed`, each said by another member, read each of the two as the other's: `received(o)` was
+  that of `packed`. A speaker of a discussion lost a tool of its own when the one who leads it offered the same.
+- *Refused wrongly.* A `match` whose every arm goes on (`yield`, `go to`, `return`) is the end of a stage, a loop or a race. `where b > (heard.last ?? 0)` on a line of a `listen` reads the list so
+  far; it passed the check and failed in the run. `1.0` is a whole number wherever an `Int` is read*, as a JSON writer may put it. `\$HOME` and `\d+` in what a program of the machine is given are no paths.
+  `program shop.late-orders { … }` may have a hyphen.
+- *Accepted, and never done.* A `send` of an `events` block for a signal that only a `hear` or a `webhook` says is refused: what goes out is what a run says with `emit`. A line of a test
+  `tool run when stdin == "x" returns …` no longer fits a call that gave no `stdin`.
+- *What a service answers.* An answer that is no text, to a tool `-> HttpReply`, is kept as a file, `r.file`, and a route sends it on; its bytes were spoiled in `r.body`. A redirect that is a failure
+  has its status, `302`*. In a test, `tool ship fails "INVALID_ARGUMENT no such size"` is the failure a gRPC service would give.
+- *A route answers with the status of a failure the program made*: `fail Failure { kind: "validation", reason: "the name is taken", status: 409 }` was a 500.
+- *Steps around steps.* `step.given.at("sku")` reads what any step was given as a `Json`, so that one `around call` serves tools whose inputs differ.
+- *jq* has the rest of the functions of numbers but the gamma and Bessel ones: `ldexp`, `frexp`, `modf`, `fma`, `sinh`, `atanh`, `log1p` and thirteen more.
+- *`leash fetch --key localhost:8080=KEY`* is for one port, several `--key` are all used (the last alone was), and one that no document wanted is said.
+- *Messages.* A wrong item of a list is counted from 1, as `.at(1)` counts*. Two letters the wrong way round are one slip: `mpa` is `map`. `.get("X-Status")` of an attribute that is kept as
+  `xstatus` is refused, and said. A number from outside is called one, and not a text. A list a service wants as one text with commas is told so.
 
 ## 2.8.0 (2026-12-22)
 

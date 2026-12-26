@@ -31,7 +31,7 @@ const FORMATS: [&str; 12] = [
 
 /// The functions the engine works out: how many each takes, and whether it
 /// gives one value for one of each.
-const ENGINE: [(&str, usize, bool); 83] = [
+const ENGINE: [(&str, usize, bool); 104] = [
     ("empty", 0, false),
     ("error", 0, false),
     ("error", 1, false),
@@ -115,6 +115,27 @@ const ENGINE: [(&str, usize, bool); 83] = [
     ("cos", 0, true),
     ("tan", 0, true),
     ("atan", 0, true),
+    ("asin", 0, true),
+    ("acos", 0, true),
+    ("sinh", 0, true),
+    ("cosh", 0, true),
+    ("tanh", 0, true),
+    ("asinh", 0, true),
+    ("acosh", 0, true),
+    ("atanh", 0, true),
+    ("expm1", 0, true),
+    ("log1p", 0, true),
+    ("logb", 0, true),
+    ("significand", 0, true),
+    ("frexp", 0, true),
+    ("modf", 0, true),
+    ("ldexp", 2, true),
+    ("scalb", 2, true),
+    ("scalbln", 2, true),
+    ("copysign", 2, true),
+    ("fdim", 2, true),
+    ("drem", 2, true),
+    ("fma", 3, true),
 ];
 
 /// Those of the `jq` command that read something besides the input, or give

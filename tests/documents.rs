@@ -350,6 +350,22 @@ fn a_key_goes_to_the_host_it_is_for() {
     f.ok(&["fetch", "--key", "127.0.0.1=DOCS_KEY"]);
     assert_eq!(web.asked(), ["/closed/line.json Bearer k3y"]);
     f.ok(&["check", "."]);
+    // With its port as well, and one that no document is at is said.
+    web.put("/closed/line.json?again", LINE);
+    let at = web.at.trim_start_matches("http://").to_string();
+    let port = at.rsplit(':').next().unwrap();
+    f.put("main.leash", &src("/closed/line.json?again"));
+    let to = |at: &str| format!("{at}=DOCS_KEY");
+    let said = f.no(&["fetch", "--key", &to(&format!("127.0.0.1:1{port}"))]);
+    assert!(said.contains("it answered 401"), "{said}");
+    web.asked();
+    let said = f.ok(&["fetch", "--key", &to(&at), "--key", &to("docs.example")]);
+    assert_eq!(web.asked(), ["/closed/line.json?again Bearer k3y"]);
+    assert!(
+        said.contains("--key docs.example: no document of this program is at that address"),
+        "{said}"
+    );
+    assert!(!said.contains(&format!("--key {at}")), "{said}");
     // Another host is sent nothing.
     f.put("main.leash", &src("/closed/away.json"));
     f.ok(&["fetch", "--key", "127.0.0.1=DOCS_KEY"]);

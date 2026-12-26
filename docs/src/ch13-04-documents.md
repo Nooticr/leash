@@ -131,7 +131,7 @@ import "https://texts.acme.example/clean.py" as clean_py
   the variable that holds it: `leash fetch --key texts.acme.example=TEXTS_KEY`
   sends `Authorization: Bearer ...` to that host and to no other, also after a
   redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
-  Several are written with commas. No name and password stand in an address.
+  `--key localhost:8080=TEXTS_KEY` is for one port. Each further host has a `--key` of its own. No name and password stand in an address.
 - **Code is a package.** A `.leash` file is not imported from an address: it is
   read from a repository, at a commit (`package`, above).
 - **A file that is a program of its own** shares its folder's lock with the

@@ -686,7 +686,7 @@ fn an_input_goes_where_the_service_reads_it() {
             "has no name there",
         ),
         (
-            r#"tool t(a: Text as cookie "q") -> Text get "/x" "T.""#,
+            r#"tool t(a: Text as trailer "q") -> Text get "/x" "T.""#,
             "after `as` comes what the service calls `a`",
         ),
     ] {
@@ -788,7 +788,7 @@ fn a_body_is_the_fields_of_a_form() {
             "to send its inputs as the fields of a form, `as form`",
         ),
         (
-            "tool t(a: Text) -> Text once post \"/x\" as xml \"T.\"",
+            "tool t(a: Text) -> Text once post \"/x\" as yaml \"T.\"",
             "a body is JSON unless the program says `as form`",
         ),
     ] {
@@ -1099,10 +1099,15 @@ api store {{
 workflow whole() -> Text {{ call moved() -> r: HttpReply  return "{{r.status}} {{r.location ?? "?"}}" }}
 workflow words() -> Text {{ call fine() -> r: Text  return r }}
 workflow fails() -> Text {{ call lost() -> r: Text  return r }}
+workflow told() -> Text {{
+  r = try {{ call lost() -> t: Text  yield t }} on fail {{ skip }}
+  return "{{r ?? "-"}} {{work(r).failure?.status ?? 0}} {{work(r).failure?.kind ?? "auth"}}"
+}}
 main(which: Text) -> Text {{
   match which {{
     "whole" => {{ run whole() -> r  return r }}
     "words" => {{ run words() -> r  return r }}
+    "told" => {{ run told() -> r  return r }}
     _ => {{ run fails() -> r  return r }}
   }}
 }}
@@ -1132,12 +1137,13 @@ test "not here" {{
     };
     assert_eq!(done("whole"), json!("302 ?"));
     assert_eq!(done("words"), json!("ok"));
+    assert_eq!(done("told"), json!("- 302 other"));
     let out = play(&src, json!({"which": "fails"}));
     assert!(
         matches!(&out, Outcome::Failed(why) if why.contains("a redirect is not followed")),
         "{out:?}"
     );
-    assert_eq!(asked.lock().unwrap().len(), 3);
+    assert_eq!(asked.lock().unwrap().len(), 4);
 }
 
 /// Any method, a `delete` with a body, and names that come with the call.

@@ -4338,16 +4338,26 @@ fn respond_file(
 }
 
 fn respond_text(
-    mut stream: &Conn,
+    stream: &Conn,
     status: u16,
     kind: &str,
     text: &str,
     headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
+    respond_bytes(stream, status, kind, text.as_bytes(), headers)
+}
+
+fn respond_bytes(
+    mut stream: &Conn,
+    status: u16,
+    kind: &str,
+    body: &[u8],
+    headers: &[(&str, &str)],
+) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {status} {}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{}",
         reason(status),
-        text.len(),
+        body.len(),
         crate::serve_ops::connection_headers()
     );
     if let Some(id) = crate::serve_ops::request_id() {
@@ -4357,9 +4367,10 @@ fn respond_text(
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
-    head.push_str(text);
+    let mut all = head.into_bytes();
+    all.extend_from_slice(body);
     crate::serve_ops::answered(status);
-    let wrote = stream.write_all(head.as_bytes());
+    let wrote = stream.write_all(&all);
     if wrote.is_err() {
         crate::serve_ops::close_after();
     }
@@ -7728,8 +7739,12 @@ fn deliver(
         }
     }
     for r in &got.begun {
-        let origin = json!({"signal": sig.name, "member": from, "run": run, "step": step,
-                            "signals": [got.signal.brief()]});
+        // (One of several signals says each of them itself.)
+        let origin = match r.origin["from"] == "outside" {
+            false => r.origin.clone(),
+            true => json!({"signal": sig.name, "member": from, "run": run, "step": step,
+                            "signals": [got.signal.brief()]}),
+        };
         begin(
             to,
             &r.id,
@@ -9270,6 +9285,31 @@ fn routed(
                 eprintln!("leash: `{}`: a run answered with the type {}: it is written as in \"text/xml\" or \"text/plain; version=0.0.4\"", e.path, result["type"]);
                 return reply_no(stream, 500, how, NOT_SAID, &headers);
             }
+            if let Some(at) = result["file"].as_str() {
+                // One that its caller may have, as with any file of a run.
+                let named = v["files"].as_array().into_iter().flatten();
+                let named = named
+                    .filter(|f| f["href"] == at)
+                    .find_map(|f| f["name"].as_str());
+                let found = named.and_then(|n| {
+                    let its = endpoint::files(file, &path, &id, e);
+                    let (_, its) = its.into_iter().find(|(x, _)| x == n)?;
+                    let bytes = std::fs::read(crate::sent::found(&its, file)).ok()?;
+                    let (_, is) = crate::seen::what(n, &bytes);
+                    Some((bytes, is))
+                });
+                let Some((bytes, is)) = found else {
+                    eprintln!("leash: `{}`: a run answered with the file {at:?}: a caller is sent one that the engine keeps, as the `file` of a tool's reply is", e.path);
+                    return reply_no(stream, 500, how, NOT_SAID, &headers);
+                };
+                let mut all: Vec<(&str, &str)> = vec![
+                    ("x-content-type-options", "nosniff"),
+                    ("cache-control", "no-store"),
+                    ("content-security-policy", "default-src 'none'; sandbox"),
+                ];
+                all.extend(headers.iter().map(|(k, v)| (*k, v.as_str())));
+                return respond_bytes(stream, status as u16, own.unwrap_or(&is), &bytes, &all);
+            }
             // JSON the workflow wrote itself is sent as it is.
             let body = match result["body"].as_str() {
                 Some(t) if own.is_some() => t.into(),
@@ -9282,7 +9322,8 @@ fn routed(
             // In the program's own words, where it has some; the rest is for
             // whoever follows the run.
             let why = v["why"].as_str().unwrap_or(NOT_SAID);
-            reply_no(stream, 500, how, why, &headers)
+            let status = v["status"].as_u64().unwrap_or(500);
+            reply_no(stream, status as u16, how, why, &headers)
         }
         "cancelled" => reply_no(stream, 503, how, "this was stopped", &headers),
         // The run goes on, or waits for somebody: its caller is told it was

@@ -230,7 +230,7 @@ workflow quote(item: Text) -> Text {{
         ),
         (
             r#"expose "/quote" as visitor { open: yes colour: "red" }"#,
-            "an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `colour`",
+            "an endpoint takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `colour`",
         ),
         (
             r#"expose "/quote" as visitor { open: yes }

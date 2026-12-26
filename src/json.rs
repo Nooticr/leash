@@ -138,7 +138,11 @@ pub fn call(name: &str, v: &Value, args: &[Value]) -> Result<Value, String> {
         "at" => at(v, given(0)?).cloned().unwrap_or(Value::Null),
         "get" => v.get(given(0)?).cloned().unwrap_or(Value::Null),
         "text" => when(v.is_string()),
-        "int" => when(v.is_i64() || v.is_u64()),
+        // (`2.0` is a whole number: that is how many write one in JSON.)
+        "int" => match crate::expr::whole_number(v) {
+            Some(n) => n,
+            None => when(v.is_i64() || v.is_u64()),
+        },
         "number" => match v.is_number() {
             true => crate::number::Num::read(v)?.value(),
             false => Value::Null,

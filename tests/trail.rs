@@ -457,6 +457,93 @@ fn what_it_cannot_be_read_of_is_refused() {
     );
 }
 
+/// A workspace of these members, served: what the first run of the last one
+/// gave, once `said` was sent from outside.
+fn served(name: &str, files: &[(&str, &str)], said: &Value, last: &str) -> Value {
+    let d = folder(name, files);
+    let port = support_port::free_port();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .current_dir(&d)
+        .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
+        .env("LEASH_TOKEN", "k")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let get = |path: &str| {
+        let r = ureq::get(&format!("{url}{path}")).set("Authorization", "Bearer k");
+        let text = r.call().ok()?.into_string().ok()?;
+        serde_json::from_str::<Value>(&text).ok()
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while get("/members").is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = ureq::post(&format!("{url}/signals"))
+        .set("Authorization", "Bearer k")
+        .send_string(&said.to_string());
+    let mut got = Value::Null;
+    while got.is_null() && Instant::now() < until {
+        let runs = get(&format!("/members/{last}/runs")).unwrap_or_default();
+        let first = runs["runs"][0]["id"].as_str().map(str::to_string);
+        if let Some(id) = first {
+            let run = get(&format!("/members/{last}/runs/{id}")).unwrap_or_default();
+            got = run["output"].clone();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = server.kill();
+    let _ = server.wait();
+    got
+}
+
+/// A run that two signals of two members begin together reads of each its own.
+#[test]
+fn signals_of_two_members_that_belong_together_each_keep_theirs() {
+    let sales = r#"
+use roles { owner }
+public type Order { id: Text }
+public signal placed: Order
+public signal sold: Order
+workflow sell(o: Order) -> Text { on signal placed as owner  emit sold(o) { id: "s-{o.id}" }  return "sold" }
+"#;
+    let stock = r#"
+use roles { owner }
+use sales { Order, placed }
+public signal packed: Order
+workflow pack(o: Order) -> Text { on signal placed as owner  emit packed(o) { id: "k-{o.id}" }  return "packed" }
+"#;
+    let billing = r#"
+use roles { owner }
+use sales { Order, sold }
+use stock { packed }
+fn told(all: List<Hop>) -> Text = all.map(h => "{h.name}/{h.by}").join(" > ")
+workflow bill(o: Order, p: Order) -> Text {
+  on signal sold and packed where o.id == p.id as owner
+  let (a, b) = (received(o), received(p))
+  return "{a?.id ?? "none"}: {told(a?.trail ?? [])}, {b?.id ?? "none"}: {told(b?.trail ?? [])}"
+}
+"#;
+    let ws = "workspace firm { goal: \"Orders are billed\" members: [\"sales\", \"stock\", \"billing\"] outside: [placed] }";
+    let got = served(
+        "together",
+        &[
+            ("workspace.leash", ws),
+            ("sales/main.leash", sales),
+            ("stock/main.leash", stock),
+            ("billing/main.leash", billing),
+        ],
+        &json!({"signal": "placed", "value": {"id": "1"}, "as": "owner", "id": "o1"}),
+        "billing",
+    );
+    assert_eq!(
+        got,
+        json!("s-1: placed/owner > sold/sell, k-1: placed/owner > packed/pack")
+    );
+}
+
 /// Each run that a served workspace begins reads where its signal has been,
 /// and what somebody outside says of that counts for nothing.
 #[test]
@@ -481,49 +568,16 @@ workflow hear(n: Note) -> Text {
 }
 "#;
     let ws = "workspace pair { goal: \"a says, b hears\" members: [\"a\", \"b\"] outside: [ping] }";
-    let d = folder(
+    let forged = json!([{"name": "bank", "id": "x", "by": "bank", "run": null, "at": "2026-01-01T00:00:00Z", "after": []}]);
+    let got = served(
         "served",
         &[
             ("workspace.leash", ws),
             ("a/main.leash", a),
             ("b/main.leash", b),
         ],
+        &json!({"signal": "ping", "value": {"text": "hi"}, "as": "owner", "id": "p1", "trail": forged}),
+        "b",
     );
-    let port = support_port::free_port();
-    let mut server = Command::new(env!("CARGO_BIN_EXE_leash"))
-        .current_dir(&d)
-        .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
-        .env("LEASH_TOKEN", "k")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let url = format!("http://127.0.0.1:{port}");
-    let get = |path: &str| {
-        let r = ureq::get(&format!("{url}{path}")).set("Authorization", "Bearer k");
-        let text = r.call().ok()?.into_string().ok()?;
-        serde_json::from_str::<Value>(&text).ok()
-    };
-    let until = Instant::now() + Duration::from_secs(60);
-    while get("/members").is_none() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let forged = json!([{"name": "bank", "id": "x", "by": "bank", "run": null, "at": "2026-01-01T00:00:00Z", "after": []}]);
-    let said = json!({"signal": "ping", "value": {"text": "hi"}, "as": "owner", "id": "p1", "trail": forged});
-    let _ = ureq::post(&format!("{url}/signals"))
-        .set("Authorization", "Bearer k")
-        .send_string(&said.to_string());
-    let mut got = Value::Null;
-    while got.is_null() && Instant::now() < until {
-        let runs = get("/members/b/runs").unwrap_or_default();
-        let first = runs["runs"][0]["id"].as_str().map(str::to_string);
-        if let Some(id) = first {
-            got = get(&format!("/members/b/runs/{id}")).unwrap_or_default()["output"].clone();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let _ = server.kill();
-    let _ = server.wait();
     assert_eq!(got, json!("ping/owner > said/relay"));
 }

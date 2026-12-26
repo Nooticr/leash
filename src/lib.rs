@@ -21,6 +21,7 @@ pub mod asyncapi;
 mod attributes;
 pub mod audit;
 pub mod autonomy;
+pub mod avro;
 pub mod away;
 mod bell;
 mod beside;
@@ -35,6 +36,7 @@ pub mod check;
 pub mod choice;
 mod cloudevents;
 pub mod code;
+pub mod coded;
 pub mod connect;
 pub mod contained;
 pub mod container;
@@ -376,7 +378,7 @@ fn verify_as_written(file: &mut ast::File) -> Vec<String> {
             let (said, settled) = types::settle(file, next);
             errs = said;
             if errs.is_empty() {
-                generic::settle(file, settled);
+                errs = generic::settle(file, settled);
                 link::lean(file);
             }
         }
@@ -1597,6 +1599,7 @@ fn merge_read(
         merged.signals.extend(f.signals);
         merged.webhooks.extend(f.webhooks);
         merged.events.extend(f.events);
+        merged.wires.extend(f.wires);
         merged.queues.extend(f.queues);
         merged.locks.extend(f.locks);
         merged.shared_notes.extend(f.shared_notes);
@@ -4730,7 +4733,7 @@ impl Program {
         }
         // Where the program's signals go, and the key they go with.
         for d in &self.file.events {
-            for var in [&d.url_var, &d.key].into_iter().flatten() {
+            for var in [&d.url_var, &d.key, &d.registry_var].into_iter().flatten() {
                 out.push(Need {
                     what: format!("events {}", d.name),
                     var: var.clone(),

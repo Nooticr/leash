@@ -1465,6 +1465,22 @@ pub fn call(name: &str, v: &Val, given: &[Val]) -> V {
     })
 }
 
+/// `x` as a part from a half to one, times a power of two.
+fn halves(x: f64) -> (f64, i32) {
+    if x == 0.0 {
+        return (0.0, 0);
+    }
+    // One too small to have all its digits is made larger first.
+    let (x, less) = match x.abs() < f64::MIN_POSITIVE {
+        true => (x * 2f64.powi(64), 64),
+        false => (x, 0),
+    };
+    let bits = x.to_bits();
+    let by = ((bits >> 52) & 0x7ff) as i32 - 1022;
+    let part = f64::from_bits(bits & !(0x7ff << 52) | (1022 << 52));
+    (part, by - less)
+}
+
 /// What is asked of numbers.
 fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
     if let [a, b] = given {
@@ -1480,6 +1496,19 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
                 }
             }
             "atan2" => real(x.atan2(y)),
+            "copysign" => real(x.copysign(y)),
+            "fdim" => real(if x > y { x - y } else { 0.0 }),
+            "drem" => match y == 0.0 {
+                true => fail("`drem` by zero"),
+                // What is left from the nearest multiple, the even one of two.
+                false => real(x - y * (x / y).round_ties_even()),
+            },
+            // (Past these it is none, or without end.)
+            "ldexp" | "scalb" | "scalbln" => {
+                let by = y.trunc().clamp(-2200.0, 2200.0) as i32;
+                let half = by / 2;
+                real(x * 2f64.powi(half) * 2f64.powi(by - half))
+            }
             "fmod" => match y == 0.0 {
                 true => fail("`fmod` by zero"),
                 false => made(number(a)?.left_by(&number(b)?)),
@@ -1487,6 +1516,9 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
             "fmin" => Ok(if order(a, b).is_gt() { b } else { a }.clone()),
             _ => Ok(if order(a, b).is_lt() { b } else { a }.clone()),
         };
+    }
+    if let [a, b, c] = given {
+        return real(float(a)?.mul_add(float(b)?, float(c)?));
     }
     let (n, x) = (number(v)?, float(v)?);
     let whole = |n: i64| Ok(Val::from(n));
@@ -1516,6 +1548,26 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
         "asin" => real(x.asin()),
         "acos" => real(x.acos()),
         "atan" => real(x.atan()),
+        "sinh" => real(x.sinh()),
+        "cosh" => real(x.cosh()),
+        "tanh" => real(x.tanh()),
+        "asinh" => real(x.asinh()),
+        "acosh" => real(x.acosh()),
+        "atanh" => real(x.atanh()),
+        "expm1" => real(x.exp_m1()),
+        "log1p" => real(x.ln_1p()),
+        "logb" if x == 0.0 => fail("0 has no `logb`"),
+        "logb" => whole(i64::from(halves(x).1) - 1),
+        "significand" => real(halves(x).0 * 2.0),
+        "frexp" => {
+            let (part, by) = halves(x);
+            Ok(Val::from(vec![real(part)?, Val::from(i64::from(by))]))
+        }
+        "modf" => {
+            let below = if n.sign() < 0 { up(&n) } else { down(&n) };
+            let rest = made(n.minus(&number(&Val::from(below))?))?;
+            Ok(Val::from(vec![rest, whole(below)?]))
+        }
         _ => fail(format!("jq has no function `{name}`")),
     }
 }

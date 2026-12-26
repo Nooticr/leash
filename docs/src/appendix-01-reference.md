@@ -1202,6 +1202,7 @@ the reason, and a value the program makes fails there. A type with one needs no 
 
 `from` reads the type from a JSON Schema beside the program, one [kept at an address](ch13-04-documents.md) (`leash fetch` reads it), or one that stands in it, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length, pattern and `format`,
 and for what is said of the fields together (`if`, `not`, `dependentRequired`, `oneOf`, `anyOf`, `additionalProperties: false`).
+A `.proto` gives the type of a message, `"orders.proto#Order"`, and a schema of Avro that of a record or an enum, `"parcel.avsc"`.
 A record inside `Order` is a type named after both, `OrderLine`. `leash doc` shows them, and `leash analyze` says what the type cannot hold a value to.
 
 **Example.**
@@ -2742,7 +2743,7 @@ main(id: Text = "A-1") {
 ```leash,fragment
 api <name> {
   url: "https://<host>/<path>" | <VARIABLE>
-  a2a: <yes | 1.0 | 0.3>
+  a2a: <yes | "1.0" | "0.3">
   [call_back: "<path of a webhook from a2a>"]
   tool <name>(<input>: <type> [as "<place>"] [= <default>], ...) [-> <type>] [once [by <input>]] rpc "<call>" "<description>"
 }
@@ -2841,7 +2842,7 @@ tool said (case ignored), then `as` one of the [failure kinds](#failure-kinds)
 or `as ok`. `as ok` makes what the service said the tool's answer. The first
 `fails` that matches wins over the engine's reading. A tool `-> HttpReply` answers with the `status`,
 `body`, `type`, `location` and `headers` of the reply (a `Map<Text, Text>?`, names in small letters, no cookies), and a `4xx` and a
-redirect are then an answer. A `head` is always `-> HttpReply`.
+redirect are then an answer. An answer whose bytes are no text is in `file` (a `File?`), and `body` is empty. A `head` is always `-> HttpReply`.
 
 **Example.**
 
@@ -3423,7 +3424,8 @@ tools <name> { command: "<program>"  [args: ["<arg>", ...]]  [env: [<VARIABLE>, 
 path, never through a shell) at the first call of a run, in `root`, and
 speaks MCP to it over its standard input and output. One process serves the
 whole run and is stopped at its end. It gets `PATH`, `HOME`, `LANG`, `TERM`,
-`TMPDIR` and the variables of `env`, nothing else: `env: [GH_TOKEN]` by their
+`TMPDIR`, how the machine reaches the network (its proxy and the certificates it
+trusts) and the variables of `env`, nothing else: `env: [GH_TOKEN]` by their
 own names, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }` by the names the
 program wants. `client` and `protocol` are as for any MCP server. Its tools are those
 of any MCP server: `use`, contracts, `reads`, `untrusted`, `once` and
@@ -5453,7 +5455,7 @@ condition.
   `timeout`, once nothing came for `quiet`, or with a `break`. None of them fails the run.
 - One of `timeout` and `quiet` must be there, from 1 second to 10 years, except in a way of a `race` or in a branch that another one stops. Both may be
   worked out.
-- `<name>` is the list of what the steps yielded. Inside, it is the list so far, and `round` counts the signals from 1.
+- `<name>` is the list of what the steps yielded. Inside, and in the `where` of a line, it is the list so far, and `round` counts the signals from 1.
 - What comes while the steps are played is taken after them. `from now` leaves out what came before it began.
 - `limit rounds` holds the number of signals (1 000 if its steps call a model, a tool or a person, 1 000 000 if not).
 
@@ -6669,7 +6671,7 @@ around <kind>[, <kind>...] [when <condition>] {
 
 - The kinds: `task`, `call`, `run`, `spawn`, `ask`, `wait`, `emit`, `say`, `notify`, `post`, `for`, `repeat`, `try`, `race`, `parallel`, `listen`, `stages`, `follow`, `hold`, and `step` for any.
 - `when` reads `step.kind` and `step.name`, and is worked out as the program is read.
-- The steps read `step.kind`, `step.name`, `step.given` (a `Json`) and, after `proceed`, `step.output`; in a workflow, its inputs too.
+- The steps read `step.kind`, `step.name`, `step.given` (its inputs by name; `step.given.at("sku")` reads it as a `Json`, for steps whose inputs differ) and, after `proceed`, `step.output`; in a workflow, its inputs too.
 - They are a `call`, a `run`, a `let`, a `say`, a `notify`, an `emit`, a `post`, a `wait`, an `if`, a `try`, an `ensure`, a `fail`, or a step that keeps something. A task, a question or a loop goes in a workflow that is `run`.
 - Of several, the first one written is the outermost.
 - If a step before `proceed` fails, the step is not played. If the step fails, what stands after `proceed` is not.
@@ -8623,7 +8625,7 @@ route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
 
 **Meaning.** In a top-level workflow: puts it at a plain address of `leash
 serve`. A request begins a run, and what the workflow returns is the answer: JSON,
-or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text?, type: Text?, headers: Map<Text, Text>? }`, a
+or the `Text` of a page. A workflow that returns `HttpReply { status: Int, body: Text, location: Text?, type: Text?, headers: Map<Text, Text>?, file: File? }`, a
 type the program has once it has a route, says the status itself, and what the body is. The
 inputs come from the path, then the query, then a form or a JSON body; one not of its type is a 400,
 and begins nothing. `body: order` gives the whole body to one input, and `headers: { browser: "User-Agent" }`
@@ -8713,14 +8715,16 @@ workflow note(invoice: Object) -> Text {
 
 ```leash,fragment
 events <name> {
-  url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | VARIABLE>
+  url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | "rediss://..." | "sqs://..." | "wss://..." | ... | VARIABLE>
   [asyncapi: "<file or address>"] [server: "<name>" [{ <variable>: "<value>" ... }]]
   [key: <VARIABLE>]
   [header: "<header>"]
   source: "<address>"
   [form: <whole | headers | plain>]
+  [data: <json | avro | protobuf>] [registry: <"https://..." | VARIABLE>]
   [ids: <whole | own>]
   [group: "<name>"]
+  [subscribe: <"text" | ["text" ...]>]
   send <signal> [<name>] [as "<type>"] [to "<place>"] [headers { "<name>": <value> ... }] [, <signal> ...]
   hear "<place>" [, "<place>"] as <role> {
     on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
@@ -8736,9 +8740,12 @@ the run's journal, at least once and in order, and tries again until it is taken
 not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 
-With the address of a message broker (MQTT, RabbitMQ, NATS, Kafka), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.
+With the address of a message broker (MQTT 3.1.1 and 5, RabbitMQ, AMQP 1.0, NATS, Kafka, Redis, Amazon SQS and SNS, Google Pub/Sub, a WebSocket: [the addresses and places of each](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.
 `hear` names the place, with the broker's own signs for several, and says a signal as a [webhook](#webhook) does: a CloudEvent is known by its `type`, any other message by its topic. A message is taken once its signal is on
-disk, and one that cannot be read is written in `runs/events/<name>.refused.jsonl`. `group:` lets several servers share what comes.
+disk, and one that cannot be read is written in `runs/events/<name>.refused.jsonl`. `group:` lets several servers share what comes. `subscribe:` is what is said first over a WebSocket.
+
+`data: avro` or `data: protobuf` puts the values in bytes: each type of the block is then read from a schema of that sort, `type Parcel from "parcel.avsc"`. `registry:` is the address of the schema registry whose numbers stand before the values. The program reads from it and registers nothing
+([Avro, Protobuf and a schema registry](ch15-02-serving.md#avro-protobuf-and-a-schema-registry)).
 
 With `asyncapi:` the compiler holds the places, the types and the headers to the AsyncAPI document of the broker, and the `url` may be left out: it is that of the document's `server:`
 ([Held to the broker's own document](ch15-02-serving.md#held-to-the-brokers-own-document)).
@@ -9779,7 +9786,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
-| `leash fetch [program] [--update yes] [--key HOST=VARIABLE]` | fetches the program's packages from git into `.leash/packages`, and the [documents it names by an address](ch13-04-documents.md) into `.leash/documents`, and writes `packages.lock` (each package at its commit, each with a sha256); the only command that fetches them. `--update yes`: each tag, branch, range and document looked up again. `--key`: the variable that holds the key of a host, sent to that host alone |
+| `leash fetch [program] [--update yes] [--key HOST[:PORT]=VARIABLE ...]` | fetches the program's packages from git into `.leash/packages`, and the [documents it names by an address](ch13-04-documents.md) into `.leash/documents`, and writes `packages.lock` (each package at its commit, each with a sha256); the only command that fetches them. `--update yes`: each tag, branch, range and document looked up again. `--key`: the variable that holds the key of a host, sent to that host alone |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash tools add <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]` | writes an `api` with its tools and types from a service's OpenAPI document, a file or an address, into a file of the program |
 | `leash tools add <program> <file>.proto [--from proto] [--as NAME] [--only WHAT,WHAT]` | the same from the `.proto` of a service that speaks gRPC, a file in the program's folder |

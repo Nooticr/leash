@@ -423,3 +423,50 @@ test "no" {
     }
     assert!(!said.contains("stage `refused`"), "{said}");
 }
+
+/// A `match` in every arm of which the run goes on, or gives the value, does
+/// not come to its end.
+#[test]
+fn a_match_goes_on_in_each_of_its_arms() {
+    let src = r#"
+enum Way { Left  Right(n: Int)  Gone }
+workflow ways(w: Way, c: Text = "1") -> Text {
+  ended = stages {
+    menu { match w { Left => { match c { "1" => { go to a }  _ => { go to b(n: 0) } } }  Right(n) => { go to b(n: n) }  Gone => { yield "none" } } }
+    a { yield "a" }
+    b(n: Int) { yield "b{n}" }
+  }
+  return ended
+}
+workflow each(ws: List<Way>) -> Text {
+  all = for w in ws { match w { Left => { yield 1 }  Right(n) => { yield n }  Gone => { yield 0 } } }
+  return "{all}"
+}
+test "a" { run ways(w: Left)  expect result == "a" }
+test "b" { run ways(w: Left, c: "2")  expect result == "b0" }
+test "c" { run ways(w: Right(3))  expect result == "b3" }
+test "d" { run ways(w: Gone)  expect result == "none" }
+test "e" { run each(ws: [Left, Right(3)])  expect result == "[1,3]" }
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+    let less = src.replace(
+        "Right(n) => { go to b(n: n) }",
+        "Right(n) => { say \"{n}\" }",
+    );
+    let why = leash::Program::parse(&less)
+        .err()
+        .unwrap_or_default()
+        .join("\n");
+    assert!(
+        why.contains("stage `menu` can come to its end without a `yield`"),
+        "{why}"
+    );
+}

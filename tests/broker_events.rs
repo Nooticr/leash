@@ -611,6 +611,29 @@ fn what_does_not_fit_a_broker_is_refused_by_the_compiler() {
     refused(&with(to, ""), "`send order_placed` names no topic");
 }
 
+/// What goes out is what the runs say: a signal that only what is heard says
+/// would never go, and that is refused.
+#[test]
+fn what_was_heard_is_not_sent_on_by_itself() {
+    let more = r#"
+events office {
+  url: OFFICE_URL
+  source: "https://office.example"
+  send parcel_moved as "moved" to "office"
+}
+"#;
+    refused(
+        &format!("{SHOP}{more}"),
+        "`parcel_moved` would never be sent: what goes out is what a run says with `emit`, and this signal is said by `events shop, hear \"parcels/#\"` alone",
+    );
+    let pass = SHOP.replace(
+        "workflow place(order",
+        "workflow correct(p: Parcel) -> Text {\n  emit parcel_moved(p)\n  return p.number\n}\n\nworkflow place(order",
+    );
+    assert_ne!(pass, SHOP);
+    Program::parse(&format!("{pass}{more}")).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
 #[test]
 fn a_block_is_held_to_what_it_says() {
     let with = |a: &str, b: &str| {
@@ -648,6 +671,249 @@ fn a_block_is_held_to_what_it_says() {
     refused(&back, "would be told twice");
 }
 
+// ---- a service that speaks over a WebSocket ----
+
+const FEED: &str = r#"
+use roles { desk, feed }
+type Price { of: Text  is: Number }
+signal priced: Price
+signal wanted: Price
+events market {
+  url: FEED_URL
+  key: FEED_KEY
+  source: "https://desk.example"
+  subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""
+  hear "/prices?of=eur" as feed {
+    on any p: Price where p.is / 10 > 0.1 emit priced(Price { of: p.of, is: p.is / 10 })
+  }
+  send wanted to "/orders"
+}
+workflow follow(p: Price) -> Text {
+  on signal priced as feed
+  return "{p.of} {p.is}"
+}
+workflow want(p: Price) -> Text {
+  access { run: [desk] }
+  emit wanted(p)
+  return "asked"
+}
+"#;
+
+type Asked = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Speaks as such a service does, by the hand of this test: every connection
+/// is greeted, `/prices` waits to be asked and says two prices, one of them
+/// in three frames, then goes; `/orders` keeps what it is sent.
+fn market() -> (u16, Asked) {
+    fn read(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+        let mut head = [0u8; 2];
+        s.read_exact(&mut head).ok()?;
+        assert_eq!(head[1] & 0x80, 0x80, "a client masks what it says");
+        let mut n = (head[1] & 0x7f) as usize;
+        if n == 126 {
+            let mut b = [0u8; 2];
+            s.read_exact(&mut b).ok()?;
+            n = u16::from_be_bytes(b) as usize;
+        }
+        let mut mask = [0u8; 4];
+        s.read_exact(&mut mask).ok()?;
+        let mut body = vec![0u8; n];
+        s.read_exact(&mut body).ok()?;
+        (body.iter_mut().enumerate()).for_each(|(i, b)| *b ^= mask[i % 4]);
+        Some((head[0] & 15, body))
+    }
+    fn say(s: &mut TcpStream, first: u8, body: &[u8]) -> Option<()> {
+        s.write_all(&[&[first, body.len() as u8], body].concat())
+            .ok()
+    }
+    fn speak(mut s: TcpStream, kept: Asked) -> Option<()> {
+        let (mut head, mut b) = (vec![], [0u8; 1]);
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut b).ok()?;
+            head.push(b[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        let of = |name: &str| {
+            let line = head
+                .lines()
+                .find(|l| l.to_lowercase().starts_with(&format!("{name}:")));
+            line.map_or("", |l| l.split_once(':').unwrap().1.trim())
+        };
+        let path = head.split(' ').nth(1).unwrap().to_string();
+        let word = of("authorization");
+        kept.lock().unwrap().push((path.clone(), word.to_string()));
+        if word != "Bearer feed-word" {
+            s.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n")
+                .ok()?;
+            return None;
+        }
+        let accept = leash::endpoint::accept_key(of("sec-websocket-key"));
+        let hello = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+        s.write_all(hello.as_bytes()).ok()?;
+        while let Some((kind, body)) = read(&mut s) {
+            match kind {
+                9 => say(&mut s, 0x8a, &body)?,
+                1 | 2 if path.starts_with("/v1/prices") => {
+                    let mut k = kept.lock().unwrap();
+                    k.push(("asked".into(), String::from_utf8(body).unwrap()));
+                    let times = k.iter().filter(|(p, _)| p == "asked").count();
+                    drop(k);
+                    say(&mut s, 0x01, br#"{"of": "eur", "#)?;
+                    say(&mut s, 0x89, b"still there?")?;
+                    say(&mut s, 0x00, br#""is": "#)?;
+                    say(&mut s, 0x80, format!("{times}5.5}}").as_bytes())?;
+                    say(&mut s, 0x82, br#"{"of": "low", "is": 0.5}"#)?;
+                    if times == 1 {
+                        std::thread::sleep(Duration::from_millis(200));
+                        return say(&mut s, 0x88, b"\x03\xe9going");
+                    }
+                }
+                1 | 2 => {
+                    let said = String::from_utf8(body).unwrap();
+                    kept.lock().unwrap().push(("sent".into(), said));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let asked = Asked::default();
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || speak(s, kept));
+        }
+    });
+    (port, asked)
+}
+
+#[test]
+fn a_program_hears_a_websocket_and_sends_to_one() {
+    let (port, asked) = market();
+    let d = folder("market", FEED);
+    let url = format!("ws://127.0.0.1:{port}/v1");
+    let vars = [("FEED_URL", url.as_str()), ("FEED_KEY", "feed-word")];
+    let held = serve(&d, &vars);
+    // The first connection ends, and the next is told again what it wants.
+    until(&d, "both prices", || followed(&d).len() == 2);
+    drop(held);
+    assert_eq!(followed(&d), ["eur 1.55", "eur 2.55"]);
+    let of = |what: &str| -> Vec<String> {
+        let all = asked.lock().unwrap();
+        let its = all.iter().filter(|(p, _)| p == what);
+        its.map(|(_, b)| b.clone()).collect()
+    };
+    assert_eq!(of("/v1/prices?of=eur"), ["Bearer feed-word"; 2]);
+    assert_eq!(of("asked"), [r#"{"op": "subscribe", "to": ["eur"]}"#; 2]);
+    let said = log(&d);
+    assert!(said.contains("a WebSocket keeps nothing"), "{said}");
+    assert!(said.contains("going (1001); it is tried again"), "{said}");
+    let args = [
+        "run",
+        ".",
+        "--workflow",
+        "want",
+        "--as",
+        "desk",
+        "--runs",
+        "runs",
+        "--input",
+        r#"{"p": {"of": "usd", "is": 1.1}}"#,
+    ];
+    let (code, said) = leash(&d, &args, &vars);
+    assert_eq!(code, 0, "{said}");
+    let sent = of("sent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let e: Value = serde_json::from_str(&sent[0]).unwrap();
+    assert_eq!(e["type"], "wanted");
+    assert_eq!(e["data"], json!({"of": "usd", "is": 1.1}));
+    // The wrong key.
+    let d = folder("market-shut", FEED);
+    let _held = serve(&d, &[("FEED_URL", &url), ("FEED_KEY", "other-word")]);
+    until(&d, "it is told", || {
+        log(&d).contains("does not let this program in")
+    });
+    assert!(!log(&d).contains("other-word"));
+}
+
+#[test]
+fn a_websocket_is_held_to_what_it_can_do() {
+    let with = |a: &str, b: &str| {
+        assert!(FEED.contains(a), "{a}");
+        FEED.replace("url: FEED_URL", "url: \"wss://m.example\"")
+            .replace(a, b)
+    };
+    let p = Program::parse(&with("source:", "header: \"X-Key\"\n  source:"));
+    p.unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    refused(&with("source:", "group: \"d\"  source:"), "keeps none");
+    refused(
+        &with("source:", "form: headers  source:"),
+        "a message of a WebSocket has none",
+    );
+    refused(&with("\"/orders\"", "\"orders\""), "a path of its address");
+    refused(
+        &with(
+            "r\"\"\"{\"op\": \"subscribe\", \"to\": [\"eur\"]}\"\"\"",
+            "\"{op}\"",
+        ),
+        "`subscribe` is said as it stands",
+    );
+    let other = FEED.replace("url: FEED_URL", "url: \"mqtt://m.example\"");
+    refused(&other, "`subscribe` is of a WebSocket");
+}
+
+/// What stands in a block is worked out by the types of its values: a
+/// division of numbers, a method of the program, one of a `Json`.
+#[test]
+fn what_a_block_works_out_has_its_type() {
+    let src = r#"
+use roles { bridge }
+type R { x: Number  j: Json }
+fn halved(n: Number) -> Number { n / 2 }
+impl R { fn small(self) -> Number { self.x / 4 } }
+signal a: R
+signal b: Number
+events shop {
+  url: "mqtt5://127.0.0.1:1"
+  source: "https://x.example"
+  form: headers
+  send a r to "t/{(r.x / 10).to_text}/{r.small()}" headers { "h": (r.x / 10), "i": r.j.at("k")?.to_text }
+  hear "u" as bridge {
+    on "one" r: R where r.x / 10 > 0.5 emit b(r.x / 10) { subject: "{r.x / 10}" }
+    on "two" r: R where r.j.at("k") != none emit b(r.small())
+    on any r: R emit b(halved(r.x)) { attributes: { n: "{r.x / 8}" } }
+  }
+}
+webhook "/m" from token "x-key" key K as bridge {
+  event: "x-event"
+  on "reading" r: R where r.x / 10 > 1.0 emit b(r.small()) { id: "{r.x / 10}" }
+}
+workflow w(m: Number) -> Text { on signal b as bridge  return "{m}" }
+test "one" {
+  run w from events shop "u" "one" { x: 25.5, j: {} }
+  expect result == "2.55"
+}
+test "two" {
+  run w from events shop "u" "two" { x: 25.5, j: { k: 1 } }
+  expect result == "6.375"
+}
+test "any" {
+  run w from events shop "u" "three" { x: 25.5, j: {} }
+  expect result == "12.75"
+}
+test "a webhook" {
+  run w from webhook "/m" "reading" { x: 25.5, j: {} }
+  expect result == "6.375"
+}
+"#;
+    for (name, why) in played(src) {
+        assert_eq!(why, "", "{name}");
+    }
+}
+
 /// What strangers write at a broker does not reach what acts.
 #[test]
 fn what_a_broker_brings_is_untrusted() {
@@ -658,13 +924,155 @@ fn what_a_broker_brings_is_untrusted() {
     refused(&src, "what `events shop, hear \"parcels/#\"` hears");
 }
 
+/// Hears one parcel from a broker and sends one order, in the form and the
+/// bytes that are said.
+fn through(var: &str, url: &str, places: [&String; 4], n: &str, form: &str, data: &str) {
+    use leash::broker::{self, Address, Out, Who};
+    let [hear, one, send, sent] = places;
+    let var = &format!("{var}{data}");
+    let mut src = SHOP
+        .replace("parcels/#", hear)
+        .replace("orders/{o.id}/placed", send)
+        .replace("source:", &format!("form: {form}\n  source:"));
+    if !data.is_empty() {
+        src = coded(&src, data);
+    }
+    let d = folder(var, &src);
+    if !data.is_empty() {
+        schemas(&d);
+    }
+    let who = |own: &str| Who {
+        own: format!("{n}{own}"),
+        group: None,
+    };
+    let a = Address::read(url, None).unwrap();
+    let _held = serve(&d, &[("BROKER_URL", url)]);
+    std::thread::sleep(Duration::from_secs(4));
+    let mut out = broker::sender(&a, &who("s")).unwrap();
+    let parcel: &[u8] = match data {
+        "avro" => b"\x04P1\x06out",
+        "protobuf" => b"\x0a\x02P1\x12\x03out",
+        _ => br#"{"number": "P1", "state": "out"}"#,
+    };
+    let sort = format!(
+        "application/{}",
+        if data.is_empty() { "json" } else { data }
+    );
+    // (Each time another, for a broker that takes an id once.)
+    let own = format!("e1{n}");
+    let mut e = json!({"specversion": "1.0", "id": own, "source": "dhl",
+                       "type": "com.carrier.parcel", "datacontenttype": sort});
+    let (headers, body) = match form {
+        "whole" => {
+            use base64::Engine as _;
+            let b64 = base64::engine::general_purpose::STANDARD;
+            e["data_base64"] = json!(b64.encode(parcel));
+            let kind = "application/cloudevents+json".to_string();
+            (
+                vec![("content-type".to_string(), kind)],
+                e.to_string().into_bytes(),
+            )
+        }
+        _ => {
+            let all = e.as_object().unwrap().iter();
+            let all = all.filter(|(k, _)| *k != "datacontenttype");
+            let all = all.map(|(k, v)| (format!("ce-{k}"), v.as_str().unwrap().to_string()));
+            let all = all.chain([("content-type".to_string(), sort.clone())]);
+            (all.collect(), parcel.to_vec())
+        }
+    };
+    for id in [&own, &format!("{own}-again")] {
+        let m = Out {
+            to: one,
+            key: None,
+            id,
+            headers: &headers,
+            body: &body,
+        };
+        out.send(&m).unwrap_or_else(|e| panic!("{var}: {e:?}"));
+    }
+    until(&d, var, || !followed(&d).is_empty());
+    if a.kind == broker::Kind::Kafka {
+        // (Which makes a topic when something is first sent to it.)
+        let m = Out {
+            to: sent,
+            key: None,
+            id: "0",
+            headers: &[],
+            body: b"0",
+        };
+        out.send(&m).unwrap_or_else(|e| panic!("{var}: {e:?}"));
+    }
+    let mut ears = broker::hearer(&a, std::slice::from_ref(sent), &who("h")).unwrap();
+    // (Kafka tells a new group where it begins once it is let in; what was
+    // there before is of the last time.)
+    for _ in 0..8 {
+        ears.next(Duration::from_millis(500)).unwrap();
+    }
+    let inputs = r#"{"order":{"id":"A-17","customer":"Ana"}}"#;
+    let args = ["run", ".", "--workflow", "place", "--as", "shop"];
+    let args = [&args[..], &["--runs", "runs", "--input", inputs]].concat();
+    let (code, said) = leash(&d, &args, &[("BROKER_URL", url)]);
+    assert_eq!(code, 0, "{var}: {said}");
+    let end = Instant::now() + Duration::from_secs(20);
+    let m = loop {
+        if let Some(m) = ears.next(Duration::from_millis(500)).unwrap() {
+            break m;
+        }
+        assert!(Instant::now() < end, "{var}: nothing came\n{}", log(&d));
+    };
+    let events = leash::webhook::of_message(&m, None).unwrap();
+    assert_eq!(events[0].name, "com.example.order.placed", "{var}");
+    let bytes = (events[0].raw.as_ref()).map(|r| r.bytes.clone().unwrap());
+    match data {
+        "avro" => assert_eq!(bytes.unwrap(), b"\x08A-17\x06Ana", "{var}"),
+        "protobuf" => assert_eq!(bytes.unwrap(), b"\x0a\x04A-17\x12\x03Ana", "{var}"),
+        _ => assert_eq!(events[0].body, json!({"id": "A-17", "customer": "Ana"})),
+    }
+    assert_eq!(followed(&d).len(), 1, "{var}: {:?}", followed(&d));
+    assert!(!d.join("runs/events/shop.refused.jsonl").exists());
+}
+
+/// The program with types that say how their values go in bytes.
+fn coded(src: &str, data: &str) -> String {
+    let from = |t: &str| match data {
+        "avro" => format!("type {t} from \"shop.avsc#{t}\""),
+        _ => format!("type {t} from \"shop.proto#{t}\""),
+    };
+    let own = [
+        ("type Order { id: Text  customer: Text }", from("Order")),
+        ("type Parcel { number: Text  state: Text }", from("Parcel")),
+        ("  source:", format!("  data: {data}\n  source:")),
+    ];
+    own.iter().fold(src.to_string(), |s, (a, b)| {
+        assert!(s.contains(a), "{a}");
+        s.replacen(a, b, 1)
+    })
+}
+
+fn schemas(d: &Path) {
+    let record = |name: &str, a: &str, b: &str| {
+        json!({"type": "record", "name": name, "namespace": "shop", "fields": [
+            {"name": a, "type": "string"}, {"name": b, "type": "string"}]})
+    };
+    let both = json!([
+        record("Order", "id", "customer"),
+        record("Parcel", "number", "state")
+    ]);
+    std::fs::write(d.join("shop.avsc"), both.to_string()).unwrap();
+    let proto = "syntax = \"proto3\"; package shop;
+        message Order { string id = 1; string customer = 2; }
+        message Parcel { string number = 1; string state = 2; }";
+    std::fs::write(d.join("shop.proto"), proto).unwrap();
+}
+
 /// The same program with each real broker:
 ///
 ///   LEASH_TEST_AMQP=amqp://127.0.0.1 ... cargo test --test broker_events -- --ignored
 #[test]
 #[ignore]
 fn the_same_with_each_real_broker() {
-    use leash::broker::{self, Address, Out, Who};
+    use leash::broker::{self, Address};
     let n = format!(
         "t{}x{}",
         std::process::id(),
@@ -701,72 +1109,73 @@ fn the_same_with_each_real_broker() {
             format!("{n}.orders"),
             format!("{n}.orders"),
         ),
+        (
+            "LEASH_TEST_REDIS",
+            format!("{n}:parcels"),
+            format!("{n}:parcels"),
+            format!("{n}:orders:{{o.id}}"),
+            format!("{n}:orders:A-17"),
+        ),
+        (
+            "LEASH_TEST_MQTT5",
+            format!("{n}/parcels/#"),
+            format!("{n}/parcels/7"),
+            format!("{n}/orders/{{o.id}}"),
+            format!("{n}/orders/A-17"),
+        ),
+        (
+            "LEASH_TEST_ACTIVEMQ",
+            format!("{n}.parcels"),
+            format!("{n}.parcels"),
+            format!("{n}.orders.{{o.id}}"),
+            format!("{n}.orders.A-17"),
+        ),
+        (
+            "LEASH_TEST_SQS",
+            format!("{n}-parcels"),
+            format!("{n}-parcels"),
+            format!("{n}-orders-{{o.id}}"),
+            format!("{n}-orders-A-17"),
+        ),
+        (
+            "LEASH_TEST_PUBSUB",
+            format!("{n}-parcels"),
+            format!("{n}-parcels"),
+            format!("{n}-orders-{{o.id}}"),
+            format!("{n}-orders-A-17"),
+        ),
     ] {
         let Some(url) = of(var) else { continue };
         tried += 1;
-        let form = ["", "form: headers"][(tried > 1) as usize];
-        let src = SHOP
-            .replace("parcels/#", &hear)
-            .replace("orders/{o.id}/placed", &send)
-            .replace("source:", &format!("{form}\n  source:"));
-        let d = folder(var, &src);
-        let who = |own: &str| Who {
-            own: format!("{n}{own}"),
-            group: None,
-        };
-        let a = Address::read(&url, None).unwrap();
-        let _held = serve(&d, &[("BROKER_URL", &url)]);
-        std::thread::sleep(Duration::from_secs(4));
-        let mut out = broker::sender(&a, &who("s")).unwrap();
-        let e = json!({"specversion": "1.0", "id": "e1", "source": "dhl",
-                       "type": "com.carrier.parcel", "data": {"number": "P1", "state": "out"}});
-        let body = e.to_string();
-        let kind = "application/cloudevents+json".to_string();
-        let headers = [("content-type".to_string(), kind)];
-        for id in ["e1", "e1-again"] {
-            let m = Out {
-                to: &one,
-                key: None,
-                id,
-                headers: &headers,
-                body: body.as_bytes(),
-            };
-            out.send(&m).unwrap_or_else(|e| panic!("{var}: {e:?}"));
-        }
-        until(&d, var, || !followed(&d).is_empty());
-        if a.kind == broker::Kind::Kafka {
-            // (Which makes a topic when something is first sent to it.)
-            let m = Out {
-                to: &sent,
-                key: None,
-                id: "0",
-                headers: &[],
-                body: b"0",
-            };
-            out.send(&m).unwrap_or_else(|e| panic!("{var}: {e:?}"));
-        }
-        let mut ears = broker::hearer(&a, std::slice::from_ref(&sent), &who("h")).unwrap();
-        // (Kafka tells a new group where it begins once it is let in.)
-        for _ in 0..8 {
-            ears.next(Duration::from_millis(500)).unwrap();
-        }
-        let inputs = r#"{"order":{"id":"A-17","customer":"Ana"}}"#;
-        let args = ["run", ".", "--workflow", "place", "--as", "shop"];
-        let args = [&args[..], &["--runs", "runs", "--input", inputs]].concat();
-        let (code, said) = leash(&d, &args, &[("BROKER_URL", &url)]);
-        assert_eq!(code, 0, "{var}: {said}");
-        let end = Instant::now() + Duration::from_secs(20);
-        let m = loop {
-            if let Some(m) = ears.next(Duration::from_millis(500)).unwrap() {
-                break m;
+        // Two of them have nothing that nobody made.
+        for place in [&one, &sent] {
+            let a = Address::read(&url, None).unwrap();
+            let host = format!("http://{}", a.hosts[0]);
+            match a.kind {
+                broker::Kind::Sqs => {
+                    ureq::post(&host)
+                        .set("x-amz-target", "AmazonSQS.CreateQueue")
+                        .set("content-type", "application/x-amz-json-1.0")
+                        .set("authorization", "AWS4-HMAC-SHA256 Credential=k/20260101/us-east-1/sqs/aws4_request, SignedHeaders=host, Signature=0")
+                        .send_string(&json!({"QueueName": place}).to_string())
+                        .unwrap();
+                }
+                broker::Kind::PubSub => {
+                    ureq::put(&format!("{host}/v1/projects/{}/topics/{place}", a.path))
+                        .send_string("{}")
+                        .unwrap();
+                }
+                _ => {}
             }
-            assert!(Instant::now() < end, "{var}: nothing came\n{}", log(&d));
-        };
-        let events = leash::webhook::of_message(&m).unwrap();
-        assert_eq!(events[0].name, "com.example.order.placed", "{var}");
-        assert_eq!(events[0].body, json!({"id": "A-17", "customer": "Ana"}));
-        assert_eq!(followed(&d).len(), 1, "{var}: {:?}", followed(&d));
-        assert!(!d.join("runs/events/shop.refused.jsonl").exists());
+        }
+        for (i, data) in ["", "avro", "protobuf"].into_iter().enumerate() {
+            let kind = Address::read(&url, None).unwrap().kind;
+            // MQTT 3 has no headers, and what goes over SQS is text.
+            let whole = kind == broker::Kind::Mqtt || (i > 0 && kind == broker::Kind::Sqs);
+            let form = ["headers", "whole"][whole as usize];
+            let places = [&hear, &one, &send, &sent];
+            through(var, &url, places, &format!("{n}{i}"), form, data);
+        }
     }
     assert!(tried > 0, "no broker is named");
 }

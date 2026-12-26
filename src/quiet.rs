@@ -482,7 +482,7 @@ pub(crate) fn lines(
 }
 
 /// What is said of an answer that is not read to its end.
-const TOO_LONG: &str = "the answer is more than 10 MB, the most a step is given: a tool declared `-> File` keeps it as a file, up to 512 MB";
+pub(crate) const TOO_LONG: &str = "the answer is more than 10 MB, the most a step is given: a tool declared `-> File` keeps it as a file, up to 512 MB";
 
 /// The same with nobody watching.
 pub(crate) fn body_of(resp: ureq::Response) -> std::io::Result<String> {

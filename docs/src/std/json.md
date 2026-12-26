@@ -174,8 +174,8 @@ what it was asked of is, or a value it was given.
 Its functions are those of jq 1.8. These things are different, on purpose:
 
 - It reads its input and what it is given, and nothing else, so that a run played again from
-  its record gives what it gave. There is no `now`, `env`, `input`, `debug` or `halt`: give it the moment,
-  `at: now()`.
+  its record gives what it gave. There is no `now`, `env`, `input`, `debug` or `halt`: give it the moment:
+  `let start = now()`, and then `.jq(r"…", at: start)`.
 - Numbers are the [numbers of the language](numbers.md): `0.1 + 0.2` is `0.3`, `1.0` is written `1`, a whole number has 64 bits and
   any other 15 digits, and there is no `nan` and no `infinite`. One beyond them (`1.5e300`) is passed on as it is, and
   working something out with it fails the step.

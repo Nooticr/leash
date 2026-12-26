@@ -1765,6 +1765,15 @@ pub struct EventsDecl {
     /// `group: "desks"`: what several servers hear a broker under, each
     /// message going to one of them.
     pub group: Option<String>,
+    /// `subscribe: r"..."`: what is said first on a WebSocket that is heard.
+    pub subscribe: Vec<String>,
+    /// `data: avro`: what its values go as, and what a message is read as
+    /// that does not say what it holds. Unsaid, JSON.
+    pub data: Option<crate::coded::Sort>,
+    /// `registry: SCHEMAS_URL`: the schema registry its values are numbered
+    /// by, and the NAME of the variable that holds its address.
+    pub registry: Option<String>,
+    pub registry_var: Option<String>,
     pub sends: Vec<Sends>,
     /// What it hears (`hear "parcels/#" as carrier { ... }`) stands among the
     /// webhooks of the program, each with its `heard`: here, how many.
@@ -3895,6 +3904,9 @@ pub struct Task {
     /// [refund] }`), each with the agents that do: nobody else who does the
     /// task is offered them.
     pub theirs: Vec<(String, Vec<String>)>,
+    /// The task's own that agents bring too: who is only given the floor has
+    /// these, and none of the task's others.
+    pub both: Vec<(String, Vec<String>)>,
     /// Whom the task may be handed to while it is done.
     pub hands: Option<Hands>,
     /// `tools: [refund(customer: order.customer)]`: what the program gives
@@ -5626,6 +5638,8 @@ pub fn yields(steps: &[Step], always: bool) -> bool {
         Step::Return(..) | Step::Fail(..) | Step::Break(_) | Step::Continue(_) => always,
         Step::Go(_) => always,
         Step::Run(r) if r.again => always,
+        // A `match`: what it looks at, and the `if`s it stands for.
+        Step::Seq(list) => yields(list, always),
         s if !s.hands_on() => false,
         // One that is gone on without gave nothing.
         Step::For(f) if always && f.again.as_ref().is_some_and(Again::skips) => false,
@@ -5688,6 +5702,7 @@ pub fn leaves(steps: &[Step]) -> bool {
 pub fn yields_each_round(steps: &[Step]) -> bool {
     steps.iter().any(|s| match s {
         Step::Yield(..) => true,
+        Step::Seq(list) => yields_each_round(list),
         s if !s.hands_on() => false,
         Step::Hold(_) => s.blocks().into_iter().any(yields_each_round),
         s => s.blocks().into_iter().all(yields_each_round),
@@ -7600,6 +7615,9 @@ pub struct File {
     /// Where a type read from a schema is looser than the schema, by the line
     /// that reads it.
     pub looser: Vec<(usize, String)>,
+    /// How the values of a type go as bytes, for each that is read from an
+    /// Avro schema or a `.proto`.
+    pub wires: std::collections::HashMap<String, std::sync::Arc<crate::coded::Wire>>,
     /// For each task (`name@line`), the names its `reads:` lists that are
     /// files or hold some, as the types pass found them: what its model is
     /// shown.

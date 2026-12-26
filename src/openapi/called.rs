@@ -358,7 +358,19 @@ pub fn misfits(f: &File, t: &ApiTool) -> Vec<String> {
         }
         let line = !matches!(place, Goes::Field | Goes::Body) || its.form.is_some() || its.parts;
         if let Err(why) = new(true, line).one(&ty, &doc) {
-            out.push(format!("`{n}`: in the document it {why}"));
+            // Several in one text, as a query may hold them.
+            let joined = (its.about.iter().find(|(x, _)| x == m))
+                .and_then(|(_, says)| says.split_once("Several, with "))
+                .and_then(|(_, by)| by.split_once(" between them"))
+                .map(|(by, _)| by)
+                .filter(|_| matches!(ty.solid(), Type::List(_)) && *doc.solid() == Type::Text);
+            out.push(match joined {
+                Some(by) => format!(
+                    "`{n}`: in the document it is one text, with {by} between the values: write it `{n}: Text`, and give it `{n}.join(\"{}\")`",
+                    match by { "spaces" => " ", "commas" => ",", _ => "|" }
+                ),
+                None => format!("`{n}`: in the document it {why}"),
+            });
         }
     }
     if let Some(b) = &t.whole {

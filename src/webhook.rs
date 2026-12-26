@@ -11,6 +11,7 @@
 
 use crate::ast::{File, Heard, Webhook};
 use crate::attributes::About;
+use crate::coded::{Got, Raw, Sort};
 use crate::inbox::Signal;
 use base64::Engine as _;
 use ring::hmac;
@@ -69,6 +70,8 @@ pub struct Event {
     /// The delivery, the same when the service sends it again.
     pub id: Option<String>,
     pub body: Value,
+    /// Its value where that is in no JSON: read by the type of a line.
+    pub raw: Option<Raw>,
     /// What it says of itself beside: what it is about, where it is from.
     pub about: About,
 }
@@ -453,17 +456,19 @@ pub fn events(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Vec<Even
             },
             name,
             body: task,
+            raw: None,
         }]);
     }
     if hook.from != EVENTS {
         return Ok(vec![read(hook, headers, body)?]);
     }
-    let all = crate::cloudevents::read(headers, body)?.into_iter();
+    let all = crate::cloudevents::read(headers, body, None)?.into_iter();
     Ok(all
         .map(|e| Event {
             id: Some(e.whole_id()),
             name: e.kind,
             body: e.data,
+            raw: e.raw,
             about: e.about,
         })
         .collect())
@@ -537,6 +542,7 @@ fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, String>
     Ok(Event {
         id,
         body,
+        raw: None,
         about: About {
             kind: Some(name.clone()).filter(|n| !n.is_empty()),
             ..About::default()
@@ -609,6 +615,8 @@ pub fn outcome<'f>(
     e: &Event,
     now: u64,
 ) -> Result<Outcome<'f>, String> {
+    // What was no line's, by the name it was written under.
+    let mut another = None;
     for l in &hook.lines {
         if !l.names(&e.name) {
             continue;
@@ -624,7 +632,21 @@ pub fn outcome<'f>(
                 crate::expr::type_name(&l.ty)
             ) + &wrapped(file, &l.ty, &e.body)
         };
-        let got = crate::expr::conform_answer(&e.body, &l.ty, file).map_err(at)?;
+        let read;
+        let body = match &e.raw {
+            None => &e.body,
+            Some(raw) => match raw.read(file, &l.ty, &e.body).map_err(at)? {
+                Got::Value(v) => {
+                    read = v;
+                    &read
+                }
+                Got::Another(name) => {
+                    another = another.or(Some(at(format!("it was written as `{name}`"))));
+                    continue;
+                }
+            },
+        };
+        let got = crate::expr::conform_answer(body, &l.ty, file).map_err(at)?;
         // Another service may give the address of a file, never the path of
         // one of this machine's.
         let own = crate::sent::each_file(&got, &l.ty, file, &mut |v, _| match v.as_str() {
@@ -658,7 +680,10 @@ pub fn outcome<'f>(
         }
         return Ok(Outcome::Says(l, Box::new(Told { value, id, about })));
     }
-    Ok(Outcome::Unheard)
+    match another {
+        Some(why) => Err(why),
+        None => Ok(Outcome::Unheard),
+    }
 }
 
 impl Webhook {
@@ -673,7 +698,7 @@ impl Webhook {
 
 /// The names of attributes that a header of a message has, if it can be one:
 /// small letters and digits (`trace-id` is `traceid`).
-fn attribute(name: &str) -> Option<String> {
+pub(crate) fn attribute(name: &str) -> Option<String> {
     let plain = name.to_ascii_lowercase().replace(['-', '_', '.'], "");
     let ok = !plain.is_empty()
         && plain.len() <= 40
@@ -689,8 +714,9 @@ fn attribute(name: &str) -> Option<String> {
 /// its value what is in it: JSON, or a text.
 ///
 /// Where it was sent stands beside it as the attribute `topic`, and its
-/// headers, where they can, by their names.
-pub fn of_message(m: &crate::broker::Came) -> Result<Vec<Event>, String> {
+/// headers, where they can, by their names. `usual`: what a value is in,
+/// where the message does not say.
+pub fn of_message(m: &crate::broker::Came, usual: Option<Sort>) -> Result<Vec<Event>, String> {
     let kind = m.headers.get("content-type").map_or("", String::as_str);
     let of = kind.split(';').next().unwrap_or("").trim();
     let json = serde_json::from_slice::<Value>(&m.body).ok();
@@ -719,7 +745,7 @@ pub fn of_message(m: &crate::broker::Came) -> Result<Vec<Event>, String> {
     }
     beside.insert("topic".into(), m.topic.clone());
     if by_form {
-        let all = crate::cloudevents::read(&m.headers, &m.body)?.into_iter();
+        let all = crate::cloudevents::read(&m.headers, &m.body, usual)?.into_iter();
         return Ok(all
             .map(|e| {
                 let id = Some(e.whole_id());
@@ -734,12 +760,17 @@ pub fn of_message(m: &crate::broker::Came) -> Result<Vec<Event>, String> {
                     id,
                     name: e.kind,
                     body: e.data,
+                    raw: e.raw,
                     about,
                 }
             })
             .collect());
     }
-    let body = match json {
+    // (In Kafka, a message with no value says that what its key names is gone.)
+    let none = m.body.is_empty() && matches!(m.mark, crate::broker::Mark::Place(..));
+    let raw = (crate::cloudevents::in_bytes(kind, &m.body, usual)).filter(|_| !none);
+    let body = match json.or_else(|| crate::cloudevents::numbered(&m.body)) {
+        _ if raw.is_some() => Value::Null,
         Some(v) => v,
         None if m.body.is_empty() => Value::Null,
         None => match std::str::from_utf8(&m.body) {
@@ -751,6 +782,7 @@ pub fn of_message(m: &crate::broker::Came) -> Result<Vec<Event>, String> {
         name: m.topic.clone(),
         id: m.id.clone(),
         body,
+        raw,
         about: About {
             id: m.id.clone(),
             more: beside,
@@ -829,8 +861,26 @@ pub(crate) fn played(
     };
     let id = crate::inbox::fresh_id("call");
     let mut out = vec![];
-    let events = match hook.heard {
-        Some(_) => of_message(&sent_in_test(call, &id, body, now))?,
+    let events = match &hook.heard {
+        Some(h) => {
+            let usual = file.events.iter().find(|d| d.name == h.block);
+            let usual = usual.and_then(|d| d.data);
+            let came = sent_in_test(call, &id, body, now);
+            match &call.body {
+                HookBody::File(_) => of_message(&came, usual)?,
+                // The value a test writes goes into bytes and out of them.
+                HookBody::Said(_) => (of_message(&came, None)?.into_iter())
+                    .map(|e| Event {
+                        raw: usual.map(|sort| Raw {
+                            sort,
+                            bytes: None,
+                            writer: None,
+                        }),
+                        ..e
+                    })
+                    .collect(),
+            }
+        }
         None => tried(hook, &call.event, &id, &body, (now / 1000) as i64)?,
     };
     for e in events {
@@ -1114,14 +1164,14 @@ mod tests {
         };
         // Whoever writes an event may name any attribute in it.
         let body = r#"{"specversion":"1.0","id":"1","source":"/a","type":"t","topic":"parcels/staff","partitionkey":"own","data":{"n":1}}"#;
-        let e = of_message(&came(body, &[("trace-id", "t9")])).unwrap();
+        let e = of_message(&came(body, &[("trace-id", "t9")]), None).unwrap();
         let more = &e[0].about.more;
         assert_eq!(more["topic"], "parcels/7");
         assert_eq!(more["partitionkey"], "own");
         assert_eq!(more["traceid"], "t9");
         assert_eq!((e[0].name.as_str(), &e[0].body), ("t", &json!({"n": 1})));
         // What is no event is one by the name of its topic.
-        let e = of_message(&came("in the van", &[("topic", "parcels/staff")])).unwrap();
+        let e = of_message(&came("in the van", &[("topic", "parcels/staff")]), None).unwrap();
         assert_eq!(e[0].about.more["topic"], "parcels/7");
         assert_eq!(
             (e[0].name.as_str(), &e[0].body),

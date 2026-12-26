@@ -1495,6 +1495,7 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
             _ => serde_json::from_str(text)
                 .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?,
         };
+        let v = whole(v, &ty, f);
         conform(&v, &ty, f).map_err(|e| format!("`{t}.from_json`: {e}"))?;
         return Ok(v);
     }
@@ -1590,7 +1591,8 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 return Err(format!("expected a list, got {}", short(v, 40)));
             };
             for (i, it) in items.iter().enumerate() {
-                conform(it, inner, f).map_err(|m| format!("item {i}: {m}"))?;
+                // (The first is 1, as in `.at(1)`.)
+                conform(it, inner, f).map_err(|m| format!("item {}: {m}", i + 1))?;
             }
             true
         }
@@ -1708,6 +1710,8 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Value::String(_) if matches!(t, Type::Int | Type::Number | Type::Bool) => {
             format!("expected {}, got the text \"{got}\"", type_name(t))
         }
+        // (`1.5` as it was written.)
+        Value::Number(_) => format!("expected {}, got {v}", type_name(t)),
         _ => format!("expected {}, got {got}", type_name(t)),
     })
 }
@@ -1748,7 +1752,7 @@ pub fn misfits(v: &Value, t: &Type, f: &File) -> Vec<String> {
             .flat_map(|(i, x)| {
                 misfits(x, inner, f)
                     .into_iter()
-                    .map(move |e| format!("item {i}: {e}"))
+                    .map(move |e| format!("item {}: {e}", i + 1))
             })
             .collect(),
         (Type::Optional(inner), v) => misfits(v, inner, f),
@@ -1810,7 +1814,7 @@ pub fn read_as(v: &Value, t: &Type, f: &File) -> Option<Value> {
     if conform(v, t, f).is_ok() {
         return None;
     }
-    let now = read_in(v, t, f);
+    let now = read_in(&whole(v.clone(), t, f), t, f);
     conform(&now, t, f).is_ok().then_some(now)
 }
 
@@ -2413,8 +2417,74 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
     };
+    let value = whole(value, ty, f);
     conform(&value, ty, f)?;
     Ok(only_declared(value, ty, f))
+}
+
+/// `2.0` as the whole number it is; `None` for one that is not whole, and for
+/// one that is written without a point. (Past 2^53 a double is no longer the
+/// number that was written.)
+pub fn whole_number(v: &Value) -> Option<Value> {
+    let x = v.as_f64().filter(|_| v.is_f64())?;
+    (x.fract() == 0.0 && x.abs() <= 9007199254740992.0).then(|| Value::from(x as i64))
+}
+
+/// The inputs a run is given, each as `whole` reads it.
+pub fn whole_inputs(w: &crate::ast::Workflow, inputs: &Value, f: &File) -> Value {
+    let mut all = inputs.clone();
+    for p in &w.params {
+        if let Some(v) = all.get_mut(&p.name) {
+            *v = whole(v.take(), &p.ty, f);
+        }
+    }
+    all
+}
+
+/// The value, with `1.0` as the `1` it is wherever the type says `Int`: in
+/// JSON that is how many write a whole number.
+pub fn whole(v: Value, ty: &Type, f: &File) -> Value {
+    fn broken(v: &Value) -> bool {
+        match v {
+            Value::Number(n) => n.is_f64(),
+            Value::Array(all) => all.iter().any(broken),
+            Value::Object(m) => m.values().any(broken),
+            _ => false,
+        }
+    }
+    fn of(v: Value, ty: &Type, f: &File) -> Value {
+        match (ty, v) {
+            (Type::Int, v) => whole_number(&v).unwrap_or(v),
+            (Type::Optional(inner), v) => of(v, inner, f),
+            (Type::List(inner), Value::Array(all)) => {
+                all.into_iter().map(|x| of(x, inner, f)).collect()
+            }
+            (Type::Map(inner), Value::Object(m)) => {
+                let each = m.into_iter().map(|(k, x)| (k, of(x, inner, f)));
+                Value::Object(each.collect())
+            }
+            (Type::Named(name), Value::Object(m)) => {
+                let Some(decl) = f.type_decl(name) else {
+                    return Value::Object(m);
+                };
+                let v = Value::Object(m);
+                let shape = f.variant_of(decl, &v).filter(|_| !decl.variants.is_empty());
+                let fields = shape.map_or(&decl.fields, |s| &s.fields);
+                let Value::Object(mut m) = v else { return v };
+                for (field, t) in fields {
+                    if let Some(x) = m.get_mut(field) {
+                        *x = of(x.take(), t, f);
+                    }
+                }
+                Value::Object(m)
+            }
+            (_, v) => v,
+        }
+    }
+    match broken(&v) {
+        true => of(v, ty, f),
+        false => v,
+    }
 }
 
 /// A value of a declared type, with nothing on it the type does not name. A

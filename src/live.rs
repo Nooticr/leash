@@ -129,11 +129,50 @@ pub(crate) struct Reply {
 
 /// An answer whole, for a tool `-> HttpReply`: its status, what it says,
 /// what kind of thing that is and its headers. A key that a service sends
-/// back is masked.
-fn whole_reply(r: ureq::Response) -> Result<Value, String> {
+/// back is masked. One that is no text (a picture, a PDF) is kept under
+/// `out/files/`: its `file` is the path, and its `body` is empty.
+fn whole_reply(
+    r: ureq::Response,
+    tool: &str,
+    root: Option<&std::path::Path>,
+) -> Result<Value, String> {
+    use std::io::Read;
     let head = Head::of(&r);
-    let body = r.into_string().map_err(|e| e.to_string())?;
-    Ok(head.with(&body))
+    let kind = r.header("content-type").unwrap_or("").to_string();
+    let mut bytes = vec![];
+    r.into_reader()
+        .take(MOST_FILE_ANSWER + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if no_text(&bytes, &kind) {
+        if bytes.len() as u64 > MOST_FILE_ANSWER {
+            return Err("answered a file of more than 512 MB".into());
+        }
+        let path = crate::seen::keep(root, tool, &bytes, &kind)?;
+        let mut whole = head.with("");
+        whole["file"] = Value::String(path);
+        return Ok(whole);
+    }
+    if bytes.len() > crate::amount::STEP {
+        return Err(crate::quiet::TOO_LONG.into());
+    }
+    Ok(head.with(&crate::web::decoded(bytes, &kind)))
+}
+
+/// Whether what a service sent is no text: a picture, an archive.
+fn no_text(bytes: &[u8], kind: &str) -> bool {
+    if kind.to_ascii_lowercase().contains("charset") {
+        return false;
+    }
+    let zero = bytes.contains(&0);
+    match std::str::from_utf8(bytes) {
+        Ok(_) => zero,
+        // (A page in an older alphabet is a text.)
+        Err(_) => {
+            zero || crate::seen::is_file_type(kind)
+                || crate::seen::what("", bytes).0 != crate::seen::Kind::Other
+        }
+    }
 }
 
 /// The part of an answer that comes before its body.
@@ -969,7 +1008,8 @@ impl LiveHost {
                             // Not followed, and read: the program takes the
                             // whole reply, or says that this one is fine.
                             if crate::endpoint::gives_reply(tool.output.as_ref()) {
-                                return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
+                                return whole_reply(r, &tool.name, self.file.root.as_deref())
+                                    .map_err(|e| format!("{shown}: {e}"));
                             }
                             let code = r.status();
                             let kind = r.header("content-type").unwrap_or("").to_string();
@@ -998,7 +1038,8 @@ impl LiveHost {
                         self.settled(settlement(&r).as_ref());
                     }
                     if crate::endpoint::gives_reply(tool.output.as_ref()) {
-                        return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
+                        return whole_reply(r, &tool.name, self.file.root.as_deref())
+                            .map_err(|e| format!("{shown}: {e}"));
                     }
                     // A file (a picture, a PDF, a recording...) is kept under
                     // `out/files/`, and its path is the answer.
@@ -1124,7 +1165,8 @@ impl LiveHost {
                 Err(ureq::Error::Status(code @ 400..=499, r))
                     if code != 429 && crate::endpoint::gives_reply(tool.output.as_ref()) =>
                 {
-                    return whole_reply(r).map_err(|e| format!("{shown}: {e}"));
+                    return whole_reply(r, &tool.name, self.file.root.as_deref())
+                        .map_err(|e| format!("{shown}: {e}"));
                 }
                 Err(ureq::Error::Status(code, r)) => {
                     let after = r
