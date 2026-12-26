@@ -102,10 +102,98 @@ pub fn names_of(listed: &[Value]) -> Vec<String> {
     names.map(String::from).collect()
 }
 
+/// The kinds of JSON a schema takes, as far as it says: none where it is
+/// written in a way this does not follow, and then nothing is held to it.
+fn kinds(schema: &Value, whole: &Value, deep: usize) -> Option<Vec<String>> {
+    let of = |v: &Value| {
+        let kind = match v {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(n) if n.is_f64() => "number",
+            Value::Number(_) => "integer",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        kind.to_string()
+    };
+    if let Some(at) = schema["$ref"].as_str() {
+        let to = at.strip_prefix('#').and_then(|p| whole.pointer(p))?;
+        return (deep < 8).then(|| kinds(to, whole, deep + 1)).flatten();
+    }
+    for any in ["anyOf", "oneOf"] {
+        if let Some(each) = schema[any].as_array().filter(|_| deep < 8) {
+            let all: Option<Vec<_>> = (each.iter().map(|s| kinds(s, whole, deep + 1))).collect();
+            return all.map(|k| k.concat());
+        }
+    }
+    match &schema["type"] {
+        Value::String(k) => Some(vec![k.clone()]),
+        Value::Array(ks) => ks.iter().map(|k| k.as_str().map(String::from)).collect(),
+        _ => match schema.get("const") {
+            Some(v) => Some(vec![of(v)]),
+            None => Some(schema["enum"].as_array()?.iter().map(of).collect()),
+        },
+    }
+}
+
+/// Where no value of the one schema is one of the other: what it is called,
+/// what is given there, and what is taken. A number may be a whole one, so
+/// the two are not told apart.
+fn unlike(
+    name: &str,
+    (ours, us): (&Value, &Value),
+    (theirs, them): (&Value, &Value),
+    deep: usize,
+) -> Option<String> {
+    let number = |k: &str| match k {
+        "integer" => "number".to_string(),
+        k => k.to_string(),
+    };
+    let (given, taken) = (kinds(ours, us, 0)?, kinds(theirs, them, 0)?);
+    let same = |k: &String| k != "null" && taken.iter().any(|t| number(t) == number(k));
+    if !given.iter().any(same) {
+        let said = |ks: &[String]| {
+            let ks: Vec<String> = (ks.iter().filter(|k| *k != "null"))
+                .map(|k| match k.as_str() {
+                    "integer" => "a whole number (`integer`)".to_string(),
+                    "number" => "a number".to_string(),
+                    "string" => "a text (`string`)".to_string(),
+                    "boolean" => "a yes or no (`boolean`)".to_string(),
+                    "array" => "a list (`array`)".to_string(),
+                    "object" => "a record (`object`)".to_string(),
+                    k => format!("`{k}`"),
+                })
+                .collect();
+            ks.join(" or ")
+        };
+        return Some(format!(
+            "the program gives it `{name}` as {}, and the server's tool takes {}",
+            said(&given),
+            said(&taken)
+        ));
+    }
+    if deep >= 8 {
+        return None;
+    }
+    if let (true, true) = (ours["items"].is_object(), theirs["items"].is_object()) {
+        let (o, t) = ((&ours["items"], us), (&theirs["items"], them));
+        return unlike(&format!("{name}[]"), o, t, deep + 1);
+    }
+    let (o, t) = (
+        ours["properties"].as_object()?,
+        theirs["properties"].as_object()?,
+    );
+    o.iter().find_map(|(n, s)| {
+        let its = t.get(n)?;
+        unlike(&format!("{name}.{n}"), (s, us), (its, them), deep + 1)
+    })
+}
+
 /// Where a contract and what the server lists do not say the same thing
-/// about a tool's arguments. Types are not compared: the two are written in
-/// different languages, and the engine holds each call to the contract.
-fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
+/// about a tool's arguments: their names, those it needs, and their types
+/// where nothing that is given could be taken.
+fn disagreement(file: &File, contract: &ApiTool, served: &Value) -> Option<String> {
     // `body args`: what it is given is known at the call.
     if contract.whole.is_some() {
         return None;
@@ -121,13 +209,30 @@ fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
         ));
     }
     let required = served["inputSchema"]["required"].as_array();
-    let missing = required
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .find(|r| !contract.inputs.iter().any(|(n, _)| n == r && sent(n)));
-    missing
-        .map(|r| format!("the server's tool needs `{r}`, which the program's `input` leaves out"))
+    let needs = || required.into_iter().flatten().filter_map(Value::as_str);
+    let missing = needs().find(|r| !contract.inputs.iter().any(|(n, _)| n == r && sent(n)));
+    if let Some(r) = missing {
+        return Some(format!(
+            "the server's tool needs `{r}`, which the program's `input` leaves out"
+        ));
+    }
+    let open = |n: &str| {
+        (contract.optional.iter().any(|o| o == n)) && !contract.defaults.iter().any(|(d, _)| d == n)
+    };
+    if let Some(r) = needs().find(|r| open(r)) {
+        return Some(format!(
+            "the server's tool needs `{r}`, which a call of the program may leave out"
+        ));
+    }
+    let all = &served["inputSchema"];
+    contract.inputs.iter().find_map(|(n, ty)| {
+        // How a file goes is the engine's to say.
+        if !sent(n) || crate::sent::holds_a_file(ty, file) {
+            return None;
+        }
+        let ours = crate::expr::schema(ty, file);
+        unlike(n, (&ours, &ours), (&all["properties"][n], all), 0)
+    })
 }
 
 /// One MCP tool the program lets in, as found on its server.
@@ -246,7 +351,7 @@ fn look_by(
                 full,
                 sha: fingerprint(tool),
                 description: tool["description"].as_str().unwrap_or("").to_string(),
-                problem: contract.and_then(|c| disagreement(c, tool)),
+                problem: contract.and_then(|c| disagreement(file, c, tool)),
                 locked,
             });
         }

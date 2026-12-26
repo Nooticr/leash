@@ -873,9 +873,11 @@ pub struct Whose<'a> {
 /// the run's workflow says of the rest (`access { offered: … taken: … }`),
 /// by whether somebody has it in hand: that this person sees it, that they
 /// do not, or nothing, and then it is shown where nobody in particular looks.
+/// `is`: whether a name alone is one of this role's people.
 pub fn asked(
     journal: &str,
     whose: &Whose,
+    is: &dyn Fn(&str) -> bool,
     seen: &dyn Fn(&str, &Value, bool) -> Option<bool>,
 ) -> Vec<Value> {
     let Ok(j) = Journal::existing(journal) else {
@@ -907,7 +909,7 @@ pub fn asked(
         // A name alone is looked for as each role that is asked.
         let as_roles = match whose.role {
             Some(r) => vec![r],
-            None => roles.clone(),
+            None => roles.iter().copied().filter(|r| is(r)).collect(),
         };
         // Put to a second role because nobody answered in time: they see it
         // in whoever's hands it is, and may give it back to all.

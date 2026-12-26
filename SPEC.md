@@ -4398,8 +4398,16 @@ its name, description and arguments as its server lists them, with the
 description in words for whoever reads the file's history. Writing it is a
 person's yes: `lock` prints what each server says so that it is read first,
 and writes nothing if a tool is missing from its server or if a contract and
-the server disagree on the arguments (one the server does not take, or one it
-needs and the contract leaves out).
+the server disagree on the arguments: one the server does not take, one it
+needs and the contract leaves out, or one of a type it takes nothing of (`limit: Int`
+where the server lists a `string`; a schema that says no type is held to nothing).
+`leash tools check` compares them too, with a lock or without.
+
+Without a lock, a task whose tool is named in `use` and is no longer listed by its server
+fails before its model is asked, as `capability`: `tools `docs`: its server is not able to
+give `weather`: it lists no tool of that name`. A server that gives no list fails it too, with the kind of
+what went wrong. The next attempt asks for the list again, so `on fail capability, transient, unavailable
+{ retry 3 backoff 1s }` waits for a server that is being put in place.
 
 A program with a lock asks each server again before a run begins or is picked
 up, and what an agent is then told of a tool is that very answer: the server
@@ -10066,6 +10074,7 @@ add fixes f "found" due in 2d else emit late(f) then emit mended(f)
   `customer.name`): of what a question shows, or of the item. `workflow`, `run`, `step`, `queue`, `state` (`offered`, `taken`, `suspended`), `where` and
   `limit` keep a part of it. `where` is a condition over these fields (`cents > 1000 && store == "north"`): comparisons, `&&`, `||`, `!`, and of the methods `contains`, `starts_with`, `ends_with`, `lower` and `len`.
   Work without the field is left out by `where`, and stands last in a `sort`; a field that nothing on the list has is refused. So is a word that is none of these.
+  In a program that names its staff, `who` is one of them, in a role they have; anyone else is refused.
 - *The next one.* `leash next` and `POST /worklist/next` take the same words, and put the first that nobody has in the hands of who asks. Two who ask at once get two. With `begin` they have begun it.
 - *And then?* An answer, or the closing of an item, may ask for the next piece with `then`: `alike` (the same step, or the same queue), `case` (what the same run asks them next: the server waits for the run, ten seconds at most) or
   `any`. It is taken and begun for whoever answered, and the reply has it (`next`, or `null`).
@@ -12530,12 +12539,26 @@ eval "the desk sorts each message right" {
   list, or one JSON value a line); `cases [ ... ]` writes them in place.
   Each is `case` where the eval reads it: in what the run is given, in what
   a person answers, and in the scores.
+  A folder (`cases from "runs"`) holds the cases that were played already:
+  each run of the eval's workflow in it that ended done, the oldest first,
+  as `case.inputs` (what it was given), `case.result` (what it gave) and
+  `case.run` (its id).
 - **`answer`**: a run that asks a person is answered as the eval says, and
   goes on. A question's lines are given in order, the last again once they
   are used; a question no line answers fails the run.
-- **`score`**: a condition read on `case` and `result`, the value the run
-  returned. A run that did not end done holds no score. `at least N%` is
-  the share of runs it must hold on.
+- **`score`**: read on `case` and `result`, the value the run returned. It
+  is a yes or no, or a number. A run that did not end done holds no score.
+  For a yes or no, `at least N%` is the share of runs it must hold on. For
+  a number, `at least N` is what it must come to on average, and `at most N`
+  what it may; a run that has no number keeps such a bar from being met.
+- **`run graded(answer: result, want: case.want) -> close`**: another
+  workflow of the program, played on each run that ended done, with what is
+  known of the run and what an earlier one of these said. What it returns has
+  that name in the lines below. It runs as the eval's role, or as its own
+  (`run graded(...) as judge -> close`). Its journal is kept beside the
+  run's (`case1-run1.close.jsonl`), and what it costs is told apart
+  (`measured` in the report). Where it fails, or waits, the scores that read
+  its answer have none for that run, and say why.
 
 `leash eval <program>` plays every eval (`--eval NAME` one of them),
 `--times N` in place of what each says, `--parallel N` runs side by side.
@@ -12553,8 +12576,10 @@ report as JSON. Played on Claude Haiku 5.5, the eval above held both scores
 on its 24 runs and cost 0.0034 dollar.
 
 The compiler holds an eval to what exists: its workflow and the workflow's
-inputs, its role, the questions it answers, scores it names once, and
-expressions that read `case` (and `result`, in a score) and nothing else.
+inputs, its role, the questions it answers, scores it names once, functions
+that are there, a score that is a yes or no or a number with the bar that
+goes with it, and expressions that read `case` (and, in a score, `result`
+and what a `run ... -> name` said) and nothing else.
 
 #### One eval, several models: `against`
 
@@ -14380,7 +14405,7 @@ it came from is not touched, and is not forked while a process plays it.
 - It is for who may fork and may cancel. A run that has ended, or that was replaced already, is refused, and which run goes on in its place is said.
 - It is one move. Where the machine stops in the middle, the same command goes on with it, under the same id.
 - `not_undone` in the answer, and lines of the command, name the steps after the point whose `undo` failed, or that acted and have none (called a tool that acts, wrote a
-  shared note or a memory, added to a queue, said a signal) with no `undo` below them in the same steps. An `undo` alone answers for the step above it only.
+  shared note or a memory, added to a queue, said a signal) with no `undo` below them in the same steps. An `undo` alone answers for the step above it only, and an `undo { … }` for a note, a memory or a queue where it names it.
 
 Over HTTP, `GET /runs/{id}/history` lists the points, and `POST /runs/{id}/fork`
 `{"before": "joke", "set": {"topic": "chickens"}, "as": "owner"}`, or `{"failed": true, "as": "owner"}`, writes the

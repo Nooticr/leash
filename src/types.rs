@@ -1131,9 +1131,48 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             EvalCases::List(e) => Some(e),
             EvalCases::File(_) => None,
         };
-        let scores = ev.scores.iter().map(|s| &s.cond);
-        for e in given.chain(answers).chain(listed).chain(scores) {
+        for e in given.chain(answers).chain(listed) {
             t.expr(e, &scopes, &mut vec![], ev.line);
+        }
+        let mut scopes = scopes;
+        for m in &ev.measures {
+            let w = f.workflow(&m.workflow);
+            for (name, e) in &m.args {
+                let its = w.and_then(|w| w.params.iter().find(|p| &p.name == name));
+                if let Some(p) = its {
+                    t.mix_for(e, &p.ty);
+                }
+                let got = t.expr(e, &scopes, &mut vec![], m.line);
+                if let Some(p) = its {
+                    let what = format!("eval \"{}\": `{}({name}: ...)`", ev.name, m.workflow);
+                    t.fits(&got, &p.ty, m.line, &what);
+                }
+            }
+            scopes[0].insert(m.name.clone(), w.map(|w| w.out_type.clone()));
+        }
+        for sc in &ev.scores {
+            let got = t.expr(&sc.cond, &scopes, &mut vec![], sc.line);
+            let Some(got) = got.filter(|g| *plain(g) != Type::Json) else {
+                continue;
+            };
+            let its = format!("eval \"{}\": score \"{}\"", ev.name, sc.name);
+            let written = sc.bar.map(|b| (b.share, b.written()));
+            let bar = written.as_ref().map(|(share, b)| (*share, b));
+            let why = match (plain(&got), bar) {
+                (Type::Bool, Some((false, b))) => format!(
+                    "is a yes or no, which holds on a share of the runs: write `{b}%` for `{b}`"
+                ),
+                (Type::Bool, _) => continue,
+                _ if numeric(&got) => match bar {
+                    Some((true, b)) => format!(
+                        "is a number, held to what it comes to on average: write `at least 0.8` for `{b}`, or make it a yes or no (`{} >= 0.8 {b}`)",
+                        sc.src
+                    ),
+                    _ => continue,
+                },
+                _ => format!("is {}: a score is a yes or no, or a number", article(&got)),
+            };
+            t.err(sc.line, format!("{its} {why}"));
         }
     }
     t.tests = false;

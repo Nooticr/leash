@@ -7892,6 +7892,7 @@ impl<'s> Parser<'s> {
             cases: EvalCases::List(Expr::List(vec![])),
             times: 1,
             answers: vec![],
+            measures: vec![],
             scores: vec![],
             made_of: None,
             cases_input: None,
@@ -7910,11 +7911,31 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             let l = self.line();
             if self.eat_kw("run") {
-                ev.workflow = self.ident()?;
-                ev.args = self.named_args()?;
-                if self.eat_kw("as") {
-                    ev.role = self.ident()?;
+                let workflow = self.ident()?;
+                let args = self.named_args()?;
+                let role = match self.eat_kw("as") {
+                    true => Some(self.ident()?),
+                    false => None,
+                };
+                // `run closeness(answer: result) -> close`: said of each run.
+                if self.eat_sym("->") {
+                    ev.measures.push(Measure {
+                        name: self.ident()?,
+                        workflow,
+                        args,
+                        role,
+                        line: l,
+                    });
+                    continue;
                 }
+                if !ev.workflow.is_empty() {
+                    return Err(format!(
+                        "line {l}: an eval plays one workflow, `{}`: one that says something of each run gives it a name, `run {workflow}(...) -> said`, which the scores read",
+                        ev.workflow
+                    ));
+                }
+                (ev.workflow, ev.args) = (workflow, args);
+                ev.role = role.unwrap_or_default();
             } else if self.eat_kw("against") {
                 // `against brain: [care, qwen35]`: the input `brain` takes
                 // each agent in turn.
@@ -7963,32 +7984,41 @@ impl<'s> Parser<'s> {
                 let name = self.string()?;
                 self.expect_sym(":")?;
                 let (cond, src) = self.expr_src()?;
-                let at_least = if self.is_kw("at")
-                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "least")
-                {
+                let side = |s: &Self| match s.peek_n(1) {
+                    Tok::Ident(w) if s.is_kw("at") && w == "least" => Some(false),
+                    Tok::Ident(w) if s.is_kw("at") && w == "most" => Some(true),
+                    _ => None,
+                };
+                let mut bar = None;
+                if let Some(most) = side(self) {
                     self.bump();
                     self.bump();
+                    let less = self.eat_sym("-");
                     let n = match self.bump() {
                         Tok::Int(n) => Some(n as f64),
                         Tok::Dec(d) => d.parse::<f64>().ok(),
                         _ => None,
                     };
-                    match (n, self.eat_sym("%")) {
-                        (Some(n), true) if (0.0..=100.0).contains(&n) => Some(n),
-                        _ => {
-                            return Err(format!(
-                                "line {l}: `at least` takes a share: `at least 90%`"
-                            ))
+                    let n = n.map(|n| if less { -n } else { n });
+                    let share = self.eat_sym("%");
+                    bar = match n {
+                        Some(n) if !share || (0.0..=100.0).contains(&n) => {
+                            Some(Bar { most, share, n })
                         }
-                    }
-                } else {
-                    None
-                };
+                        _ => {
+                            let side = if most { "most" } else { "least" };
+                            return Err(format!(
+                                "line {l}: `at {side}` takes the share of the runs a score holds on, `at {side} 90%`, or what one that is a number comes to on average, `at {side} 0.8`"
+                            ));
+                        }
+                    };
+                }
                 ev.scores.push(Score {
                     name,
                     cond,
                     src,
-                    at_least,
+                    bar,
+                    line: l,
                 });
             } else {
                 return self

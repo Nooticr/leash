@@ -15,6 +15,9 @@ struct World {
     /// The tool the model calls first; then it hands in its answer.
     calls: &'static str,
     down: bool,
+    /// So many of the next lists are not given, or lack this one.
+    no_list: u32,
+    without: (u32, &'static str),
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -78,7 +81,18 @@ fn answer(world: &Shared, path: &str, body: &Value) -> (u16, String) {
         "initialize" => {
             json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "n", "version": "1"}})
         }
+        "tools/list" if w.no_list > 0 => {
+            w.no_list -= 1;
+            return (404, "no".into());
+        }
         "tools/list" => {
+            let lacks = std::mem::take(&mut w.without);
+            if lacks.0 > 0 {
+                w.without = (lacks.0 - 1, lacks.1);
+                w.tools.retain(|(n, _)| *n != lacks.1);
+            } else if !lacks.1.is_empty() {
+                w.tools.push((lacks.1, "Is there again."));
+            }
             let one = |(name, says): &(&str, &str)| json!({"name": name, "description": says, "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}}}});
             json!({"tools": w.tools.iter().map(one).collect::<Vec<_>>()})
         }
@@ -483,6 +497,93 @@ fn what_is_said_of_all_of_them_and_of_one() {
     assert!(warned("reads: [search]").contains("write `once: all` in tools `notion`"));
     assert_eq!(warned("once: all"), "");
     assert_eq!(warned("reads: all"), "");
+}
+
+/// A tool that is named, and that its server no longer lists, is offered to
+/// nobody as if it were there: the task fails, and may be tried again.
+#[test]
+fn a_named_tool_is_asked_for_until_its_server_lists_it() {
+    let named = |base: &str, on: &str| {
+        accepted(
+            &program(base, "", "")
+                .replace("use: all", "use: [search, make]")
+                .replace(
+                    "on fail { notify",
+                    &format!("on fail {on} {{ retry 1 backoff 10ms }}  on fail {{ notify"),
+                ),
+        )
+    };
+    let failed = |o: Outcome| match o {
+        Outcome::Failed(why) => why,
+        other => panic!("{other:?}"),
+    };
+    let (base, w) = world("search", &[("search", "Searches."), ("mak", "Makes.")]);
+    let why = failed(run(
+        &named(&base, "transient"),
+        "main",
+        &scratch("gone.jsonl"),
+    ));
+    assert!(
+        why.contains("lists no tool of that name (did you mean `mak`?)"),
+        "{why}"
+    );
+    assert!(told(&w).is_empty(), "no model is asked");
+    // Nor where the server gives no list.
+    w.lock().unwrap().no_list = 9;
+    let why = failed(run(
+        &named(&base, "transient"),
+        "main",
+        &scratch("none.jsonl"),
+    ));
+    assert!(why.contains("did not say which tools it has"), "{why}");
+    assert!(told(&w).is_empty(), "no model is asked");
+    // Tried again, it is asked again.
+    for (name, no_list, without) in [("back", 0, (1, "make")), ("late", 1, (0, ""))] {
+        let (base, w) = world("search", &[("search", "Searches."), ("make", "Makes.")]);
+        w.lock().unwrap().no_list = no_list;
+        w.lock().unwrap().without = without;
+        let o = run(&named(&base, "capability"), "main", &scratch(name));
+        assert!(matches!(o, Outcome::Done(_)), "{name}: {o:?}");
+        assert_eq!(told(&w)[0][..2], ["search", "make"], "{name}");
+    }
+}
+
+/// What the program says a tool takes is held to what its server lists.
+#[test]
+fn a_contract_is_held_to_the_types_its_server_lists() {
+    let shaped = |takes: &str, all: &str| {
+        let (base, _) = world("search", NOTION);
+        let src = program(&base, "", "").replace(
+            "use: all",
+            &format!("tool search({takes}) -> Text \"Looks a thing up.\""),
+        );
+        let d = scratch("typed");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(format!("{d}/main.leash"), format!("{all}\n{src}")).unwrap();
+        leash::tools_lock::lock(&Program::load(&d).unwrap())
+    };
+    for (takes, all, why) in [
+        ("title: Text", "", ""),
+        ("title: Url", "", ""),
+        ("title: Json", "", ""),
+        ("title: K", "type K = \"a\" | \"b\"", ""),
+        (
+            "title: Int",
+            "",
+            "the program gives it `title` as a whole number (`integer`), and the server's tool takes a text (`string`)",
+        ),
+        (
+            "title: List<Text>",
+            "",
+            "the program gives it `title` as a list (`array`), and the server's tool takes a text (`string`)",
+        ),
+        ("name: Text", "", "gives it `name`, which the server's tool does not take"),
+    ] {
+        match shaped(takes, all) {
+            Ok(_) => assert_eq!(why, "", "{takes}"),
+            Err(said) => assert!(!why.is_empty() && said.contains(why), "{takes}: {said}"),
+        }
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! with the agents written in; an eval measures how often the models get it
 //! right, and what that costs.
 
-use crate::ast::{EvalCases, EvalDecl};
+use crate::ast::{EvalCases, EvalDecl, Expr, Score};
 use crate::runtime::Outcome;
 use crate::Program;
 use serde_json::{json, Map, Value};
@@ -40,11 +40,42 @@ pub(crate) struct Played {
     pub state: String,
     pub reason: String,
     pub result: Value,
-    /// Each score, held or not, and why not when it could not be read.
-    pub scores: Vec<(bool, String)>,
+    /// What each score came to.
+    pub scores: Vec<Mark>,
     pub cost: Value,
+    /// What the workflows that say something of the run said, each by its
+    /// name, and what that cost, apart from what the run did.
+    pub said: Map<String, Value>,
+    pub measured: Value,
     pub seconds: f64,
     pub journal: String,
+}
+
+impl Played {
+    /// What it cost to play it and to say how good it was.
+    pub(crate) fn spent(&self) -> Value {
+        sum([&self.cost, &self.measured].into_iter())
+    }
+}
+
+/// What one score came to on one run.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Mark {
+    /// It holds, or, a number, reaches what it must come to.
+    pub held: bool,
+    /// What it comes to, where it is a number.
+    pub n: Option<f64>,
+    /// Why it could not be read, or came short.
+    pub why: String,
+}
+
+impl Mark {
+    fn missed(why: impl Into<String>) -> Mark {
+        Mark {
+            why: why.into(),
+            ..Mark::default()
+        }
+    }
 }
 
 /// The cases of an eval, from the file it names or as written.
@@ -56,6 +87,9 @@ pub(crate) fn cases(p: &Program, ev: &EvalDecl) -> Result<Vec<Value>, String> {
         },
         EvalCases::File(path) => {
             let full = p.root.join(path);
+            if full.is_dir() {
+                return recorded(&full, ev);
+            }
             let text = std::fs::read_to_string(&full)
                 .map_err(|e| format!("cases from \"{path}\": {e}"))?;
             // A JSON list, or one JSON value a line.
@@ -72,6 +106,34 @@ pub(crate) fn cases(p: &Program, ev: &EvalDecl) -> Result<Vec<Value>, String> {
                 .collect()
         }
     }
+}
+
+/// The cases a folder of runs holds: each run of the eval's workflow that
+/// ended done, with what it was given and what it gave, the oldest first.
+fn recorded(dir: &Path, ev: &EvalDecl) -> Result<Vec<Value>, String> {
+    let mut found = vec![];
+    for path in crate::whatif::journals(&dir.to_string_lossy()) {
+        let Ok(j) = crate::journal::Journal::existing(&path.to_string_lossy()) else {
+            continue;
+        };
+        let Some(first) = j.events.first().filter(|e| e["kind"] == "run.started") else {
+            continue;
+        };
+        let ended = j.events.iter().rev().find(|e| e["kind"] == "run.done");
+        let Some(ended) = ended.filter(|_| first["data"]["workflow"] == *ev.workflow) else {
+            continue;
+        };
+        found.push((
+            first["ts"].clone(),
+            json!({
+                "run": first["data"]["id"],
+                "inputs": first["data"]["inputs"],
+                "result": ended["data"]["output"],
+            }),
+        ));
+    }
+    found.sort_by_key(|f| f.0.as_u64());
+    Ok(found.into_iter().map(|(_, c)| c).collect())
 }
 
 fn with(names: &[(&str, &Value)]) -> Value {
@@ -187,12 +249,107 @@ fn play(
 }
 
 /// What a score says of one run that ended done.
-fn score(p: &Program, cond: &crate::ast::Expr, case: &Value, result: &Value) -> (bool, String) {
-    match crate::testing::eval_in(&p.file, cond, &with(&[("case", case), ("result", result)])) {
-        Ok(Value::Bool(b)) => (b, String::new()),
-        Ok(v) => (false, format!("is {v}, not true or false")),
-        Err(m) => (false, m),
+fn score(p: &Program, sc: &Score, scope: &Value) -> Mark {
+    let v = match crate::testing::eval_in(&p.file, &sc.cond, scope) {
+        Ok(v) => v,
+        Err(m) => return Mark::missed(m),
+    };
+    let share = sc.bar.map(|b| b.share);
+    match (&v, v.as_f64()) {
+        (Value::Bool(_), _) if share == Some(false) => {
+            Mark::missed(format!("is {v}, and the score's bar is a number"))
+        }
+        (Value::Bool(b), _) => Mark {
+            held: *b,
+            ..Mark::default()
+        },
+        (_, Some(_)) if share == Some(true) => Mark::missed(format!(
+            "is {v}, and the score's bar is a share of the runs"
+        )),
+        (_, Some(n)) => Mark {
+            held: sc.bar.is_none_or(|b| b.met(n)),
+            n: Some(n),
+            why: v.to_string(),
+        },
+        _ => Mark::missed(format!(
+            "is {}, neither true or false nor a number",
+            crate::expr::one_line(&v.to_string())
+        )),
     }
+}
+
+/// What the eval says of one run that ended done: each workflow that reads
+/// it, in order, then each score. One that fails leaves the scores that read
+/// its answer without theirs.
+fn weigh(
+    p: &Program,
+    ev: &EvalDecl,
+    shared: &crate::Shared,
+    case: &Value,
+    result: &Value,
+    journal: &Path,
+) -> (Vec<Mark>, Map<String, Value>, Value) {
+    let mut scope = with(&[("case", case), ("result", result)]);
+    let mut said = Map::new();
+    let mut not_said: Vec<(&str, String)> = vec![];
+    let mut costs = vec![];
+    // What stands on an answer that is not there cannot be read either.
+    let lacking = |e: &Expr, not_said: &[(&str, String)]| {
+        let mut names = vec![];
+        crate::expr::reads(e, &mut vec![], &mut names);
+        let it = not_said.iter().find(|(n, _)| names.iter().any(|r| r == n));
+        it.map(|(_, why)| why.clone())
+    };
+    for m in &ev.measures {
+        let mut inputs = Map::new();
+        let mut why = m.args.iter().find_map(|(_, e)| lacking(e, &not_said));
+        for (name, e) in &m.args {
+            if why.is_some() {
+                break;
+            }
+            match crate::testing::eval_in(&p.file, e, &scope) {
+                Ok(v) => drop(inputs.insert(name.clone(), v)),
+                Err(e) => why = Some(format!("the input `{name}` of `{}`: {e}", m.workflow)),
+            }
+        }
+        if why.is_none() {
+            let own = journal.with_extension(format!("{}.jsonl", m.name));
+            let path = own.to_string_lossy().to_string();
+            let _ = std::fs::remove_file(&own);
+            let role = m.role.as_ref().unwrap_or(&ev.role);
+            let ran = crate::Engine::live_sharing(p, shared)
+                .keep_version(false)
+                .kept_results(false)
+                .journal(&path)
+                .run(Some(&m.workflow), &Value::Object(inputs), &json!({}), role);
+            if let Ok(s) = crate::status(&path) {
+                costs.push(s["cost"].clone());
+            }
+            why = match ran.map(|r| r.outcome) {
+                Ok(Outcome::Done(v)) => {
+                    scope[&m.name] = v.clone();
+                    said.insert(m.name.clone(), v);
+                    None
+                }
+                Ok(Outcome::Failed(e)) | Err(e) => Some(e),
+                Ok(Outcome::Waiting) => Some("it waits, and nobody answers it".to_string()),
+                Ok(Outcome::Cancelled(who)) => Some(who.told()),
+            }
+            .map(|e| format!("`{}` said nothing of it: {e}", m.workflow));
+        }
+        if let Some(why) = why {
+            not_said.push((&m.name, why));
+        }
+    }
+    let marks = ev
+        .scores
+        .iter()
+        .map(|s| match lacking(&s.cond, &not_said) {
+            Some(why) => Mark::missed(why),
+            None => score(p, s, &scope),
+        })
+        .collect();
+    (marks, said, sum(costs.iter()))
 }
 
 /// The agents an eval is played by: those its `against` names (or the
@@ -267,17 +424,12 @@ pub(crate) fn side_by_side(
                     Outcome::Waiting => ("waiting", String::new(), Value::Null),
                     Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
                 };
-                let scores = ev
-                    .scores
-                    .iter()
-                    .map(|s| {
-                        if state == "done" {
-                            score(p, &s.cond, case, &result)
-                        } else {
-                            (false, format!("the run ended {state}"))
-                        }
-                    })
-                    .collect();
+                let (scores, said, measured) = if state == "done" {
+                    weigh(p, ev, shared, case, &result, &journal)
+                } else {
+                    let none = Mark::missed(format!("the run ended {state}"));
+                    (vec![none; ev.scores.len()], Map::new(), Value::Null)
+                };
                 let played = Played {
                     agent: 0,
                     case: c,
@@ -287,11 +439,13 @@ pub(crate) fn side_by_side(
                     result,
                     scores,
                     cost,
+                    said,
+                    measured,
                     seconds,
                     journal: journal.to_string_lossy().to_string(),
                 };
                 if opts.progress {
-                    let held = played.scores.iter().filter(|(b, _)| *b).count();
+                    let held = played.scores.iter().filter(|m| m.held).count();
                     eprintln!(
                         "  {}case {} run {}: {}, {held}/{} scores held, {:.0} s",
                         who.map(|(_, n)| format!("{n}, ")).unwrap_or_default(),
@@ -316,7 +470,13 @@ pub(crate) fn side_by_side(
 pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> {
     let cases = cases(p, ev)?;
     if cases.is_empty() {
-        return Err(format!("eval \"{}\": no cases", ev.name));
+        return Err(match &ev.cases {
+            EvalCases::File(path) if p.root.join(path).is_dir() => format!(
+                "eval \"{}\": no cases: no run of `{}` in \"{path}\" has ended done",
+                ev.name, ev.workflow
+            ),
+            _ => format!("eval \"{}\": no cases", ev.name),
+        });
     }
     let players = players(p, ev, opts)?;
     let times = opts.times.unwrap_or(ev.times).max(1);
@@ -392,13 +552,14 @@ pub(crate) fn micros_of(s: &str) -> i64 {
     whole.parse::<i64>().unwrap_or(0) * 1_000_000 + frac.parse::<i64>().unwrap_or(0)
 }
 
-/// Sums what the runs cost, money by currency.
-fn total(runs: &[Played]) -> Value {
-    let field = |k: &str| -> u64 { runs.iter().map(|r| r.cost[k].as_u64().unwrap_or(0)).sum() };
+/// Sums what runs cost, money by currency.
+fn sum<'a>(costs: impl Iterator<Item = &'a Value>) -> Value {
+    let costs: Vec<&Value> = costs.collect();
+    let field = |k: &str| -> u64 { costs.iter().map(|c| c[k].as_u64().unwrap_or(0)).sum() };
     let mut money: Map<String, Value> = Map::new();
     let mut micros: std::collections::BTreeMap<String, i64> = Default::default();
-    for r in runs {
-        if let Some(m) = r.cost["money"].as_object() {
+    for c in &costs {
+        if let Some(m) = c["money"].as_object() {
             for (cur, v) in m {
                 *micros.entry(cur.clone()).or_default() += v.as_str().map_or(0, micros_of);
             }
@@ -456,7 +617,35 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let held = runs.iter().filter(|r| r.scores[i].0).count();
+            let marks: Vec<&Mark> = runs.iter().map(|r| &r.scores[i]).collect();
+            let held = marks.iter().filter(|m| m.held).count();
+            let numbers: Vec<f64> = marks.iter().filter_map(|m| m.n).collect();
+            let bar = |of: &str, most: bool| {
+                let b = s
+                    .bar
+                    .filter(|b| b.most == most && b.share == (of == "share"));
+                b.map(|b| b.n)
+            };
+            if !numbers.is_empty() || s.bar.is_some_and(|b| !b.share) {
+                // What a run without a number would have come to is not
+                // known: it keeps the bar from being met.
+                let least = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+                let most = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
+                let all = numbers.len() == n;
+                return json!({
+                    "name": s.name,
+                    "condition": s.src,
+                    "mean": rounded(mean),
+                    "lowest": rounded(least),
+                    "highest": rounded(most),
+                    "numbers": numbers.len(),
+                    "of": n,
+                    "at_least": bar("mean", false),
+                    "at_most": bar("mean", true),
+                    "met": s.bar.is_none_or(|b| all && b.met(mean)),
+                });
+            }
             let share = 100.0 * held as f64 / n as f64;
             json!({
                 "name": s.name,
@@ -464,14 +653,16 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
                 "held": held,
                 "of": n,
                 "share": (share * 10.0).round() / 10.0,
-                "at_least": s.at_least,
-                "met": s.at_least.is_none_or(|a| share + 1e-9 >= a),
+                "at_least": bar("share", false),
+                "at_most": bar("share", true),
+                "met": s.bar.is_none_or(|b| b.met(share)),
             })
         })
         .collect();
     let seconds: f64 = runs.iter().map(|r| r.seconds).sum();
-    let cost = total(runs);
-    json!({
+    let cost = sum(runs.iter().map(|r| &r.cost));
+    let measured = sum(runs.iter().map(|r| &r.measured));
+    let mut report = json!({
         "eval": ev.name,
         "workflow": ev.workflow,
         "cases": runs.iter().map(|r| r.case).max().map_or(0, |m| m + 1),
@@ -489,20 +680,36 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
             "state": r.state,
             "reason": r.reason,
             "result": r.result,
-            "missed": ev.scores.iter().zip(&r.scores).filter(|(_, (b, _))| !b)
-                .map(|(s, (_, why))| json!({"score": s.name, "why": why})).collect::<Vec<_>>(),
+            "scores": ev.scores.iter().zip(&r.scores)
+                .map(|(s, m)| (s.name.clone(), m.n.map_or(json!(m.held), |n| json!(n))))
+                .collect::<Map<_, _>>(),
+            "missed": ev.scores.iter().zip(&r.scores).filter(|(_, m)| !m.held)
+                .map(|(s, m)| json!({"score": s.name, "why": m.why})).collect::<Vec<_>>(),
             "cost": r.cost,
             "seconds": (r.seconds * 10.0).round() / 10.0,
             "journal": r.journal,
         })).collect::<Vec<_>>(),
-    })
+    });
+    // Not there for an eval that plays nothing else.
+    if !ev.measures.is_empty() {
+        report["measured"] = measured;
+        for (i, r) in runs.iter().enumerate() {
+            report["played"][i]["said"] = json!(r.said);
+        }
+    }
+    report
+}
+
+/// A mean as it is shown: to four places, and none where there is no number.
+fn rounded(n: f64) -> Value {
+    json!(n.is_finite().then(|| (n * 10_000.0).round() / 10_000.0))
 }
 
 /// Which agent to take, from what an `against` found: of those that hold
 /// every `at least`, the cheapest (the fastest, where no price tells them
 /// apart). Said only when the eval says what good enough is.
 fn choose(ev: &EvalDecl, agents: &[Value]) -> Value {
-    if ev.scores.iter().all(|s| s.at_least.is_none()) {
+    if ev.scores.iter().all(|s| s.bar.is_none()) {
         return json!({
             "agent": null,
             "why": "no score has an `at least`, so nothing says what is good enough; add one to have the cheapest agent that holds it named",
@@ -625,6 +832,25 @@ fn cost_text(c: &Value) -> String {
     )
 }
 
+/// What a score came to over the runs: "7/8  87.5%", or, a number, its
+/// mean and how far it goes: "0.81 on average, 0.4 to 1".
+fn came_to(s: &Value) -> String {
+    if !s["share"].is_null() {
+        return format!("{}/{}  {}%", s["held"], s["of"], s["share"]);
+    }
+    if s["numbers"] == 0 {
+        return format!("no number on any of the {} run(s)", s["of"]);
+    }
+    let some = match s["numbers"] == s["of"] {
+        true => String::new(),
+        false => format!(", on {} of {} runs", s["numbers"], s["of"]),
+    };
+    format!(
+        "{} on average, {} to {}{some}",
+        s["mean"], s["lowest"], s["highest"]
+    )
+}
+
 /// The report as a person reads it.
 pub fn text(r: &Value) -> String {
     if r["agents"].is_array() {
@@ -652,20 +878,24 @@ pub fn text(r: &Value) -> String {
         "ended done", r["done"], runs
     ));
     for s in r["scores"].as_array().into_iter().flatten() {
-        let bar = match s["at_least"].as_f64() {
-            Some(a) if s["met"] == true => format!("  (at least {a}%: met)"),
-            Some(a) => format!("  (at least {a}%: NOT MET)"),
-            None => String::new(),
-        };
+        let of = if s["share"].is_null() { "" } else { "%" };
+        let side = [("at_least", "at least"), ("at_most", "at most")];
+        let bar = side.iter().find_map(|(k, w)| Some((w, s[k].as_f64()?)));
+        let met = if s["met"] == true { "met" } else { "NOT MET" };
+        let bar = bar.map_or(String::new(), |(w, n)| format!("  ({w} {n}{of}: {met})"));
         out.push_str(&format!(
-            "  {:width$}  {}/{}  {}%{bar}\n",
+            "  {:width$}  {}{bar}\n",
             s["name"].as_str().unwrap_or(""),
-            s["held"],
-            s["of"],
-            s["share"]
+            came_to(s)
         ));
     }
     out.push_str(&format!("  cost: {}\n", cost_text(&r["cost"])));
+    if r["measured"].is_object() {
+        out.push_str(&format!(
+            "  what says how good they are: {}\n",
+            cost_text(&r["measured"])
+        ));
+    }
     let in_model = match speed(&r["cost"]) {
         Some(s) => format!(
             ", the models {} a run of it ({s} in all)",
@@ -742,7 +972,11 @@ fn compared(r: &Value) -> String {
                 .map(|a| {
                     let s = &a["scores"][i];
                     let flag = if s["met"] == true { "" } else { " !" };
-                    format!("{}/{} {}%{flag}", s["held"], s["of"], s["share"])
+                    match s["share"].is_null() {
+                        true if s["numbers"] == s["of"] => format!("{}{flag}", s["mean"]),
+                        true => format!("{} ({}/{}){flag}", s["mean"], s["numbers"], s["of"]),
+                        false => format!("{}/{} {}%{flag}", s["held"], s["of"], s["share"]),
+                    }
                 })
                 .collect(),
         ));

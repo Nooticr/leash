@@ -444,6 +444,9 @@ impl Host for Guard<'_> {
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         self.inner.tool_spec(full)
     }
+    fn not_listed(&mut self, full: &str) -> Option<String> {
+        self.inner.not_listed(full)
+    }
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
         *self.said = None;
         if let Some(src) = self.blocked.get(full) {
@@ -10010,6 +10013,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 },
                 _ => {
                     let mut spec = self.described_by_host(&full);
+                    if let Some(why) = self.host.not_listed(&full) {
+                        let f = Failure::of_tool(&full, &why, &[]);
+                        return Err(Fault::Kinded(f, 0));
+                    }
                     spec.name = short.clone();
                     spec
                 }

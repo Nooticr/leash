@@ -39,6 +39,7 @@ What stopped the others, and what else a program may meet:
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
+- *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
 - *In a loop.* `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
 - *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
@@ -2120,7 +2121,18 @@ before: no check, value or instruction is left out.
 - *A slip in a JSON Schema* is said. A type there is not (`"type": "objekt"`) is refused at `leash check`, and `leash analyze` tells of what holds nothing: `"minimum": "3"`, draft 3's `"required": true`, a `$schema` that is not known. `{"const": null}` takes
   `null`.
 - *A person who is the only other one in a talk* (`speakers: [customer] up to 10 timeout 1d`) can be given the floor: `hand_over` was offered only where an agent was among the `speakers`. A leader that names two in one turn is told who of them was not asked.
+- *A score of an `eval`* is held at `leash check` to what it can be*: one that calls a function there is not, or is a text, was played and paid for on every case, then listed among the misses, with the exit status of an eval that went well.
+- *The worklist of a program that names its staff* is of one of them, in a role they have: `--as manager --who ana` listed a manager's questions for a clerk, and `--who anna` answered with an empty list. Both are refused.
+- *A tool that its server no longer lists*, named in `use`, was offered to the agent with no words and no inputs, and failed when it was called. The task now fails before its model is asked, as `capability`, and the next attempt asks for the list again. A server that gives no list is met the same way.*
+- *What a program says an MCP tool takes* is compared with its server's list by type too, not by name alone, in `leash tools lock` and in `leash tools check`, which now does it without a lock as well.*
+- *A run gone on with from an earlier step* names every note, memory and queue it could not put right: one was passed over where an `undo { … }` for something else stood below it.
+- *A task that a person leads, in a test*, is told apart from another workflow's task of the same name that an agent leads: `task panel hands over to …` was refused for the one the test does not play.
 - *Messages.* `return try { … }`, `return ask owner …`, `yield call look(…)` and their like are answered with the form to write: what a step gives has a name first.
+
+**How good an answer is, as a number, and as a judge sees it.** A `score` of an `eval` may be a number: `score "short": result.words at most 20` says what it comes to on average, how far it goes, and which runs are past it.
+A second `run` in an eval plays another workflow on each run that ended done, and the scores read what it says: `run graded(answer: result, want: case.want) -> close`, `score "close": close at least 0.8`. So a model may judge, or three of them, or one
+three times, put together as the program likes; what that costs is told apart from what the runs cost. A judge that fails leaves the run without its number, and the bar unmet. `cases from "runs"`, a folder, plays again what was played already:
+`case.inputs`, and `case.result` to hold the new answer against.
 
 ## 2.8.0 (2026-12-22)
 

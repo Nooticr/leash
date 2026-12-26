@@ -1173,6 +1173,87 @@ fn a_run_that_has_ended_is_not_gone_on_in_the_place_of() {
     assert!(o.status.success(), "{}", said(&o));
 }
 
+/// An `undo { … }` below a note answers for it only where it names it: what
+/// else was kept above it stands, and is said.
+#[test]
+fn a_note_that_no_undo_names_is_said_to_stand() {
+    let program = r#"
+use roles { owner }
+notes books { sold: Int = 0  plain: Int = 0  seen: Int = 0 }
+type Guest { id: Text, at: Text }
+memory guests: Guest by id
+queue jobs: Guest by id
+
+workflow order(id: Text) -> Text {
+  one per id
+  ask owner -> address: Text { label: "Where to?" }
+  note books.plain += 1
+  note books.sold += 1
+  remember guests(id) { at: address }
+  undo { note books.sold -= 1  forget guests(id) }
+  note books.seen += 1
+  undo
+  add jobs { id: id, at: address }
+  ask owner -> fine: Bool { label: "All well?" }
+  return address
+}
+"#;
+    let d = folder("redo-note", program);
+    let begun = [
+        "run",
+        ".",
+        "--input",
+        r#"{"id":"o1"}"#,
+        "--as",
+        "owner",
+        "--runs",
+        "runs",
+        "--journal",
+        "runs/a.jsonl",
+    ];
+    let o = leash(&d, &begun);
+    assert_ne!(o.status.code(), Some(1), "{}", said(&o));
+    let id = asked(&d, "runs/a.jsonl");
+    let o = leash(
+        &d,
+        &[
+            "answer",
+            "runs/a.jsonl",
+            &id,
+            "provide",
+            "--as",
+            "owner",
+            "--value",
+            "Paris",
+        ],
+    );
+    assert!(o.status.success(), "{}", said(&o));
+    let o = leash(&d, &begun);
+    assert_ne!(o.status.code(), Some(1), "{}", said(&o));
+    let o = leash(
+        &d,
+        &[
+            "fork",
+            ".",
+            "runs/a.jsonl",
+            "--to",
+            "runs/b.jsonl",
+            "--before",
+            "address",
+            "--instead",
+            "yes",
+        ],
+    );
+    let words = said(&o);
+    assert_ne!(o.status.code(), Some(1), "{words}");
+    let stand: Vec<&str> = (words.lines())
+        .filter(|l| l.contains("no `undo` stands after it"))
+        .collect();
+    assert_eq!(stand.len(), 2, "{words}");
+    assert!(stand[0].contains("wrote `books.plain`"), "{words}");
+    assert!(stand[1].contains("added to `jobs`"), "{words}");
+}
+
 #[test]
 fn a_server_redoes_a_step_in_the_place_of_the_old_run() {
     let d = folder("redo-served", ORDER);

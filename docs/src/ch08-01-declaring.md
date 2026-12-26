@@ -1867,6 +1867,16 @@ gained since stops nothing: it is left out until it is locked. `leash tools chec
 anything has changed. An `api` and a `resource` have no entry: they are the
 program's own words.
 
+Both commands also compare what the program says a tool takes with what its server lists, and name an input
+the server does not take, one it needs, or one of another type:
+
+```text
+docs.search   the program gives it `limit` as a whole number (`integer`), and the server's tool takes a text (`string`)
+```
+
+A tool named in `use` that its server no longer lists is offered to no agent: the task fails, as
+`capability`, before a model is asked. The next attempt asks the server for its list again.
+
 `tools verified only` in the policy goes further: every tool needs a
 contract with `describe` and `output`, a test that calls it, and, on an MCP
 server, a lock entry, or the program is refused.

@@ -7714,8 +7714,12 @@ pub struct EvalDecl {
     pub times: u32,
     /// What a person answers, as in a test (`answer review with approve`).
     pub answers: Vec<(String, String, Option<Expr>)>,
+    /// `run closeness(answer: result, want: case.want) -> close`: a workflow of
+    /// the program that says something of each run that ended done, which the
+    /// scores read.
+    pub measures: Vec<Measure>,
     /// Each score: its name, the condition read on `case` and `result`, its
-    /// source, and the share of runs it must hold on, if the eval sets one.
+    /// source, and what it must come to, if the eval sets that.
     pub scores: Vec<Score>,
     /// `eval "on Haiku" = desk(care)`: this eval is a template played with
     /// these values. Settled when the files of a program are put together,
@@ -7790,13 +7794,49 @@ pub enum EvalCases {
     List(Expr),
 }
 
+/// A workflow played on what a run gave, and the name its answer has.
+#[derive(Debug, Clone)]
+pub struct Measure {
+    pub name: String,
+    pub workflow: String,
+    pub args: Vec<(String, Expr)>,
+    /// Whom it is run as, where that is not whom the eval's runs are.
+    pub role: Option<String>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Score {
     pub name: String,
     pub cond: Expr,
     pub src: String,
-    /// `at least 90%`: below that, `leash eval` says so and exits with 1.
-    pub at_least: Option<f64>,
+    /// `at least 90%`: short of that, `leash eval` says so and exits with 1.
+    pub bar: Option<Bar>,
+    pub line: usize,
+}
+
+/// What a score must come to: `at least 90%`, the share of the runs it holds
+/// on; `at least 0.8`, what it comes to on average, where it is a number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bar {
+    pub most: bool,
+    pub share: bool,
+    pub n: f64,
+}
+
+impl Bar {
+    pub fn met(&self, by: f64) -> bool {
+        match self.most {
+            true => by <= self.n + 1e-9,
+            false => by + 1e-9 >= self.n,
+        }
+    }
+
+    /// As it is written.
+    pub fn written(&self) -> String {
+        let (side, of) = (["least", "most"][usize::from(self.most)], ["", "%"]);
+        format!("at {side} {}{}", self.n, of[usize::from(self.share)])
+    }
 }
 
 /// How many types may stand for one another in a row.

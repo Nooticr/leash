@@ -2353,6 +2353,11 @@ fn expand_evals(file: &mut ast::File) -> Vec<String> {
                 e.substitute(&with);
             }
         }
+        for m in &mut made.measures {
+            for (_, e) in &mut m.args {
+                e.substitute(&with);
+            }
+        }
         for sc in &mut made.scores {
             sc.cond.substitute(&with);
         }

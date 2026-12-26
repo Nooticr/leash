@@ -116,7 +116,9 @@ eval "<title>" {
   run <workflow>(<input>: <value>, ...) as <role>
   [times <N>]
   [answer <question> with <choice> [<value>]]
+  [run <workflow>(<input>: <value>, ...) -> <name>]
   score "<name>": <condition> [at least <N>%]
+  score "<name>": <number> [at least <N> | at most <N>]
   ...
 }
 ```
@@ -126,7 +128,8 @@ eval "<title>" {
 - **`cases`** are the data. `cases from "path"` reads a file beside the
   program: a JSON list, or one JSON value a line. `cases [ ... ]` writes
   them in the program. In every other line, `case` is the case being played,
-  so `case.message` and `case.kind` read its fields.
+  so `case.message` and `case.kind` read its fields. A folder of runs is a
+  list of cases too: see [Runs already played as cases](#runs-already-played-as-cases).
 - **`run`** is the run each case begins, as in a test: a workflow, its
   inputs (read from `case`), the role.
 - **`times N`** plays each case N times. A model does not answer the same
@@ -140,7 +143,8 @@ eval "<title>" {
 - **`score "name": condition`** is read on each run that ended `done`.
   `result` is the value the run returned, `case` the case. A run that did
   not end `done` holds no score. `at least N%` is the share of runs the
-  score must hold on.
+  score must hold on. A score may also be a number, and a second `run` may
+  work it out: see [A number, or a judge's opinion](#a-number-or-a-judges-opinion).
 
 The two scores above say different things on purpose. "The right kind"
 asks for exact answers. "A refund is never missed" holds when the message
@@ -148,8 +152,9 @@ was not a refund, or when it was and the model said so: it is the mistake
 that costs the shop a customer, measured on its own.
 
 The compiler holds an eval to what exists: its workflow and that workflow's
-inputs, its role, the questions it answers, score names used once, and
-conditions that read `case` and `result` and nothing else.
+inputs, its role, the questions it answers, score names used once, the
+functions a score calls, and conditions that read `case`, `result` and what
+a second `run` said, and nothing else. A score is a yes or no, or a number.
 
 ## Reading the report
 
@@ -236,6 +241,139 @@ only against a case whose answer you know.
 `held`, `of`, `share`, `at_least`, `met`), `cost`, `seconds_a_run`, and
 `played`, every run with its case, state, result, missed scores, cost and
 journal.
+
+## A number, or a judge's opinion
+
+Some answers are not right or wrong. A reply to a customer can leave a part
+out, or say it in too many words. Two things measure that: a score that is a
+number, and a workflow that reads each run and says what it thinks of it.
+
+*Listing 14-7a: replies read by a judge, three times each (replies/main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent judge from writer {
+  model: "judge-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Mark { points: Int, why: Text }
+
+workflow reply(question: Text) -> Text {
+  agent: writer
+  on fail { retry 1  notify owner "No answer to: {question}"  abort }
+  task answer -> text: Text {
+    goal: "Answer in one sentence: {question}"
+    ensure !text.is_blank
+  }
+  return text
+}
+
+workflow graded(answer: Text untrusted, want: Text) -> Number {
+  agent: judge
+  on fail { retry 1  notify owner "No marks"  abort }
+  let marks = for n in range(1, 3) parallel 3 {
+    task read -> mark: Mark {
+      goal: "From 0 to 10, how much of what is wanted does the answer say? Wanted: {want}. The answer: {answer}"
+      ensure mark.points >= 0 && mark.points <= 10
+    }
+    yield mark.points / 10.0
+  }
+  return marks.average ?? 0
+}
+
+eval "answers say what they should" {
+  cases [
+    { question: "Can I send a candle back?", want: "yes, within 30 days, unused" },
+    { question: "Do you ship to Norway?", want: "yes, in 5 to 8 days, and duty is paid by the buyer" },
+  ]
+  run reply(question: case.question) as owner
+  run graded(answer: result, want: case.want) -> close
+  score "close": close at least 0.8
+  score "never far off": close >= 0.5 at least 100%
+  score "short": result.words at most 20
+}
+```
+
+- **`run graded(...) -> close`** plays a second workflow on each run that
+  ended `done`. It is given what the run gave (`result`) and the case, and
+  what it returns is called `close` in the lines below it. Any workflow of
+  the program will do. This one asks a model three times and takes the
+  average, since a judge does not say the same thing twice either. Several
+  judges are several tasks, and the program puts their marks together as it
+  likes.
+- **`score "close": close at least 0.8`** is a number. Its bar has no `%`: it
+  is what the score must come to on average. `at most` is the other way
+  round.
+- **`score "never far off": close >= 0.5 at least 100%`** reads the same
+  number and makes a yes or no of it. The judge is asked once for both.
+- `answer` is `Text untrusted`: the reply may hold text from outside, and
+  the judge is told to read it as data
+  ([Text from outside](ch08-02-untrusted.md)).
+
+```bash
+leash eval .
+```
+
+```text
+eval "answers say what they should"
+  case 1 run 1: done, 3/3 scores held, 0 s
+  case 2 run 1: done, 2/3 scores held, 0 s
+eval "answers say what they should": 2 case(s), 2 run(s) of `reply`
+  ended done     2/2
+  close          0.7833 on average, 0.6 to 0.9667  (at least 0.8: NOT MET)
+  never far off  2/2  100.0%  (at least 100%: met)
+  short          12.0 on average, 10.0 to 14.0  (at most 20: met)
+  cost: 0.000300 USD in all; 2 model turns, 200 tokens in (0 read back, 0 written to the cache), 20 out
+  what says how good they are: 0.000090 USD in all; 6 model turns, 600 tokens in (0 read back, 0 written to the cache), 60 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.1 s (192.3 tokens/s written) in all)
+missed:
+  case 2 run 1: "close" (0.6)  [.leash/evals/answers-say-what-they-should/case2-run1.jsonl]
+```
+
+The line of a number says its average and how far it goes. A run under the
+bar is listed as missed, with its number, even where the average is good
+enough. What the judge cost has a line of its own, so that `cost` stays what
+the workflow costs.
+
+The judge's own run is kept beside the run it read:
+`case2-run1.close.jsonl` holds each mark and why. In the JSON report, each
+run in `played` has `scores` (what each came to) and `said` (what each second
+workflow returned).
+
+A judge that fails leaves its run without a number, and then the bar is not
+met: the average of the others would hide it. To say what stands for a mark
+that never came, let its task be skipped: `task read -> mark: Mark? { ...
+on fail { retry 1  skip } }`, then `mark?.points ?? 0`. To allow for some
+failures, make it a yes or no: `close >= 0.8 at least 95%`.
+
+## Runs already played as cases
+
+The best cases are the ones real people sent. `cases from` a folder reads the
+runs in it:
+
+```leash,fragment
+eval "as before" {
+  cases from "runs"
+  run sort_one(message: case.inputs.message) as support
+  score "the same": result == case.result at least 95%
+}
+```
+
+Each run of the eval's own workflow that ended `done` is a case, the oldest
+first. `case.inputs` is what it was given, `case.result` what it gave, and
+`case.run` its id. This eval says how often a changed prompt, or another
+model, gives what the program gives today. The runs in the folder are read
+and never touched.
 
 ## Several models side by side: `against`
 

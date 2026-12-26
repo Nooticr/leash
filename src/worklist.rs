@@ -149,6 +149,15 @@ pub fn waiting(
     look: &Look,
 ) -> Result<Vec<Value>, String> {
     let whose = look.whose();
+    // Where the program says who its people are, a name is one of them, and of
+    // that role: what is somebody else's is shown to nobody as theirs.
+    if let Some(who) = &look.who {
+        crate::staff::known(file, look.role.as_deref().unwrap_or(""), who)?;
+    }
+    let is = |role: &str| {
+        let known = |who: &String| crate::staff::known(file, role, who).is_ok();
+        look.who.as_ref().is_none_or(known)
+    };
     let mut all = vec![];
     // `access { offered: [manager]  taken: [manager] }`
     let seen = |workflow: &str, rights: &Value, taken: bool| {
@@ -166,7 +175,7 @@ pub fn waiting(
     };
     if look.queue.is_none() {
         for (id, path) in runs.iter().filter(|(id, path)| look.of_run(id, path)) {
-            for mut q in people::asked(path, &whose, &seen) {
+            for mut q in people::asked(path, &whose, &is, &seen) {
                 q["run"] = json!(id);
                 q["kind"] = json!("question");
                 all.push(q);

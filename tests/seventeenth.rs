@@ -667,6 +667,21 @@ workflow trip(to: Text) -> Text {
     assert_eq!(l["questions"][0]["early"], true, "{l}");
     let m = s.list("as=manager&who=max", 1);
     let ask = m["questions"][0]["ask"].clone();
+    // A clerk is shown no manager's question, and a name on no list nothing.
+    for (whose, why) in [
+        ("as=manager&who=ana", "`ana` is no `manager`, but clerk"),
+        (
+            "as=manager&who=nobody",
+            "nobody called `nobody` is a `manager`",
+        ),
+        ("who=nobody", "is one of the program's people"),
+    ] {
+        let (code, l) = s.ask("GET", &format!("/worklist?{whose}"), None);
+        assert_eq!(code, 400, "{l}");
+        assert!(l["error"].as_str().unwrap().contains(why), "{l}");
+    }
+    let one = s.list("who=max", 1);
+    assert_eq!(n(&one, "questions"), 1, "{one}");
     let yes =
         json!({"ask": ask, "answer": "provide", "value": true, "as": "manager", "who": "max"});
     let (code, r) = s.post(&format!("/runs/{run}/answers"), yes);

@@ -461,11 +461,11 @@ struct Run {
 
 impl Run {
     fn share(&self) -> f64 {
-        let held = self.played.scores.iter().filter(|(b, _)| *b).count();
+        let held = self.played.scores.iter().filter(|m| m.held).count();
         held as f64 / self.played.scores.len().max(1) as f64
     }
     fn right(&self) -> bool {
-        self.played.state == "done" && self.played.scores.iter().all(|(b, _)| *b)
+        self.played.state == "done" && self.played.scores.iter().all(|m| m.held)
     }
     fn refused(&self) -> usize {
         self.asked.iter().map(|a| a.refused.len()).sum()
@@ -915,7 +915,9 @@ fn about(
         for why in a.refused.iter().take(2) {
             s.push_str(&format!("   refused first: {}\n", cut(why, 300)));
         }
-        for (score, (held, why)) in ev.scores.iter().zip(&r.played.scores) {
+        for (score, crate::evaluate::Mark { held, why, .. }) in
+            ev.scores.iter().zip(&r.played.scores)
+        {
             if !held {
                 let known = read_of_case(&score.src, &cases[r.played.case]);
                 s.push_str(&format!(
@@ -1031,7 +1033,7 @@ impl Search<'_> {
                 some,
             );
             for one in played {
-                self.purse.take(&one.cost, true)?;
+                self.purse.take(&one.spent(), true)?;
                 let asked = asked_in(&one.journal, &self.place);
                 runs.push(Run { played: one, asked });
             }

@@ -625,6 +625,11 @@ pub trait Host: Send {
     fn stream_to(&mut self, _sink: Sink) {}
     /// How a tool is described to a model. `full` is `set.tool`.
     fn tool_spec(&mut self, full: &str) -> ToolSpec;
+    /// Why a tool whose words are its server's cannot be offered now: the
+    /// server lists no such tool, or did not say which it has.
+    fn not_listed(&mut self, _full: &str) -> Option<String> {
+        None
+    }
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String>;
     /// A tool called for an agent, with the key that names this very call:
     /// the same step of the same run asking the same thing. A tool that writes

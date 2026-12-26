@@ -5109,6 +5109,9 @@ fn mcp_server_keeping_params() -> (String, std::sync::Arc<std::sync::Mutex<Vec<V
                     json!({"jsonrpc": "2.0", "id": req["id"], "result": {
                         "content": [{"type": "text", "text": "the page text"}], "isError": false}})
                 }
+                "tools/list" => {
+                    json!({"jsonrpc": "2.0", "id": req["id"], "result": {"tools": [{"name": "fetch_page"}]}})
+                }
                 _ => Value::Null,
             };
             let text = if v.is_null() {

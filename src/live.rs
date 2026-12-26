@@ -23,6 +23,9 @@ pub struct LiveHost {
     tools: HashMap<String, Endpoint>,
     handlers: Vec<Endpoint>,
     specs: HashMap<String, Vec<ToolSpec>>,
+    /// The sets whose server was asked for its list just now and did not
+    /// give it, and why: it is asked again at the next task.
+    unlisted: HashMap<String, String>,
     /// What was paid for the call being made, until the engine asks (`paid`).
     payment: std::cell::RefCell<Option<Value>>,
     /// How often the last call was sent, if more than once.
@@ -651,6 +654,7 @@ impl LiveHost {
             session_of: HashMap::new(),
             stands_at: HashMap::new(),
             held_to: Default::default(),
+            unlisted: HashMap::new(),
             person: None,
             // No redirect is followed: a key goes where the program
             // addressed it, and the service that answered does not get to
@@ -5427,13 +5431,48 @@ impl Host for LiveHost {
             if listed.is_err() && self.tools.get(set).is_some_and(|e| e.oauth.is_some()) {
                 return open_spec(full);
             }
-            self.keep(set, &listed.unwrap_or_default());
+            match listed {
+                Ok(listed) => self.keep(set, &listed),
+                // One that gives no list at all is taken at its word.
+                Err(why) if why.to_lowercase().contains("method not found") => {
+                    return open_spec(full);
+                }
+                Err(why) => {
+                    self.unlisted.insert(set.to_string(), why);
+                    return open_spec(full);
+                }
+            }
         }
+        self.unlisted.remove(set);
         self.specs[set]
             .iter()
             .find(|s| s.name == name)
             .cloned()
             .unwrap_or_else(|| open_spec(full))
+    }
+
+    fn not_listed(&mut self, full: &str) -> Option<String> {
+        let (set, name) = full.split_once('.')?;
+        if let Some(why) = self.unlisted.get(set) {
+            return Some(format!(
+                "tools `{set}`: its server did not say which tools it has: {why}"
+            ));
+        }
+        let ep = self.tools.get(set)?;
+        let its =
+            crate::tools_lock::listed_by_server(ep) && ep.contracts.iter().all(|c| c.name != name);
+        let known = self
+            .specs
+            .get(set)
+            .filter(|s| its && !s.iter().any(|s| s.name == name))?;
+        let has: Vec<&str> = known.iter().map(|s| s.name.as_str()).collect();
+        let near = crate::check::near(name, has.into_iter());
+        // Asked again, it may have it.
+        self.specs.remove(set);
+        Some(format!(
+            "tools `{set}`: its server is not able to give `{}`: it lists no tool of that name{near}",
+            ep.remote_name(name)
+        ))
     }
 
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {

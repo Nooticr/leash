@@ -651,6 +651,8 @@ fn each_other(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
         if let EvalCases::List(e) = &mut ev.cases {
             all.push(e);
         }
+        let given = ev.measures.iter_mut().flat_map(|m| &mut m.args);
+        all.extend(given.map(|(_, e)| e));
         all.extend(ev.scores.iter_mut().map(|s| &mut s.cond));
     }
     fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {

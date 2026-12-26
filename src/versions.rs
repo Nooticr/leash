@@ -233,7 +233,10 @@ pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = store.join(format!(".keeping-{}-{stamp}", std::process::id()));
+    // Two that keep theirs at the same moment have a folder each.
+    static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = store.join(format!(".keeping-{}-{stamp}-{nth}", std::process::id()));
     let built = build(program, &root, &tmp);
     let result = match built {
         Ok(()) => match std::fs::rename(&tmp, &dir) {

@@ -831,13 +831,21 @@ impl<'a> Checker<'a> {
             let read = |e: &Expr, allowed: &[&str], line: usize, me: &mut Self| {
                 let mut out = vec![];
                 crate::expr::reads(e, &mut vec![], &mut out);
+                let mut strange = false;
                 for n in out {
                     if !allowed.contains(&n.as_str()) && !globals.contains(&n) && n != "none" {
+                        strange = true;
                         me.err(
                             line,
-                            format!("{what}: `{n}` is not known here (an eval reads `case`, and a score `result` too)"),
+                            format!("{what}: `{n}` is not known here (an eval reads `case`, and a score `result` too, and what a `run ... -> name` says)"),
                         );
                     }
+                }
+                // The functions it calls are there, with what they take.
+                if !strange {
+                    let here = allowed.iter().map(|n| n.to_string());
+                    let scopes = vec![here.chain(globals.iter().cloned()).collect()];
+                    me.names(e, &scopes, &mut vec![], line);
                 }
             };
             for (_, e) in &ev.args {
@@ -851,8 +859,64 @@ impl<'a> Checker<'a> {
             if let EvalCases::List(e) = &ev.cases {
                 read(e, &[], ev.line, self);
             }
+            // What a workflow says of a run has a name, which what stands
+            // below it reads.
+            let mut may = vec!["case", "result"];
+            for m in &ev.measures {
+                let its = format!("{what}: `run {}(...) -> {}`", m.workflow, m.name);
+                if may.contains(&m.name.as_str()) || globals.contains(&m.name) {
+                    self.err(
+                        m.line,
+                        format!(
+                            "{its}: `{}` is taken: give what it says another name",
+                            m.name
+                        ),
+                    );
+                }
+                if let Some(role) = &m.role {
+                    self.role(role, m.line);
+                }
+                match self.f.workflow(&m.workflow) {
+                    None => {
+                        let all = self.f.workflows.iter().map(|w| w.name.as_str());
+                        let hint = near(&m.workflow, all);
+                        self.err(m.line, format!("{its}: no workflow `{}`{hint}", m.workflow));
+                    }
+                    Some(w) => {
+                        if let Some(why) = w.not_startable() {
+                            self.err(m.line, format!("{its}: {why}"));
+                        }
+                        self.inputs_given(w, &m.args, m.line, &its);
+                    }
+                }
+                for (_, e) in &m.args {
+                    read(e, &may, m.line, self);
+                }
+                may.push(&m.name);
+            }
             for sc in &ev.scores {
-                read(&sc.cond, &["case", "result"], ev.line, self);
+                read(&sc.cond, &may, sc.line, self);
+            }
+        }
+    }
+
+    /// What a workflow is begun with holds what it needs, and nothing it does
+    /// not have.
+    fn inputs_given(&mut self, w: &Workflow, args: &[(String, Expr)], line: usize, what: &str) {
+        let names = || w.params.iter().map(|p| p.name.as_str());
+        for (arg, _) in args {
+            if !w.params.iter().any(|p| &p.name == arg) {
+                let hint = near(arg, names());
+                self.err(
+                    line,
+                    format!("{what}: `{}` has no input `{arg}`{hint}", w.name),
+                );
+            }
+        }
+        for p in &w.params {
+            let may_miss = p.default.is_some() || matches!(p.ty, Type::Optional(_));
+            if !may_miss && !args.iter().any(|(n, _)| n == &p.name) {
+                self.err(line, format!("{what}: `{}` needs `{}`", w.name, p.name));
             }
         }
     }
@@ -4723,7 +4787,18 @@ impl<'a> Checker<'a> {
                 let m = of(format!("task `{n}` never goes to another agent: one that may says to whom (`handoffs: [{to}]`)"));
                 return self.err(t.line, m);
             }
-            if let Some(role) = may.iter().find_map(|(_, h)| Some(&h.leader.as_ref()?.0)) {
+            // Another workflow may have a task of this name that a person leads.
+            let led = |h: &Hands| h.leader.as_ref().map(|(role, _)| role.clone());
+            let role = may.iter().find_map(|(_, h)| led(h));
+            let may: Vec<_> = may.into_iter().filter(|(_, h)| led(h).is_none()).collect();
+            let goes = |(t, h): &(&&Task, &Hands)| {
+                let agents = t.by.iter().chain(&h.to);
+                let mut names = agents
+                    .map(|r| &r.name)
+                    .chain(h.people.iter().map(|(r, _)| r));
+                names.any(|n| n == to) || t.by.is_none()
+            };
+            if let Some(role) = role.filter(|_| !may.iter().any(goes)) {
                 let m = of(format!("task `{n}` hands nothing over: a `{role}` says who speaks next, `answer {n} with {to} \"...\" as {role}`"));
                 return self.err(t.line, m);
             }

@@ -804,6 +804,16 @@ workflow debate(q: Text, case: Case) -> Text {
   say "after {work(talk).attempts}"
   return verdict
 }
+agent critic { provider: PROVIDER  model: "m"  can: ["money"] }
+workflow other(q: Text) -> Text {
+  task panel -> verdict: Text {
+    by: chair
+    goal: "Settle this: {q}"
+    speakers: [critic] up to 3
+    ensure verdict.words > 2 else "say it in a sentence"
+  }
+  return verdict
+}
 workflow alone(q: Text) -> Text {
   task alone -> verdict: Text {
     by: chair
@@ -865,6 +875,11 @@ test "is the only other one there is" {
   run alone(q: "side?") as owner
   expect result == "East it is."
   expect said "(employee) Keep them."
+}
+test "of a name with a task that a person leads" {
+  task panel hands over to critic "Dear?" then says "No." then returns "East it is."
+  run other(q: "side?") as owner
+  expect result == "East it is."
 }
 test "is one of those named" {
   task talk hands over to employee "easier to mow?" then returns "East it is."

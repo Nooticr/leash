@@ -46,7 +46,7 @@ fn eval_bare(e: &EvalDecl) -> String {
     let scores: Vec<String> = e
         .scores
         .iter()
-        .map(|s| format!("{} {:?} {:?}", s.name, s.cond, s.at_least))
+        .map(|s| format!("{} {:?} {:?}", s.name, s.cond, s.bar))
         .collect();
     format!(
         "{} {} {:?} {} {:?} {} {:?} {scores:?}",

@@ -1867,12 +1867,18 @@ fn cmd_tools_add_openapi(
 
 fn cmd_tools_check(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(program)?;
-    if program.file.lock.is_none() {
-        println!("no tools.lock: nothing is locked (`leash tools lock` writes it)");
-        return Ok(1);
-    }
     let seen = leash::tools_lock::look(&program.file, &mut asks_for(&program, flags))?;
     let mut bad = 0;
+    // With no lock there is still what the program says of its tools.
+    if program.file.lock.is_none() {
+        println!("no tools.lock: nothing is locked (`leash tools lock` writes it)");
+        for s in &seen {
+            if let Some(why) = &s.problem {
+                println!("{:<28} {why}", s.full);
+            }
+        }
+        return Ok(1);
+    }
     for s in &seen {
         let state = match (&s.problem, &s.locked) {
             (Some(p), _) => {

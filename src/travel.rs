@@ -224,13 +224,37 @@ pub struct Forked {
     pub stands: Vec<String>,
 }
 
+/// The names an `undo { … }` writes, by what it says: those it may put
+/// right. None where it plays a workflow, which may put anything right, or
+/// is not in the program any more.
+fn names_of(file: &File, undo: &Value) -> Option<Vec<String>> {
+    fn find(steps: &[Step], def: u64) -> Option<&crate::ast::Undo> {
+        steps.iter().find_map(|s| match s {
+            Step::Undo(u) if u64::from(u.def) == def => Some(u),
+            Step::Workflow(w) => find(&w.body.steps, def),
+            s => s.blocks().into_iter().find_map(|b| find(b, def)),
+        })
+    }
+    fn plays(steps: &[Step]) -> bool {
+        steps.iter().any(|s| {
+            matches!(s, Step::Run(_) | Step::Workflow(_)) || s.blocks().into_iter().any(plays)
+        })
+    }
+    let def = undo["def"].as_u64()?;
+    let u = (file.workflows.iter()).find_map(|w| find(&w.body.steps, def))?;
+    (!plays(&u.steps)).then(|| u.words.clone())
+}
+
 /// What a run did in the events it leaves behind that nothing puts right: it
-/// acted, and no `undo` stands after it. One `undo` answers for what is
-/// written above it in the same steps.
+/// acted, and no `undo` stands after it. One `undo` answers for the calls
+/// written above it in the same steps, and for what is kept there (a note, a
+/// memory, a queue) where it names it.
 fn stands(file: &File, evs: &[Value], kept: &[Value]) -> Vec<String> {
     let kept: std::collections::HashSet<&str> =
         kept.iter().filter_map(|e| e["k"].as_str()).collect();
     let mut out: Vec<(&str, String)> = vec![];
+    // What is kept, by its name, and where it was written.
+    let mut stores: Vec<(&str, String)> = vec![];
     let left = |e: &&Value| !e["k"].as_str().is_some_and(|k| kept.contains(k));
     for e in evs.iter().filter(left) {
         let (d, addr) = (&e["data"], e["addr"].as_str().unwrap_or(""));
@@ -253,7 +277,16 @@ fn stands(file: &File, evs: &[Value], kept: &[Value]) -> Vec<String> {
                     let rest = a.strip_prefix(steps);
                     rest.is_some_and(|r| steps.is_empty() || r.starts_with(['.', '[']))
                 };
-                out.retain(|(a, _)| !above(a));
+                let names = names_of(file, d);
+                let says = |store: &str| {
+                    let mut parts = store.split('.');
+                    let all = names.as_ref();
+                    all.is_none_or(|names| parts.all(|p| names.iter().any(|n| n == p)))
+                };
+                out.retain(|(a, _)| {
+                    let its = stores.iter().find(|(at, _)| at == a);
+                    !above(a) || its.is_some_and(|(_, store)| !says(store))
+                });
                 continue;
             }
             "note.written" if d["per_run"] != true => format!("wrote `{}`", of("note")),
@@ -267,6 +300,15 @@ fn stands(file: &File, evs: &[Value], kept: &[Value]) -> Vec<String> {
             _ => continue,
         };
         let path = e["path"].as_str().unwrap_or("");
+        for (kind, store) in [
+            ("note.", "note"),
+            ("memory.", "memory"),
+            ("queue.", "queue"),
+        ] {
+            if e["kind"].as_str().unwrap_or("").starts_with(kind) {
+                stores.push((addr, of(store)));
+            }
+        }
         out.push((
             addr,
             format!("{path}: {what}, and no `undo` stands after it"),
