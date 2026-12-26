@@ -6679,10 +6679,11 @@ around <kind>[, <kind>...] [when <condition>] {
 
 **Meaning.** Steps played before and after each step of these kinds. `proceed` is the step itself. In a workflow it is for the steps written there; at the top of the program, for those of every workflow but the ones it runs itself.
 
-- The kinds: `task`, `call`, `run`, `spawn`, `ask`, `wait`, `emit`, `say`, `notify`, `post`, `for`, `repeat`, `try`, `race`, `parallel`, `listen`, `stages`, `follow`, `hold`, and `step` for any.
-- `when` reads `step.kind` and `step.name`, and is worked out as the program is read.
+- The kinds: `task`, `call`, `run`, `spawn`, `ask`, `wait`, `emit`, `say`, `notify`, `post`, `let`, `if`, `match`, `fail`, `for`, `repeat`, `try`, `race`, `parallel`, `listen`, `stages`, `follow`, `hold`, and `step` for any.
+- `when` reads `step.kind`, `step.name` and `step.given`, and in a workflow its inputs. What it says of the kind and the name is worked out as the program is read, and the rest is asked in the run, before the step: `when step.name == "shop.pay" && step.given.amount > 100`.
 - The steps read `step.kind`, `step.name`, `step.given` (its inputs by name; `step.given.at("sku")` reads it as a `Json`, for steps whose inputs differ) and, after `proceed`, `step.output`; in a workflow, its inputs too.
-- They are a `call`, a `run`, a `let`, a `say`, a `notify`, an `emit`, a `post`, a `wait`, an `if`, a `try`, an `ensure`, a `fail`, or a step that keeps something. A task, a question or a loop goes in a workflow that is `run`.
+- `step.given` of a `fail` is `{ reason, kind, code, title }`. `step.output` of a `let` is its value; of an `if` and a `match`, what they yield. `{step.output ?? "-"}` may stand around steps that give nothing and ones that do, whatever its type.
+- They are a `call`, a `run`, a `let`, a `say`, a `notify`, an `emit`, a `post`, a `wait`, an `if`, a `match`, a `try`, an `ensure`, a `fail`, or a step that keeps something. A task, a question or a loop goes in a workflow that is `run`.
 - Of several, the first one written is the outermost.
 - If a step before `proceed` fails, the step is not played. If the step fails, what stands after `proceed` is not.
 - The tools an agent calls in its turns are no steps of the program: [gate](#gate) and [policy](#policy) hold those.

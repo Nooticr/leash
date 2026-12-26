@@ -273,10 +273,11 @@ workflow sure(what: Text) -> Bool {
   return ok
 }
 main(n: Int = 2) -> Text {
-  around emit {
+  around emit when step.given > 1 {
     run sure(what: "{step.name} {step.given}") -> ok
     if !ok { fail "refused: {step.name}" }
     proceed
+    say "allowed: {ok}"
   }
   emit paid(n)
   return "done"
@@ -307,8 +308,153 @@ main(n: Int = 2) -> Text {
     assert!(answered.status.success(), "{answered:?}");
     run().unwrap();
     assert!(read().contains("\"run.done\""), "{}", read());
+    assert!(read().contains("allowed: true"), "{}", read());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A whole program, whose tests all hold.
+fn holds(src: &str) {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let all = p.test();
+    assert!(!all.is_empty());
+    for r in all {
+        assert!(
+            r.failures.is_empty(),
+            "{}: {}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+/// A `let`, an `if`, a `match` and a `fail`; and a `when` that asks of what
+/// the step is given, or of the workflow's inputs.
+#[test]
+fn what_decides_and_a_when_asked_in_the_run() {
+    holds(ASKED);
+    holds(PASSED_ON);
+}
+
+const ASKED: &str = r##"use roles { owner }
+type Item { name: Text, price: Int }
+tools shop {
+  url: "http://127.0.0.1:9"
+  tool add(item: Text, n: Int) -> Item once "Adds"
+  tool look(x: Text) -> Text reads "Looks"
+}
+workflow kinds(n: Int, w: Text) -> Text {
+  access { run: [owner] }
+  around let, if, match, fail {
+    say "b {step.kind}:{step.name} {step.given.to_json.replace("\n", "")}"
+    proceed
+    say "a {step.kind}:{step.name} {step.output ?? "none"}"
+  }
+  let a = n * 2
+  let (x, y) = (a, "why")
+  if a > 100 { fail "too many: {a}" as validation code "many" title "Many" }
+  size = if a > 5 { let big = "big"  yield big } else { yield "small" }
+  match w {
+    "red" => { say "it is red" }
+    other => { let z = other  say "it is {z}" }
+  }
+  hue = match w { "red" => { yield 1 }  _ => { yield 2 } }
+  let plain = match w { "red" => 1  _ => 2 }
+  return "{size} {hue} {plain} {x} {y}"
+}
+test "kinds" {
+  run kinds(n: 3, w: "red") as owner
+  expect result == "big 1 1 6 why"
+  expect said "b let:a \{\}"
+  expect said "a let:a 6"
+  expect said "a let:(x, y)"
+  expect said "a if:if none"
+  expect said "a let:big big"
+  expect said "a if:size big"
+  expect said "b match:match"
+  expect said "a match:match none"
+  expect said "a match:hue 1"
+  expect said "a let:plain 1"
+}
+test "the other way" {
+  run kinds(n: 1, w: "blue") as owner
+  expect result == "small 2 2 2 why"
+  expect said "a let:z blue"
+}
+test "fail" {
+  run kinds(n: 60, w: "blue") as owner
+  expect failed "too many: 120"
+  expect said "b fail:validation"
+}
+workflow asked(n: Int, name: Text) -> Text {
+  access { run: [owner] }
+  around call when step.name == "shop.add" && step.given.n > n {
+    let before = "{step.given.item}*"
+    let twice = step.given.n * 2
+    say "big {before}"
+    proceed
+    say "done {before} {twice} {step.output.name}"
+  }
+  around call when (step.given.at("x")?.text ?? "") == "loud" { proceed  say "loud {step.output}" }
+  call add(item: name, n: 5) -> i: Item
+  call look(x: name) -> l: Text
+  return "{i.name} {l}"
+}
+test "asked, yes" {
+  tool add returns Item { name: "hat", price: 3 }
+  tool look returns "seen"
+  run asked(n: 3, name: "loud") as owner
+  expect result == "hat seen"
+  expect said "big loud*"
+  expect said "done loud* 10 hat"
+  expect said "loud seen"
+}
+test "asked, no" {
+  tool add returns Item { name: "hat", price: 3 }
+  tool look returns "seen"
+  run asked(n: 9, name: "low") as owner
+  expect result == "hat seen"
+  expect !said "big"
+  expect !said "done"
+  expect !said "loud"
+}
+workflow kept(n: Int) -> Text {
+  access { run: [owner] }
+  around call when n > 3 { if step.given.x == "no" { fail "not that" }  proceed }
+  call look(x: "no") -> l: Text
+  return l
+}
+test "held back" { run kept(n: 5) as owner  expect failed "not that"  expect called look 0 times }
+test "let through" { tool look returns "x"  run kept(n: 1) as owner  expect result == "x" }
+workflow all(n: Int) -> Text {
+  access { run: [owner] }
+  around step { proceed  say "<{step.kind}>" }
+  let k = n + 1
+  t = try { call look(x: "1") -> l: Text  yield l } on fail { skip }
+  got = for i in [1, 2] { let j = i * k  yield j }
+  if k > 100 { return "no" }
+  parallel { match k { 1 => { say "p" }  _ => { say "q" } }  call look(x: "p") -> p1: Text }
+  return "{t ?? ""}{got}"
+}
+test "all" { tool look returns "x"  run all(n: 1) as owner  expect result == "x[2,4]" expect said "<let>" expect said "<match>" expect said "<if>" }
+"##;
+
+const PASSED_ON: &str = r##"use roles { owner }
+tools shop { url: "http://127.0.0.1:9"  tool look(x: Text) -> Text reads "Looks" }
+workflow w(n: Int) -> Text {
+  access { run: [owner] }
+  around fail { say "failing: {step.given.reason} {step.given.kind} {step.given.code ?? "-"}"  proceed }
+  around call { let at = now()  proceed  say "{step.name} took {at.is_moment}" }
+  call look(x: "a") -> a: Text? { on fail { skip } }
+  if a == none { fail work(a).failure }
+  return "x"
+}
+test "f" {
+  tool look fails "404 gone"
+  run w(n: 1) as owner
+  expect failed "gone"
+  expect said "failing: HTTP 404 gone capability -"
+}
+"##;
 
 #[test]
 fn what_is_refused() {
@@ -325,8 +471,20 @@ fn what_is_refused() {
             "no step of `main` is a `call` for which `step.name == \"shop.loko\"` holds",
         ),
         (
-            "around call when n > 1 { say \"x\"  proceed }",
-            "it reads `step.kind` and `step.name`, and not `n`",
+            "around call when y == \"k\" { say \"x\"  proceed }",
+            "`around call` reads `y`, which a step of `main` makes",
+        ),
+        (
+            "around call when step.output != none { say \"x\"  proceed }",
+            "`step.output` is there once the step is over",
+        ),
+        (
+            "around call when step.given.n > 1 { say \"x\"  proceed }",
+            "`shop.look`, around which it stands too, is given `x`. Say which steps it is for",
+        ),
+        (
+            "around if { say \"x\"  proceed }",
+            "no step of `main` is an `if`",
         ),
         (
             "around call { say \"{step.output}\"  proceed }",

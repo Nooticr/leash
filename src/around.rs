@@ -7,7 +7,10 @@
 //! is what it is for steps written by hand. What is written in has numbers
 //! past the last of the workflow: the addresses of the others do not move.
 
-use crate::ast::{ends, Around, Expr, File, Run, Step, StructItem, Workflow};
+use crate::ast::{
+    ends, Arm, Around, Block, Expr, File, IfStep, Part, Pattern, Run, Step, StructItem, Why,
+    Workflow,
+};
 use crate::expr;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -16,10 +19,31 @@ use std::collections::{HashMap, HashSet};
 const STEP: &str = "step";
 
 /// What may be named after `around`, beside `step` for any of them.
-pub const KINDS: [&str; 19] = [
-    "task", "call", "run", "spawn", "ask", "wait", "emit", "say", "notify", "post", "for",
-    "repeat", "try", "race", "parallel", "listen", "stages", "follow", "hold",
+pub const KINDS: [&str; 23] = [
+    "task", "call", "run", "spawn", "ask", "wait", "emit", "say", "notify", "post", "let", "if",
+    "match", "fail", "for", "repeat", "try", "race", "parallel", "listen", "stages", "follow",
+    "hold",
 ];
+
+/// A `match` among the steps: what it looks at, and the `if`s it stands for.
+fn is_match(steps: &[Step]) -> bool {
+    matches!(steps.first(), Some(Step::Let(n, ..)) if n.starts_with("match\u{b7}"))
+}
+
+/// What the `if`s of a `match` hand out.
+fn handed(steps: &[Step]) -> Option<&String> {
+    steps.iter().find_map(|s| match s {
+        Step::If(i) => i.bind.as_ref(),
+        _ => None,
+    })
+}
+
+/// Whether an `if` stands in the program, and not for a `match` or for the
+/// pick among several attempts.
+fn is_if(i: &IfStep) -> bool {
+    let always = matches!(i.cond, Expr::Lit(Value::Bool(true)));
+    !(i.arm || (always && (i.src == "match" || (!i.els.is_empty() && i.else_line == 0))))
+}
 
 /// What a program tells of its workflows, for the steps that run them.
 struct Known {
@@ -47,7 +71,7 @@ fn held(s: &Step) -> Option<&Run> {
 
 impl Known {
     /// The kind of a step and its name, as `step.kind` and `step.name` say
-    /// them. None for what is no work of its own: a `let`, an `if`, a `return`.
+    /// them. None for what says only where the run goes: a `return`, a `yield`.
     fn of(&self, s: &Step) -> Option<(String, String)> {
         let run = |r: &Run| {
             let task = self.flows.get(&r.target).is_some_and(|(task, _)| *task);
@@ -95,6 +119,19 @@ impl Known {
             Step::Stages(g) => named("stages", &g.bind),
             Step::Follow(_) => said("follow", "follow"),
             Step::Hold(h) => named("hold", &h.bind),
+            // What an arm of a `match` names is no step of the program.
+            Step::Let(_, Expr::Match(_, _, Some(_)), ..) => None,
+            // `let (lead, score) = best(leads)` is one step, and gives both.
+            Step::Let(_, Expr::Field(of, _), ..) if matches!(of.as_ref(), Expr::Var(n) if n.starts_with('(')) => {
+                None
+            }
+            Step::Let(n, ..) if !n.contains('\u{b7}') => said("let", n),
+            Step::If(i) if is_if(i) => named("if", &i.bind),
+            Step::Seq(all) if is_match(all) => named("match", &handed(all).cloned()),
+            Step::Fail(f) => match &f.why {
+                Why::Words(_, Some(kind), _) => said("fail", kind.name()),
+                _ => said("fail", "fail"),
+            },
             _ => None,
         }
     }
@@ -127,6 +164,33 @@ impl Known {
             (Step::Call(c), _) => fields(c.args.clone()),
             (Step::Emit(e), _) => e.value.clone(),
             (Step::Post(p), _) => p.value.clone(),
+            (Step::Fail(f), _) => match &f.why {
+                Why::Failure(e) => {
+                    let part = |name: &str, none: Value| {
+                        let of = |it| Expr::Field(Box::new(it), name.to_string());
+                        (name.to_string(), or_else(e.clone(), Expr::Lit(none), of))
+                    };
+                    fields(vec![
+                        part("reason", "".into()),
+                        part("kind", crate::failure::FailKind::Other.name().into()),
+                        part("code", Value::Null),
+                        part("title", Value::Null),
+                    ])
+                }
+                Why::Words(why, kind, called) => {
+                    let text = |t: &Option<Vec<_>>| match t {
+                        Some(t) => Expr::Str(t.clone()),
+                        None => Expr::Lit(Value::Null),
+                    };
+                    let kind = kind.unwrap_or(crate::failure::FailKind::Other);
+                    fields(vec![
+                        ("reason".into(), Expr::Str(why.clone())),
+                        ("kind".into(), Expr::Lit(kind.name().into())),
+                        ("code".into(), text(&called.code)),
+                        ("title".into(), text(&called.title)),
+                    ])
+                }
+            },
             _ => fields(vec![]),
         }
     }
@@ -147,6 +211,9 @@ fn output(s: &Step) -> Expr {
         Step::Listen(l) => l.bind.as_ref(),
         Step::Stages(g) => g.bind.as_ref(),
         Step::Hold(h) => h.bind.as_ref(),
+        Step::Let(name, ..) => Some(name),
+        Step::If(i) => i.bind.as_ref(),
+        Step::Seq(all) if is_match(all) => handed(all),
         Step::WaitSignal(w) => {
             let each: Vec<_> = w
                 .each()
@@ -197,6 +264,7 @@ fn names<'s>(steps: &'s mut [Step], out: &mut Vec<&'s mut String>) {
                 names(&mut f.steps, out);
             }
             Step::Race(r) => r.ways.iter_mut().for_each(|w| names(w, out)),
+            Step::Seq(all) => names(all, out),
             _ => {}
         }
     }
@@ -219,7 +287,11 @@ pub fn stands(s: &Step) -> Result<(), String> {
         | Step::Noted(_)
         | Step::Ensure(..) => Ok(()),
         Step::Run(r) if !r.again => Ok(()),
-        Step::If(i) => i.then.iter().chain(&i.els).try_for_each(stands),
+        Step::If(i) => i.then.iter().chain(&i.els).try_for_each(|s| match s {
+            Step::Yield(..) if i.bind.is_some() => Ok(()),
+            s => stands(s),
+        }),
+        Step::Seq(all) if is_match(all) => all.iter().try_for_each(stands),
         Step::For(f) if held(s).is_some() || f.again.is_some() => {
             let inner = f.steps.iter().filter(|s| !matches!(s, Step::Yield(..)));
             inner.cloned().try_for_each(|s| match s {
@@ -314,7 +386,7 @@ impl Weaver<'_> {
                 for one in std::mem::take(list) {
                     let mut its = vec![];
                     match one {
-                        Step::Seq(mut steps) => {
+                        Step::Seq(mut steps) if !is_match(&steps) => {
                             self.block(&mut steps);
                             its.push(Step::Seq(steps));
                         }
@@ -335,6 +407,10 @@ impl Weaver<'_> {
                     }
                 }
             }
+            // The wait of a `within`, and that it is over, are the limit's.
+            Step::Race(r) if r.limit.is_some() => {
+                r.ways.iter_mut().take(1).for_each(|w| self.block(w));
+            }
             // What undoes a step, and what a task needs, are no steps of the
             // workflow's own; nor is what holds a `run`.
             Step::Undo(_) | Step::Task(_) => {}
@@ -351,13 +427,18 @@ impl Weaver<'_> {
             if !a.kinds.iter().any(|k| k == STEP || *k == kind) {
                 continue;
             }
-            let holds = self.holds(a, &kind, &name);
+            let holds = self.holds(a, &s, &kind, &name);
             // Of one whose condition is wrong, that is said and no more.
-            self.met[i] |= holds != Some(false);
-            if holds != Some(true) {
-                continue;
-            }
+            self.met[i] |= !matches!(holds, Some(Holds::No));
+            let asked = match holds {
+                None | Some(Holds::No) => continue,
+                Some(Holds::Yes) => None,
+                Some(Holds::Asked(cond)) => Some(cond),
+            };
             let (mut first, mut then) = self.written(a, &s, &kind, &name);
+            if let Some(cond) = asked {
+                self.asked_first(a, cond, &mut first, &mut then, over);
+            }
             first.append(&mut before);
             before = first;
             if over {
@@ -370,48 +451,124 @@ impl Weaver<'_> {
     }
 
     /// Whether its condition holds for a step: worked out as the program is
-    /// read, from what the step is.
-    fn holds(&mut self, a: &Around, kind: &str, name: &str) -> Option<bool> {
+    /// read as far as it reads what the step is, and else asked in the run.
+    fn holds(&mut self, a: &Around, s: &Step, kind: &str, name: &str) -> Option<Holds> {
         let Some((cond, src)) = &a.when else {
-            return Some(true);
+            return Some(Holds::Yes);
         };
         let mut cond = cond.clone();
-        let mut other = None;
         reads(&mut cond, &[], &mut |e, field| match field {
             Some("kind") => *e = Expr::Lit(kind.into()),
             Some("name") => *e = Expr::Lit(name.into()),
-            Some(f) => other = Some(format!("{STEP}.{f}")),
-            None => {
+            _ => {}
+        });
+        let mut cond = match folded(cond) {
+            Expr::Lit(Value::Bool(true)) => return Some(Holds::Yes),
+            Expr::Lit(Value::Bool(false)) => return Some(Holds::No),
+            Expr::Lit(_) => {
+                self.err(a.line, format!("`{} when {src}`: a condition is a yes or a no: `step.name == \"shop.pay\"`, `step.name.starts_with(\"shop.\")`", a.called()));
+                return None;
+            }
+            cond => cond,
+        };
+        let given = self.known.given(s);
+        let mut wrong = vec![];
+        missing(&mut cond, &[], &given, name, &mut wrong);
+        reads(&mut cond, &[], &mut |e, field| {
+            told(e, field, (kind, name), &given, None, &mut wrong)
+        });
+        if wrong.is_empty() {
+            return Some(Holds::Asked(cond));
+        }
+        for w in wrong {
+            self.err(a.line, format!("`{} when {src}`: {w}", a.called()));
+        }
+        None
+    }
+
+    /// Its steps, where whether they are played is asked in the run: in an
+    /// `if` before the step and one after it, the first of which hands the
+    /// second what it made.
+    fn asked_first(
+        &mut self,
+        a: &Around,
+        cond: Expr,
+        first: &mut Vec<Step>,
+        then: &mut Vec<Step>,
+        over: bool,
+    ) {
+        let src = a
+            .when
+            .as_ref()
+            .map_or(String::new(), |(_, src)| src.clone());
+        let mut made: Vec<String> = vec![];
+        for s in first.iter() {
+            match (s, output(s)) {
+                (Step::Made(m), _) => made.push(m.name.clone()),
+                (_, Expr::Var(n)) => made.push(n),
+                _ => {}
+            }
+        }
+        let mut read = HashSet::new();
+        each(then, &mut |e| {
+            reads(e, &[], &mut |e, _| {
                 if let Expr::Var(n) = e {
-                    other = Some(n.clone());
+                    read.insert(n.clone());
+                }
+            })
+        });
+        made.retain(|n| over && read.contains(n));
+        let kept = format!("kept\u{b7}{}", self.count);
+        let mut one = |bind: Option<String>, cond: Expr, then: Vec<Step>, els: Vec<Step>| {
+            self.last.seq += 1;
+            let key = |side: &str| crate::journal::key_of(&[&a.called(), &src, side]);
+            Step::If(IfStep {
+                bind,
+                cond,
+                src: src.clone(),
+                then,
+                els,
+                line: a.line,
+                seq: self.last.seq,
+                def: key(""),
+                def_then: key("then"),
+                def_else: key("else"),
+                else_line: 0,
+                arm: false,
+                last_arm: None,
+            })
+        };
+        if made.is_empty() {
+            for steps in [first, then] {
+                if !steps.is_empty() {
+                    let its = std::mem::take(steps);
+                    steps.push(one(None, cond.clone(), its, vec![]));
                 }
             }
+            return;
+        }
+        let with: Vec<(String, Expr)> = (made.iter())
+            .map(|n| {
+                let of = Box::new(Expr::Var(kept.clone()));
+                (n.clone(), Expr::Field(of, n.clone()))
+            })
+            .collect();
+        each(then, &mut |e| e.substitute(&with));
+        let all = made.into_iter().map(|n| {
+            let value = Expr::Var(n.clone());
+            StructItem::Field(n, value)
         });
-        let way = format!("`{} when {src}`", a.called());
-        if let Some(n) = other {
-            self.err(
-                a.line,
-                format!("{way} says which steps, as the program is read: it reads `step.kind` and `step.name`, and not `{n}`. What a run decides stands between its braces: `if ... {{ ... }}`"),
-            );
-            return None;
-        }
-        let env = expr::Env {
-            file: &File::default(),
-            globals: &HashMap::new(),
-            scopes: &[],
-            agents: &[],
-        };
-        match expr::eval(&cond, &env, &[], &mut crate::host::NoHost) {
-            Ok(Value::Bool(yes)) => Some(yes),
-            Ok(_) => {
-                self.err(a.line, format!("{way}: a condition is a yes or a no: `step.name == \"shop.pay\"`, `step.name.starts_with(\"shop.\")`"));
-                None
-            }
-            Err(m) => {
-                self.err(a.line, format!("{way}: {m}"));
-                None
-            }
-        }
+        let mut its = std::mem::take(first);
+        its.push(Step::Yield(
+            Expr::Struct(String::new(), all.collect()),
+            a.line,
+        ));
+        let none = || Expr::Lit(Value::Null);
+        let nothing = vec![Step::Yield(none(), a.line)];
+        first.push(one(Some(kept.clone()), cond, its, nothing));
+        let there = Expr::Binary(Box::new(Expr::Var(kept)), "!=", Box::new(none()));
+        let its = std::mem::take(then);
+        then.push(one(None, there, its, vec![]));
     }
 
     /// The steps of one, as they are for this step: with names and numbers
@@ -443,31 +600,195 @@ impl Weaver<'_> {
         let mut after = all.split_off(a.before.len());
         let mut wrong = vec![];
         for (steps, past) in [(&mut all, false), (&mut after, true)] {
+            let gave = past.then_some(&gave);
             each(steps, &mut |e| {
+                missing(e, &[], &given, name, &mut wrong);
+                maybe(e, &[]);
                 reads(e, &[], &mut |e, field| {
-                    match field {
-                    Some("kind") => *e = Expr::Lit(kind.into()),
-                    Some("name") => *e = Expr::Lit(name.into()),
-                    Some("given") => *e = given.clone(),
-                    Some(BY_KEY) => {
-                        let text = Expr::Call(Box::new(given.clone()), "to_json".into(), vec![]);
-                        *e = Expr::Rule("from_json".into(), vec![Expr::Lit("Json".into()), text]);
-                    }
-                    Some("output") if past => *e = gave.clone(),
-                    Some("output") => wrong.push("`step.output` is there once the step is over: read it after `proceed`".to_string()),
-                    Some(f) => wrong.push(format!("`step.{f}`: of the step it stands around it reads `step.kind`, `step.name`, `step.given` and, after `proceed`, `step.output`")),
-                    None if matches!(e, Expr::Var(n) if n == STEP) => wrong.push(
-                        "`step` is read by its parts: `step.kind`, `step.name`, `step.given` and, after `proceed`, `step.output`".to_string(),
-                    ),
-                    None => {}
-                }
-                })
+                    told(e, field, (kind, name), &given, gave, &mut wrong)
+                });
             });
         }
         for w in wrong {
             self.err(a.line, format!("`{}`: {w}", a.called()));
         }
         (all, after)
+    }
+}
+
+/// Whether the steps of an `around` are played for one step.
+enum Holds {
+    Yes,
+    No,
+    Asked(Expr),
+}
+
+/// A condition with what is known of it worked out: `step.name == "shop.pay"
+/// && step.given.amount > 100` is `false` for a call of another tool, whose
+/// inputs have no `amount`.
+fn folded(e: Expr) -> Expr {
+    let known = |e: &Expr| match e {
+        Expr::Lit(Value::Bool(yes)) => Some(*yes),
+        _ => None,
+    };
+    match e {
+        Expr::Binary(l, op @ ("&&" | "||"), r) => {
+            let ends = op == "||";
+            let l = folded(*l);
+            match known(&l) {
+                Some(yes) if yes == ends => return l,
+                Some(_) => return folded(*r),
+                None => {}
+            }
+            let r = folded(*r);
+            match known(&r) {
+                Some(yes) if yes == ends => r,
+                Some(_) => l,
+                None => Expr::Binary(Box::new(l), op, Box::new(r)),
+            }
+        }
+        Expr::Not(of) => match folded(*of) {
+            Expr::Lit(Value::Bool(yes)) => Expr::Lit(Value::Bool(!yes)),
+            of => Expr::Not(Box::new(of)),
+        },
+        mut e => {
+            let mut open = false;
+            reads(&mut e, &[], &mut |_, _| open = true);
+            if open {
+                return e;
+            }
+            let env = expr::Env {
+                file: &File::default(),
+                globals: &HashMap::new(),
+                scopes: &[],
+                agents: &[],
+            };
+            // What cannot be worked out here (an `fn` of the program, a slip)
+            // is left as it is written, for the passes that read all of it.
+            match expr::eval(&e, &env, &[], &mut crate::host::NoHost) {
+                Ok(v) => Expr::Lit(v),
+                Err(_) => e,
+            }
+        }
+    }
+}
+
+fn block(value: Expr) -> Block {
+    Block {
+        lets: vec![],
+        value,
+    }
+}
+
+/// A value whose type may be that of one that is never none, as one that may
+/// be: what is written around it is then right of both.
+fn may_be(there: Expr) -> Expr {
+    let yes = Box::new(Expr::Lit(Value::Bool(true)));
+    let none = block(Expr::Lit(Value::Null));
+    Expr::If(yes, Box::new(block(there)), Box::new(none))
+}
+
+/// `match of { none => none, it => ... }`.
+fn or_else(of: Expr, none: Expr, it: impl Fn(Expr) -> Expr) -> Expr {
+    let arm = |pat: Pattern, value: Expr| Arm {
+        pats: vec![pat],
+        guard: None,
+        body: block(value),
+        line: 0,
+        head: 0,
+    };
+    let name = "it\u{b7}".to_string();
+    let there = it(Expr::Var(name.clone()));
+    let arms = vec![
+        arm(Pattern::Lit(Value::Null), none),
+        arm(Pattern::Bind(name), there),
+    ];
+    Expr::Match(Box::new(may_be(of)), arms, None)
+}
+
+/// `step.output ?? "nothing"` stands around steps that give something and
+/// ones that may not: it is no slip where what stands before the `??` is there.
+fn maybe(e: &mut Expr, covered: &[String]) {
+    let its = |l: &mut Expr| {
+        let mut its = false;
+        reads(l, covered, &mut |_, field| its |= field.is_some());
+        its
+    };
+    let taken = |e: &mut Expr| std::mem::replace(e, Expr::Lit(Value::Null));
+    if let Expr::Binary(l, "??", r) = e {
+        if its(l) {
+            let there = taken(l);
+            // With a text for none it is a text, whatever the step gives.
+            if matches!(r.as_ref(), Expr::Str(_) | Expr::Lit(Value::String(_))) {
+                let shown = |it| Expr::Str(vec![Part::Expr(it)]);
+                *e = or_else(there, taken(r), shown);
+            } else {
+                **l = may_be(there);
+            }
+        }
+    }
+    for (inner, bound) in e.inner_mut() {
+        let mut now = covered.to_vec();
+        now.extend(bound);
+        maybe(inner, &now);
+    }
+}
+
+/// `step.given.amount` of a step that is given no `amount`.
+fn missing(e: &mut Expr, covered: &[String], given: &Expr, name: &str, wrong: &mut Vec<String>) {
+    let its = |x: &Expr| matches!(x, Expr::Var(n) if n == STEP && !covered.contains(n));
+    if let (Expr::Field(of, key), Expr::Struct(_, all)) = (&*e, given) {
+        let here = matches!(of.as_ref(), Expr::Field(x, part) if part == "given" && its(x));
+        let names: Vec<String> = (all.iter())
+            .filter_map(|i| match i {
+                StructItem::Field(n, _) => Some(format!("`{n}`")),
+                _ => None,
+            })
+            .collect();
+        let any = ["exists", "to_text", "to_json", "to_xml"].contains(&key.as_str());
+        if here && !any && names.len() == all.len() && !names.contains(&format!("`{key}`")) {
+            let has = match names.is_empty() {
+                true => "nothing".to_string(),
+                false => names.join(", "),
+            };
+            wrong.push(format!("`step.given.{key}`: `{name}`, around which it stands too, is given {has}. Say which steps it is for, `when step.name == \"...\"`, or read it with `step.given.at(\"{key}\")`, which is none where it is not there"));
+            return;
+        }
+    }
+    for (inner, bound) in e.inner_mut() {
+        let mut now = covered.to_vec();
+        now.extend(bound);
+        missing(inner, &now, given, name, wrong);
+    }
+}
+
+/// What a name says of the step: `step.kind`, `step.given`; past it, what it
+/// gave.
+fn told(
+    e: &mut Expr,
+    field: Option<&str>,
+    (kind, name): (&str, &str),
+    given: &Expr,
+    gave: Option<&Expr>,
+    wrong: &mut Vec<String>,
+) {
+    match (field, gave) {
+        (Some("kind"), _) => *e = Expr::Lit(kind.into()),
+        (Some("name"), _) => *e = Expr::Lit(name.into()),
+        (Some("given"), _) => *e = given.clone(),
+        (Some(BY_KEY), _) => {
+            let text = Expr::Call(Box::new(given.clone()), "to_json".into(), vec![]);
+            *e = Expr::Rule("from_json".into(), vec![Expr::Lit("Json".into()), text]);
+        }
+        (Some("output"), Some(gave)) => *e = gave.clone(),
+        (Some("output"), None) => wrong.push(
+            "`step.output` is there once the step is over: read it after `proceed`".to_string(),
+        ),
+        (Some(f), _) => wrong.push(format!("`step.{f}`: of the step it stands around it reads `step.kind`, `step.name`, `step.given` and, after `proceed`, `step.output`")),
+        (None, _) if matches!(e, Expr::Var(n) if n == STEP) => wrong.push(
+            "`step` is read by its parts: `step.kind`, `step.name`, `step.given` and, after `proceed`, `step.output`".to_string(),
+        ),
+        (None, _) => {}
     }
 }
 
@@ -511,7 +832,7 @@ fn wants(a: &Around) -> Vec<String> {
     names(&mut all, &mut own);
     let own: HashSet<String> = own.into_iter().map(|n| n.clone()).collect();
     let mut out = vec![];
-    each(&mut all, &mut |e| {
+    let mut read = |e: &mut Expr, own: &HashSet<String>| {
         reads(e, &[], &mut |e, field| {
             if let (Expr::Var(n), None) = (&*e, field) {
                 if !own.contains(n) && !out.contains(n) {
@@ -519,7 +840,12 @@ fn wants(a: &Around) -> Vec<String> {
                 }
             }
         })
-    });
+    };
+    each(&mut all, &mut |e| read(e, &own));
+    // It is asked before its own steps are played.
+    if let Some((mut when, _)) = a.when.clone() {
+        read(&mut when, &HashSet::new());
+    }
     out
 }
 
@@ -674,7 +1000,7 @@ fn nothing(a: &Around, whose: &str) -> String {
     let kinds = match a.kinds.iter().any(|k| k == STEP) {
         true => "one it can stand around".to_string(),
         false => {
-            let one = |k: &String| match k.starts_with(['a', 'e']) {
+            let one = |k: &String| match k.starts_with(['a', 'e', 'i']) {
                 true => format!("an `{k}`"),
                 false => format!("a `{k}`"),
             };

@@ -1279,13 +1279,13 @@ ok    both ends of a reservation are in the books  (21 events)
 ```
 
 After `around` stand the kinds of step it is for, several with commas (`around call, run`), or `step` for all. `proceed` is the step itself. What is written before it is played before,
-and what is written after it, after. `when` picks among the steps by what they are: it reads `step.kind` and `step.name`, and nothing the run finds out.
+and what is written after it, after. `when` picks among the steps, by what they are (`step.kind`, `step.name`), by what they are given (`step.given.n`), and by the workflow's own inputs.
 
 The steps read four things of the one they stand around:
 
 | | |
 |---|---|
-| `step.kind` | `call`, `run`, `task`, `ask`, `emit`… |
+| `step.kind` | `call`, `run`, `task`, `ask`, `emit`, `let`, `if`… |
 | `step.name` | the tool with its set (`shop.reserve`), or the name of the workflow, the task, the signal |
 | `step.given` | what it was given, each input under its name: `step.given.sku`. Around steps whose inputs differ, it is read as a `Json`: `step.given.at("sku")?.text` |
 | `step.output` | what it gave, after `proceed` |
@@ -1348,6 +1348,53 @@ test "a no keeps it in" {
   expect emitted offer("A lamp for Ana") 1 times
 }
 ```
+
+What a step is given is known in the run, and `when` may ask of it. Here a large order waits for a yes, and what was agreed is said after it:
+
+*Listing 10-16d: a large order waits for a yes (main.leash)*
+
+```leash
+use roles { owner }
+
+tools shop {
+  url: "https://shop.example/mcp"
+  tool reserve(item: Text, n: Int) -> Text once "Reserves, and gives the reference"
+}
+
+workflow agreed(what: Text) -> Text {
+  ask owner -> word: Text { label: "This is a large order. Under which number is it agreed?"  show: what }
+  return word
+}
+
+main(item: Text, n: Int, most: Int = 10) -> Text {
+  around call when step.name == "shop.reserve" && step.given.n > most {
+    run agreed(what: "{step.given.n} of {step.given.item}") -> number
+    proceed
+    say "agreed under {number}: {step.output}"
+  }
+  call reserve(item: item, n: n) -> reference: Text
+  return reference
+}
+
+test "a large one is agreed first" {
+  answer word with provide "A-7"
+  tool reserve returns "R-81"
+  run main(item: "lamp", n: 40) as owner
+  expect said "agreed under A-7: R-81"
+}
+
+test "a small one goes out at once" {
+  tool reserve returns "R-82"
+  run main(item: "lamp", n: 2) as owner
+  expect result == "R-82"
+  expect !said "agreed"
+}
+```
+
+What `when` reads of the step's kind and name is worked out as the program is read. So `step.given.n` is asked only of `shop.reserve`, and the calls of a tool with no `n` are none of its concern.
+
+A `let`, an `if`, a `match` and a `fail` are steps too. `around fail { say "stopped: {step.given.reason}"  proceed }` says why a workflow gives up, at each place where it does.
+`around let` reads the value in `step.output`, after `proceed`.
 
 A task, a question or a loop is written in a workflow of its own, as `agreed` is, and the `around` runs that. If the step itself fails, what is after `proceed` is not played: that is for `on error`, or for
 a `try` around it. Something that should never stop the work, such as a line sent to a dashboard, stands in a `try { … } on fail { skip }`.

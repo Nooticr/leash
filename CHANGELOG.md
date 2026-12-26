@@ -219,6 +219,7 @@ leads to, and a circle with no way out. The coverage of the tests names the stag
 
 **Steps before and after each step of a kind, written once: `around call when step.name == "shop.reserve" { run entered("asked: {step.given}")  proceed  run entered("done: {step.output}") }`.** ([Steps around each step](docs/src/ch10-01-on-fail.md#steps-around-each-step-around))
 In a workflow, or at the top for the whole program. The hooks there were tell of a step and change nothing; these are steps, which can hold it back, ask somebody, write in another system, and are in the plan, the costs and the journal like the rest.
+`when` may ask of what a step is given (`when step.name == "shop.pay" && step.given.amount > 100`) and of the workflow's inputs: that is asked in the run. A `let`, an `if`, a `match` and a `fail` are steps it stands around too.
 
 **Signals that belong together, inside a run: `wait for signal order and payment where p.order == o.id timeout 3d -> o, p`.** ([Two signals that belong together](docs/src/ch11-02-waiting.md#two-signals-that-belong-together))
 One of each, whichever comes first, and all of them or none. Only a run's beginning could ask for that before (`on signal order and payment where …`).
