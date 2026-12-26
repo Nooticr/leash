@@ -70,7 +70,7 @@ pub fn read(from: &str) -> Result<Value, String> {
 }
 
 /// What is written in JSON or in YAML.
-fn value_of(text: &str) -> Result<Value, String> {
+pub(crate) fn value_of(text: &str) -> Result<Value, String> {
     let text = text.trim_start_matches('\u{feff}');
     match text.trim_start().starts_with('{') {
         true => serde_json::from_str(text).map_err(|e| format!("not JSON: {e}")),

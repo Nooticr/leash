@@ -441,7 +441,8 @@ text, written wherever a text goes.
 With a type, the file is JSON and the name is a value of that type: `import "staff.json" as staff: List<Staff>`. What the file holds is held to the
 type by the compiler. It is part of the program: a run goes on with what the file held as it began.
 
-An import stays inside the program's directory.
+An import stays inside the program's directory. A text may also be kept at an address, `import "https://…" as name`: `leash fetch` reads it and locks what it
+says ([documents](ch13-04-documents.md)).
 
 **Example.** With `prompts/welcome.md` holding:
 
@@ -1184,6 +1185,7 @@ type <Name> from "<schema>.json"
 type <Name> from "<schema>.yaml#/<place>"
 type <Name> from r"""<the schema itself, JSON or YAML>"""
 type <Name> from "<file>.proto#<Message>"
+type <Name> from "https://<address>#/<place>"
 ```
 
 **Meaning.** A record type. Each field has a type; a field whose type ends
@@ -1197,7 +1199,7 @@ the reason, and a value the program makes fails there. A type with one needs no 
 
 `require no other field` refuses a value from outside with a field the type does not have, and names it; without it such a field is let through and cannot be read.
 
-`from` reads the type from a JSON Schema beside the program, or one that stands in it, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length, pattern and `format`,
+`from` reads the type from a JSON Schema beside the program, one [kept at an address](ch13-04-documents.md) (`leash fetch` reads it), or one that stands in it, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length, pattern and `format`,
 and for what is said of the fields together (`if`, `not`, `dependentRequired`, `oneOf`, `anyOf`, `additionalProperties: false`).
 A record inside `Order` is a type named after both, `OrderLine`. `leash doc` shows them, and `leash analyze` says what the type cannot hold a value to.
 
@@ -9673,7 +9675,7 @@ no program, `leash run` uses the current directory.
 | `leash models` | the catalogue of models a program can name |
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
-| `leash fetch [program] [--update yes]` | fetches the program's packages from git into `.leash/packages` and writes `packages.lock` (each at its commit, with a sha256 of its files); the only command that fetches them. `--update yes`: each tag, branch and range looked up again |
+| `leash fetch [program] [--update yes] [--key HOST=VARIABLE]` | fetches the program's packages from git into `.leash/packages`, and the [documents it names by an address](ch13-04-documents.md) into `.leash/documents`, and writes `packages.lock` (each package at its commit, each with a sha256); the only command that fetches them. `--update yes`: each tag, branch, range and document looked up again. `--key`: the variable that holds the key of a host, sent to that host alone |
 | `leash tools add <program> <package> --from npm\|pypi\|crates` | adds a packaged MCP server as a set of tools, its version pinned and its tools listed |
 | `leash tools add <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]` | writes an `api` with its tools and types from a service's OpenAPI document, a file or an address, into a file of the program |
 | `leash tools add <program> <file>.proto [--from proto] [--as NAME] [--only WHAT,WHAT]` | the same from the `.proto` of a service that speaks gRPC, a file in the program's folder |

@@ -10,7 +10,8 @@ out/
 .git/
 target/
 node_modules/
-# The packages `leash fetch` fetched are part of the program; the rest of .leash is not.
+# What `leash fetch` fetched is part of the program; the rest of .leash is not.
 .leash/*
 !.leash/packages/
+!.leash/documents/
 deploy/kubernetes/

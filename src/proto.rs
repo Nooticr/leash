@@ -47,6 +47,8 @@ pub struct Streams {
 /// and from each above it, as far as the program's own.
 struct Finder {
     main: (String, PathBuf),
+    /// Where the first one was read, when that is an address.
+    base: Option<String>,
     dirs: Vec<PathBuf>,
     root: PathBuf,
     found: Arc<Mutex<Vec<(String, PathBuf, String)>>>,
@@ -60,14 +62,14 @@ impl Finder {
         let real = path
             .canonicalize()
             .ok()
-            .filter(|p| p.starts_with(&self.root) && p.is_file())
+            .filter(|p| p.starts_with(&self.root) || crate::documents::keeps(p))
+            .filter(|p| p.is_file())
             .ok_or_else(|| protox::Error::file_not_found(name))?;
         let long = std::fs::metadata(&real).map(|m| m.len()).unwrap_or(0);
         if long > MOST {
             return Err(protox::Error::new(format!("{name} is longer than 8 MB")));
         }
-        let text = std::fs::read_to_string(&real)
-            .map_err(|e| protox::Error::new(format!("{name}: {e}")))?;
+        let text = crate::documents::text(&real).map_err(protox::Error::new)?;
         let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
         if found.len() >= 500 {
             return Err(protox::Error::new("it imports more than 500 files"));
@@ -82,6 +84,15 @@ impl protox::file::FileResolver for Finder {
         if name == self.main.0 {
             return self.open(name, &self.main.1);
         }
+        let fetched = self
+            .base
+            .iter()
+            .flat_map(|b| crate::documents::above(b, name));
+        for a in fetched {
+            if let Ok(p) = crate::documents::place(&a) {
+                return self.open(name, &p);
+            }
+        }
         for d in &self.dirs {
             match self.open(name, &d.join(name)) {
                 Err(e) if e.is_file_not_found() => continue,
@@ -92,18 +103,35 @@ impl protox::file::FileResolver for Finder {
     }
 }
 
+/// What a `.proto` imports, but for what comes with every compiler.
+pub fn imports(text: &str) -> Vec<String> {
+    let Ok(f) = protox::file::File::from_source("x.proto", text) else {
+        return vec![];
+    };
+    let all = f.file_descriptor_proto().dependency.iter();
+    all.filter(|n| !n.starts_with("google/protobuf/"))
+        .cloned()
+        .collect()
+}
+
+/// Why a text is no `.proto`, if so.
+pub fn wrong(text: &str) -> Option<String> {
+    let read = protox::file::File::from_source("x.proto", text);
+    read.err()
+        .map(|e| crate::expr::short(&e.to_string().into(), 200).to_string())
+}
+
 /// Reads the `.proto` a program names. `dir` is the folder of the file that
 /// names it, and nothing outside `root` is read.
 pub fn read(path: &str, dir: &Path, root: &Path) -> Result<Read, String> {
-    if path.contains("://") {
-        return Err(format!(
-            "{path} is an address: a program reads its own files when it is checked and nothing from the network. Keep the `.proto` beside the program, and name the file"
-        ));
-    }
-    let at = dir.join(path);
+    let far = crate::documents::is_address(path);
+    let at = match far {
+        true => crate::documents::place(path)?,
+        false => dir.join(path),
+    };
     let real = at.canonicalize().map_err(|e| format!("{path}: {e}"))?;
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    if !real.starts_with(&root) {
+    if !real.starts_with(&root) && !far {
         return Err(format!("{path} is outside the program's directory"));
     }
     if !path.ends_with(".proto") {
@@ -120,11 +148,16 @@ pub fn read(path: &str, dir: &Path, root: &Path) -> Result<Read, String> {
     // By its path in the program, which no `import` of another can be taken
     // for by mistake but one that means it.
     let main = real.strip_prefix(&root).unwrap_or(&real);
-    let main = main.to_string_lossy().replace('\\', "/");
+    let main = match far {
+        true => path.split_once("://").map_or(path, |(_, p)| p).to_string(),
+        false => main.to_string_lossy().replace('\\', "/"),
+    };
+    let at_address = crate::documents::base_of(&real).filter(|_| far);
     let found = Arc::new(Mutex::new(vec![]));
     let mut all = protox::Compiler::with_file_resolver(Finder {
         main: (main.clone(), real),
-        dirs,
+        dirs: if far { vec![] } else { dirs },
+        base: at_address,
         root,
         found: found.clone(),
     });

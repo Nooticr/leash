@@ -120,6 +120,7 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
 /// the texts they import, by their path inside its folder.
 pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let mut all: Vec<String> = vec![];
+    let _documents = crate::documents::of(root)?;
     for shown in files {
         let path = Path::new(shown);
         let rel = relative(root, path)
@@ -179,6 +180,10 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
             }
         }
     }
+    // What it names by an address, with the lock that holds them.
+    all.extend(crate::documents::files(root)?);
+    let mut met = std::collections::HashSet::new();
+    all.retain(|f| met.insert(f.clone()));
     Ok(all)
 }
 

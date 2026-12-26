@@ -83,6 +83,13 @@ pub(super) const PARALLEL: &str = "the rounds of a loop go side by side with `pa
 /// A call of a gRPC service, which a tool names as another names its request.
 pub(super) const RPC: &str = "a call of a gRPC service is written `rpc \"shop.v1.Orders/GetOrder\"`, where another tool has `get \"/path\"`: ";
 
+/// `doc["name"]`.
+pub(super) const A_KEY: &str = "a field of a record is `doc.name`, a value of a map `m.get(\"key\")`, and what a JSON text holds `json_at(text, \"a.b\")`";
+
+/// `xs[0]`, as other languages take an item.
+pub(super) const AN_INDEX: &str =
+    "an item of a list is `xs.at(1)`, counted from 1, and a value of a map `m.get(\"key\")`";
+
 /// The numbers from one to another, which others write with two dots.
 pub(super) const A_RANGE: &str = "there is no `1..5`: `range(1, 5)` is the whole numbers from 1 to 5, both included, as in `for i in range(1, 5) { ... }`";
 
@@ -418,12 +425,8 @@ impl Parser<'_> {
             Tok::Sym("!") => {
                 "what may be none is read with `x ?? other`, `x?.field`, or where it is known to be there: `if x.exists { x.field } else { ... }`"
             }
-            Tok::Sym("[") if matches!(self.peek_n(1), Tok::Str(_)) => {
-                "a field of a record is `doc.name`, a value of a map `m.get(\"key\")`, and what a JSON text holds `json_at(text, \"a.b\")`"
-            }
-            Tok::Sym("[") => {
-                "an item of a list is `xs.at(1)`, counted from 1, and a value of a map `m.get(\"key\")`"
-            }
+            Tok::Sym("[") if matches!(self.peek_n(1), Tok::Str(_)) => A_KEY,
+            Tok::Sym("[") => AN_INDEX,
             Tok::Sym(":") if last_of_line => "what is done stands between braces, `{ ... }`",
             _ => return None,
         })

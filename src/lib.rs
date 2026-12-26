@@ -48,6 +48,7 @@ pub mod deploy;
 pub mod deployment;
 pub mod desks;
 pub mod doc;
+pub mod documents;
 pub mod durable;
 mod each;
 pub mod edits;
@@ -495,8 +496,8 @@ fn with_texts(
                 "{at}: import \"{path}\" is outside the program's directory"
             )]);
         }
-        let content = std::fs::read_to_string(&target)
-            .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+        let content =
+            documents::named(&path, dir).map_err(|e| vec![format!("{at}: import: {e}")])?;
         let text = content.trim_end();
         // The text, written as the program would write it between quotes.
         // What stands between its braces is code and is left as it is.
@@ -781,6 +782,7 @@ fn merge_read(
     // The packages it declares, and theirs: each a folder whose files are
     // read with the program's, under the package's name.
     let mounts = packages::resolve(&root, &entry).map_err(|e| vec![e])?;
+    let _documents = documents::of(&root).map_err(|e| vec![e])?;
     let entry_canon = entry.canonicalize().unwrap_or(entry.clone());
     // The packages the program itself names: the only ones its files reach.
     let direct: Vec<String> = packages::declared(&read_source(&entry).unwrap_or_default())
@@ -1054,6 +1056,12 @@ fn merge_read(
         for import in f.imports.iter().rev() {
             let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
             let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            if documents::is_address(&import.path) && import.path.ends_with(".leash") {
+                return Err(vec![format!(
+                    "{at}: import \"{}\": the code of another program is a package, held to a commit: `package lib from \"https://...\" at \"v1.0.0\"`",
+                    import.path
+                )]);
+            }
             // A program is its directory: it does not reach outside it.
             let inside = target
                 .canonicalize()
@@ -1444,8 +1452,9 @@ fn merge_read(
                             "{at}: `as {name}` is for text files; a `.leash` file is imported whole"
                         )]);
                     }
-                    let content = std::fs::read_to_string(&target)
-                        .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+                    let dir = p.parent().unwrap_or(Path::new("."));
+                    let content = documents::named(&import.path, dir)
+                        .map_err(|e| vec![format!("{at}: import: {e}")])?;
                     text_sources.push(content.clone());
                     let content = content.trim_end().to_string();
                     let value = match &import.ty {
@@ -1453,7 +1462,10 @@ fn merge_read(
                         Some(_) => serde_json::from_str(&content).map_err(|e| {
                             vec![format!(
                                 "{at}: import: {}: it is given a type, and is no JSON: {e}",
-                                target.display()
+                                match documents::is_address(&import.path) {
+                                    true => import.path.clone(),
+                                    false => target.display().to_string(),
+                                }
                             )]
                         })?,
                     };

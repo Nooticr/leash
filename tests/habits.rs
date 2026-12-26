@@ -1170,6 +1170,11 @@ fn what_the_eighteenth_readers_wrote() {
             "with the mark on a field of the `type Message { words: Text untrusted }`",
         ),
         (
+            "an-item-among-arguments",
+            "fn tone(who: Text) -> Text = \"as {who}\"\nmain() { let xs = [\"Ana\"]  return tone(xs§[§0]) }\n",
+            "an item of a list is `xs.at(1)`, counted from 1",
+        ),
+        (
             "a-limit-on-a-list",
             "main(n: Int = 2) { for i in [1, 2] §limit§ n { say \"{i}\" }  return \"x\" }\n",
             "of a list, the first are a list of their own: `for i in items.take(20)`",
@@ -1187,7 +1192,7 @@ fn what_the_eighteenth_readers_wrote() {
         "type T from \"https://s.example/t.json\"\nmain() { return \"x\" }\n",
     );
     assert!(
-        said.contains("`curl -o schema.json https://s.example/t.json`"),
+        said.contains("https://s.example/t.json is not fetched: `leash fetch` reads it"),
         "{said}"
     );
     let (.., said) = first(

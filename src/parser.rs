@@ -17938,13 +17938,6 @@ impl<'s> Parser<'s> {
                     } else {
                         args.push(Arg::Expr(self.expr()?));
                     }
-                    // `pairs.map(p => p[1])`: commas may be left out, but a
-                    // bracket that touches a value is an index, not the
-                    // next value.
-                    if self.is_sym("[") && self.toks[self.pos - 1].end == self.toks[self.pos].start
-                    {
-                        self.expect_sym(")")?;
-                    }
                     if matches!(args.last(), Some(Arg::Lambda(..))) {
                         // `x => x with { a: 2 }`, `x => x.a and x.b`
                         if let Some(why) = self.after_value() {
@@ -17986,6 +17979,14 @@ impl<'s> Parser<'s> {
                     None,
                 );
             }
+        }
+        // `tone(people[0])`: commas may be left out, but a bracket that
+        // touches a value is an index, not the next value.
+        if self.is_sym("[") && self.toks[self.pos - 1].end == self.toks[self.pos].start {
+            return self.stop(match self.peek_n(1) {
+                Tok::Str(_) => habits::A_KEY,
+                _ => habits::AN_INDEX,
+            });
         }
         Ok(e)
     }

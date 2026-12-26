@@ -524,12 +524,12 @@ main.leash:7:8: tool `some`: operation "listOrders": what it answers is a list, 
 ```
 
 Such a program would have run well until the first cancelled order came back. When the service
-changes, fetch its document again and run `leash check`: it names each tool that no longer
-fits.
+changes, take its new document and run `leash check`: it names each tool that no longer fits.
 
-```bash
-curl -o orders.yaml https://orders.example.com/openapi.yaml
-```
+The document may also stay where the service keeps it, `openapi:
+"https://orders.example.com/openapi.yaml"`. `leash fetch` then reads it and locks what it says,
+and `leash fetch --update yes` reads it again
+([Documents kept at an address](ch13-04-documents.md)).
 
 The compiler never fetches it by itself, so a program means the same tomorrow as today. Which
 is better, this or the file that `leash tools add` writes? That file needs no document and

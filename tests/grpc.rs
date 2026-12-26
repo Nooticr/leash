@@ -259,7 +259,7 @@ fn the_file_is_the_programs_own_and_whole() {
     f.put("main.leash", &named("https://shop.example/orders.proto"));
     let said = f.refused();
     assert!(
-        said.contains("Keep the `.proto` beside the program"),
+        said.contains("orders.proto is not fetched: `leash fetch` reads it"),
         "{said}"
     );
 

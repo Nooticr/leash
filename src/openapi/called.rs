@@ -28,21 +28,20 @@ pub struct Read {
 /// `dir` is the folder of the file that names it, and nothing outside `root`
 /// is read.
 pub fn read(path: &str, dir: &Path, root: &Path, asked: &[String]) -> Result<Read, String> {
-    if path.contains("://") {
-        return Err(format!(
-            "a program reads its own files when it is checked, and nothing from the network: keep the document beside the program (`curl -o service.json {path}`), and name the file"
-        ));
-    }
-    let real = (dir.join(path).canonicalize()).map_err(|e| format!("{path}: {e}"))?;
+    let there = match crate::documents::is_address(path) {
+        true => crate::documents::place(path)?,
+        false => dir.join(path),
+    };
+    let real = (there.canonicalize()).map_err(|e| format!("{path}: {e}"))?;
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    if !real.starts_with(&root) {
+    if !real.starts_with(&root) && !crate::documents::keeps(&real) {
         return Err(format!("{path} is outside the program's directory"));
     }
     let long = std::fs::metadata(&real).map(|m| m.len()).unwrap_or(0);
     if long > LARGEST as u64 {
         return Err(format!("{path} is longer than 64 MB"));
     }
-    let text = std::fs::read_to_string(&real).map_err(|e| format!("{path}: {e}"))?;
+    let text = crate::documents::text(&real)?;
     let doc = parse(&text).map_err(|why| format!("{path}: {why}"))?;
     let all = operations(&doc);
     let one = |id: &String| {
@@ -58,7 +57,10 @@ pub fn read(path: &str, dir: &Path, root: &Path, asked: &[String]) -> Result<Rea
         (id.clone(), made)
     };
     Ok(Read {
-        address: address(&doc, path),
+        address: address(
+            &doc,
+            crate::documents::base_of(&real).as_deref().unwrap_or(path),
+        ),
         calls: asked.iter().map(one).collect(),
         files: vec![(real, text)],
     })

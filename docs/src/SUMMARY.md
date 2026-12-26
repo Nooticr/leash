@@ -73,6 +73,7 @@
   - [Files and modules](ch13-01-files.md)
   - [Workspaces and the organisation](ch13-02-workspaces.md)
   - [Packages](ch13-03-packages.md)
+  - [Documents kept at an address](ch13-04-documents.md)
 
 ## Shipping
 

@@ -318,7 +318,7 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
             "address",
             "s.json",
             r#"{"type":"object","properties":{"a":{"$ref":"https://example.com/a.json"}}}"#,
-            "is at an address",
+            "`$ref: https://example.com/a.json`: https://example.com/a.json is not fetched: `leash fetch`",
         ),
         (
             "outside",

@@ -185,6 +185,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         docs: Map::new(),
         files: vec![],
         old: false,
+        base: None,
     };
     // Where each is in the files together, and what the program calls it: a
     // schema that names another of them is of that type.
@@ -199,7 +200,8 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         let (key, at) = match file.ends_with(".proto") {
             true => kept.proto(file, dir, at).map_err(|why| said(a, why))?,
             false => (
-                kept.read(&dir.join(file)).map_err(|why| said(a, why))?,
+                (kept.at(file, dir, false).and_then(|p| kept.read(&p)))
+                    .map_err(|why| said(a, why))?,
                 at.to_string(),
             ),
         };
@@ -347,6 +349,8 @@ struct Kept<'a> {
     /// Whether the schema that is read is of the years in which what stands
     /// beside a `$ref` is passed over: up to draft 7, and OpenAPI 3.0.
     old: bool,
+    /// Where the one that is being read is from, when that is an address.
+    base: Option<String>,
 }
 
 /// See `Kept::old`.
@@ -385,7 +389,7 @@ impl Kept<'_> {
         let read = crate::proto::read(file, dir, self.folder()?)?;
         let mut doc = read.document();
         let place = read.place(&doc, at)?;
-        let real = dir.join(file).canonicalize();
+        let real = self.at(file, dir, false)?.canonicalize();
         let real = real.map_err(|e| format!("{file}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok((key.clone(), place));
@@ -402,32 +406,45 @@ impl Kept<'_> {
         Ok((key, place))
     }
 
+    /// The file that `name` stands for: beside `dir`, or what was fetched
+    /// from an address, its own or one beside that of the document that says
+    /// it (`within`).
+    fn at(&self, name: &str, dir: &Path, within: bool) -> Result<PathBuf, String> {
+        use crate::documents;
+        match &self.base {
+            _ if documents::is_address(name) => documents::place(name),
+            Some(base) if within => documents::place(&documents::join(base, name)?),
+            _ if within => Ok(dir.join(percent(name))),
+            _ => Ok(dir.join(name)),
+        }
+    }
+
     /// Reads a file, and those it names; gives the name it has.
     fn read(&mut self, path: &Path) -> Result<String, String> {
-        let shown = path.display().to_string();
-        let at = ["https://", "http://"].iter().find_map(|s| shown.find(s));
-        if let Some(address) = at.map(|i| &shown[i..]) {
-            return Err(format!("a schema is a file beside the program, which is checked with it and goes where it goes: keep that one as a file (`curl -o schema.json {address}`), and write `from \"schema.json\"`"));
-        }
+        let address = crate::documents::address_of(path);
+        let shown = address.clone().unwrap_or(path.display().to_string());
         let root = self.folder()?.to_path_buf();
         let real = path.canonicalize().map_err(|e| format!("{shown}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok(key.clone());
         }
-        if !real.starts_with(&root) {
+        if !real.starts_with(&root) && address.is_none() {
             return Err(format!("{shown} is outside the program's directory"));
         }
         if self.keys.len() > 500 {
             return Err("it names more than 500 files".into());
         }
-        let text = std::fs::read_to_string(&real).map_err(|e| format!("{shown}: {e}"))?;
+        let text = crate::documents::text(&real)?;
         let mut doc = value_of(&text).map_err(|why| format!("{shown}: {why}"))?;
         if !doc.is_object() {
             return Err(format!("{shown}: a schema is an object, and this is none"));
         }
         // `pet.schema.json` is `pet`.
         let name = real.file_name().map(|n| n.to_string_lossy().into_owned());
-        let name = name.unwrap_or_default();
+        let name = match &address {
+            Some(a) => crate::documents::name_of(a),
+            None => name.unwrap_or_default(),
+        };
         let stem: String = (name.split('.').next().unwrap_or("").chars())
             .map(|c| {
                 if c.is_ascii_alphanumeric() || c == '-' {
@@ -445,8 +462,10 @@ impl Kept<'_> {
         self.docs.insert(key.clone(), Value::Null);
         self.files.push((real.clone(), text));
         let before = std::mem::replace(&mut self.old, is_old(&doc));
+        let base = std::mem::replace(&mut self.base, crate::documents::base_of(&real));
         self.point(&mut doc, &key, real.parent().unwrap_or(&root), 0)?;
         self.old = before;
+        self.base = base;
         self.docs.insert(key.clone(), doc);
         Ok(key)
     }
@@ -479,18 +498,15 @@ impl Kept<'_> {
                             "`$ref: {r}` names a place by a word (an anchor): name it by its path, `#/$defs/...`"
                         ));
                     }
-                    if file.contains("://") || file.starts_with("urn:") {
+                    if file.starts_with("urn:") {
                         return Err(format!(
-                            "`$ref: {r}` is at an address: a program reads its own files when it is checked and nothing from the network. Keep that schema beside this one, and name the file"
+                            "`$ref: {r}` is a name, and says no place where the schema is: keep it beside this one, and name the file"
                         ));
                     }
                     let key = match file {
                         "" => key.to_string(),
-                        file => {
-                            let to = dir.join(percent(file));
-                            self.read(&to)
-                                .map_err(|why| format!("`$ref: {r}`: {why}"))?
-                        }
+                        file => (self.at(file, dir, true).and_then(|to| self.read(&to)))
+                            .map_err(|why| format!("`$ref: {r}`: {why}"))?,
                     };
                     *r = format!("#/files/{key}{}", percent(at));
                 }

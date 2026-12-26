@@ -292,8 +292,10 @@ fn the_document_is_a_file_of_the_program() {
     let f = Folder::new("file");
     let why = |of: &str| f.load(&one(of)).err().unwrap_or_default();
     let address = why("openapi: \"https://shop.example/openapi.json\"");
-    assert!(address.contains("nothing from the network"), "{address}");
-    assert!(address.contains("curl -o service.json https://shop.example/openapi.json"));
+    assert!(
+        address.contains("https://shop.example/openapi.json is not fetched: `leash fetch`"),
+        "{address}"
+    );
     assert!(why("openapi: \"none.yaml\"").contains("none.yaml"));
     let up = why("openapi: \"../shop.yaml\"");
     assert!(up.contains("shop.yaml"), "{up}");

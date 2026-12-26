@@ -505,6 +505,60 @@ test "a refund" {
   version") holds a copy of each package and of `packages.lock`, and is read
   back from them, without the cache and without the network.
 
+### Documents kept at an address
+
+What a program reads from a file, it may name by its address instead: the
+schema of a type, the document of a service, a `.proto`, a prompt, a script.
+
+```
+type Order from "https://schemas.acme.example/order.json#/$defs/Order"
+
+api shop {
+  openapi: "https://shop.example.com/openapi.yaml"
+  key: SHOP_KEY
+  tool order(id: Int) -> Order  operation "getOrder"  "One order."
+}
+
+import "https://texts.acme.example/tone.md" as tone(who: Text)
+import "https://texts.acme.example/clean.py" as clean_py
+```
+
+- **`leash fetch` reads them, and nothing else does.** It asks for each
+  document the program and its packages name, and for those that a schema
+  (`$ref`) or a `.proto` (`import`) names in turn, keeps them in
+  `.leash/documents/` in the program's folder, and writes each address with a
+  sha256 of what was there in `packages.lock`. The lock is committed with the
+  program; `.leash/` is not.
+- **Every other command reads what was fetched.** `leash check`, `test`,
+  `run`, `serve` and the rest refuse a document that is not fetched, and one
+  whose copy is not what the lock says, each with the file, the line, and
+  `leash fetch` to run.
+- **A document changes when you say so.** One in the lock is read again only
+  where its copy is missing, and is refused if the server now gives something
+  else. `leash fetch --update yes` reads each again and locks it as it is now:
+  the change is then a line of `packages.lock` to read in review, and what no
+  longer fits the program is refused by `leash check`.
+- **A run goes on with what it began with.** What a document holds is part of
+  the plan's fingerprint (§11), as a file of the program is, and a kept
+  version holds a copy of each.
+- **Where they may be.** At an `https://` address, or on this machine
+  (`http://localhost:8000/order.json`, for working on one). A document from
+  elsewhere does not lead to one on this machine. A `$ref` that is relative is
+  read from where the document was in the end, after up to five redirects. An
+  imported `.proto` is looked for in the folder of the file that names it, then
+  in each folder above. One that no server has is told and passed over: what
+  needs it is refused when it is read. A document may be 64 MB, and a program
+  may lead to 300.
+- **A key for a host that wants one** is given to the command, by the name of
+  the variable that holds it: `leash fetch --key texts.acme.example=TEXTS_KEY`
+  sends `Authorization: Bearer ...` to that host and to no other, also after a
+  redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
+  Several are written with commas. No name and password stand in an address.
+- **Code is a package.** A `.leash` file is not imported from an address: it is
+  read from a repository, at a commit (`package`, above).
+- **A file that is a program of its own** shares its folder's lock with the
+  others: `leash fetch one.leash` adds what it names, and takes nothing out.
+
 ## 2. Agents
 
 An agent is described entirely in the language.
@@ -6017,6 +6071,7 @@ type Address  from "schemas/shared.json#/$defs/Address"
 
 Where the form of a value is kept in a JSON Schema, for the program and for
 whoever else reads it, the type is read from there: a file beside the program,
+or a [document kept at an address](#documents-kept-at-an-address),
 in JSON or YAML, and a place in it after `#`. It is then a type like any
 other, as if it had been written out:
 

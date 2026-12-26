@@ -335,10 +335,13 @@ const USAGE: &str = "leash: a workflow language for agents
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
-  leash fetch  [program] [--update yes]  fetch the program's packages from git into .leash/packages and
-                                         write packages.lock (each at its commit, with a sha256 of its
-                                         files); the only command that fetches them. --update yes: look
-                                         each tag and branch up again
+  leash fetch  [program] [--update yes] [--key HOST=VARIABLE]
+                                         fetch the program's packages from git, and the documents it
+                                         names by an https:// address (schemas, OpenAPI, .proto, texts),
+                                         into .leash and write packages.lock (each package at its commit,
+                                         each with a sha256); the only command that fetches them.
+                                         --update yes: look each one up again. --key: the variable that
+                                         holds the key of a host, sent to it alone
   leash tools add   <program> <package> --from npm|pypi|crates [--as NAME] [--version V]
                                          a packaged MCP server as a set of tools, its version pinned, every tool listed
   leash tools add   <program> <document> --from openapi [--as NAME] [--only WHAT,WHAT]
@@ -518,7 +521,7 @@ fn flag_names() -> Vec<String> {
         .collect();
     for extra in [
         "depth", "origin", "verify", "target", "config", "build", "bind", "force", "name", "task",
-        "test", "unsaid", "check", "locked",
+        "test", "unsaid", "check", "locked", "key",
     ] {
         names.push(extra.to_string());
     }
@@ -933,7 +936,7 @@ fn real_main() -> i32 {
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("deploy") if pos.len() == 2 => cmd_deploy(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2], &flags),
-        Some("fetch") if pos.len() == 2 => cmd_fetch(&pos[1], flags.get("update").is_some_and(|v| v == "yes")),
+        Some("fetch") if pos.len() == 2 => cmd_fetch(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2], &flags),
         Some("tools") if pos.len() == 4 && pos[1] == "add" => cmd_tools_add(&pos[2], &pos[3], &flags),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
@@ -1651,7 +1654,7 @@ fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
 /// `leash fetch [program]`: the program's packages from git, each at the
 /// commit its tag or branch names, into `.leash/packages`, and
 /// `packages.lock`. Nothing else fetches them.
-fn cmd_fetch(path: &str, update: bool) -> Result<i32, String> {
+fn cmd_fetch(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let p = std::path::Path::new(path);
     let entry = if p.is_dir() {
         p.join("main.leash")
@@ -1668,7 +1671,18 @@ fn cmd_fetch(path: &str, update: bool) -> Result<i32, String> {
         .ok()
         .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
         .ok_or_else(|| format!("{path}: cannot be read"))?;
-    let done = leash::packages::fetch(&root, &entry, update)?;
+    let update = flags.get("update").is_some_and(|v| v == "yes");
+    // `--key schemas.example.com=SCHEMAS_KEY`: the variable that holds it.
+    let mut keys = HashMap::new();
+    for one in flags.get("key").iter().flat_map(|k| k.split(',')) {
+        let Some((host, var)) = one.trim().split_once('=') else {
+            return Err(format!("--key {one}: the host, and the variable that holds its key: `--key schemas.example.com=SCHEMAS_KEY`"));
+        };
+        let key = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        let key = key.ok_or_else(|| format!("--key {one}: the variable `{var}` is not set"))?;
+        keys.insert(host.to_ascii_lowercase(), key.trim().to_string());
+    }
+    let done = leash::packages::fetch(&root, &entry, update, &keys)?;
     for l in &done.lines {
         println!("{l}");
     }

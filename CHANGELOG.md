@@ -236,6 +236,12 @@ signal order_placed(Order { … }) { id: "A7" }`.
 - An MCP server started with `command:` that stopped reading ended the engine when it was spoken to again, with every run it was playing and with nothing said (2.8.0 too). That is a failure of the one call.
 - `leash test --from` tells the calls of a program apart by their arguments: `tool sh when args == ["-c", "ls"] returns …`.
 
+**A schema, a service's document, a prompt or a script can stay at its address.** ([Documents kept at an address](docs/src/ch13-04-documents.md))
+`type Order from "https://…/order.json#/$defs/Order"`, `openapi: "https://…"`, `proto: "https://…"` and `import "https://…" as tone(who: Text)` name it there. `leash fetch` reads
+it, and what it names in turn, and writes a sha256 of each in `packages.lock`; every other command reads what was fetched, and never the network. One that changed at its server is refused until
+`leash fetch --update yes`, and a run goes on with what it began with. `leash fetch --key HOST=VARIABLE` sends a key to that host alone.
+`f(xs[0])` is told that an item is `xs.at(1)`; it was said to take two values, for commas may be left out.
+
 **An `api` can have a host that differs from call to call, and still a key.** ([A host that differs from call to call](docs/src/ch08-01-declaring.md#a-host-that-differs-from-call-to-call))
 `url: "https://{shop}.shops.example/v1"` is filled in with an input of the tool, one word of letters, digits and `-`. `hosts: ["*.partner.example"]` says at which hosts the
 addresses may be that come with the calls (`post "{to}"`), and such an `api` can hold a `key`, which it could not. The key goes to those hosts alone, by no redirect, and the program says to which: an agent
