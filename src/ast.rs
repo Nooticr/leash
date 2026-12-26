@@ -5987,7 +5987,30 @@ pub struct PackageDecl {
     pub source: String,
     /// The tag, branch or full commit of a git package.
     pub at: Option<String>,
+    /// What it brings besides its code, where the program lets it.
+    pub brings: Option<Brings>,
     pub line: usize,
+}
+
+/// A set of tools a package brings: its name, those of its tools that the
+/// program calls otherwise, as (the package's name, the program's), and the
+/// line that says so.
+pub type BroughtSet = (String, Vec<(String, String)>, usize);
+
+/// `{ tools: [store]  agents: [care]  hosts: [...]  env: [...]  programs:
+/// [...]  folders: [...] }` after a package: the sets of tools and the agents of its own that
+/// it brings, by their paths in the package, and all that they may reach
+/// (`src/brings.rs`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brings {
+    pub tools: Vec<BroughtSet>,
+    pub agents: Vec<(String, usize)>,
+    pub hosts: Vec<String>,
+    pub env: Vec<String>,
+    /// Programs of this machine, and images of containers.
+    pub programs: Vec<String>,
+    /// Folders and database files of the program's own folder.
+    pub folders: Vec<String>,
 }
 
 /// A package as the program was read with it: where its files were, and the
@@ -5999,6 +6022,12 @@ pub struct PackageUsed {
     pub at: Option<String>,
     pub commit: Option<String>,
     pub dir: std::path::PathBuf,
+    pub brings: Option<Brings>,
+    /// Where its own `policy` stands, which is not read with the program.
+    pub policy: Option<String>,
+    /// The line of the program that declares it, or 0 where another package
+    /// does.
+    pub line: usize,
 }
 
 /// `workspace shop { goal: "..." members: ["employees/care"] outside: [paid] }`:

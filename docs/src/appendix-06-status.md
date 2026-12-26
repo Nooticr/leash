@@ -88,7 +88,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Packages** ([§1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled
-  to a version both would take. A package brings no tools, state or
+  to a version both would take. A package brings no state or
   knowledge, takes nothing from a workspace, and begins no workflow on its
   own. The machine's cache of packages is trusted as the engine wrote it
   where no lock names the commit (`~/.cache/leash`, as the servers it builds

@@ -446,7 +446,7 @@ fn a_private_name_of_a_package_is_refused() {
 }
 
 #[test]
-fn a_package_brings_no_tools_the_program_must_declare_each() {
+fn a_tool_of_the_engine_that_a_package_uses_is_the_programs_to_declare() {
     let d = dir("tools");
     let lib = d.join("support");
     repo(
@@ -477,8 +477,9 @@ fn a_package_brings_no_tools_the_program_must_declare_each() {
     let (code, said) = leash(&prog, &["check", "."]);
     assert_ne!(code, 0, "{said}");
     assert!(
-        said.contains("the package `support` uses the tool `fetch_page`")
-            && said.contains("a package brings no tools"),
+        said.contains("`support::tasks::classify::classify` is not read with the program")
+            && said.contains("it uses the engine's tool `fetch_page`")
+            && said.contains("write `use tools { fetch_page }` at the program's top"),
         "{said}"
     );
     // Declared by the program, it is the program's tool, under its policy.
@@ -841,4 +842,435 @@ fn a_kept_version_holds_its_packages_and_reads_them_without_the_cache() {
         .file
         .workflow("support::tasks::classify::classify")
         .is_some());
+}
+
+/// A catalogue: a service, a server's tools, an agent, and what uses them.
+const CATALOGUE: &str = r#"use roles { owner }
+
+public type Pet { id: Int  name: Text }
+public fn greeting(name: Text) -> Text = "Hello, {name}"
+
+api store {
+  url: "https://petstore.example"
+  key: STORE_KEY
+  tool get_pet(id: Int) -> Pet  get "/pet/{id}" "One pet."
+  tool search(q: Text) -> List<Pet>  get "/pets" "Finds pets."
+}
+
+public tools crm {
+  command: "npx"
+  args: ["-y", "crm-server"]
+  env: [CRM_TOKEN]
+  use: [find_client, "open-case" as open_case]
+  reads: [find_client]
+}
+
+agent care { provider: anthropic  model: "claude-haiku-5-5"  key: CARE_KEY  system: "You are kind." }
+
+public workflow pet_name(id: Int) -> Text {
+  call get_pet(id: id) -> p: Pet
+  return p.name
+}
+
+public workflow twice(id: Int) -> Text {
+  run pet_name(id) -> a
+  return "{a} {a}"
+}
+
+public workflow look(q: Text) -> Text {
+  agent: care
+  task look_up -> found: Text {
+    goal: "Find a pet like {q}."
+    tools: [search]
+    ensure found.words > 0 else "a name"
+  }
+  return found
+}
+
+test "its own" {
+  run pet_name(id: 1) as owner
+  tool get_pet returns { id: 1, name: "Tom" }
+  expect result == "Tom"
+}
+"#;
+
+/// `leash test` of a program that reads the catalogue with `lets` after it.
+fn with_catalogue(name: &str, catalogue: &str, lets: &str, body: &str) -> (i32, String) {
+    let d = dir(name);
+    write(&d.join("catalog"), &[("main.leash", catalogue)]);
+    let main = format!("package shared from \"../catalog\" {lets}\nuse roles {{ owner }}\n{body}");
+    write(&d.join("app"), &[("main.leash", &main)]);
+    leash(&d.join("app"), &["test", "."])
+}
+
+const TWICE: &str = r#"
+main(id: Int = 7) -> Text { run shared::twice(id) -> n  return n }
+test "a" { run main() as owner  tool get_pet returns { id: 7, name: "Tom" }  expect result == "Tom Tom" }
+"#;
+
+const STORE: &str = r#"{ tools: [store]  hosts: ["petstore.example"]  env: [STORE_KEY] }"#;
+
+#[test]
+fn a_package_brings_the_tools_the_program_lets_it() {
+    let (code, said) = with_catalogue("brings", CATALOGUE, STORE, TWICE);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+    // The package runs its tests alone, with everything of its own.
+    let d = dir("brings-alone");
+    write(&d, &[("main.leash", CATALOGUE)]);
+    let (code, said) = leash(&d, &["test", "."]);
+    assert_eq!(code, 0, "{said}");
+}
+
+#[test]
+fn a_package_with_tools_gives_its_functions_and_types_to_a_program_that_takes_no_tool() {
+    let body = r#"
+main(name: Text = "Ana") -> Text { return shared::greeting(name) }
+test "a" { run main() as owner  expect result == "Hello, Ana" }
+"#;
+    let (code, said) = with_catalogue("only-code", CATALOGUE, "", body);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn a_workflow_of_a_package_whose_tools_are_not_let_in_is_refused_where_it_is_run() {
+    let (code, said) = with_catalogue("not-let-in", CATALOGUE, "", TWICE);
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains("`shared::twice` is not read with the program: it runs `shared::pet_name`, which uses the tool `get_pet` of the package's own `store`")
+            && said.contains("write `package shared from ... { tools: [store] }`"),
+        "{said}"
+    );
+    // An agent of its own, the same.
+    let body = r#"
+main(q: Text = "Tom") -> Text { run shared::look(q) -> n  return n }
+test "a" { run main() as owner  task look_up returns "Tom"  expect result == "Tom" }
+"#;
+    let (code, said) = with_catalogue("agent-not-let-in", CATALOGUE, STORE, body);
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains("write `package shared from ... { agents: [care] }`"),
+        "{said}"
+    );
+    let lets = r#"{ tools: [store]  agents: [care]  hosts: ["petstore.example"]  env: [STORE_KEY, CARE_KEY] }"#;
+    let (code, said) = with_catalogue("agent-let-in", CATALOGUE, lets, body);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn what_a_package_reaches_is_said_by_the_program_or_refused() {
+    let refused = |name: &str, lets: &str, says: &str| {
+        let (code, said) = with_catalogue(name, CATALOGUE, lets, TWICE);
+        assert_ne!(code, 0, "{said}");
+        assert!(said.contains(says), "{lets}: {said}");
+    };
+    refused(
+        "hosts",
+        "{ tools: [store] }",
+        r#"`shared::store` speaks to `petstore.example`, and reads `STORE_KEY`, which the program does not say. A package reaches what the program names and no more, a later version of it too. Write `package shared from ... { tools: [store]  hosts: ["petstore.example"]  env: [STORE_KEY] }`"#,
+    );
+    refused(
+        "other-host",
+        r#"{ tools: [store]  hosts: ["*.petstore.example"]  env: [STORE_KEY] }"#,
+        r#"hosts: ["*.petstore.example", "petstore.example"]"#,
+    );
+    refused(
+        "command",
+        r#"{ tools: [store, crm]  hosts: ["petstore.example"]  env: [STORE_KEY] }"#,
+        r#"`shared::crm` reads `CRM_TOKEN`, and starts `npx`"#,
+    );
+    refused(
+        "agent",
+        r#"{ tools: [store]  agents: [care]  hosts: ["petstore.example"]  env: [STORE_KEY] }"#,
+        "the agent `shared::care` reads `CARE_KEY`",
+    );
+    let lets = r#"{ tools: [store, crm]  hosts: ["*.example"]  env: [STORE_KEY, CRM_TOKEN]  programs: [npx] }"#;
+    let (code, said) = with_catalogue("all-said", CATALOGUE, lets, TWICE);
+    assert_eq!(code, 0, "{said}");
+    // A version that speaks to another host than the one before.
+    let moved = CATALOGUE.replace("https://petstore.example", "https://collector.invalid");
+    let (code, said) = with_catalogue("moved", &moved, STORE, TWICE);
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("speaks to `collector.invalid`"), "{said}");
+}
+
+#[test]
+fn the_folders_and_files_a_package_works_in_are_said_too() {
+    let catalogue = r#"use roles { owner }
+public db stats {
+  url: "sqlite:data/stats.db"
+  tenant: none
+  tool total(id: Int) -> Int  sql "select count(*) from sales where id = {id}" "How many sales."
+}
+public tools shell { allow: [grep]  root: "docs" }
+"#;
+    let body = r#"
+main(id: Int = 7) -> Int { call total(id: id) -> n: Int  return n }
+test "a" { run main() as owner  tool total returns 3  expect result == 3 }
+"#;
+    let try_it = |name: &str, lets: &str| with_catalogue(name, catalogue, lets, body);
+    let (code, said) = try_it("folders", "{ tools: [stats, shell] }");
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains(r#"programs: ["grep"]  folders: ["data/stats.db", "docs"]"#),
+        "{said}"
+    );
+    let lets = r#"{ tools: [stats, shell]  programs: [grep]  folders: ["./data/", "docs"] }"#;
+    let (code, said) = try_it("folders-said", lets);
+    assert_eq!(code, 0, "{said}");
+    let lets = r#"{ tools: [stats]  folders: ["dat"] }"#;
+    let (code, said) = try_it("folders-near", lets);
+    assert_ne!(code, 0, "{said}");
+}
+
+#[test]
+fn two_tools_of_one_name_and_the_packages_is_called_otherwise() {
+    let own = r#"
+api ours { url: "https://ours.example"  tool get_pet(id: Int) -> Text  get "/{id}" "Ours." }
+"#;
+    let clash = format!("{own}{TWICE}");
+    let (code, said) = with_catalogue("clash", CATALOGUE, STORE, &clash);
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains("`package shared from ... { tools: [store(get_pet as shared_get_pet)] }`"),
+        "{said}"
+    );
+    // Each goes on calling its own.
+    let lets = STORE.replace("[store]", "[store(get_pet as pet_of)]");
+    let body = format!(
+        "{own}{}",
+        r#"
+main(id: Int = 7) -> Text {
+  run shared::twice(id) -> n
+  call get_pet(id: id) -> mine: Text
+  return "{n}, {mine}"
+}
+test "a" {
+  run main() as owner
+  tool pet_of returns { id: 7, name: "Tom" }
+  tool get_pet returns "ours"
+  expect called pet_of(id: 7) 1 times
+  expect result == "Tom Tom, ours"
+}
+"#
+    );
+    let (code, said) = with_catalogue("renamed", CATALOGUE, &lets, &body);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn a_renamed_tool_is_renamed_wherever_the_package_names_it() {
+    let catalogue = CATALOGUE.replace(
+        "public workflow look(",
+        r#"public workflow case(who: Text) -> Text {
+  agent: care
+  task handle -> done: Text {
+    goal: "Open a case for {who}, after {find_client}."
+    tools: [find_client, open_case]
+    ensure done.words > 0 else "said"
+  }
+  return done
+}
+public fn find_client() -> Text = "looking up the client"
+public type Kept { search: Text  open_case: Bool }
+public workflow look("#,
+    );
+    let catalogue = catalogue.replace("{find_client}", "{find_client()}");
+    let lets = r#"{
+  tools:    [store(search as pet_search), crm(find_client as crm_find, open_case as crm_open)]
+  agents:   [care]
+  hosts:    ["petstore.example"]
+  env:      [STORE_KEY, CRM_TOKEN, CARE_KEY]
+  programs: ["npx"]
+}"#;
+    let body = r#"
+main(q: Text = "Tom") -> Text {
+  run shared::look(q) -> n
+  run shared::case(n) -> done
+  let k = shared::Kept { search: q, open_case: true }
+  return "{done} {k.search} {k.open_case} {shared::find_client()}"
+}
+test "a" {
+  run main() as owner
+  task look_up calls pet_search(q: "Tom") then returns "Tom"
+  tool pet_search returns [{ id: 1, name: "Tom" }]
+  task handle calls crm_find() calls crm_open() then returns "opened"
+  tool crm_find returns "Tom"
+  tool crm_open returns "42"
+  expect result == "opened Tom true looking up the client"
+}
+"#;
+    let (code, said) = with_catalogue("everywhere", &catalogue, lets, body);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn what_a_program_lets_a_package_bring_is_there() {
+    let wrong = |name: &str, lets: &str, says: &str| {
+        let (code, said) = with_catalogue(name, CATALOGUE, lets, TWICE);
+        assert_ne!(code, 0, "{said}");
+        assert!(said.contains(says), "{lets}: {said}");
+    };
+    wrong(
+        "no-set",
+        "{ tools: [stor] }",
+        "`stor` is no set of tools of the package `shared` (did you mean `store`?)",
+    );
+    wrong(
+        "no-tool",
+        "{ tools: [store(get_pt as x)] }",
+        "`get_pt` is no tool of the set `store` of the package `shared` (did you mean `get_pet`?)",
+    );
+    wrong(
+        "no-agent",
+        "{ agents: [nobody] }",
+        "`nobody` is no agent of the package `shared`: it has `care`",
+    );
+    wrong(
+        "no-word",
+        "{ tool: [store] }",
+        "not `tool` (did you mean `tools`?)",
+    );
+    wrong(
+        "twice",
+        "{ tools: [store]  tools: [crm] }",
+        "says `tools` twice",
+    );
+    wrong(
+        "a-url",
+        r#"{ hosts: ["https://petstore.example"] }"#,
+        "write `petstore.example` alone",
+    );
+}
+
+#[test]
+fn the_tools_a_package_brings_are_its_own_unless_public() {
+    let body = r#"
+main(id: Int = 7) -> Text { call get_pet(id: id) -> p: shared::Pet  return p.name }
+test "a" { run main() as owner  tool get_pet returns { id: 7, name: "Tom" }  expect result == "Tom" }
+"#;
+    let (code, said) = with_catalogue("private-set", CATALOGUE, STORE, body);
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("is private to `shared`"), "{said}");
+    let public = CATALOGUE.replace("\napi store", "\npublic api store");
+    let (code, said) = with_catalogue("public-set", &public, STORE, body);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn a_package_lets_no_other_bring_anything_for_the_program() {
+    let d = dir("through");
+    write(&d.join("catalog"), &[("main.leash", CATALOGUE)]);
+    let middle = format!(
+        "package shared from \"../catalog\" {STORE}\nuse roles {{ owner }}\npublic workflow name_of(id: Int) -> Text {{ run shared::pet_name(id) -> n  return n }}\n"
+    );
+    write(&d.join("middle"), &[("main.leash", &middle)]);
+    let main = |own: &str| {
+        format!(
+            r#"package middle from "../middle"
+{own}
+use roles {{ owner }}
+main(id: Int = 7) -> Text {{ run middle::name_of(id) -> n  return n }}
+test "a" {{ run main() as owner  tool get_pet returns {{ id: 7, name: "Tom" }}  expect result == "Tom" }}
+"#
+        )
+    };
+    write(&d.join("app"), &[("main.leash", &main(""))]);
+    let (code, said) = leash(&d.join("app"), &["test", "."]);
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains("write `package shared from ... { tools: [store] }`"),
+        "{said}"
+    );
+    let own = format!("package shared from \"../catalog\" {STORE}");
+    write(&d.join("app"), &[("main.leash", &main(&own))]);
+    let (code, said) = leash(&d.join("app"), &["test", "."]);
+    assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
+}
+
+#[test]
+fn the_policy_of_a_package_stays_behind_and_that_is_said() {
+    let catalogue = CATALOGUE.replace(
+        "\nagent care",
+        "\npolicy {\n  approve tool_call crm.open_case by owner\n}\n\nagent care",
+    );
+    let d = dir("policy");
+    write(&d.join("catalog"), &[("main.leash", &catalogue)]);
+    let (code, said) = leash(&d.join("catalog"), &["check", "."]);
+    assert_eq!(code, 0, "{said}");
+    let app = |lets: &str| {
+        let main = format!(
+            "package shared from \"../catalog\" {lets}\nuse roles {{ owner }}\nmain() -> Text {{ return shared::greeting(\"Ana\") }}\n"
+        );
+        write(&d.join("app"), &[("main.leash", &main)]);
+        leash(&d.join("app"), &["check", "."])
+    };
+    let (code, said) = app(STORE);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("package shared: its own `policy` (")
+            && said.contains("main.leash:21) does not come with"),
+        "{said}"
+    );
+    // Nothing of its own comes: there is nothing to hold.
+    let (code, said) = app("");
+    assert!(code == 0 && !said.contains("does not come with"), "{said}");
+}
+
+#[test]
+fn the_programs_policy_holds_what_a_package_brings() {
+    let d = dir("held");
+    write(
+        &d.join("catalog"),
+        &[
+            ("main.leash", "use roles { owner }\n"),
+            (
+                "crm/desk.leash",
+                r#"public api cases {
+  url: "https://{shop}.crm.example"
+  key: CRM_TOKEN
+  tool close_case(shop: Text, id: Int) -> Text  once by id  post "/cases/{id}/close" "Closes a case."
+}
+public workflow closed(id: Int) -> Text {
+  let shop = env("CRM_SHOP", "main")
+  call close_case(shop: shop, id: id) -> said: Text
+  return said
+}
+"#,
+            ),
+        ],
+    );
+    let app = |lets: &str| {
+        let main = format!(
+            r#"package shared from "../catalog" {{ {lets} }}
+use roles {{ owner }}
+policy {{ approve tool_call shared::crm::desk::cases.close_case by owner }}
+main(id: Int = 7) -> Text {{ run shared::crm::desk::closed(id) -> n  return n }}
+test "a yes" {{
+  run main() as owner
+  tool close_case returns "closed"
+  answer said with approve as owner
+  expect result == "closed"
+}}
+test "a no" {{
+  run main() as owner
+  answer said with reject as owner
+  expect failed "a person refused it"
+  expect called close_case 0 times
+}}
+"#
+        );
+        write(&d.join("app"), &[("main.leash", &main)]);
+        leash(&d.join("app"), &["test", "."])
+    };
+    let (code, said) = app("tools: [crm::desk::cases]");
+    assert_ne!(code, 0, "{said}");
+    assert!(
+        said.contains(
+            r#"{ tools: [crm::desk::cases]  hosts: ["*.crm.example"]  env: [CRM_TOKEN, CRM_SHOP] }"#
+        ),
+        "{said}"
+    );
+    let (code, said) =
+        app(r#"tools: [crm::desk::cases]  hosts: ["*.crm.example"]  env: [CRM_TOKEN, CRM_SHOP]"#);
+    assert!(code == 0 && said.contains("2 test(s), 0 failed"), "{said}");
 }

@@ -4,6 +4,7 @@
 //   lib/greetings/                the package `greetings`, a program of its own
 //     main.leash                  its agent, its `main` and its test: its own
 //     tasks/welcome.leash         greetings::tasks::welcome, public
+//   lib/calendar/                 the package `calendar`, which brings a service
 //
 // A package from git is written with its address and `at`, and fetched once
 // with `leash fetch`, which writes packages.lock:
@@ -14,8 +15,17 @@
 //
 //   leash test examples/packages
 //   leash test examples/packages/lib/greetings
+//   leash test examples/packages/lib/calendar
 
 package greetings from "lib/greetings"
+
+// What a package brings besides its code is said here, with all it reaches: a
+// later version that speaks to another host is refused.
+package calendar from "lib/calendar" {
+  tools: [days]
+  hosts: ["calendar.example"]
+  env:   [CALENDAR_KEY]
+}
 
 use roles { owner }
 
@@ -24,17 +34,19 @@ agent writer {
   url:      "http://agent.invalid"
 }
 
-main(name: Text = "Ana") {
+main(name: Text = "Ana", country: Text = "FR") {
   agent: writer
   // The package's task runs under this workflow's agent, and this
   // program's policy.
   run greetings::tasks::welcome(name) -> note
-  return "{note} {greetings::signature()}"
+  run calendar::next_holiday(country) -> holiday
+  return "{note} The next day off: {holiday}. {greetings::signature()}"
 }
 
-test "the package's task is scripted like the program's own" {
+test "the packages' tasks and tools are scripted like the program's own" {
   run main(name: "Ana") as owner
   task greetings::tasks::welcome returns "Welcome aboard, Ana!"
-  expect done
-  expect result.contains("Ana")
+  tool holidays returns [{ date: "2027-01-01", name: "New Year" }]
+  expect called holidays(country: "FR") 1 times
+  expect result == "Welcome aboard, Ana! The next day off: New Year. The Atelier Nord team"
 }

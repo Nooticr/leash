@@ -115,6 +115,7 @@ pub fn declared(src: &str) -> Vec<PackageDecl> {
             name: name.clone(),
             source: plain(source),
             at,
+            brings: None,
             line: toks[i].line,
         });
     }

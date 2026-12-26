@@ -244,6 +244,7 @@ fn named_seen(
     mut seen: Option<&mut Vec<Seen>>,
 ) -> (Vec<Token>, StrLocals) {
     let mut toks = crate::lexer::join_paths(toks);
+    crate::brings::rename(&mut toks);
     let Some(resolve) = resolve else {
         return (toks, Default::default());
     };
@@ -2754,13 +2755,89 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        let brings = match self.eat_sym("{") {
+            true => Some(self.package_brings(&name)?),
+            false => None,
+        };
         f.packages.push(PackageDecl {
             name,
             source,
             at,
+            brings,
             line,
         });
         Ok(())
+    }
+
+    /// `{ tools: [store, crm(search as crm_search)]  agents: [care]  hosts:
+    /// ["petstore.example"]  env: [STORE_KEY]  programs: ["npx"] }`.
+    fn package_brings(&mut self, name: &str) -> PResult<Brings> {
+        let mut b = Brings::default();
+        let mut said: Vec<String> = vec![];
+        while !self.is_sym("}") {
+            let line = self.line();
+            let key = self.ident()?;
+            if said.contains(&key) {
+                return Err(format!(
+                    "line {line}: `package {name}` says `{key}` twice: write them in one list"
+                ));
+            }
+            const SAYS: [&str; 6] = ["tools", "agents", "hosts", "env", "programs", "folders"];
+            if !SAYS.contains(&key.as_str()) {
+                return Err(format!(
+                    "line {line}: between its braces a package has `tools` and `agents`, those of its own that it brings, and `hosts`, `env`, `programs` and `folders`, what they may reach; not `{key}`{}",
+                    crate::check::near(&key, SAYS.into_iter())
+                ));
+            }
+            self.expect_sym(":")?;
+            self.expect_sym("[")?;
+            while !self.is_sym("]") {
+                let line = self.line();
+                match key.as_str() {
+                    "tools" => {
+                        let set = self.ident()?;
+                        let mut other = vec![];
+                        if self.eat_sym("(") {
+                            while !self.is_sym(")") {
+                                let its = self.ident()?;
+                                self.expect_kw("as")?;
+                                other.push((its, self.ident()?));
+                                self.eat_sym(",");
+                            }
+                            self.expect_sym(")")?;
+                        }
+                        b.tools.push((set, other, line));
+                    }
+                    "agents" => b.agents.push((self.ident()?, line)),
+                    "env" => {
+                        let var = self.ident()?;
+                        b.env.push(var);
+                    }
+                    _ => {
+                        let one = match self.peek() {
+                            Tok::Ident(_) if key == "programs" => self.ident()?,
+                            _ => plain(&self.raw_string()?),
+                        };
+                        if key == "hosts" {
+                            if let Some(why) = crate::egress::pattern_problem(&one) {
+                                return Err(format!("line {line}: `hosts`: {why}"));
+                            }
+                            b.hosts.push(one);
+                        } else if key == "folders" {
+                            b.folders.push(one);
+                        } else {
+                            b.programs.push(one);
+                        }
+                    }
+                }
+                self.eat_sym(",");
+            }
+            self.expect_sym("]")?;
+            self.eat_sym(",");
+            said.push(key);
+        }
+        self.expect_sym("}")?;
+        Ok(b)
     }
 
     /// A branch of `file`, out of line: inlined, every branch shared one

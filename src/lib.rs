@@ -26,6 +26,7 @@ pub mod away;
 mod bell;
 mod beside;
 pub mod board;
+mod brings;
 pub mod broker;
 pub mod builtin;
 pub mod bus;
@@ -311,6 +312,8 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     keep::item_types(file);
     // A sign-in with a name stands in each set that uses it.
     aside.extend(signs::settle(file));
+    // What a package brings reaches what the program lets it, and no more.
+    aside.extend(brings::check(file));
     aside.extend(span::settle(file));
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
@@ -860,6 +863,16 @@ fn merge_read(
     let mut public: std::collections::HashSet<String> = Default::default();
     // Each tool of a set that is not public: its name, its module, its set.
     let mut private_tools: Vec<(String, String, String)> = vec![];
+    // What the program lets each package bring besides its code, by the full
+    // names of its sets and agents: known once the program's own
+    // `main.leash`, which comes first, is read.
+    let mut brings: Vec<(Option<ast::Brings>, usize)> = vec![(None, 0); mounts.len()];
+    // Those of their tools that the program calls otherwise.
+    let renamed = |brings: &[(Option<ast::Brings>, usize)], pkg: Option<usize>| {
+        let said = pkg.and_then(|i| brings[i].0.as_ref());
+        let all = said.into_iter().flat_map(|b| &b.tools);
+        all.flat_map(|(_, as_, _)| as_.clone()).collect::<Vec<_>>()
+    };
     // The queues and rules of every file, before any is read: a step may
     // name a queue another file declares.
     struct Forget;
@@ -948,7 +961,11 @@ fn merge_read(
         given_texts.extend(schemas.files.iter().map(|(_, text)| text.clone()));
         let read_as = schemas.text.clone();
         held.insert(p.clone(), schemas);
-        let f = match parser::parse_whole(&read_as, (found_files.len() - 1) * FILE_SPAN, None) {
+        let others = renamed(&brings, pkg);
+        let f = brings::renaming(&others, || {
+            parser::parse_whole(&read_as, (found_files.len() - 1) * FILE_SPAN, None)
+        });
+        let f = match f {
             Ok(f) => f,
             Err(errors) => {
                 unread.extend(errors.iter().map(|e| locate(e, &found_files)));
@@ -1024,6 +1041,20 @@ fn merge_read(
                 d.name
             )]);
         }
+        if canon == entry_canon {
+            for d in &f.packages {
+                if let Some(i) = mounts.iter().position(|m| m.name == d.name) {
+                    let mut b = d.brings.clone();
+                    if let Some(b) = &mut b {
+                        let sets = b.tools.iter_mut().map(|(n, ..)| n);
+                        for n in sets.chain(b.agents.iter_mut().map(|(n, _)| n)) {
+                            *n = format!("{}::{n}", d.name);
+                        }
+                    }
+                    brings[i] = (b, d.line);
+                }
+            }
+        }
         if pkg.is_none() && !module.is_empty() {
             let notes = f.shared_notes.iter().map(|n| &n.name);
             let queues = f.queues.iter().map(|q| &q.name);
@@ -1037,9 +1068,11 @@ fn merge_read(
         // In a module, a name says one thing: its `public` is then the
         // declaration's, not the name's.
         let mut list = parser::declared_list(&f);
-        if pkg.is_some() {
+        if let Some(i) = pkg {
             // What a package keeps for itself: its agents, models and tools
-            // apply to it alone, and are no names of the program.
+            // apply to it alone, and are no names of the program, but for
+            // what the program lets it bring. The models come with the agents.
+            let let_in = brings[i].0.clone().unwrap_or_default();
             let mut own: Vec<(String, &'static str)> = vec![];
             own.extend(f.agents.iter().map(|a| (a.name.clone(), "an agent")));
             own.extend(f.models.iter().map(|m| (m.name.clone(), "a model")));
@@ -1051,8 +1084,16 @@ fn merge_read(
                     .map(|e| (e.name.clone(), "a set of tools")),
             );
             for (n, kind) in own {
-                list.retain(|x| x != &n);
-                dropped.insert(full(&n), kind);
+                let name = full(&n);
+                let comes = match kind {
+                    "an agent" => let_in.agents.iter().any(|(x, _)| *x == name),
+                    "a model" => !let_in.agents.is_empty(),
+                    _ => let_in.tools.iter().any(|(x, ..)| *x == name),
+                };
+                if !comes {
+                    list.retain(|x| x != &n);
+                    dropped.insert(name, kind);
+                }
             }
         } else if module.is_empty() {
             program_top.extend(list.iter().cloned());
@@ -1069,12 +1110,8 @@ fn merge_read(
                 )]);
             }
             // A set of tools that is not public keeps its tools too.
-            for e in f
-                .tools
-                .iter()
-                .filter(|e| !e.builtin && !e.hub && pkg.is_none())
-            {
-                if !f.public.contains(&e.name) {
+            for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
+                if !f.public.contains(&e.name) && !dropped.contains_key(&full(&e.name)) {
                     for t in e.names.iter().filter(|n| *n != ast::EVERY) {
                         private_tools.push((t.clone(), module.clone(), full(&e.name)));
                     }
@@ -1131,10 +1168,14 @@ fn merge_read(
     // tools, so the program must hold each one it uses.
     let mut package_tool_uses: Vec<(String, usize, String, usize)> = vec![];
     // The tools each package declares for itself.
-    let mut package_tools: Vec<Vec<String>> = vec![vec![]; mounts.len()];
+    let mut package_tools: Vec<Vec<(String, String)>> = vec![vec![]; mounts.len()];
+    // Where the `policy` of each stands.
+    let mut package_policy: Vec<Option<String>> = vec![None; mounts.len()];
+    // The workflows and tasks of the packages: each with where it is written.
+    let mut package_flows: Vec<(String, String, usize, usize, usize)> = vec![];
     // A package's workflows left out, each with where it was and why; and
     // every name of a package each file reaches.
-    let mut left_out: Vec<(String, String, usize, usize, String, String)> = vec![];
+    let mut left_out: Vec<LeftOut> = vec![];
     let mut all_reached: Vec<(String, usize, String)> = vec![];
 
     let mut files: Vec<String> = vec![];
@@ -1179,7 +1220,7 @@ fn merge_read(
         let package_name = pkg.map(|i| mounts[i].name.clone());
         // What is wrong in a package's file, each with whether it names
         // what the package keeps for itself.
-        let package_errs = std::cell::RefCell::new(Vec::<(usize, String, Option<String>)>::new());
+        let package_errs = std::cell::RefCell::new(Vec::<(usize, String, Option<Names>)>::new());
         // Every name the file reaches, by line: a package's declaration left
         // out is named by none.
         let reached = std::cell::RefCell::new(Vec::<(usize, String)>::new());
@@ -1264,7 +1305,14 @@ fn merge_read(
                         format!(
                             "`{name}` is {kind} of the package `{p}`, which it keeps for itself: a package's agents, models, tools, roles and policy are not read with it. Its tasks run under the agent of the program's workflow that runs them, and its tools are the program's"
                         ),
-                        Some(format!("names `{name}`, {kind} of the package")),
+                        Some((
+                            format!("names `{name}`, {kind} of the package"),
+                            match *kind {
+                                "an agent" => ("agents", after_first(&cand).to_string()),
+                                "a model" => ("agents", "...".to_string()),
+                                _ => ("tools", after_first(&cand).to_string()),
+                            },
+                        )),
                     ));
                     return Some(cand);
                 }
@@ -1301,7 +1349,10 @@ fn merge_read(
             ));
             Some(cand)
         };
-        let read = parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve));
+        let others = renamed(&brings, pkg);
+        let read = brings::renaming(&others, || {
+            parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve))
+        });
         if ahead {
             // (What is wrong in it is said when it is read in its turn.)
             parser::failures_known(read.map(|f| f.failures).unwrap_or_default());
@@ -1343,19 +1394,48 @@ fn merge_read(
         // not read with the program. A workflow or task of the package that
         // names one of its agents, models or tools is the package's to run
         // alone: it is left out, and nothing read may name it.
-        let mut leave: Vec<(usize, usize, String)> = vec![];
+        let mut leave: Vec<(usize, usize, Names)> = vec![];
         let spans = if pkg.is_some() {
             packages::spans(&read_as)
         } else {
             vec![]
         };
         let span_of = |line: usize| spans.iter().find(|(a, b, _)| line >= *a && line <= *b);
+        // But for the sets and the agents that the program lets it bring.
+        let come: Vec<usize> = match pkg.and_then(|i| brings[i].0.as_ref()) {
+            Some(b) => {
+                let sets = (f.tools.iter().chain(&f.handler_sets))
+                    .filter(|e| b.tools.iter().any(|(n, ..)| *n == e.name))
+                    .map(|e| e.line);
+                let agents = (f.agents.iter())
+                    .filter(|a| b.agents.iter().any(|(n, _)| *n == a.name))
+                    .map(|a| a.line);
+                sets.chain(agents).map(|l| l % FILE_SPAN).collect()
+            }
+            None => vec![],
+        };
+        let comes = |a: usize, b: usize| come.iter().any(|l| *l >= a && *l <= b);
         let its_own = |line: usize| {
-            span_of(line).is_some_and(|(_, _, kind)| packages::OWN.contains(&kind.as_str()))
+            span_of(line).is_some_and(|(a, b, kind)| {
+                packages::OWN.contains(&kind.as_str()) && !comes(*a, *b)
+            })
         };
         if let Some(i) = pkg {
+            for (line, msg, why) in &mut package_errs {
+                let inside = span_of(*line).is_some_and(|(a, b, _)| comes(*a, *b));
+                if let (true, Some((why, (key, name)))) = (inside, why) {
+                    *msg = format!(
+                        "what the package `{0}` brings {why}, which the program does not let in: add `{name}` to the `{key}` after `package {0} from ...`",
+                        mounts[i].name
+                    );
+                }
+            }
             package_errs.retain(|(line, _, why)| match (span_of(*line), why) {
-                (Some((_, _, kind)), _) if packages::OWN.contains(&kind.as_str()) => false,
+                (Some((a, b, kind)), _)
+                    if packages::OWN.contains(&kind.as_str()) && !comes(*a, *b) =>
+                {
+                    false
+                }
                 (Some((a, b, kind)), Some(why))
                     if matches!(kind.as_str(), "workflow" | "task" | "main") =>
                 {
@@ -1375,14 +1455,20 @@ fn merge_read(
                     !gone
                 });
                 for name in out {
-                    left_out.push((
+                    left_out.push(LeftOut {
                         name,
-                        shown.clone(),
-                        *a,
-                        *b,
-                        why.clone(),
-                        mounts[i].name.clone(),
-                    ));
+                        shown: shown.clone(),
+                        lines: (*a, *b),
+                        why: why.0.clone(),
+                        say: lets_in(&mounts[i].name, why.1 .0, &why.1 .1),
+                    });
+                }
+            }
+        }
+        if let Some(i) = pkg {
+            for w in &f.workflows {
+                if let Some((a, b, _)) = span_of(w.line % FILE_SPAN) {
+                    package_flows.push((w.name.clone(), shown.clone(), *a, *b, i));
                 }
             }
         }
@@ -1417,6 +1503,14 @@ fn merge_read(
         // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
         // [...]`). An input or a field that shares its name is not it.
         let toks = crate::lexer::lex(&src).unwrap_or_default();
+        // What a package may bring is said by the names it has there.
+        let grants: Vec<(usize, usize)> = match module.is_empty() && !mounts.is_empty() {
+            true => (packages::spans(&src).into_iter())
+                .filter(|(_, _, kind)| kind == "package")
+                .map(|(a, b, _)| (a, b))
+                .collect(),
+            false => vec![],
+        };
         let mut in_list = false;
         for (i, t) in toks.iter().enumerate() {
             let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
@@ -1462,16 +1556,18 @@ fn merge_read(
             // A test's `calls page(...)` and `tool page returns ...` stand
             // in for the tool and reach nothing: a test may name any.
             let named_as_tool = in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
-            if !named_as_tool {
+            if !named_as_tool || grants.iter().any(|(a, b)| t.line >= *a && t.line <= *b) {
                 continue;
             }
             if let (Some(i), lexer::Tok::Ident(n)) = (pkg, &t.tok) {
                 let left = leave.iter().any(|(a, b, _)| t.line >= *a && t.line <= *b);
                 if !left && !its_own(t.line) {
+                    let n = others.iter().find(|(o, _)| o == n).map_or(n, |(_, n)| n);
                     package_tool_uses.push((shown.clone(), t.line, n.clone(), i));
                 }
             }
             if let lexer::Tok::Ident(n) = &t.tok {
+                let n = others.iter().find(|(o, _)| o == n).map_or(n, |(_, n)| n);
                 if let Some((_, home, set)) = private_tools
                     .iter()
                     .find(|(tool, home, _)| tool == n && !below(home))
@@ -1484,7 +1580,17 @@ fn merge_read(
             }
         }
         if let Some(i) = pkg {
-            package_file(&mut f, &mounts[i].name, &shown, &mut package_tools[i])?;
+            let let_in = brings[i].0.as_ref();
+            if let Some((a, ..)) = spans.iter().find(|(_, _, kind)| kind == "policy") {
+                package_policy[i].get_or_insert(format!("{shown}:{a}"));
+            }
+            package_file(
+                &mut f,
+                &mounts[i].name,
+                &shown,
+                &mut package_tools[i],
+                let_in,
+            )?;
         }
         for import in &f.imports {
             let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
@@ -1692,19 +1798,138 @@ fn merge_read(
             .tools
             .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
     }
+    // What the program lets a package bring is there, under those names.
+    for (m, (b, _)) in mounts.iter().zip(&brings) {
+        let Some(b) = b else { continue };
+        let sets = || merged.tools.iter().chain(&merged.handler_sets);
+        for (set, other, line) in &b.tools {
+            let at = format!("{}:{line}", entry.display());
+            let short = after_first(set);
+            let Some(e) = sets().find(|e| e.name == *set) else {
+                let theirs: Vec<String> = (dropped.iter())
+                    .filter(|(n, kind)| **kind == "a set of tools" && first_part(n) == m.name)
+                    .map(|(n, _)| after_first(n).to_string())
+                    .collect();
+                return Err(vec![format!(
+                    "{at}: `{short}` is no set of tools of the package `{}`{}",
+                    m.name,
+                    has_these(short, theirs)
+                )]);
+            };
+            for (its, new) in other {
+                if !e.names.contains(new) {
+                    return Err(vec![format!(
+                        "{at}: `{its}` is no tool of the set `{short}` of the package `{}`{}",
+                        m.name,
+                        has_these(its, e.names.clone())
+                    )]);
+                }
+            }
+        }
+        for (agent, line) in &b.agents {
+            let at = format!("{}:{line}", entry.display());
+            if !merged.agents.iter().any(|a| a.name == *agent) {
+                let theirs: Vec<String> = (dropped.iter())
+                    .filter(|(n, kind)| **kind == "an agent" && first_part(n) == m.name)
+                    .map(|(n, _)| after_first(n).to_string())
+                    .collect();
+                let short = after_first(agent);
+                return Err(vec![format!(
+                    "{at}: `{short}` is no agent of the package `{}`{}",
+                    m.name,
+                    has_these(short, theirs)
+                )]);
+            }
+        }
+    }
+    // A package brings no tools but those the program lets in: a workflow of
+    // its own that uses another, which the program does not declare either,
+    // is left out too, and so is one that runs a workflow left out.
+    if !mounts.is_empty() {
+        let held: std::collections::HashSet<&str> = (merged.tools.iter())
+            .chain(merged.handler_sets.iter())
+            .flat_map(|e| e.names.iter().map(String::as_str))
+            .collect();
+        for (shown, line, tool, i) in &package_tool_uses {
+            let set = (package_tools[*i].iter()).find(|(t, _)| t == tool);
+            let Some((_, set)) = set.filter(|_| !held.contains(tool.as_str())) else {
+                continue;
+            };
+            let flow = (package_flows.iter())
+                .find(|(_, file, a, b, _)| file == shown && line >= a && line <= b);
+            let Some((name, _, a, b, _)) = flow else {
+                continue;
+            };
+            if left_out.iter().any(|l| l.name == *name) {
+                continue;
+            }
+            let (why, say) = match set.as_str() {
+                builtin::SET => (
+                    format!("uses the engine's tool `{tool}` ({shown}:{line}), which the program does not have"),
+                    format!("write `use tools {{ {tool} }}` at the program's top"),
+                ),
+                _ => (
+                    format!(
+                        "uses the tool `{tool}` of the package's own `{}` ({shown}:{line})",
+                        after_first(set)
+                    ),
+                    lets_in(&mounts[*i].name, "tools", after_first(set)),
+                ),
+            };
+            left_out.push(LeftOut {
+                name: name.clone(),
+                shown: shown.clone(),
+                lines: (*a, *b),
+                why,
+                say,
+            });
+        }
+        loop {
+            let mut more: Vec<LeftOut> = vec![];
+            for (shown, line, cand) in &all_reached {
+                let Some(of) = left_out.iter().find(|l| l.name == *cand) else {
+                    continue;
+                };
+                let from = (package_flows.iter())
+                    .find(|(_, file, a, b, _)| file == shown && line >= a && line <= b);
+                let Some((name, _, a, b, _)) = from else {
+                    continue;
+                };
+                let there = |all: &[LeftOut]| all.iter().any(|l| l.name == *name);
+                if !there(&left_out) && !there(&more) {
+                    more.push(LeftOut {
+                        name: name.clone(),
+                        shown: shown.clone(),
+                        lines: (*a, *b),
+                        // Of a chain, what the last one names is what counts.
+                        why: match of.why.strip_prefix("runs `") {
+                            Some(_) => of.why.clone(),
+                            None => format!("runs `{cand}`, which {}", of.why),
+                        },
+                        say: of.say.clone(),
+                    });
+                }
+            }
+            if more.is_empty() {
+                break;
+            }
+            left_out.extend(more);
+        }
+        (merged.workflows).retain(|w| !left_out.iter().any(|l| l.name == w.name));
+    }
     // A package's workflow left out is named by nothing that is read.
     for (shown, line, cand) in &all_reached {
-        let Some((_, _, _, _, why, p)) = left_out.iter().find(|(name, file, a, b, _, _)| {
-            name == cand && !(file == shown && line >= a && line <= b)
-        }) else {
+        if left_out.iter().any(|l| l.holds(shown, *line)) {
             continue;
-        };
-        return Err(vec![format!(
-            "{shown}:{line}: `{cand}` is not read with the program: it {why} (the package `{p}` keeps its agents, models and tools for itself, so what names them is the package's to run alone). Reach a task or workflow of the package that names none: it runs under the program's agents and tools"
-        )]);
+        }
+        if let Some(of) = left_out.iter().find(|l| l.name == *cand) {
+            return Err(vec![format!(
+                "{shown}:{line}: `{cand}` is not read with the program: it {}. A package keeps its agents, models and tools for itself, and what uses them, until the program has them too: {}, or reach a task or workflow of the package that names none and runs under the program's agents and tools",
+                of.why, of.say
+            )]);
+        }
     }
-    // A package brings no tools: each tool one of its files names, among
-    // those it declares for itself, is one the program declares.
+    // And each tool that something else of it names is one the program has.
     if !mounts.is_empty() {
         let held: std::collections::HashSet<&str> = merged
             .tools
@@ -1713,22 +1938,35 @@ fn merge_read(
             .flat_map(|e| e.names.iter().map(String::as_str))
             .collect();
         for (shown, line, tool, i) in &package_tool_uses {
-            if package_tools[*i].contains(tool) && !held.contains(tool.as_str()) {
+            let out = left_out.iter().any(|l| l.holds(shown, *line));
+            let set = (package_tools[*i].iter()).find(|(t, _)| t == tool);
+            if let (false, false, Some((_, set))) = (out, held.contains(tool.as_str()), set) {
+                if set == builtin::SET {
+                    return Err(vec![format!(
+                        "{shown}:{line}: the package `{}` uses the engine's tool `{tool}`: declare it in the program too, `use tools {{ {tool} }}`, where the program's policy holds it",
+                        mounts[*i].name
+                    )]);
+                }
                 return Err(vec![format!(
-                    "{shown}:{line}: the package `{}` uses the tool `{tool}`, which it declares for itself: a package brings no tools. Declare `{tool}` in the program (a `tools` or `api` set, or `use tools {{ {tool} }}`), where the program's policy and its tools.lock hold it",
-                    mounts[*i].name
+                    "{shown}:{line}: the package `{0}` uses the tool `{tool}`, which it declares for itself: {1}, or declare `{tool}` in the program (a `tools` or `api` set)",
+                    mounts[*i].name,
+                    lets_in(&mounts[*i].name, "tools", after_first(set))
                 )]);
             }
         }
     }
     merged.packages_used = mounts
         .iter()
-        .map(|m| ast::PackageUsed {
+        .enumerate()
+        .map(|(i, m)| ast::PackageUsed {
             name: m.name.clone(),
             source: m.source.clone(),
             at: m.at.clone(),
             commit: m.commit.clone(),
             dir: m.dir.clone(),
+            brings: brings[i].0.clone(),
+            policy: package_policy[i].clone(),
+            line: brings[i].1,
         })
         .collect();
     // What the plan's fingerprint reads of each package, besides its
@@ -1795,6 +2033,53 @@ fn merge_read(
     })
 }
 
+/// What a file of a package names that is the package's own, in words, and
+/// the list of the program (`agents`, `tools`) that lets it in, by its name.
+type Names = (String, (&'static str, String));
+
+/// A workflow or a task of a package that is not read with the program, for
+/// what it names is the package's own.
+struct LeftOut {
+    name: String,
+    /// Its file, and the lines it stands on.
+    shown: String,
+    lines: (usize, usize),
+    why: String,
+    /// What the program writes to have it.
+    say: String,
+}
+
+impl LeftOut {
+    fn holds(&self, shown: &str, line: usize) -> bool {
+        self.shown == shown && line >= self.lines.0 && line <= self.lines.1
+    }
+}
+
+/// What a program writes to let a package bring that.
+fn lets_in(package: &str, key: &str, name: &str) -> String {
+    format!("write `package {package} from ... {{ {key}: [{name}] }}`")
+}
+
+/// The package a path begins with, and what follows it.
+fn first_part(name: &str) -> &str {
+    name.split("::").next().unwrap_or(name)
+}
+
+fn after_first(name: &str) -> &str {
+    name.split_once("::").map_or(name, |(_, rest)| rest)
+}
+
+/// `: it has `store` and `crm`` (`: did you mean ...`), after a name that is none.
+fn has_these(name: &str, mut all: Vec<String>) -> String {
+    all.sort();
+    let near = check::near(name, all.iter().map(String::as_str));
+    match (near.is_empty(), all.is_empty()) {
+        (false, _) => near,
+        (_, true) => ": it has none".into(),
+        _ => format!(": it has `{}`", all.join("`, `")),
+    }
+}
+
 /// A file of a package, as the program reads it: what the package keeps for
 /// itself (its agents, models, tools, roles, policy, tests) is set aside,
 /// and what a package cannot hold yet is refused. `tools` gets the tools it
@@ -1803,7 +2088,8 @@ fn package_file(
     f: &mut ast::File,
     name: &str,
     shown: &str,
-    tools: &mut Vec<String>,
+    tools: &mut Vec<(String, String)>,
+    let_in: Option<&ast::Brings>,
 ) -> Result<(), Vec<String>> {
     let at = |line: usize| format!("{shown}:{}", line % FILE_SPAN);
     if let Some(u) = f.uses.first() {
@@ -1844,13 +2130,25 @@ fn package_file(
         }
     }
     for e in f.tools.iter().chain(f.handler_sets.iter()) {
-        tools.extend(e.names.iter().cloned());
+        tools.extend(e.names.iter().map(|n| (n.clone(), e.name.clone())));
     }
-    f.agents.clear();
-    f.models.clear();
-    f.tools.clear();
-    f.handler_sets.clear();
-    f.handlers.clear();
+    // But for what the program lets it bring.
+    let none = ast::Brings::default();
+    let let_in = let_in.unwrap_or(&none);
+    let set = |e: &ast::Endpoint| let_in.tools.iter().any(|(n, ..)| *n == e.name);
+    let agent = |a: &ast::AgentDecl| let_in.agents.iter().any(|(n, _)| *n == a.name);
+    f.agents.retain(agent);
+    if f.agents.is_empty() && let_in.agents.is_empty() {
+        f.models.clear();
+    }
+    f.tools.retain(set);
+    f.handler_sets.retain(set);
+    let called: Vec<String> = f
+        .handler_sets
+        .iter()
+        .flat_map(|e| e.names.clone())
+        .collect();
+    f.handlers.retain(|h| called.contains(h));
     f.roles.clear();
     f.context.clear();
     f.context_types.clear();
@@ -2434,6 +2732,12 @@ impl Program {
             .into_iter()
             .map(|(line, m)| locate(&format!("line {line}: warning: {m}"), &self.files))
             .collect()
+    }
+
+    /// Each package whose tools or agents the program takes while the
+    /// package's own policy stays behind, one line each.
+    pub fn package_warnings(&self) -> Vec<String> {
+        brings::unheld(&self.file)
     }
 
     /// The calls that `autonomy: ask` does not hold: what `leash check` warns

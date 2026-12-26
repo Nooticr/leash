@@ -174,7 +174,7 @@ What to notice:
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `every action` | in a rule of the policy: every tool that acts | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `even untrusted` | after a `may change` line: the role's choice holds for calls that carry untrusted text | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
-| `package` | another program's folder, from git `at` a tag, branch or commit, or from a folder; its public names under its name | [package](#package) |
+| `package` | another program's folder, from git `at` a tag, branch or commit, or from a folder; its public names under its name, and the tools and agents it may bring | [package](#package) |
 | `parallel` | steps side by side, or branches with `and`; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `per` | a window or a key of a limit: `per hour`, `per customer(to)` | [Limits over time and by key](#limits-over-time-and-by-key) |
@@ -472,6 +472,14 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 ```leash,fragment
 package <name> from "<git address>" at "<tag, branch or full commit>"
 package <name> from "<folder>"
+package <name> from ... {
+  tools:    [<set>, <module>::<set>(<its tool> as <name here>)]
+  agents:   [<agent>]
+  hosts:    ["<host or *.pattern>"]
+  env:      [<VARIABLE>]
+  programs: ["<program or image>"]
+  folders:  ["<folder or SQLite file>"]
+}
 <name>::<module>::<public name>
 ```
 
@@ -492,18 +500,33 @@ not locked: it is for working on it.
 A package's agents, models, roles, policy, tools and tests stay with it: its
 tasks run under the agent of the program's workflow that runs them and under
 the program's policy, and a workflow of the package that names its own agent
-is left out. A tool a package's task uses that the package declares for
-itself must be declared by the program too. A package reads its own names
+is left out. So is one that uses a tool the package declares for itself, until
+the program declares that tool too or lets the package bring it.
+
+Between its braces, `tools` and `agents` say what of its own the package brings,
+and `hosts`, `env`, `programs` and `folders` all that this may reach: what is
+missing there is refused, with the lists to write. The sets are used by the
+package's own workflows; one it declares `public` is the program's to use too.
+What it brings is under the program's policy. `(search as crm_search)` gives a
+tool another name here, where two have the same.
+
+A package reads its own names
 and those of the packages it declares, never the program's. Packages may
 need packages: a ring, or two versions of one, is refused. A package's
 commit is part of the plan: a run goes on with the code it began with.
 
 **Example.** ([`examples/packages`](https://github.com/nooticr/leash/tree/main/examples/packages/):
-the package `greetings` is the folder `lib/greetings`, a program of its own)
+the packages are the folders `lib/greetings` and `lib/calendar`, each a program of its own)
 
 ```leash,fragment
 package greetings from "lib/greetings"
 // package support from "https://github.com/acme/leash-support" at "v1.2.0"
+
+package calendar from "lib/calendar" {
+  tools: [days]
+  hosts: ["calendar.example"]
+  env:   [CALENDAR_KEY]
+}
 
 use roles { owner }
 
@@ -512,17 +535,19 @@ agent writer {
   url:      "http://agent.invalid"
 }
 
-main(name: Text = "Ana") {
+main(name: Text = "Ana", country: Text = "FR") {
   agent: writer
   run greetings::tasks::welcome(name) -> note
-  return "{note} {greetings::signature()}"
+  run calendar::next_holiday(country) -> holiday
+  return "{note} The next day off: {holiday}. {greetings::signature()}"
 }
 
-test "the package's task is scripted like the program's own" {
+test "the packages' tasks and tools are scripted like the program's own" {
   run main(name: "Ana") as owner
   task greetings::tasks::welcome returns "Welcome aboard, Ana!"
-  expect done
-  expect result.contains("Ana")
+  tool holidays returns [{ date: "2027-01-01", name: "New Year" }]
+  expect called holidays(country: "FR") 1 times
+  expect result == "Welcome aboard, Ana! The next day off: New Year. The Atelier Nord team"
 }
 ```
 

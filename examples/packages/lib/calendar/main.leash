@@ -1,0 +1,24 @@
+// The package `calendar`: a service, held to a type, and what asks it. A
+// program that reads it says that it may bring the set, and what the set may
+// reach: this host, with this key.
+
+use roles { owner }
+
+public type Day { date: Text  name: Text }
+
+api days {
+  url: "https://calendar.example/v1"
+  key: CALENDAR_KEY
+  tool holidays(country: Text) -> List<Day>  get "/holidays/{country}" "The days off of a country, the next first."
+}
+
+public workflow next_holiday(country: Text) -> Text {
+  call holidays(country: country) -> all: List<Day>
+  return all.first?.name ?? "none"
+}
+
+test "the first of them is the next" {
+  run next_holiday(country: "FR") as owner
+  tool holidays returns [{ date: "2027-01-01", name: "New Year" }, { date: "2027-03-29", name: "Easter Monday" }]
+  expect result == "New Year"
+}

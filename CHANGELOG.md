@@ -523,6 +523,14 @@ with the key of the customer who began the run, or as the person who signed in a
 - A tool can take one as an input, in its path, a header, a query or its body, or answer one: the token of a service's own sign-in call is then the key of the calls after it.
 - `leash run . token=SHOP_KEY` names the variable that holds it, never the key itself.
 
+**A package brings its tools and its agents, where the program lets it.** ([Packages](docs/src/ch13-03-packages.md#a-package-that-brings-its-tools)) A catalogue of services kept in a repository of its own was of
+little use: a program had to declare each of its tools again. Now it names the sets, and all that they reach:
+`package shared from "https://github.com/acme/leash-catalog" at "^1.2" { tools: [store]  hosts: ["petstore.example"]  env: [STORE_KEY] }`.
+- A host, a variable, a program or a folder that is not named is refused, with the lists to write. A later version of the package that sends a key elsewhere does not pass unseen.
+- The program's policy and `tools.lock` hold for what it brings. The package's own `policy` does not come with it, and `leash check` says so.
+- `store(get as store_get)` gives a tool another name where two have the same.
+- A package that declares tools can be read for its functions and types alone. One workflow of it that used a tool of its own used to have the whole program refused; now it is refused only where it is run.
+
 **Events and documents are signed in for as an `api` is: `oauth`, `basic` and `digest`.** ([Events between programs](docs/src/ch15-02-serving.md#events-between-programs-cloudevents), [Documents](docs/src/ch13-04-documents.md)) An `events` block over HTTP or a
 WebSocket took a key alone, and `leash fetch` a `--key`. Both now ask for a token, renew it, and answer a `digest`.
 - `events hub { url: HUB_URL  oauth: erp  … }`, or the block itself: `basic { user: HUB_USER  password: HUB_PASSWORD }`.

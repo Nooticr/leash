@@ -499,18 +499,48 @@ test "a refund" {
   it does not read them, nor its tests, evals, `zone`, `sandbox`, `team` or
   `tenant`. A package's task runs under the agent of the program's workflow
   that runs it and under the program's policy; a workflow or task of the
-  package that names one of the package's own agents, models or sets of
-  tools (its `main`, most often) is the package's to run alone, is left out,
-  and naming it from the program is refused with why. **A package brings no
-  tools**: a tool its tasks use (`tools: [...]`, `call`, `check`) that it
-  declares for itself is refused unless the program declares it too (a
-  `tools` or `api` set, `use tools { ... }`), naming the package, the file,
-  the line and the tool; declared by the program, it is the program's, held
-  by its policy and its `tools.lock`. A package does not hold state or
+  package that uses one of the package's own agents, models or sets of
+  tools (its `main`, most often), or that runs one that does, is the package's
+  to run alone and is left out: the rest of the package is read all the same,
+  and naming what is left out from the program is refused with why and what to
+  write. Such a tool is there when the program declares it too (a `tools` or `api`
+  set of its own, `use tools { ... }` for a tool of the engine), and is then the
+  program's; or when the program lets the package bring it (below). A package
+  does not hold state or
   knowledge yet (`memory`, `session`, `queue`, shared `notes`, `knowledge`
   are refused in one), takes nothing from a workspace (`use member`), and
   its workflows begin only when the program runs them (a `schedule`, an `on
   signal` or an `expose` in one is refused).
+- **A package brings the tools and agents that the program lets it bring**, each by
+  its path in the package, with everything they reach:
+
+  ```
+  package shared from "https://github.com/acme/leash-catalog" at "^1.2" {
+    tools:    [store, crm::desk(search as crm_search)]   // its `tools`, `api`, `db` and `handlers`
+    agents:   [care]                                     // and the models they name
+    hosts:    ["petstore.example", "*.crm.example"]      // each host written in them
+    env:      [STORE_KEY, CRM_TOKEN]                     // each variable of the machine they read
+    programs: ["npx"]                                    // each program they start, each image of a container
+    folders:  ["data"]                                   // each folder an `allow` or a container works in, each SQLite file
+  }
+  ```
+
+  What they reach and the program does not say is refused, with the lists to
+  write: a later version of the package that speaks to another host or reads
+  another key does not pass unseen. `*.crm.example` stands for each host under it,
+  as in `egress` (§9). An address held in a variable is said by its variable, and an `api` whose address comes
+  with each call, held to no host, by `"*"`. The key an agent takes from its
+  provider when it names none (`ANTHROPIC_API_KEY`) needs no word. A program
+  started by a `command` is held to no folder by the engine: `programs` says all there is to say of it.
+  A workflow of the package that is read with the program and reads `env("NAME")` is held to `env` too.
+- **What it brings is under the program's policy** and in its `tools.lock`, as `shared::store`
+  (`approve tool_call shared::store.refund by owner`). The package's own `policy` does not come with it:
+  `leash check` says so where it has one. The tools are for the package's own
+  workflows, unless their set is `public`: then the program's steps and agents use them too.
+  A tool's name is the whole program's: where two have the same, the package's
+  is called otherwise by the program (`store(get as store_get)`), and wherever the package names it, that is what it means.
+  What a package says after a package of its own counts for running it alone: the program says itself what
+  that one may bring, and declares it.
 - **A package reads its own names**, and those of the packages its own
   `main.leash` declares: a name of the program that reads it is refused
   ("not declared in the package"), so that a package means the same in
@@ -16150,7 +16180,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **Packages** (§1) come from git or from a folder: there is no registry. A
   range of versions takes the highest tag in it on its own: two declarations
   of one package whose ranges take two commits are refused, not reconciled
-  to a version both would take. A package brings no tools, state or
+  to a version both would take. A package brings no state or
   knowledge, takes nothing from a workspace, and begins no workflow on its
   own. The machine's cache of packages is trusted as the engine wrote it
   where no lock names the commit (`~/.cache/leash`, as the servers it builds

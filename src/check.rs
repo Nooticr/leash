@@ -387,7 +387,17 @@ pub fn check(f: &File) -> Vec<String> {
             if n == "submit" {
                 c.errs.push(format!("line {}: `submit` is the name agents hand their result in with: a tool cannot take it", e.line));
             }
+            let other = |name: &str| crate::brings::package_of(f, name).map(String::from);
+            let from = other(&e.name).map(|p| (p, e)).or_else(|| {
+                let mut before = f.tools.iter().filter(|x| x.names.contains(n));
+                before.find_map(|x| other(&x.name).map(|p| (p, x)))
+            });
             if !c.tools.insert(n) {
+                if let Some((p, e)) = from {
+                    let set = e.name.split_once("::").map_or("", |(_, s)| s);
+                    c.errs.push(format!("line {}: tool `{n}` is declared twice, once by the package `{p}`: a tool's name is the whole program's. Give the package's another name here: `package {p} from ... {{ tools: [{set}({n} as {p}_{n})] }}`", e.line));
+                    continue;
+                }
                 c.errs
                     .push(format!("line {}: tool `{n}` is declared twice: a tool's name is the whole program's, whichever file or set holds it, so give one of them another name (`use: [{n} as {}_{n}]` keeps the name its server knows it by)", e.line, e.name));
             }

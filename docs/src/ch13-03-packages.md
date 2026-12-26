@@ -34,12 +34,37 @@ fetched files, never the network, and refuse to run a package whose files
 changed since. A package of your own that you are working on is read from
 its folder, as it is: `package lib from "../shared/lib"`.
 
+## A package that brings its tools
+
+A package keeps its agents and its tools for itself: its tasks run under your
+agents. A catalogue of services is of use only if its tools come with it. You
+say which ones may, and what they may reach:
+
+```leash,fragment
+package calendar from "lib/calendar" {
+  tools: [days]
+  hosts: ["calendar.example"]
+  env:   [CALENDAR_KEY]
+}
+```
+
+You need not know these lists beforehand. Name the set, and `leash check` says
+the rest:
+
+```text
+`package calendar`: `calendar::days` speaks to `calendar.example`, and reads `CALENDAR_KEY`, which the program does not say. A package reaches what the program names and no more, a later version of it too. Write `package calendar from ... { tools: [days]  hosts: ["calendar.example"]  env: [CALENDAR_KEY] }`
+```
+
+The same error stops a later version of the package that sends your key to
+another host. Your policy holds for what it brings, and the package's own policy
+does not come with it.
+
 [`examples/packages`](https://github.com/nooticr/leash/tree/main/examples/packages/)
-reads a package from a folder:
+reads two packages, each from a folder:
 
 ```text
 $ leash test examples/packages
-ok    the package's task is scripted like the program's own  (10 events)
+ok    the packages' tasks and tools are scripted like the program's own  (16 events)
 1 test(s), 0 failed
 ```
 
@@ -120,18 +145,48 @@ test "a refund" {
   it does not read them, nor its tests, evals, `zone`, `sandbox`, `team` or
   `tenant`. A package's task runs under the agent of the program's workflow
   that runs it and under the program's policy; a workflow or task of the
-  package that names one of the package's own agents, models or sets of
-  tools (its `main`, most often) is the package's to run alone, is left out,
-  and naming it from the program is refused with why. **A package brings no
-  tools**: a tool its tasks use (`tools: [...]`, `call`, `check`) that it
-  declares for itself is refused unless the program declares it too (a
-  `tools` or `api` set, `use tools { ... }`), naming the package, the file,
-  the line and the tool; declared by the program, it is the program's, held
-  by its policy and its `tools.lock`. A package does not hold state or
+  package that uses one of the package's own agents, models or sets of
+  tools (its `main`, most often), or that runs one that does, is the package's
+  to run alone and is left out: the rest of the package is read all the same,
+  and naming what is left out from the program is refused with why and what to
+  write. Such a tool is there when the program declares it too (a `tools` or `api`
+  set of its own, `use tools { ... }` for a tool of the engine), and is then the
+  program's; or when the program lets the package bring it (below). A package
+  does not hold state or
   knowledge yet (`memory`, `session`, `queue`, shared `notes`, `knowledge`
   are refused in one), takes nothing from a workspace (`use member`), and
   its workflows begin only when the program runs them (a `schedule`, an `on
   signal` or an `expose` in one is refused).
+- **A package brings the tools and agents that the program lets it bring**, each by
+  its path in the package, with everything they reach:
+
+  ```
+  package shared from "https://github.com/acme/leash-catalog" at "^1.2" {
+    tools:    [store, crm::desk(search as crm_search)]   // its `tools`, `api`, `db` and `handlers`
+    agents:   [care]                                     // and the models they name
+    hosts:    ["petstore.example", "*.crm.example"]      // each host written in them
+    env:      [STORE_KEY, CRM_TOKEN]                     // each variable of the machine they read
+    programs: ["npx"]                                    // each program they start, each image of a container
+    folders:  ["data"]                                   // each folder an `allow` or a container works in, each SQLite file
+  }
+  ```
+
+  What they reach and the program does not say is refused, with the lists to
+  write: a later version of the package that speaks to another host or reads
+  another key does not pass unseen. `*.crm.example` stands for each host under it,
+  as in `egress` ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)). An address held in a variable is said by its variable, and an `api` whose address comes
+  with each call, held to no host, by `"*"`. The key an agent takes from its
+  provider when it names none (`ANTHROPIC_API_KEY`) needs no word. A program
+  started by a `command` is held to no folder by the engine: `programs` says all there is to say of it.
+  A workflow of the package that is read with the program and reads `env("NAME")` is held to `env` too.
+- **What it brings is under the program's policy** and in its `tools.lock`, as `shared::store`
+  (`approve tool_call shared::store.refund by owner`). The package's own `policy` does not come with it:
+  `leash check` says so where it has one. The tools are for the package's own
+  workflows, unless their set is `public`: then the program's steps and agents use them too.
+  A tool's name is the whole program's: where two have the same, the package's
+  is called otherwise by the program (`store(get as store_get)`), and wherever the package names it, that is what it means.
+  What a package says after a package of its own counts for running it alone: the program says itself what
+  that one may bring, and declares it.
 - **A package reads its own names**, and those of the packages its own
   `main.leash` declares: a name of the program that reads it is refused
   ("not declared in the package"), so that a package means the same in

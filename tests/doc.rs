@@ -337,6 +337,7 @@ fn a_package_shows_its_public_names_under_its_own_name() {
     assert_eq!(
         names,
         [
+            "calendar.md",
             "greetings.md",
             "greetings.tasks.welcome.md",
             "index.md",
@@ -345,7 +346,8 @@ fn a_package_shows_its_public_names_under_its_own_name() {
     );
     let index = read(&out_dir.join("index.md"));
     assert!(
-        index.contains("## Packages\n\n### `greetings`\n\nFrom `lib/greetings`."),
+        index.contains("## Packages\n\n### `calendar`\n\nFrom `lib/calendar`.")
+            && index.contains("### `greetings`\n\nFrom `lib/greetings`."),
         "{index}"
     );
     let welcome = read(&out_dir.join("greetings.tasks.welcome.md"));

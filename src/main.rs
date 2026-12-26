@@ -788,6 +788,10 @@ fn real_main() -> i32 {
             for w in p.unasked_warnings() {
                 println!("  {w}");
             }
+            // Tools of a package, without the policy it holds them to.
+            for w in p.package_warnings() {
+                println!("  {w}");
+            }
             // Work a loop may lose with nobody the wiser.
             for w in p.loss_warnings() {
                 println!("  {w}");
