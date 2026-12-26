@@ -284,6 +284,9 @@ anywhere else: a value may be called `note` or `limit`.
 | `fresh` | in a test, after `pass`, `release` or `begin`: with nothing of what was drafted | [Work given to people](ch11-08-people.md#in-whose-hands-it-is) |
 | `hold`, `shared`, `within` | plays its block while the run holds a lock, alone or with others who only read; how long it waits | [Locks and unique ids](ch12-04-locks.md) |
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
+| `oauth`, `basic`, `digest`, `aws`, `oci` | in an `api`, `tools`, an `agent` or an `events` block, in place of a `key`: how one signs in there. At the top, with a name: the same, for all that name it (`oauth: erp`) | [Declaring tools](ch08-01-declaring.md#a-service-that-wants-more-than-a-key) |
+| `issuer`, `client`, `renew`, `register`, `revoke`, … | in an `oauth`: where one signs in and is known, and where a token is renewed, a program asks for its name and an account is given back | [Declaring tools](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), [On a person's own account](ch08-06-accounts.md) |
+| `documents` | in a sign-in with a name: the hosts whose documents `leash fetch` reads with it | [Documents at an address](ch13-04-documents.md) |
 | `tls` | at the top: the certificate shown at some hosts, and whose word is taken for theirs | [Declaring tools](ch08-01-declaring.md#a-service-that-wants-a-certificate-tls) |
 | `parameters` | in an agent: what its provider takes and Leash has no word for | [Declaring an agent](ch05-01-declaring.md#settings) |
 | `metadata` | in an agent, a set of tools, a step or a program: kept for people and tools, read by no model | [Declaring an agent](ch05-01-declaring.md#settings) |

@@ -38,25 +38,6 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn mac(key: &[u8], over: &str) -> Vec<u8> {
-    let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
-    ring::hmac::sign(&k, over.as_bytes()).as_ref().to_vec()
-}
-
-/// The region a host is of: `sqs.eu-west-1.amazonaws.com`.
-fn region(host: &str) -> Option<&str> {
-    host.split(['.', ':']).find(|l| {
-        let mut w = l.split('-');
-        let first = w.next().unwrap_or("");
-        let last = l.rsplit('-').next().unwrap_or("");
-        l.split('-').count() >= 3
-            && first.len() == 2
-            && first.chars().all(|c| c.is_ascii_lowercase())
-            && last.len() == 1
-            && last.chars().all(|c| c.is_ascii_digit())
-    })
-}
-
 /// The headers that sign a request: a post to `/`, at this moment.
 fn signed(
     who: (&str, &str, Option<&str>),
@@ -65,41 +46,9 @@ fn signed(
     body: &[u8],
     at: chrono::DateTime<chrono::Utc>,
 ) -> Vec<(String, String)> {
-    let (id, secret, session) = who;
-    let (stamp, day) = (
-        at.format("%Y%m%dT%H%M%SZ").to_string(),
-        at.format("%Y%m%d").to_string(),
-    );
-    let mut all: Vec<(String, String)> = headers.to_vec();
-    all.push(("x-amz-date".into(), stamp.clone()));
-    if let Some(t) = session {
-        all.push(("x-amz-security-token".into(), t.into()));
-    }
-    let mut over = all.clone();
-    over.push(("host".into(), host.into()));
-    over.sort();
-    let names: Vec<&str> = over.iter().map(|(k, _)| k.as_str()).collect();
-    let names = names.join(";");
-    let lines: String = over.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
-    let what = format!(
-        "POST\n/\n\n{lines}\n{names}\n{}",
-        hex(&Sha256::digest(body))
-    );
-    let scope = format!("{day}/{region}/{service}/aws4_request");
-    let text = format!(
-        "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
-        hex(&Sha256::digest(what))
-    );
-    let mut key = format!("AWS4{secret}").into_bytes();
-    for part in [day.as_str(), region, service, "aws4_request"] {
-        key = mac(&key, part);
-    }
-    let sig = hex(&mac(&key, &text));
-    all.push((
-        "authorization".into(),
-        format!("AWS4-HMAC-SHA256 Credential={id}/{scope}, SignedHeaders={names}, Signature={sig}"),
-    ));
-    all
+    let url = url::Url::parse(&format!("https://{host}/")).expect("a host was read");
+    let more = crate::clouds::aws(who, (service, region), ("POST", &url), headers, body, at);
+    headers.iter().cloned().chain(more).collect()
 }
 
 impl Aws {
@@ -119,7 +68,7 @@ impl Aws {
             all.find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
         };
         let region = of("region")
-            .or_else(|| region(web.host()).map(String::from))
+            .or_else(|| crate::clouds::region(web.host()).map(String::from))
             .unwrap_or_else(|| "us-east-1".into());
         Ok(Aws {
             service: if a.kind == Kind::Sns { "sns" } else { "sqs" },
@@ -552,7 +501,7 @@ mod tests {
             ("127.0.0.1:4566", None),
             ("queue.shop.example", None),
         ] {
-            assert_eq!(region(host), is, "{host}");
+            assert_eq!(crate::clouds::region(host), is, "{host}");
         }
     }
 

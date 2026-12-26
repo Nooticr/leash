@@ -559,14 +559,15 @@ pub(crate) fn hand_over(
     req: &TurnRequest,
     url: &str,
     card: &Value,
-    key: Option<&str>,
+    (key, lets_in): (Option<&str>, &[(&'static str, String)]),
     told: &str,
     out: &str,
     name: &str,
 ) -> Result<Turn, String> {
     let to = interface(card, url)?;
     let said = crate::live::beside(req.agent)?;
-    crate::net::guard(&to.url, key.is_some() || crate::net::carries_a_key(&said))?;
+    let keyed = key.is_some() || !lets_in.is_empty();
+    crate::net::guard(&to.url, keyed || crate::net::carries_a_key(&said))?;
     let version = to.version;
     let own = key_header(card);
     let mut headers: Vec<(&str, String)> = vec![("a2a-version", version.name().to_string())];
@@ -575,6 +576,8 @@ pub(crate) fn hand_over(
             Some(h) => headers.push((h.as_str(), k.to_string())),
             None => headers.push(("authorization", format!("Bearer {k}"))),
         }
+    } else {
+        headers.extend(lets_in.iter().cloned());
     }
     headers.extend(said);
     let schema = req

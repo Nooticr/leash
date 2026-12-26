@@ -174,8 +174,10 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
             held.names.push(serde_json::from_str(&body).unwrap());
             (201, json!({"client_id": "named-here"}))
         }
-        ("POST", "/token") => {
-            let f = form(&body);
+        // (Some have another address for a token that is renewed.)
+        ("POST", "/token" | "/renew") => {
+            let mut f = form(&body);
+            f.insert("at".into(), path.into());
             held.sent.push(f.clone());
             gives(&mut held, &f)
         }
@@ -398,6 +400,12 @@ fn written(name: &str, service: &Service) -> PathBuf {
         "sure" => PROGRAM
             .replace("PLACE", &service.url)
             .replace("account: per person", "account: per person  pkce: required"),
+        // Every address is the program's to say: no place says any.
+        "said" => PROGRAM.replace(
+            "issuer: \"PLACE\"",
+            "authorize: \"PLACE/authorize\"  token: \"PLACE/token\"  renew: \"PLACE/renew\"  register: \"PLACE/names\"",
+        )
+        .replace("PLACE", &service.url),
         _ => PROGRAM.replace("PLACE", &service.url),
     };
     std::fs::write(dir.join("main.leash"), text).unwrap();
@@ -837,6 +845,46 @@ fn the_command_line_signs_in_too() {
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where a name is asked for, and where a token is renewed, are addresses of
+/// their own.
+#[test]
+fn a_program_says_every_address_of_a_sign_in() {
+    let service = Service::new();
+    let away = service.url.replace("127.0.0.1", "localhost");
+    let s = serve("said", &service, &[("CALENDAR_URL", &away)]);
+    let begins = |title: &str| json!({"person": "u-7", "title": title});
+    let id = s.begins("book", begins("Lunch"));
+    let link = s.links(&id, 1)[0].1.clone();
+    let mut ana = Browser::default();
+    let page = ana.goes(&link).text;
+    // Who asks says its own name there, and what it is for is elsewhere.
+    for words in [
+        "is not a program that 127.0.0.1 knows",
+        "is used at <strong>localhost</strong>",
+    ] {
+        assert!(page.contains(words), "{page}");
+    }
+    assert_eq!(ana.signs_in(&service, &link, "ana").status, 200);
+    let run = s.over(&id);
+    assert_eq!(run["output"], json!(["Lunch"]), "{run}");
+    assert_eq!(service.held().names.len(), 1);
+    // The token is refused from now on: another is asked for where it says.
+    service.all_run_out();
+    let run = s.over(&s.begins("book", begins("Tea")));
+    assert_eq!(run["output"], json!(["Lunch", "Tea"]), "{run}");
+    let sent = service.held().sent.clone();
+    let at: Vec<_> = (sent.iter())
+        .map(|f| (f["grant_type"].as_str(), f["at"].as_str()))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("authorization_code", "/token"),
+            ("refresh_token", "/renew")
+        ]
+    );
 }
 
 /// A place that does not check the proof of who asks: nobody is sent there

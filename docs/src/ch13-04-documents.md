@@ -133,10 +133,15 @@ import "https://texts.acme.example/clean.py" as clean_py
   redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
   `--key localhost:8080=TEXTS_KEY` is for one port. Each further host has a `--key` of its own. No name and password stand in an address.
 - **A host that is signed in to** is named by the sign-in itself, which has a name and stands at the top of a file of the program:
-  `oauth acme { token: "https://auth.acme.example/token"  client: ACME_ID  secret: ACME_SECRET  documents: ["schemas.acme.example"] }`; `basic` and `digest`
+  `oauth acme { token: "https://auth.acme.example/token"  client: ACME_ID  secret: ACME_SECRET  documents: ["schemas.acme.example"] }`; `basic`, `digest`, `aws` and `oci`
   take `documents` too. `leash fetch` then reads the documents of these hosts, and of no other, with it: after one `401`, once more with another token, or
   with an answer to the number a `digest` is given. A host stands as in the address, with its port where the address has one, and in one sign-in. A `--key` for it goes before. It is the
   program's own name that is signed in, so nothing in it is `per run`, `per person` or `per tenant`. The sign-ins of a package are for its own calls: `documents` in one is not read.
+- **An address that a variable holds.** `openapi: SHOP_DOC`, `proto: ORDERS_PROTO`, `asyncapi: SHOP_EVENTS`, `type Order from ORDER_SCHEMA`
+  and `import "{TONE_URL}" as tone` name the variable that holds the address, and `"https://schemas.acme.example/{API_VERSION}/order.json"` has a
+  part of it from one: letters, digits, `-`, `.`, `_` and `~`. `leash fetch` alone reads the variable, on the machine that fetches. The lock keeps the address as the
+  program writes it, beside where the document was (without what came after a `?`, which may be a key), so that every other command reads the
+  copy with no variable set. Another value in the variable is read with `leash fetch --update yes`.
 - **Code is a package.** A `.leash` file is not imported from an address: it is
   read from a repository, at a commit (`package`, above).
 - **A file that is a program of its own** shares its folder's lock with the

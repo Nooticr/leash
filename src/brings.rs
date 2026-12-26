@@ -200,7 +200,8 @@ impl Reach {
             if o.discovers {
                 r.hosts.push("*".into());
             }
-            for at in [o.at()].into_iter().chain(&o.revoke) {
+            let more = o.revoke.iter().chain(&o.register).chain(&o.renew);
+            for at in [o.at()].into_iter().chain(more) {
                 if at.var().is_none() {
                     r.url(at.now().as_ref());
                 }
@@ -260,6 +261,11 @@ pub(crate) fn check(file: &File) -> Vec<String> {
             r.url(a.url.as_ref());
             let own = [&a.key, &a.url_var, &a.model_var].into_iter().flatten();
             r.env.extend(own.cloned());
+            if let Some(e) = &a.door {
+                let of = Reach::of_set(e);
+                r.hosts.extend(of.hosts);
+                r.env.extend(of.env);
+            }
             r.env.extend(a.headers.iter().filter_map(|h| h.var.clone()));
             // A model that runs here is fetched from the hub, and the command
             // that serves it is the package's to write.

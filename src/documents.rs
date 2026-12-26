@@ -632,16 +632,19 @@ fn get(address: &str, asks: &Asks) -> Result<Got, String> {
         let (key, door) = (key_of(asks.keys, &at), asks.door(&at));
         let mut again = door.is_some();
         let answer = loop {
-            let who = match (key, door) {
+            let one = |k: String| vec![("authorization".to_string(), k)];
+            let more = match (key, door) {
                 // `Basic ...`, `token ...`: as it is.
-                (Some(k), _) if k.contains(' ') => Some(k.clone()),
-                (Some(k), _) => Some(format!("Bearer {k}")),
-                (None, Some(door)) => asks.live.authorizes(door, "GET", &at, &[])?,
-                (None, None) => None,
+                (Some(k), _) if k.contains(' ') => one(k.clone()),
+                (Some(k), _) => one(format!("Bearer {k}")),
+                (None, Some(door)) => asks.live.enters(door, ("GET", &at), &[], &[])?,
+                (None, None) => vec![],
             };
+            let who = more.iter().find(|(k, _)| k == "authorization");
+            let who = who.map(|(_, v)| v.clone());
             let mut ask = client.get(&at).set("accept", "*/*");
-            if let Some(who) = &who {
-                ask = ask.set("authorization", who);
+            for (k, v) in &more {
+                ask = ask.set(k, v);
             }
             match ask.call() {
                 Ok(answer) => break answer,

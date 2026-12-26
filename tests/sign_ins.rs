@@ -562,7 +562,7 @@ fn a_sign_in_that_makes_no_sense_is_refused_by_the_compiler() {
     };
     let url = "url: \"https://a.example/mcp\"";
     assert_eq!(tools("basic { user: U password: P }", url), "");
-    assert!(tools("digest { user: U password: P }", url).contains("`digest` is for an `api`"));
+    assert_eq!(tools("digest { user: U password: P }", url), "");
     let started = tools("basic { user: U password: P }", "command: \"shop-server\"");
     assert!(started.contains("is started on this machine"), "{started}");
 }

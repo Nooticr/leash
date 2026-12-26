@@ -44,7 +44,7 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 48] = [
+const TOP: [&str; 50] = [
     "tls",
     "workflow",
     "task",
@@ -85,6 +85,8 @@ const TOP: [&str; 48] = [
     "oauth",
     "basic",
     "digest",
+    "aws",
+    "oci",
     "program",
     "queue",
     "notes",
@@ -111,7 +113,7 @@ const TESTS: [&str; 15] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 45] = [
+const AGENT: [&str; 50] = [
     "can",
     "provider",
     "model",
@@ -126,6 +128,11 @@ const AGENT: [&str; 45] = [
     "serve",
     "url",
     "key",
+    "oauth",
+    "basic",
+    "digest",
+    "aws",
+    "oci",
     "system",
     "thinking",
     "tool_calls",
@@ -1359,6 +1366,11 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "client",
                     "protocol",
                     "key",
+                    "oauth",
+                    "basic",
+                    "digest",
+                    "aws",
+                    "oci",
                     "use",
                     "reads",
                     "untrusted",
@@ -1382,6 +1394,8 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "oauth",
                     "basic",
                     "digest",
+                    "aws",
+                    "oci",
                     "tool",
                     "header",
                     "query",

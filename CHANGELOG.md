@@ -2168,6 +2168,23 @@ Tried on SQLite, Postgres, MySQL and MariaDB. Lists and records go into a query 
 all a program has to know. What the server says is held to rules: it speaks of itself alone, leads only to `https://` addresses outside a private network that `egress` allows, and gets no secret of the program. A call that needs more than the person allowed
 says what was missing, and the next `connect` asks for it. A sign-in that reads who a program is at the program's own address is given that address. `leash connect` now refuses an answer that says it is from another place than the one asked, as the server's page does.
 
+**An address says what may be left out: `get "/orders{?state,tags*,limit}"`.** ([An address with parts that may be left out](docs/src/ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)) The forms of RFC 6570, in the path of
+an `api` and in the address of an MCP `resource`: what is `none` is not in the address, a list or a map is written out item by item, `{/parts*}` makes parts of a path.
+
+**A sign-in, a tool server or a remote agent may be at another address for each call.** ([A host that differs from call to call](docs/src/ch08-01-declaring.md#a-host-that-differs-from-call-to-call)) `token: "https://{shop}.shops.example/oauth/token"` signs in to each shop at its own
+address, and `token: SIGN_IN_URL per tenant` to each tenant's. `url: "{at}"` with `hosts: ["*.library.example"]` takes the whole address from the call. Only the program says where a key or a secret goes, never an agent or a text from outside.
+
+**Requests are signed as Amazon's and Oracle's clouds want it: `aws { id: … secret: … }` and `oci { … }`.** ([A service that wants more than a key](docs/src/ch08-01-declaring.md#a-service-that-wants-more-than-a-key)) In an `api`, for an MCP server, an agent, a document and an `events` block. The key is never
+sent. On 3,400 random requests the signatures are those of the clouds' own libraries for Python, but for paths of S3 that hold a sign such as `+` or `,`: these are encoded as Amazon's written rule says, and the library leaves them. No cloud itself was asked.
+
+**A model behind a sign-in.** ([A model behind a sign-in](docs/src/ch05-02-providers.md#a-model-behind-a-sign-in)) An agent takes `oauth`, `basic`, `digest`, `aws` or `oci` in place of its `key`, as an `api` does, so models that a cloud keeps are asked without a gateway in between.
+`digest` is for MCP servers and remote agents too.
+
+**The address of a document may be kept in a variable: `openapi: SHOP_DOC`.** ([Documents kept at an address](docs/src/ch13-04-documents.md)) So may a part of it, `"https://schemas.example.com/{API_VERSION}/order.json"`. `leash fetch` alone reads the variable.
+
+**A sign-in's other addresses: `renew: "https://…"`, where a token is renewed, and `register: "https://…"`, where a program asks for its name.** The page where a person signs in says at which host their account is then used, and
+when the program gave itself the name that the service shows.
+
 **What is too long for an agent can be summed up by a workflow of the program.** ([Summing up what is long](docs/src/ch05-01-declaring.md#summing-up-what-is-long)) `long_answers: digest over 8000 characters` hands each longer answer of a tool to the workflow `digest`, and the agent reads what it
 returns; `long_conversation: digest over 60000 characters keep 3 turns` does so with what was said before the last turns. The workflow has its own model, checks, cost and tests. A summary never fails the task, and a run played again asks for none twice.
 

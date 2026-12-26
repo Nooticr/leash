@@ -178,6 +178,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Sign-ins** (`oauth`, `signed_in`, `introspect`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), [[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server)) were tried against stand-ins written from the
   published standards, and with no company's own identity provider. An answer of `introspect` that is itself a signed token (RFC 9701) is not read.
 
+- **Signed requests** (`aws`, `oci`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#requests-that-are-signed-one-by-one-aws-oci)) were held to the clouds' own libraries for Python, on 3,400 random requests, and sent to
+  stand-ins; no service of Amazon's or Oracle's was asked, nor a model that a cloud keeps. The signatures are the same, but for a path of S3 that holds one of `+ ( ) , : = @`: it is encoded as Amazon's rule says,
+  where the library leaves it as it is.
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

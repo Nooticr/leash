@@ -36,6 +36,7 @@ pub mod chain;
 pub mod check;
 pub mod choice;
 mod cloudevents;
+mod clouds;
 pub mod code;
 pub mod coded;
 pub mod condense;
@@ -4954,6 +4955,17 @@ fn agent_needs(a: &ast::AgentDecl) -> Vec<(String, String, bool)> {
         let required = a.key.is_some() || !local;
         out.push((format!("agent {}", a.name), var.to_string(), required));
     }
+    // Each tenant's own is asked for when it is needed.
+    if let Some(e) = &a.door {
+        let own = e.signs_in_with().filter(|k| !k.var.is_empty());
+        for k in own {
+            let must = !k.per_tenant && !e.may_lack(&k.var);
+            out.push((format!("agent {}", a.name), k.var.clone(), must));
+        }
+        for var in e.oauth.iter().flat_map(|o| o.shared_vars()) {
+            out.push((format!("agent {} (its sign-in)", a.name), var.clone(), true));
+        }
+    }
     // The model, and where the agent is, kept in variables.
     if let Some(var) = &a.model_var {
         out.push((format!("agent {} (its model)", a.name), var.clone(), true));
@@ -5028,7 +5040,7 @@ impl Program {
                         var: var.to_string(),
                         set: has(var),
                         from: from(var),
-                        required: true,
+                        required: !e.may_lack(var),
                     });
                 }
                 let headers = e.headers.iter().filter_map(|h| {

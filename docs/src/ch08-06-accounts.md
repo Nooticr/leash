@@ -114,6 +114,8 @@ service gives you a name for the program (`client:`) and, most often, a secret (
 | tells you two addresses | `token: "https://…/token"  authorize: "https://…/authorize"` |
 | gives no secret (a public client) | leave `secret:` out |
 | lets a program register itself, as many MCP servers do | `client: register`, and no variable at all |
+| does so at an address that no `issuer` says | `register: "https://…/register"` beside it |
+| renews a token at another address | `renew: "https://…/refresh"` |
 | must prove that it checks who comes back with the code | `pkce: required`, beside `issuer:` |
 
 A code that somebody else caught on its way back is worthless to them if the service checks a proof that only your server has (PKCE). Leash always sends it. A service that says it does not
@@ -168,7 +170,7 @@ A call may need more than the person allowed. It fails with the kind `auth` and 
 ## Where people sign in
 
 *On your server.* The run has a link for the person it waits for, `https://agents.example.com/connect/…`. It opens a page that says who
-asks, for whom, why and for what, with one button that leads to the service. Whoever began the run is given the link:
+asks, for whom, why and for what, and where the button leads. If the account is then used at another host, or your program gave itself its name there (`client: register`), the page says that too. Whoever began the run is given the link:
 
 | Who began it | Where the link is |
 |---|---|

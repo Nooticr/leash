@@ -211,13 +211,10 @@ fn var(name: &str) -> Option<String> {
 /// The variables a block signs in with, but for those that each tenant has its
 /// own of.
 pub(crate) fn signs_with(door: &Endpoint) -> Vec<&str> {
-    let o = door.oauth.iter().flat_map(|o| o.vars());
-    let l = (door.login.iter()).flat_map(|l| [&l.user, &l.password]);
-    let shared = o.chain(l).filter(|k| !k.per_tenant && !k.var.is_empty());
-    let at = door.oauth.iter().filter_map(|o| match o.at() {
-        crate::ast::Told::Var(v) => Some(v.as_str()),
-        _ => None,
-    });
+    let all = door.signs_in_with();
+    let shared = all.filter(|k| !k.per_tenant && !k.var.is_empty() && !door.may_lack(&k.var));
+    let at = door.oauth.iter().flat_map(|o| o.shared_vars());
+    let at = at.map(String::as_str);
     shared.map(|k| k.var.as_str()).chain(at).collect()
 }
 
@@ -277,6 +274,14 @@ fn address(
     let mut a = Address::read(url, key.as_deref())?;
     a.fence = Some(crate::data_policy::Fence::new(file, None, true));
     a.certs = crate::tls::Certs::of(file);
+    // The region a program says, for an address that does not.
+    let signed = d.door.as_ref().and_then(|e| e.signed.as_ref());
+    if let Some(region) = signed.and_then(|s| crate::clouds::said(s, "region")) {
+        if !a.query.split('&').any(|p| p.starts_with("region=")) {
+            let and = if a.query.is_empty() { "" } else { "&" };
+            a.query.push_str(&format!("{and}region={region}"));
+        }
+    }
     a.ws = crate::broker::Ws {
         header,
         first: d.subscribe.clone(),
@@ -287,11 +292,7 @@ fn address(
 
 /// How a block signs in, in the word that says so.
 pub(crate) fn word_of(door: &Endpoint) -> &'static str {
-    match &door.login {
-        Some(l) if l.digest => "digest",
-        Some(_) => "basic",
-        None => "oauth",
-    }
+    door.way_in().map_or("oauth", |(word, _)| word)
 }
 
 /// The place a line names, if it is the same for every value.
@@ -308,12 +309,15 @@ pub fn fixed(to: &Expr) -> Option<String> {
     }
 }
 
-/// What a block that signs in says of itself at a WebSocket, as it opens one.
+/// What a block that signs in says of itself: at a WebSocket, as it opens one,
+/// and to Amazon's queues.
 fn door(live: &crate::live::LiveHost, d: &EventsDecl, url: &str) -> Result<Option<String>, String> {
-    match &d.door {
-        Some(door) => live.authorizes(door, "GET", url, &[]),
-        None => Ok(None),
+    let Some(door) = &d.door else { return Ok(None) };
+    if door.signed.is_some() {
+        return live.keys_of(door).map(Some);
     }
+    let said = live.enters(door, ("GET", url), &[], &[])?;
+    Ok(said.into_iter().next().map(|(_, v)| v))
 }
 
 /// A WebSocket did not open: a token it did not let in is not shown again.
@@ -367,7 +371,12 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
             _ => format!("`subscribe` is of a WebSocket, `wss://`: of {}, `hear` says it all", kind.name()),
         });
     }
-    if let (Some(door), true) = (&d.door, kind != Kind::Ws) {
+    // (Amazon's own queues and topics are signed for as all it has.)
+    let theirs = |e: &Endpoint| {
+        let aws = e.signed.as_ref().is_some_and(|s| s.word == "aws");
+        aws && matches!(kind, Kind::Sqs | Kind::Sns)
+    };
+    if let Some(door) = d.door.as_deref().filter(|e| kind != Kind::Ws && !theirs(e)) {
         return Some(format!(
             "`{}`: a broker of {} is no web address, and is signed in to with a name and a password as its `key`: `key: EVENTS_KEY`, a variable that holds `name:password`",
             word_of(door),
@@ -792,11 +801,12 @@ impl Bus {
                 let mut again = true;
                 loop {
                     let mut heads = headers.clone();
-                    let who = self
-                        .live
-                        .authorizes(door, "POST", &url, &body)
+                    let more = (self.live)
+                        .enters(door, ("POST", &url), &heads, &body)
                         .map_err(yet)?;
-                    heads.extend(who.iter().map(|w| ("authorization".into(), w.clone())));
+                    let who = more.iter().find(|(k, _)| k == "authorization");
+                    let who = who.map(|(_, v)| v.clone());
+                    heads.extend(more);
                     let said = self.live.post_bytes(&url, &heads, true, &body, ANSWER);
                     let said = said.map_err(yet)?;
                     // Not let in, so nothing was taken: once more, with

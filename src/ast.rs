@@ -6342,6 +6342,9 @@ pub struct AgentDecl {
     pub url: Option<String>,
     /// The NAME of an environment variable on the server, never a secret.
     pub key: Option<String>,
+    /// `oauth: vertex`, `aws { ... }`: signed in to, instead of a `key`. A
+    /// set with the agent's name, and nothing of one but how it is entered.
+    pub door: Option<Box<Endpoint>>,
     pub system: Option<String>,
     /// `system: name`, where the name is an imported text.
     pub system_ref: Option<String>,
@@ -6548,8 +6551,13 @@ pub struct OAuth {
     /// proof which goes with a person's sign-in.
     pub pkce: bool,
     pub revoke: Option<Told>,
-    /// `client: register`: the program asks the sign-in for a name (RFC 7591).
+    /// `client: register`: the program asks the sign-in for a name (RFC 7591),
+    /// at the `register` address where no `issuer` says it.
     pub registers: bool,
+    pub register: Option<Told>,
+    /// `renew: "https://..."`: where a refresh token is given for another
+    /// token, where that is not where the first one was asked for.
+    pub renew: Option<Told>,
     pub line: usize,
 }
 
@@ -6594,20 +6602,33 @@ impl OAuth {
         self.at().now().unwrap_or_default()
     }
 
-    /// The variables that hold its addresses.
-    pub fn address_vars(&self) -> Vec<&str> {
+    /// The addresses that are said.
+    pub fn addresses(&self) -> impl Iterator<Item = &Told> {
         let all = [self.at()].into_iter();
-        let all = all
-            .chain(self.authorize.as_ref())
-            .chain(self.revoke.as_ref());
-        all.filter_map(Told::var).collect()
+        all.chain(self.authorize.as_ref())
+            .chain(self.revoke.as_ref())
+            .chain(self.register.as_ref())
+            .chain(self.renew.as_ref())
+    }
+
+    /// The variables that hold them.
+    pub fn address_vars(&self) -> Vec<&str> {
+        self.addresses().filter_map(Told::var).collect()
+    }
+
+    /// The same, but for those that each tenant has its own of.
+    pub fn shared_vars(&self) -> impl Iterator<Item = &String> {
+        self.addresses().filter_map(|t| match t {
+            Told::Var(v) => Some(v),
+            _ => None,
+        })
     }
 
     /// The addresses that a call may fill in some of, as they are written
     /// (`https://{shop}.example/token`): where it signs in, and what for.
     pub fn written(&self) -> impl Iterator<Item = &str> {
-        let told = [Some(&self.token), self.issuer.as_ref()].into_iter();
-        let told = told.flatten().filter_map(|t| match t {
+        let told = [Some(&self.token), self.issuer.as_ref(), self.renew.as_ref()];
+        let told = told.into_iter().flatten().filter_map(|t| match t {
             Told::Text(t) => Some(t.as_str()),
             _ => None,
         });
@@ -6639,6 +6660,7 @@ impl SignIn {
         match &self.how {
             How::OAuth(o) => e.oauth = Some(*o.clone()),
             How::Login(l) => e.login = Some(l.clone()),
+            How::Signed(s) => e.signed = Some(s.clone()),
         }
         e
     }
@@ -6648,6 +6670,7 @@ impl SignIn {
 pub enum How {
     OAuth(Box<OAuth>),
     Login(Login),
+    Signed(Signed),
 }
 
 impl How {
@@ -6657,7 +6680,40 @@ impl How {
             How::OAuth(_) => "oauth",
             How::Login(l) if l.digest => "digest",
             How::Login(_) => "basic",
+            How::Signed(s) => s.word,
         }
+    }
+}
+
+/// `aws { id: AWS_ACCESS_KEY_ID  secret: AWS_SECRET_ACCESS_KEY }`, `oci { ...
+/// }`: each request is signed as it leaves (`src/clouds.rs`, which says what
+/// each of the two holds).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signed {
+    pub word: &'static str,
+    /// What it is said with, each under its setting.
+    pub says: Vec<(&'static str, Written)>,
+    pub line: usize,
+}
+
+/// A setting that is written, or that a variable holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Written {
+    Text(String),
+    Var(KeyVar),
+}
+
+impl Signed {
+    /// The variables it reads, each with its setting.
+    pub fn told(&self) -> impl Iterator<Item = (&'static str, &KeyVar)> {
+        self.says.iter().filter_map(|(k, s)| match s {
+            Written::Var(v) => Some((*k, v)),
+            Written::Text(_) => None,
+        })
+    }
+
+    pub fn vars(&self) -> impl Iterator<Item = &KeyVar> {
+        self.told().map(|(_, v)| v)
     }
 }
 
@@ -6804,7 +6860,9 @@ pub struct Endpoint {
     /// `basic { ... }`, `digest { ... }`: a name and a password, instead of a
     /// `key`.
     pub login: Option<Login>,
-    /// `oauth: erp`: one of the two above, said once for several sets.
+    /// `aws { ... }`, `oci { ... }`: each request signed, instead of a `key`.
+    pub signed: Option<Signed>,
+    /// `oauth: erp`: one of those above, said once for several sets.
     pub signed_by: Option<SignedBy>,
     /// `x402 { ... }`: paid by the call.
     pub x402: Option<X402>,
@@ -6946,16 +7004,48 @@ impl Endpoint {
     /// Whether it is asked with a key that comes with the run.
     pub fn per_run(&self) -> bool {
         let its = |k: &KeyVar| k.var == PER_RUN;
+        self.key.as_deref() == Some(PER_RUN) || self.signs_in_with().any(its)
+    }
+
+    /// The variables of how it is signed in to: `oauth`, `basic`, `digest`,
+    /// `aws`, `oci`.
+    pub fn signs_in_with(&self) -> impl Iterator<Item = &KeyVar> {
         let o = self.oauth.iter().flat_map(OAuth::vars);
         let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
-        self.key.as_deref() == Some(PER_RUN) || o.chain(l).any(its)
+        o.chain(l).chain(self.signed.iter().flat_map(Signed::vars))
+    }
+
+    /// The word of how it is signed in to, and its line.
+    pub fn way_in(&self) -> Option<(&'static str, usize)> {
+        let o = self.oauth.as_ref().map(|o| ("oauth", o.line));
+        let l = self.login.as_ref().map(|l| match l.digest {
+            true => ("digest", l.line),
+            false => ("basic", l.line),
+        });
+        o.or(l).or(self.signed.as_ref().map(|s| (s.word, s.line)))
+    }
+
+    /// Whether each request to it is signed by itself, over what it says.
+    pub fn each_signed(&self) -> bool {
+        self.signed.is_some() || self.login.as_ref().is_some_and(|l| l.digest)
+    }
+
+    /// Whether a variable of how it is signed in to holds nothing that opens
+    /// something: a region, a tenancy.
+    pub fn is_plain(&self, var: &str) -> bool {
+        let mut told = self.signed.iter().flat_map(Signed::told);
+        told.any(|(setting, k)| k.var == var && !crate::clouds::hides(setting))
+    }
+
+    /// The variable it can do without: `session`, of keys that last.
+    pub fn may_lack(&self, var: &str) -> bool {
+        let mut told = self.signed.iter().flat_map(Signed::told);
+        told.any(|(setting, k)| k.var == var && !crate::clouds::must(setting))
     }
 
     /// The names of the variables that hold the set's keys.
     pub fn keys(&self) -> Vec<&str> {
-        let o = self.oauth.iter().flat_map(OAuth::vars);
-        let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
-        let o = (o.chain(l).map(|k| k.var.as_str())).filter(|v| !v.is_empty());
+        let o = (self.signs_in_with().map(|k| k.var.as_str())).filter(|v| !v.is_empty());
         let key = self.key.as_deref();
         let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
         let signs = self.mandate.iter().map(|m| m.key.var.as_str());
@@ -6975,6 +7065,9 @@ impl Endpoint {
                 .map(|u| &u.var),
         );
         let named = named.chain(self.login.iter().map(|l| &l.user.var));
+        let said = self.signed.iter().flat_map(Signed::told);
+        let said = said.filter(|(setting, _)| !crate::clouds::hides(setting));
+        let named = named.chain(said.map(|(_, k)| &k.var));
         let named: Vec<&str> = named.map(String::as_str).collect();
         let lined = self.headers.iter();
         let lined = lined.filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]));
@@ -8151,6 +8244,18 @@ impl Clone for Worked {
 }
 
 impl File {
+    /// How the program signs in where it is no set of tools: where an
+    /// `events` block sends to, and to the model of an agent.
+    pub fn doors(&self) -> impl Iterator<Item = &Endpoint> + Clone {
+        let events = self.events.iter().filter_map(|d| d.door.as_deref());
+        events.chain(self.agents.iter().filter_map(|a| a.door.as_deref()))
+    }
+
+    pub fn doors_mut(&mut self) -> impl Iterator<Item = &mut Endpoint> {
+        let events = self.events.iter_mut().filter_map(|d| d.door.as_deref_mut());
+        events.chain(self.agents.iter_mut().filter_map(|a| a.door.as_deref_mut()))
+    }
+
     /// Where a line of the program stands: `main.leash:12`.
     pub fn place(&self, line: usize) -> String {
         if line == 0 {
@@ -8615,7 +8720,7 @@ impl AgentDecl {
             "openai" => ("OPENAI_API_KEY", "openai.com"),
             _ => return self.key.as_deref(),
         };
-        if self.key.is_some() {
+        if self.key.is_some() || self.door.is_some() {
             return self.key.as_deref();
         }
         let url = match &self.url_var {
@@ -8710,8 +8815,14 @@ impl AgentDecl {
             self.url = base.url.clone();
             self.url_var = base.url_var.clone();
         }
-        if !writes(self, "key") {
+        // How it is let in, in whichever of the ways.
+        let ways = ["key", "oauth", "basic", "digest", "aws", "oci"];
+        if !ways.iter().any(|w| writes(self, w)) {
             self.key = base.key.clone();
+            self.door = base.door.clone();
+            if let Some(d) = &mut self.door {
+                d.name = format!("agent {}", self.name);
+            }
         }
         if !system {
             self.system = base.system.clone();

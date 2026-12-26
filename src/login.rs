@@ -238,6 +238,18 @@ impl Key {
             .map_err(|_| no())
     }
 
+    /// The signature of this text by a key of RSA (PKCS #1, SHA-256).
+    pub fn over(&self, text: &[u8]) -> Result<Vec<u8>, String> {
+        let Key::Rsa(k) = self else {
+            return Err("the key is of another kind than RSA".into());
+        };
+        let mut out = vec![0; k.public().modulus_len()];
+        let rng = SystemRandom::new();
+        k.sign(&ring::signature::RSA_PKCS1_SHA256, &rng, text, &mut out)
+            .map_err(|_| "the request could not be signed".to_string())?;
+        Ok(out)
+    }
+
     /// `claims` as a signed statement (a JWT).
     pub fn sign(&self, kid: Option<&str>, claims: &Value) -> Result<String, String> {
         let alg = match self {
@@ -258,17 +270,7 @@ impl Key {
         let no = |_| "the sign-in could not be signed".to_string();
         let sig = match self {
             Key::Ec(k) => k.sign(&rng, what.as_bytes()).map_err(no)?.as_ref().to_vec(),
-            Key::Rsa(k) => {
-                let mut out = vec![0; k.public().modulus_len()];
-                k.sign(
-                    &ring::signature::RSA_PKCS1_SHA256,
-                    &rng,
-                    what.as_bytes(),
-                    &mut out,
-                )
-                .map_err(no)?;
-                out
-            }
+            Key::Rsa(_) => self.over(what.as_bytes())?,
             Key::Shared(k) => {
                 let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, k);
                 ring::hmac::sign(&k, what.as_bytes()).as_ref().to_vec()

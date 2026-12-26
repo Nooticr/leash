@@ -575,6 +575,58 @@ main(topic: Text = "autumn") {
 An agent written `from` another says its headers too, but for one it writes itself: `reviewer`
 sends the same `X-Gateway-Key`, and its own `X-Team`. `leash doctor` lists the variables.
 
+### A model behind a sign-in
+
+A model that a cloud keeps, or that your company keeps behind its own sign-in, is not asked with a `key`. The agent then takes the same blocks as
+[an `api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), in place of the `key`, and says its `url`:
+
+*Listing 5-34: two clouds, each signed in to in its own way (main.leash)*
+
+```leash
+use roles { owner }
+
+aws cloud { id: CLOUD_ID  secret: CLOUD_SECRET  session: CLOUD_SESSION }
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  url:      "https://bedrock-mantle.eu-west-1.api.aws/anthropic"
+  aws:      cloud
+}
+
+agent sorter {
+  provider: openai
+  model:    "google/gemini-2.5-flash"
+  url:      "https://europe-west1-aiplatform.googleapis.com/v1/projects/acme/locations/europe-west1/endpoints/openapi"
+  oauth {
+    token: "https://oauth2.googleapis.com/token"
+    client: SORTER_ACCOUNT  signs: SORTER_PRIVATE_KEY  grant: assertion
+    scopes: ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+}
+
+type Kind = "bill" | "question" | "other"
+
+main(mail: Text = "Where is my parcel?") -> Text {
+  access { run: [owner] }
+  task sort -> kind: Kind { by: sorter  goal: "What kind of mail is this: {mail}"  ensure kind != "bill"  on fail { notify owner "a bill came" } }
+  task write -> reply: Text { by: clerk  goal: "Answer this {kind}: {mail}"  ensure reply.words <= 80  on fail { notify owner "no answer" } }
+  return reply
+}
+
+test "a question is answered" {
+  task sort returns "question"
+  task write returns "It arrives tomorrow."
+  run main() as owner
+  expect result == "It arrives tomorrow."
+}
+```
+
+- `clerk` is Claude in Amazon's cloud. Each request is signed with an access key, and the key is not sent. The region is read off the host.
+- `sorter` is a model in Google's. The engine signs who it is with the private key of a service account, is given a token for an hour, and renews it.
+- `basic`, `digest` and `oci` stand there too, or the name of a sign-in, as `aws: cloud` here. A variable may be `per tenant`.
+- An agent that starts `from` another is let in as it is.
+
 ### An agent built with something else
 
 The other side need not be a Leash program. Many frameworks speak

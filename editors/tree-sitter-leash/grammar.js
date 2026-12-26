@@ -18,6 +18,10 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
+// `tags*`, `id:2`: a name in the open part of an address.
+const FORM_NAME = /[\p{L}_][\p{L}\p{N}_]*/;
+const FORM_END = /\*|:[0-9]+/;
+
 const PREC = {
   lambda: -1,
   or: 1,
@@ -709,8 +713,21 @@ module.exports = grammar({
 
     escape_sequence: _ => token.immediate(/\\(u\{[0-9a-fA-F]+\}|.)/),
 
-    // `{+path}` in an address keeps the slashes of what it gives.
-    interpolation: $ => seq('{', optional('+'), $._expression, '}'),
+    interpolation: $ => choice(
+      seq('{', $._expression, '}'),
+      seq('{', $.address_form),
+    ),
+
+    // What an address leaves open, up to its `}`: `{+path}`, `{?q,tags*}`,
+    // `{/folders*}`, `{id:2}`.
+    address_form: _ => token.immediate(seq(
+      choice(
+        seq(/[+#.\/;?&]/, FORM_NAME, optional(FORM_END), repeat(seq(',', FORM_NAME, optional(FORM_END)))),
+        seq(FORM_NAME, FORM_END, repeat(seq(',', FORM_NAME, optional(FORM_END)))),
+        seq(FORM_NAME, repeat1(seq(',', FORM_NAME, optional(FORM_END)))),
+      ),
+      '}',
+    )),
 
     // `///` comments document what follows; `//` comments say anything.
     comment: _ => token(seq('//', /[^\n]*/)),

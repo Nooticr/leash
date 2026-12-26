@@ -3460,7 +3460,7 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             {
                 "not set: needed by a run that chooses this agent"
             }
-            (false, false) => "not set (a local model may not need it)",
+            (false, false) => "not set (it may not be needed)",
         };
         println!("{:<24} {:<26} {state}", n.what, n.var);
     }

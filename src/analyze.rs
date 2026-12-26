@@ -1995,7 +1995,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         else {
             continue;
         };
-        if a.key.is_some() && !near(host) {
+        if (a.key.is_some() || a.door.is_some()) && !near(host) {
             out.push((
                 a.line,
                 None,

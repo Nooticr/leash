@@ -297,6 +297,46 @@ main(shop: Text untrusted) -> Text {{
     );
 }
 
+/// A resource of MCP is read at an address of the same forms: what is none is
+/// left out, and what is given goes where the form says.
+#[test]
+fn a_resource_takes_the_forms_of_the_standard() {
+    let (port, seen) = place(|a| {
+        let body: Value = serde_json::from_str(&a.body).unwrap_or(Value::Null);
+        let uri = body["params"]["uri"].clone();
+        let r = match body["method"].as_str().unwrap_or("") {
+            "server/discover" => json!({"supportedVersions": ["2026-07-28"]}),
+            _ => {
+                json!({"contents": [{"uri": uri, "text": format!("at {}", uri.as_str().unwrap_or(""))}]})
+            }
+        };
+        (
+            200,
+            json!({"jsonrpc": "2.0", "id": body["id"], "result": r}),
+        )
+    });
+    let src = format!(
+        r#"use roles {{ owner }}
+tools library {{
+  url: "http://127.0.0.1:{port}/mcp"
+  tool page(name: Text, version: Int?, lang: Text?) -> Text resource "docs://{{name}}{{?version,lang}}" "A page."
+}}
+main() -> Text {{
+  access {{ run: [owner] }}
+  call page(name: "a guide", version: 3, lang: "fr") -> a: Text
+  call page(name: "b", version: none, lang: "en") -> b: Text
+  call page(name: "c", version: none, lang: none) -> c: Text
+  return [a, b, c].join("|")
+}}"#
+    );
+    let out = said(runs(&src, json!({})));
+    assert_eq!(
+        out,
+        "at docs://a%20guide?version=3&lang=fr|at docs://b?lang=en|at docs://c"
+    );
+    assert!(seen.lock().unwrap().len() >= 3);
+}
+
 /// A server of MCP that keeps nothing between two calls, at any path.
 fn library() -> (u16, Seen) {
     place(|a| {

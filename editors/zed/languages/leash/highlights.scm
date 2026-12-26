@@ -35,6 +35,7 @@
 (interpolation
   "{" @punctuation.special
   "}" @punctuation.special)
+(address_form) @variable
 (generic_type ["<" ">"] @punctuation.bracket)
 (type_parameters ["<" ">"] @punctuation.bracket)
 (integer) @number
@@ -317,7 +318,7 @@
   . (identifier) @keyword
   . (identifier) @type
   . (block)
-  (#any-of? @keyword "oauth" "basic" "digest" "tls"))
+  (#any-of? @keyword "oauth" "basic" "digest" "aws" "oci" "tls"))
 ; `tools web { ... }`, `api crm { ... }`, `signal signup_spike: Spike`
 (clause
   (identifier) @keyword

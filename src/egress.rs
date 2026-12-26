@@ -641,6 +641,8 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             .into_iter()
             .filter(|_| !o.discovers)
             .chain(&o.revoke)
+            .chain(&o.register)
+            .chain(&o.renew)
         {
             let Some(url) = at.now() else { continue };
             out.push(Dest {
@@ -697,6 +699,17 @@ pub fn destinations(f: &File) -> Vec<Dest> {
         }
     }
     // Where the program's signals go.
+    for (a, o) in (f.agents.iter()).filter_map(|a| Some((a, a.door.as_ref()?.oauth.as_ref()?))) {
+        let Some(url) = o.at().now() else { continue };
+        out.push(Dest {
+            what: format!("agent {}, its sign-in", a.name),
+            url,
+            literal: o.at().var().is_none(),
+            var: o.at().var().map(str::to_string),
+            agent: None,
+            line: o.line,
+        });
+    }
     for d in &f.events {
         let (url, literal) = match (&d.url, &d.url_var) {
             (Some(u), _) => (u.clone(), true),

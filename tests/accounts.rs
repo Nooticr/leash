@@ -128,9 +128,28 @@ fn a_set_says_that_people_sign_in_to_it() {
     accepted(&body(
         "oauth { issuer: \"https://l.example.com\" client: register account: per person }",
     ));
+    // Every address said, and one that is said in place of the issuer's.
+    accepted(&body(
+        "oauth { token: \"https://l.example.com/t\" authorize: \"https://l.example.com/a\" renew: \"https://l.example.com/r\" register: \"https://l.example.com/n\" client: register account: per person }",
+    ));
+    accepted(&body(
+        "oauth { issuer: \"https://l.example.com\" register: \"https://names.example.com/n\" client: register account: per person }",
+    ));
     refused(
         &body("oauth { token: \"https://l.example.com/t\" client: ID account: per person }"),
         "does not say where people sign in",
+    );
+    refused(
+        &body("oauth { token: \"https://l.example.com/t\" authorize: \"https://l.example.com/a\" client: register account: per person }"),
+        "does not say where a name is asked for",
+    );
+    refused(
+        &body("oauth { issuer: \"https://l.example.com\" register: \"https://l.example.com/n\" client: ID account: per person }"),
+        "no `client: register`",
+    );
+    refused(
+        &body("oauth { token: \"https://l.example.com/t\" renew: \"https://l.example.com/r\" client: ID secret: S }"),
+        "nothing to renew with",
     );
     refused(
         &body(
@@ -195,6 +214,10 @@ fn a_server_may_say_who_signs_people_in() {
         (
             "account: per person issuer: discover client: ID resource: \"https://n.example.com\"",
             "says what its tokens are good for",
+        ),
+        (
+            "account: per person issuer: discover client: register register: \"https://l.example.com/n\"",
+            "an address of its own",
         ),
         (
             "account: per person client: register",

@@ -136,6 +136,13 @@ fn spelled_named(t: &Type, file: &File, inside: &mut Inside) -> String {
     }
 }
 
+/// How the requests to a place are signed, where they are.
+fn signed_as(e: &crate::ast::Endpoint) -> String {
+    let mut s = e.signed.clone();
+    s.iter_mut().for_each(|s| s.line = 0);
+    s.map(|s| format!(" {s:?}")).unwrap_or_default()
+}
+
 /// Everything declared outside workflows, as one number: the agents and what
 /// they are told, the tools and where they live, the handlers, the roles, the
 /// context, the types and the imported texts. A run starts with these, and is
@@ -168,6 +175,14 @@ fn declarations(file: &File) -> u32 {
                     .map(|c| format!(" searches {c}"))
                     .unwrap_or_default(),
         ));
+        if let Some(e) = &a.door {
+            let of = |x: &dyn std::fmt::Debug| format!("{x:?}");
+            let mut o = e.oauth.clone();
+            o.iter_mut().for_each(|o| o.line = 0);
+            let mut l = e.login.clone();
+            l.iter_mut().for_each(|l| l.line = 0);
+            all.push_str(&format!(" enters {} {}{}\n", of(&o), of(&l), signed_as(e)));
+        }
         for (what, c) in crate::condense::of(a) {
             all.push_str(&format!(
                 " {what} {} {} {} {}\n",
@@ -305,6 +320,7 @@ fn declarations(file: &File) -> u32 {
                             format!(" {l:?}")
                         })
                         .unwrap_or_default()
+                    + &signed_as(e)
                     + &e.x402
                         .as_ref()
                         .map(|x| {

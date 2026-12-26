@@ -1362,11 +1362,35 @@ impl<'a> Checker<'a> {
                         l.line,
                         format!("`{}` is started on this machine: it is not signed in to, it is given its keys with `env: [...]`", e.name),
                     );
-                } else if l.digest && e.apis.is_empty() {
+                }
+            }
+            if let Some(s) = &e.signed {
+                let word = s.word;
+                for (there, other) in [
+                    (e.key.is_some(), "key"),
+                    (e.oauth.is_some(), "oauth"),
+                    (e.login.as_ref().is_some_and(|l| l.digest), "digest"),
+                    (e.login.as_ref().is_some_and(|l| !l.digest), "basic"),
+                    (e.header.is_some(), "header"),
+                    (e.query.is_some(), "query"),
+                    (e.cookie.is_some(), "cookie"),
+                    (e.x402.is_some(), "x402"),
+                ] {
+                    if there {
+                        self.err(
+                            s.line,
+                            format!("`{}` has both `{word}` and `{other}`: its requests are signed, or they carry a key", e.name),
+                        );
+                    }
+                }
+                if e.command.is_some() {
                     self.err(
-                        l.line,
-                        format!("`digest` is for an `api`: the server of `tools {}` speaks MCP, which asks for a token (`oauth`, `key`) or for `basic`", e.name),
+                        s.line,
+                        format!("`{}` is started on this machine: no request is signed for it, it is given its keys with `env: [...]`", e.name),
                     );
+                }
+                if let Some(why) = crate::clouds::unsaid(s, e.url.as_deref()) {
+                    self.err(s.line, format!("`{}`: {why}", e.name));
                 }
             }
             if e.per_run() {
@@ -2098,6 +2122,9 @@ impl<'a> Checker<'a> {
         if e.login.as_ref().is_some_and(|l| l.digest) {
             no("`digest` is worked out from a request of HTTP: `basic { ... }`, `key` or `oauth { ... }` say who asks");
         }
+        if let Some(s) = &e.signed {
+            no(&format!("`{}` signs a request of HTTP: `basic {{ ... }}`, `key` or `oauth {{ ... }}` say who asks", s.word));
+        }
         if e.x402.is_some() {
             no("`x402` pays for a request of HTTP");
         }
@@ -2128,9 +2155,6 @@ impl<'a> Checker<'a> {
         }
         if e.query.is_some() {
             no("an agent is told the key in a header, `Authorization: Bearer` or the one its card names (`header` says another), and never in its address");
-        }
-        if e.login.as_ref().is_some_and(|l| l.digest) {
-            no("an agent does not ask for a `digest`: `key`, `basic { ... }` or `oauth { ... }` say who calls");
         }
         let Some(path) = &a.call_back else { return };
         match crate::webhook::find(f, path) {
@@ -2334,7 +2358,7 @@ impl<'a> Checker<'a> {
             }
             if given
                 && e.hosts.is_empty()
-                && (e.key.is_some() || e.oauth.is_some() || e.login.is_some() || e.x402.is_some())
+                && (e.key.is_some() || e.way_in().is_some() || e.x402.is_some())
             {
                 self.err(
                     e.line,
@@ -3866,11 +3890,7 @@ impl<'a> Checker<'a> {
     /// An `events` block that signs in where it sends to. What it sends is said
     /// by the program, after the run went on: in nobody's name but its own.
     fn door_of_events(&mut self, d: &EventsDecl, door: &Endpoint, what: &str) {
-        let word = crate::bus::word_of(door);
-        let line = door.oauth.as_ref().map(|o| o.line);
-        let line = line
-            .or(door.login.as_ref().map(|l| l.line))
-            .unwrap_or(d.line);
+        let (word, line) = door.way_in().unwrap_or(("oauth", d.line));
         for (there, other) in [(d.key.is_some(), "key"), (d.header.is_some(), "header")] {
             if there {
                 self.err(line, format!("{what} has both `{word}` and `{other}`: it is sent with a key, or signed in to"));
@@ -3886,8 +3906,63 @@ impl<'a> Checker<'a> {
             self.err(line, format!("{what}: `{{{n}}}`, in the address where it signs in: that is one place, the same for all that is sent, or each tenant's own (`token: SIGN_IN_URL per tenant`)"));
         }
         let at = d.url.as_deref().unwrap_or("");
-        if word == "digest" && crate::broker::kind_of(at) == Some(crate::broker::Kind::Ws) {
-            self.err(line, format!("{what}: `digest` signs each request, and a WebSocket is one that stays open: `basic`, `oauth` or `key`"));
+        let kind = crate::broker::kind_of(at);
+        if door.each_signed() && kind == Some(crate::broker::Kind::Ws) {
+            self.err(line, format!("{what}: `{word}` signs each request, and a WebSocket is one that stays open: `basic`, `oauth` or `key`"));
+        }
+        // (A queue of Amazon's says itself which service and region it is of.)
+        let why = door.signed.as_ref().filter(|_| kind.is_none());
+        if let Some(why) = why.and_then(|s| crate::clouds::unsaid(s, d.url.as_deref())) {
+            self.err(line, format!("{what}: {why}"));
+        }
+    }
+
+    /// A model, or an agent of another program, that is signed in to. It is
+    /// asked in the program's name, whoever the run is for.
+    fn door_of_agent(&mut self, a: &AgentDecl, door: &Endpoint) {
+        let Some((word, line)) = door.way_in() else {
+            return;
+        };
+        let what = format!("agent `{}`", a.name);
+        let ways = [
+            a.key.is_some(),
+            door.oauth.is_some(),
+            door.login.is_some(),
+            door.signed.is_some(),
+        ];
+        if ways.iter().filter(|w| **w).count() > 1 {
+            let both = match a.key.is_some() {
+                true => format!("both `key` and `{word}`"),
+                false => "two ways to sign in".into(),
+            };
+            self.err(
+                line,
+                format!("{what} has {both}: it is asked with a key, or signed in to in one way"),
+            );
+        }
+        if a.provider == "local" {
+            self.err(line, format!("{what} is `local`: its model runs on this machine, and there is nobody to sign in to"));
+        } else if a.url.is_none()
+            && a.url_var.is_none()
+            && ["anthropic", "openai"].contains(&a.provider.as_str())
+        {
+            self.err(line, format!("{what} has `{word}` and no `url`: its maker's own service is asked with a `key`. Of a model served elsewhere, say where: `url: \"https://...\"`"));
+        }
+        if door.per_run() {
+            self.err(line, format!("{what}: `per run`: a model is asked in the program's name, or in each tenant's (`{}: VARIABLE per tenant`)", if word == "oauth" { "secret" } else { "password" }));
+        }
+        if door.oauth.as_ref().is_some_and(|o| o.each || o.discovers) {
+            self.err(line, format!("{what}: a model is asked in the program's name: `account: per person` and `issuer: discover` are for a set of tools"));
+        }
+        if let Some(n) = crate::hosts::of_sign_in(door).first() {
+            self.err(line, format!("{what}: `{{{n}}}`, in the address where it signs in: that is one place, the same for all that it is asked, or each tenant's own (`token: SIGN_IN_URL per tenant`)"));
+        }
+        if a.does.is_some() && door.each_signed() {
+            self.err(line, format!("{what}: `{word}` signs each request, and those of an agent with `does` are not: `oauth`, `basic` or `key`"));
+        }
+        let why = door.signed.as_ref();
+        if let Some(why) = why.and_then(|s| crate::clouds::unsaid(s, a.url.as_deref())) {
+            self.err(line, format!("{what}: {why}"));
         }
     }
 
@@ -5580,6 +5655,9 @@ impl<'a> Checker<'a> {
             if !seen.insert(&a.name) {
                 self.err(a.line, format!("agent `{}` is declared twice", a.name));
             }
+            if let Some(door) = &a.door {
+                self.door_of_agent(a, door);
+            }
             // What it is given: each input once, of a type that exists, with
             // a plain value for a default.
             let mut inputs = HashSet::new();
@@ -5924,7 +6002,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             a.line,
                             format!(
-                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `headers`, `timeout`, `max_turns`, `price` and `on fail`",
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `max_turns`, `price` and `on fail`",
                                 a.name
                             ),
                         );

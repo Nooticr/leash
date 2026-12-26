@@ -174,8 +174,8 @@ pub fn signed_in(
     }
     let mut here = ep.clone();
     if let Some(o) = &mut here.oauth {
-        let told = [Some(&mut o.token), o.issuer.as_mut()].into_iter();
-        let told = told.flatten().filter_map(|t| match t {
+        let told = [Some(&mut o.token), o.issuer.as_mut(), o.renew.as_mut()];
+        let told = told.into_iter().flatten().filter_map(|t| match t {
             crate::ast::Told::Text(t) => Some(t),
             _ => None,
         });
@@ -308,6 +308,7 @@ pub fn keyed(e: &Endpoint) -> bool {
     e.key.is_some()
         || e.oauth.is_some()
         || e.login.is_some()
+        || e.signed.is_some()
         || e.x402.is_some()
         || e.headers.iter().any(line)
 }

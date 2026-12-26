@@ -25,7 +25,7 @@ syn keyword leashDeclare     workflow task fn rule tool test rubric lessons tena
 " `failures patient { ... }`: a name elsewhere.
 syn match   leashDeclare     "\<failures\>\ze\s\+\k\+\s*{" nextgroup=leashFuncName skipwhite
 " `oauth erp { ... }`, `tls bank { ... }`: a sign-in with a name, a certificate.
-syn match   leashStructure   "\<\%(oauth\|basic\|digest\|tls\)\>\ze\s\+\k\+\s*{" nextgroup=leashTypeName skipwhite
+syn match   leashStructure   "\<\%(oauth\|basic\|digest\|aws\|oci\|tls\)\>\ze\s\+\k\+\s*{" nextgroup=leashTypeName skipwhite
 syn keyword leashStructure   agent tools api handlers skill workspace package lock nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     type enum trait signal nextgroup=leashTypeName skipwhite
 syn keyword leashTypedef     impl

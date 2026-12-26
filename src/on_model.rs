@@ -145,7 +145,7 @@ impl Target {
                 a.model_ref = None;
                 a.url = Some(url.clone());
                 a.url_var = None;
-                a.key = None;
+                (a.key, a.door) = (None, None);
                 a.source = None;
                 // A level of thinking is a hosted model's setting.
                 a.thinking = None;
@@ -161,7 +161,7 @@ impl Target {
                 a.port = None;
                 a.url = None;
                 a.url_var = None;
-                a.key = None;
+                (a.key, a.door) = (None, None);
                 // A small model on a machine's cores thinks for minutes
                 // before a line of the answer (see `openai_json`).
                 a.thinking = Some("off".into());

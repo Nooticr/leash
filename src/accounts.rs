@@ -543,7 +543,11 @@ pub fn registered(
     post: &dyn Fn(&str, &Value) -> Answer,
 ) -> Result<Client, String> {
     let base = back.strip_suffix(BACK).unwrap_or("");
-    let said = described(&crate::oauth::address(o.at(), "a sign-in")?, get)?;
+    let said = match o.issuer {
+        Some(_) => described(&crate::oauth::address(o.at(), "a sign-in")?, get)?,
+        // The program says all the addresses itself.
+        None => Value::Null,
+    };
     let reads = said["client_id_metadata_document_supported"] == true;
     // It has to come here to read it: from outside, and over HTTPS.
     if reads && base.starts_with("https://") && !crate::net::is_local(base) {
@@ -552,17 +556,16 @@ pub fn registered(
             secret: None,
         });
     }
-    if reads && said["registration_endpoint"].is_null() {
+    if reads && said["registration_endpoint"].is_null() && o.register.is_none() {
         return Err(format!(
             "{} reads who this program is at its own address, and {back} is not one that it can come to: serve the program at an https address (`LEASH_PUBLIC_URL`)",
             crate::net::hide(&o.place())
         ));
     }
     let folder = runs.join(FOLDER).join(ep.account());
-    let path = folder.join(format!(
-        "{}.client",
-        hashed(&format!("{} {back}", o.place()))
-    ));
+    let own = o.register.as_ref().and_then(Told::now);
+    let own = own.map_or_else(|| o.place(), |r| format!("{} {r}", o.place()));
+    let path = folder.join(format!("{}.client", hashed(&format!("{own} {back}"))));
     let _turn = crate::durable::hold(
         &path.with_extension("lock"),
         Duration::from_secs(60),
@@ -584,7 +587,7 @@ pub fn registered(
     if let Some(c) = had.filter(fresh).as_ref().and_then(read) {
         return Ok(c);
     }
-    let to = at(o, None, "registration_endpoint", get)?;
+    let to = at(o, o.register.as_ref(), "registration_endpoint", get)?;
     let asked = json!({
         "client_name": program, "redirect_uris": [back],
         // One that a sign-in lets come back to this machine.

@@ -613,10 +613,15 @@ import "https://texts.acme.example/clean.py" as clean_py
   redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
   `--key localhost:8080=TEXTS_KEY` is for one port. Each further host has a `--key` of its own. No name and password stand in an address.
 - **A host that is signed in to** is named by the sign-in itself, which has a name and stands at the top of a file of the program:
-  `oauth acme { token: "https://auth.acme.example/token"  client: ACME_ID  secret: ACME_SECRET  documents: ["schemas.acme.example"] }`; `basic` and `digest`
+  `oauth acme { token: "https://auth.acme.example/token"  client: ACME_ID  secret: ACME_SECRET  documents: ["schemas.acme.example"] }`; `basic`, `digest`, `aws` and `oci`
   take `documents` too. `leash fetch` then reads the documents of these hosts, and of no other, with it: after one `401`, once more with another token, or
   with an answer to the number a `digest` is given. A host stands as in the address, with its port where the address has one, and in one sign-in. A `--key` for it goes before. It is the
   program's own name that is signed in, so nothing in it is `per run`, `per person` or `per tenant`. The sign-ins of a package are for its own calls: `documents` in one is not read.
+- **An address that a variable holds.** `openapi: SHOP_DOC`, `proto: ORDERS_PROTO`, `asyncapi: SHOP_EVENTS`, `type Order from ORDER_SCHEMA`
+  and `import "{TONE_URL}" as tone` name the variable that holds the address, and `"https://schemas.acme.example/{API_VERSION}/order.json"` has a
+  part of it from one: letters, digits, `-`, `.`, `_` and `~`. `leash fetch` alone reads the variable, on the machine that fetches. The lock keeps the address as the
+  program writes it, beside where the document was (without what came after a `?`, which may be a key), so that every other command reads the
+  copy with no variable set. Another value in the variable is read with `leash fetch --update yes`.
 - **Code is a package.** A `.leash` file is not imported from an address: it is
   read from a repository, at a commit (`package`, above).
 - **A file that is a program of its own** shares its folder's lock with the
@@ -754,6 +759,7 @@ agent backed from small {               // its own `on fail`: the base's is not 
   `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
   `max_tokens`, `max_turns`, `tries`, `can`, `timeout`, `quiet`, `voice`, `size`, `language`, the
   `price` and the `on fail`.
+- An agent that says another way in than its base's (`key`, or a [sign-in](#an-agent-that-is-signed-in-to)) has that one alone.
 - What goes together is replaced together. A `model:` is the model whole (its
   file, its place on the hub, what it does): the new agent never has the
   base's file with its own source. `price { ... }` and `on fail { ... }` are
@@ -1382,6 +1388,32 @@ final: Price = task haggle  {
   an agent of this program it is refused, since a `session` or `history:` holds what was said before; a workflow that
   another Leash program exposes keeps no conversation, and the attempt fails with that reason.
 
+### An agent that is signed in to
+
+```
+agent clerk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  url:      "https://bedrock-mantle.eu-west-1.api.aws/anthropic"
+  aws { id: BEDROCK_ID  secret: BEDROCK_SECRET  session: BEDROCK_SESSION }
+}
+agent sorter {
+  provider: openai
+  model:    "google/gemini-2.5-flash"
+  url:      "https://eu-west1-aiplatform.googleapis.com/v1/projects/acme/locations/eu-west1/endpoints/openapi"
+  oauth { token: "https://oauth2.googleapis.com/token"  signs: VERTEX_KEY  grant: assertion  client: VERTEX_ACCOUNT  scopes: ["https://www.googleapis.com/auth/cloud-platform"] }
+}
+```
+
+In place of a `key`, an agent takes any way in that an `api` does ([Signing in](#signing-in-oauth)): `oauth`, `basic`, `digest`, `aws`, `oci`, or one that has a name (`aws: cloud`). It is how a model
+is asked that a cloud keeps, or that a company keeps behind its own sign-in.
+
+- It is for `anthropic`, `openai`, `http` and `remote`, with a `url`: a sign-in says who asks, and not where. A `local` model has none.
+- A token lasts and is renewed as an `api`'s is, and a `401` is met with another one, once. A request that is signed is signed anew each time it is sent.
+- A model that is not asked in words (`does: embedding`, `text_to_speech` and the others) takes `oauth` and `basic`, and no signature.
+- What it holds is the program's, or each tenant's (`per tenant`): `per run`, `account: per person`, `issuer: discover` and an address with parts are refused.
+- An agent that starts `from` another is let in as it is, until it says a `key` or a way of its own.
+
 ### Local and small models
 
 A model running on your own machine plugs in through the `openai` door, with
@@ -1827,6 +1859,8 @@ api partners {
   the program's. An agent is not told of it: a task gives it (`tools: [orders(shop: shop)]`), and one that offers the tool without it is an error of `leash check`. Untrusted text there is an error too, in a `call`, a `check` and a
   task's list, unless it is `.vouch("…")`ed. Neither holds where the program has written out each host: the type of the input is a few words, or no line of `hosts` has a `*`.
 - `egress` is read with the parts filled in. `leash check` refuses an address that no `egress allow` could let through, and the call is held to the rest.
+- **The whole address.** `url: "{at}"` with `hosts` is a service, an MCP server or a remote agent whose address comes with the call: every tool has the input `at: Url`, which goes nowhere else, and one that is
+  at none of the `hosts` fails the call, with nothing sent. What a tool writes after it is added (`get "/orders/{id}"`). Who says it is held to the same as the host of an address, above.
 - One host that does not answer says nothing of the others: such a tool is not set aside (§7). A `rest` is for the whole `api`.
 - With `openapi`, the parts are the program's own, beside the inputs of the operation.
 
@@ -1953,10 +1987,32 @@ api store {
 - The compiler refuses a file in a `get` or a `delete`, one that is a field of a record (it is an input of its own), and one
   beside `body note`: the body is that input alone, and an address holds no file.
 
+### The forms of an address
+
 What goes into the path is one segment of it: a value is percent-encoded, a `/` in it too, and
 `.` or `..` is refused, since a server folds them into the path and the call
 would land on a route the program never wrote. `{+path}` keeps the slashes, for a service whose address holds a path
-(`get "/repos/{repo}/contents/{+path}"`): each part between two is encoded, and one that is `.` or `..` is refused. The key goes only where the
+(`get "/repos/{repo}/contents/{+path}"`): each part between two is encoded, and one that is `.` or `..` is refused.
+
+The other forms of [RFC 6570](https://www.rfc-editor.org/rfc/rfc6570) stand in a path too, and in the address of an MCP `resource`:
+
+| Written | Of | Goes as |
+|---|---|---|
+| `/orders{?state,limit}` | `"open"`, `20` | `/orders?state=open&limit=20` |
+| `/orders?lang=en{&state}` | `"open"` | `/orders?lang=en&state=open` |
+| `/orders{?tags}`, `/orders{?tags*}` | `["a", "b"]` | `/orders?tags=a,b`, `/orders?tags=a&tags=b` |
+| `/orders{?by*}` | `{ "from": "May", "to": "June" }` | `/orders?from=May&to=June` |
+| `/files{/folders*}` | `["2026", "may"]` | `/files/2026/may` |
+| `/{id:2}/{id}` | `"ab12"` | `/ab/ab12` |
+| `/report{.kind}`, `/map{;zoom}` | `"pdf"`, `7` | `/report.pdf`, `/map;zoom=7` |
+
+- An input that is `none`, and a list or a map with nothing in it, is left out with its name, and the `?` with the last of them. Where a plain `{x}` or `{+x}` of the path is `none`, the call fails and nothing is sent.
+- `state: Text as query "order state"` says what the service calls it, in these forms too.
+- `leash check` refuses `{x*}` of what is no list or map, `{x:3}` of what is no text or number, a `{?…}` after a query has begun and a `{&…}` before one, a part of the path after the `?`, and a sign that
+  the standard keeps for later (`{=x}`). `{#x}` is for a `resource` alone: what stands after a `#` is never sent to a service.
+- Two rules are stricter than the standard's: `{+x}` keeps the `/` of its value and no other sign, and a value that would climb out of the path is refused.
+
+The key goes only where the
 program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
@@ -1979,12 +2035,42 @@ api door {
 In place of `key:`, for a service that is asked with a name and a password.
 
 - `basic` sends both in `Authorization: Basic` (RFC 7617). It is let in for an `api` and for an MCP server at a `url`.
-- `digest` is for an `api`: the service gives a number, and each request carries the hash of the number, the name, the
+- `digest` is for an `api`, an MCP server at a `url` and a remote agent: the service gives a number, and each request carries the hash of the number, the name, the
   password and the request (RFC 7616). MD5 and SHA-256, each with `-sess`, and `qop` `auth` or `auth-int`; the strongest that the
   service offers is taken. The number is kept and counted on, so that one request in many is asked twice.
 - `user` is a variable, or the name in quotes; `password` is a variable, as a key is, listed by `leash doctor` and taken out
   of what is written down. Either may be `per tenant`.
 - The compiler refuses them beside `key`, `oauth`, `header` or `query`, and for a server that is started on this machine.
+
+### Requests that are signed one by one: `aws`, `oci`
+
+```
+api counters {
+  url: "https://a1b2c3.execute-api.eu-west-1.amazonaws.com/prod"
+  aws { id: COUNTERS_ID  secret: COUNTERS_SECRET  session: COUNTERS_SESSION }     // the region and the service are read off the host
+  tool left(sku: Text) -> Int get "/left/{sku}" "How many are left."
+}
+api vaults {
+  url: "https://objectstorage.eu-frankfurt-1.oraclecloud.com"
+  oci {
+    tenancy: "ocid1.tenancy.oc1..aaaa"  user: "ocid1.user.oc1..bbbb"
+    fingerprint: "20:3b:97:13:55:1c:5b:0d:d3:37:d8:50:4e:c5:3a:34"  key: ORACLE_KEY
+  }
+  tool files(space: Text, vault: Text) -> Json get "/n/{space}/b/{vault}/o" "What is in it."
+}
+```
+
+For the services of Amazon's and of Oracle's clouds, and those that check requests as these do. No key is sent: each request carries a signature of itself, made anew when it is sent again.
+
+- **`aws`** signs as Amazon has it (Signature Version 4). `id` and `secret` are an access key, `session` the token that goes with a short-lived one: where its variable is empty, the request says none. `region` and `service`
+  are read off a host of Amazon's; for any other, the program says both (`region: "eu-west-1"  service: "execute-api"`).
+- **`oci`** signs as Oracle's API has it (RSA, SHA-256). `key` holds the private key of an API key, in PEM, on one line with `\n` where a variable holds no more: of RSA, 2048 bits or more. `fingerprint` is the one shown beside it.
+- `id`, `secret` and `session` of `aws`, and `key` of `oci`, are the NAME of a variable, and never written in a program. The others are one, or written in quotes. Any of them may be `per tenant`, none is `per run`.
+- They stand where `basic` does: in an `api`, for an MCP server at a `url`, in an [`events` block](#where-signals-go-besides-events) (queues of SQS and topics of SNS too), for a [document](#documents-kept-at-an-address), for a remote agent, and for [a model](#an-agent-that-is-signed-in-to).
+  They have a name in the same way: `aws cloud { … }` at the top of a file, and `aws: cloud` in a set.
+- A clock that is minutes wrong is the usual reason for a refusal: the time is signed too.
+- `leash check` refuses them beside another way in, for a service that speaks gRPC, a WebSocket and a server started on this machine.
+- **Not there**: the keys of the machine's own role, or of a file of Amazon's or Oracle's command line: they come from variables. A body that is sent in signed pieces.
 
 ### A certificate of one's own: `tls`
 
@@ -2071,6 +2157,11 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
   `issuer: SIGN_IN_PLACE`, and `authorize` and `revoke` below), which is held to the same as it is used. The service
   that is called is never asked where to sign in: one that lies would be sent the secret. The
   policy's `egress` holds the sign-in address as it does the service's.
+- **An address with a part that the call says**: `token: "https://{shop}.in.example/token"`, for a service where each customer signs in at an address of their own. `token`, `issuer` and `renew` take parts as the `url` of an `api` does
+  (one label of a host, then a domain of yours; one segment of a path), and every tool of the set has an input for each. It is the program's to say, always: a task gives it, no agent is told of it, and untrusted text there is
+  refused, but for a type of a few words. An input that is in this address alone is not sent to the service. A token is kept for each address. It goes with no `account: per person`, no `documents`, and not with an `events` block.
+- **`token: SIGN_IN_URL per tenant`** is each tenant's own address, kept with its keys (`issuer` and `renew` too). A tenant without one signs in nowhere: its call fails.
+- **`renew: "https://…"`** is where a refresh token is given for another token, for a service that has an address of its own for that. Unsaid, it is `token`.
 - **For an MCP server**, the token is asked for that server (`resource`, its
   `url` unless the block says another), so that no other can use it.
 - **On each person's own account**: `account: per person`, below. With `refresh:` the token comes from a page elsewhere, by the service's
@@ -2095,7 +2186,7 @@ api prices { url: "https://prices.erp.example.com"  oauth: erp     tool price(sk
 api old    { url: "https://old.example.com"         basic: legacy  tool note(sku: Text) -> Text post "/notes" "Notes it." }
 ```
 
-`oauth`, `basic` and `digest` at the top of a file, with a name, say once how one signs in. A set (`api` or `tools`) that says `oauth: erp`, `basic: legacy` or `digest: old` signs in that way, as if the block
+`oauth`, `basic`, `digest`, `aws` and `oci` at the top of a file, with a name, say once how one signs in. A set (`api` or `tools`) or an agent that says `oauth: erp`, `basic: legacy` or `aws: cloud` signs in that way, as if the block
 stood there.
 
 - It is a name of its module like any other: `public oauth erp { … }` in `shared/signs.leash` is `oauth: shared::signs::erp` elsewhere.
@@ -2140,7 +2231,7 @@ their own browser.
   `claims` names it, or an input that is `untrusted`. Whoever has the program's own `key` may name the person. `.vouch("…")` says why another is right.
 - **Whose it is stays whose it is.** Agents' tools, `ensure check`, `undo`, a call in a queue for a yes and one that is sent again after a crash are made on the account the run acted for as they were
   begun. The question put to an approver names it. `once`, `once by` and `reuse` count for each person apart. `tool.called` says `account`.
-- **Where they sign in.** At the server that serves the run: `GET /connect/{ticket}` is a page that says the program, the person, the reason and the scopes, with a button; it sends the browser to
+- **Where they sign in.** At the server that serves the run: `GET /connect/{ticket}` is a page that says the program, the person, the reason, the host they are sent to, the host of the service if that is another, the scopes, and with `client: register` that the program gave itself its name there, with a button; it sends the browser to
   the service (OAuth's code flow, PKCE, a `state` tied to that browser), which sends it back to `<the server's address>/connected`: register that address there. They have fifteen minutes from the button on.
   The proof (PKCE, `S256`) is what makes a code that somebody else caught worthless, where the service checks it. A place whose `issuer` lists what it checks (`code_challenge_methods_supported`) without `S256` is
   sent nobody: the sign-in is refused, and says so. One that lists nothing is taken at that, unless the block says `pkce: required`. The pages people sign in to (`signed_in`) are held to the same.
@@ -2154,11 +2245,11 @@ their own browser.
   (`resource_metadata`, or `/.well-known/oauth-protected-resource`; RFC 9728) names the `issuer`, what the token is for, and the scopes, where the program has no `scopes:` of its own (`offline_access` is added where the
   issuer lists it). What it says is the word of whoever runs the server, and is held to this:
   - the document is about that server; every address is on `https://`, not in a private network (unless the server is in one itself), and one that `egress` allows;
-  - nothing of the program's own goes there: with a `secret`, `signs`, `assertion`, `token`, `authorize`, `revoke` or `resource` beside it, `leash check` refuses it. So does an address that comes with each call;
+  - nothing of the program's own goes there: with a `secret`, `signs`, `assertion`, `token`, `authorize`, `revoke`, `register`, `renew` or `resource` beside it, `leash check` refuses it. So does an address that comes with each call;
   - an account that is kept is good for that server, and is renewed and taken back where it was made, wherever the server points today;
   - a call answered with 403 and `insufficient_scope` fails (kind `auth`) and names the scopes; the next `connect` asks the person for them too.
 - **`client: register`** gives the service the program's own address as its name, where it reads who somebody is there (`client_id_metadata_document_supported`) and the server is at an `https://` address: `GET /connect/client.json` says it.
-  Elsewhere the service is asked for a name once (RFC 7591), and it is kept.
+  Elsewhere the service is asked for a name once (RFC 7591), and it is kept. Where, its `issuer` says (`registration_endpoint`), or the program: `register: "https://…/register"`.
 - **Who answers**: an answer that says it is from another place than the one the person was sent to is not taken (`iss`, RFC 9207), nor one that says nothing where the place always does.
 - **What is kept**: a file for each person and set in `accounts/`, in the folder of the runs (a tenant's in its own), for the server's user alone; under a key in `LEASH_ACCOUNTS_KEY` (32 bytes, in base64 or hexadecimal) it is sealed (AES-256-GCM).
   A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out, once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
@@ -2331,7 +2422,8 @@ as for a `remote` agent (above), and where there is none the calls go to the `ur
 - **An error of the protocol** is read as the status that says the same: no such task 404 (none, for a tool that may give none), one that cannot be stopped any more 409, a
   call the agent does not have 501, wrong parameters 400, the others 500. `failure_code` is the protocol's number (`"-32001"`).
 - **What it answers is text from outside** as that of any service is: `untrusted` says so (§8).
-- `proto`, `openapi`, `query:`, `digest` and an address with a part that differs from call to call have no place beside `a2a`.
+- **An agent whose address differs from call to call** is one of an `api` whose `url` has parts, or is `"{at}"` with `hosts`: the card is read, and kept for a while, at each address by itself.
+- `proto`, `openapi` and `query:` have no place beside `a2a`.
 
 **Called back.** A task may take hours, and a program that asks every minute wakes for nothing. `call_back: "/desk"` names a `webhook`
 of this program, `from a2a` (§10): its address and its key go with every message that is sent, and the agent says there how the task goes on.
@@ -3996,7 +4088,8 @@ it, the policy, a test (`tool page returns "..."`) and the journal name it.
 - *The address* begins with a scheme and takes each input in its place, made
   fit for an address (`a b` is `a%20b`, and a `/` is `%2F`). `{+path}` keeps the
   slashes of a path. What would climb out of the address (`..`) is refused, and
-  nothing is sent. Every input has a place in it: a resource is told nothing
+  nothing is sent. The other [forms of an address](#the-forms-of-an-address) stand here too, `"docs://{name}{?version}"` and
+  `"docs://{name}{#part}"`: what is `none` is left out. Every input has a place in it: a resource is told nothing
   else.
 - *It only reads*, so it is not `once` and does not `acts`. What it reads is held
   to the type the contract answers: a JSON is read as the value it spells, a
@@ -15079,7 +15172,7 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
 - *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. *`form: plain`* sends the value alone, and no event: JSON, or a `Text` as it is
   (`text/plain`, or what its `datacontenttype` says). It needs no `source`. `header: "aeg-sas-key"` names the header the
   key goes in, alone, in place of `Authorization: Bearer`.
-- *`oauth { … }`, `basic { … }` or `digest { … }`* in place of the `key`, or one [with a name](#a-sign-in-with-a-name) (`oauth: erp`), signs in where the events go as an `api` does (§3). A token is kept until
+- *`oauth { … }`, `basic { … }`, `digest { … }`, `aws { … }` or `oci { … }`* in place of the `key`, or one [with a name](#a-sign-in-with-a-name) (`oauth: erp`), signs in where the events go as an `api` does (§3). A token is kept until
   shortly before it is over. After a `401`, the event is sent once more, with another token or with an answer to the number a `digest` is given; a second `401` leaves it
   waiting, as any other does. An `X per tenant` in it is that tenant's own. What a run said goes out after the run went on, in the program's name: `per run` and `account: per person` are refused.
 - *`send order_placed o to "/orders" headers { "x-order": o.id, "x-gift": o.gift }`*: headers of the message's own, each a text, a number, a `Bool` or an amount; one that is none is left out, and one that is not a single
@@ -15145,7 +15238,7 @@ The same block with a broker's address. The program speaks to it itself, with no
 - *What is in it is a stranger's*, as with a webhook, and so is its id.
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
   clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`, or for that broker alone in a [`tls` block](#a-certificate-of-ones-own-tls), which shows it a certificate too.
-  Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), which signs each request and is not sent; the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
+  Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), or [`aws { … }`](#requests-that-are-signed-one-by-one-aws-oci) in its place; it signs each request and is not sent, and the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
   `Authorization: Bearer`, or in the header that `header:` names. A WebSocket may also be signed in to with `oauth` or `basic`, as [over HTTP](#where-signals-go-besides-events), each time a connection is made; the other brokers take a `key` alone.
 - *`subscribe:`* is what is said to a WebSocket as each connection begins, one text or a list of them, as it stands: `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""`.
 - `policy { egress allow […] }` holds each host, those that a cluster names included. The connection is a direct one: no `HTTPS_PROXY` is asked.
@@ -16674,6 +16767,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
 - **Sign-ins** (`oauth`, `signed_in`, `introspect`, [§3](#3-tools-and-the-applications-code), [§12](#12-the-server)) were tried against stand-ins written from the
   published standards, and with no company's own identity provider. An answer of `introspect` that is itself a signed token (RFC 9701) is not read.
+
+- **Signed requests** (`aws`, `oci`, [§3](#requests-that-are-signed-one-by-one-aws-oci)) were held to the clouds' own libraries for Python, on 3,400 random requests, and sent to
+  stand-ins; no service of Amazon's or Oracle's was asked, nor a model that a cloud keeps. The signatures are the same, but for a path of S3 that holds one of `+ ( ) , : = @`: it is encoded as Amazon's rule says,
+  where the library leaves it as it is.
 
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`

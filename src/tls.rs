@@ -372,11 +372,7 @@ fn spoken_to(f: &File) -> (Vec<String>, bool) {
     let all = crate::egress::destinations(f);
     let sets = || f.tools.iter().chain(&f.handler_sets);
     let doors = sets().filter_map(|e| e.oauth.as_ref());
-    let doors = doors.chain(
-        f.events
-            .iter()
-            .filter_map(|d| d.door.as_ref()?.oauth.as_ref()),
-    );
+    let doors = doors.chain(f.doors().filter_map(|e| e.oauth.as_ref()));
     let elsewhere = all.iter().any(|d| !d.literal)
         || sets().any(|e| e.url_var.is_some() || !e.hosts.is_empty())
         || f.agents.iter().any(|a| a.url_var.is_some())

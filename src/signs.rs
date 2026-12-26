@@ -1,6 +1,7 @@
-//! Sign-ins with a name: `oauth erp { ... }`, `basic legacy { ... }` and
-//! `digest old { ... }` at the top of a file say once how one signs in, and
-//! each set (and each `events` block) that says `oauth: erp` signs in that way.
+//! Sign-ins with a name: `oauth erp { ... }`, `basic legacy { ... }`, `digest
+//! old { ... }`, `aws cloud { ... }` and `oci cloud { ... }` at the top of a
+//! file say once how one signs in, and each set (and each `events` block, and
+//! each agent) that says `oauth: erp` signs in that way.
 //! The sign-in is written into them before anything is checked: what reads the
 //! program finds it there as if it stood there.
 
@@ -29,13 +30,15 @@ pub fn settle(file: &mut File) -> Vec<String> {
             ));
         }
     }
-    let doors = file.events.iter_mut().filter_map(|d| d.door.as_deref_mut());
-    for e in file.tools.iter_mut().chain(doors) {
+    let sign_ins = std::mem::take(&mut file.sign_ins);
+    let mut sets = std::mem::take(&mut file.tools);
+    for e in sets.iter_mut().chain(file.doors_mut()) {
         let Some(by) = &e.signed_by else { continue };
-        match file.sign_ins.iter().find(|s| s.name == by.name) {
+        match sign_ins.iter().find(|s| s.name == by.name) {
             Some(s) if s.how.word() == by.word => match &s.how {
                 How::OAuth(o) => e.oauth = Some(*o.clone()),
                 How::Login(l) => e.login = Some(l.clone()),
+                How::Signed(s) => e.signed = Some(s.clone()),
             },
             Some(s) => errs.push(format!(
                 "line {}: `{}: {}`: `{}` is declared with `{}`: write `{}: {}`",
@@ -48,7 +51,7 @@ pub fn settle(file: &mut File) -> Vec<String> {
                 by.name
             )),
             None => {
-                let all = || file.sign_ins.iter().map(|s| s.name.as_str());
+                let all = || sign_ins.iter().map(|s| s.name.as_str());
                 let hint = match all().find(|n| n.ends_with(&format!("::{}", by.name))) {
                     Some(n) => format!(" (there is `{n}`)"),
                     None => near(&by.name, all()),
@@ -56,8 +59,10 @@ pub fn settle(file: &mut File) -> Vec<String> {
                 let holds = match by.word.as_str() {
                     "oauth" => {
                         "token: \"https://...\"  client: MY_CLIENT_ID  secret: MY_CLIENT_SECRET"
+                            .to_string()
                     }
-                    _ => "user: MY_USER  password: MY_PASSWORD",
+                    w if crate::clouds::WORDS.contains(&w) => crate::clouds::form(w),
+                    _ => "user: MY_USER  password: MY_PASSWORD".to_string(),
                 };
                 let declare = match hint.is_empty() {
                     true => format!(
@@ -74,6 +79,8 @@ pub fn settle(file: &mut File) -> Vec<String> {
             }
         }
     }
+    file.sign_ins = sign_ins;
+    file.tools = sets;
     errs
 }
 
@@ -81,8 +88,7 @@ pub fn settle(file: &mut File) -> Vec<String> {
 pub fn idle(file: &File) -> impl Iterator<Item = &SignIn> {
     let used = |s: &&SignIn| {
         let its = |e: &Endpoint| e.signed_by.as_ref().is_some_and(|b| b.name == s.name);
-        let doors = file.events.iter().filter_map(|d| d.door.as_deref());
-        s.documents.is_empty() && !file.tools.iter().chain(doors).any(its)
+        s.documents.is_empty() && !file.tools.iter().chain(file.doors()).any(its)
     };
     file.sign_ins.iter().filter(used)
 }

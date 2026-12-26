@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 pub struct Asks {
     /// The sign-in address (the token endpoint).
     pub at: String,
+    /// Where a refresh token goes, where that is elsewhere.
+    pub renews: Option<String>,
     pub client: String,
     /// None: a client that keeps none, and is known by its name alone (a
     /// public client, OAuth 2.1).
@@ -76,6 +78,12 @@ pub enum Behalf {
 }
 
 impl Asks {
+    /// Where what it asks now goes.
+    pub fn to(&self) -> &str {
+        let renews = self.renews.as_ref().filter(|_| self.refresh().is_some());
+        renews.unwrap_or(&self.at)
+    }
+
     fn refresh(&self) -> Option<&String> {
         match &self.behalf {
             Behalf::Refresh(r) => Some(r),
@@ -412,7 +420,7 @@ pub fn ask(
             said = again;
         }
     }
-    let given = read(said, &a.at)?;
+    let given = read(said, a.to())?;
     whose(&given.token, a)?;
     Ok(given)
 }

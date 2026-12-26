@@ -179,6 +179,8 @@ struct Asked {
     server: Arc<Server>,
     t: Ticket,
     o: OAuth,
+    /// The host of the service that is asked in their name, if it is known.
+    of: Option<String>,
     why: String,
 }
 
@@ -192,8 +194,10 @@ fn asked(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No> {
         "default" => root,
         its => tenant_server(&root, its, false).map_err(|_| over())?,
     };
-    let (_, o) = accounts::set(&server.program.file, &t.set).ok_or_else(over)?;
+    let (e, o) = accounts::set(&server.program.file, &t.set).ok_or_else(over)?;
     let o = o.clone();
+    let of = accounts::leads::server(e).filter(|u| !u.contains('{'));
+    let of = of.map(|u| crate::net::host_of(&u));
     let runs = std::path::Path::new(&server.runs);
     let mut why = String::new();
     match &t.run {
@@ -220,7 +224,13 @@ fn asked(member: &Members, req: &Request, ticket: &str) -> Result<Asked, No> {
             }
         }
     }
-    Ok(Asked { server, t, o, why })
+    Ok(Asked {
+        server,
+        t,
+        o,
+        of,
+        why,
+    })
 }
 
 /// Only the person who began the run on a page they are signed in to: whoever
@@ -309,6 +319,20 @@ fn asks(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
         escaped(&host),
         escaped(&a.t.whose)
     );
+    // One signs in at one place, and it may be another that is asked then.
+    if let Some(of) = a.of.as_ref().filter(|of| **of != host) {
+        inside += &format!(
+            "<p>What you sign in to there is used at <strong>{}</strong>.</p>\n",
+            escaped(of)
+        );
+    }
+    if a.o.registers {
+        inside += &format!(
+            "<p class=\"quiet\">{} is not a program that {} knows: it tells it its own name, and nobody there has checked it. Go on only if you know who runs it.</p>\n",
+            escaped(&program(&a.server)),
+            escaped(&host)
+        );
+    }
     if !a.o.scopes.is_empty() {
         inside += &format!(
             "<p class=\"quiet\">It asks for: {}.</p>\n",

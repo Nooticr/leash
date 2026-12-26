@@ -604,7 +604,7 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
 - **An event the other side cannot read** (it answers `400`, `413`, `415` or `422`) is not sent again. The server says why, and `runs/events/parcels.jsonl` keeps it.
 - `leash run` sends what its run said before it ends, and says what it could not send.
 - `form: headers` puts the attributes in `ce-` headers. `header: "aeg-sas-key"` puts the key in a header of the service's own.
-- **A place that is signed in to**: `oauth { … }`, `basic { … }` or `digest { … }` in place of the `key`, as in an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), or `oauth: erp`, a sign-in with a name.
+- **A place that is signed in to**: `oauth { … }`, `basic { … }`, `digest { … }`, `aws { … }` or `oci { … }` in place of the `key`, as in an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), or `oauth: erp`, a sign-in with a name.
   A token is had before the first event and renewed when it is over. The events go in the program's name, not in that of the run or of a person.
 - **`type`** may be said with the signal, for one event: `emit parcel_sent(p) { type: "com.example.parcel.sent.v2" }`.
 - **`ids: own`** gives each event the id its signal says and nothing before it, `A7`. Two signals of two sorts with one id are then one event to the other side.
@@ -738,7 +738,7 @@ test "an order is told" {
 | `pubsub://pubsub.googleapis.com/my-project` (Google Cloud) | `"orders"` | `"parcels"`, or a subscription by its name, `"parcels/desk"` |
 | `wss://feed.example/v1` (a WebSocket) | `"/orders"` | `"/feed?of=eur"` |
 
-The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, for Google's the JSON of a service account, and for a WebSocket the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, or `aws { id: …  secret: … }` stands in its place, for Google's the JSON of a service account, and for a WebSocket the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
 
 - **An event or a plain message.** A CloudEvent is known by its `type`. Anything else is an event of the name of its topic: `on "parcels/raw"`, or `on any`. Its value is what is in it, JSON or a text.
 - **Nothing is lost between the two.** The broker is told that a message was taken once its signal is on disk. If the server stops, the broker keeps what comes, and it is heard when the server is back.

@@ -364,6 +364,6 @@ fn an_address_is_one() {
     };
     accepted(&of("\"https://hooks.example/v1\""));
     accepted(&of("HOOKS_URL"));
-    refused(&of("\"{to}\""), "is neither. It is the same for every call");
+    refused(&of("\"{to}\""), "say at which hosts it may be");
     refused(&of("\"not an address\""), "is neither");
 }

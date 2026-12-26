@@ -62,6 +62,7 @@ impl LiveHost {
         // However many requests it takes.
         let whole = ep.timeout.as_deref().unwrap_or("60s");
         let _whole = crate::quiet::Answer::of(Some(whole));
+        let _door = Door::signs(ep);
         let desk = self.desk(ep, tool, beside, held, purse)?;
         match desk.made(does, &given, key) {
             Ok(v) => Ok(v),

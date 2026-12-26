@@ -501,6 +501,49 @@ fn key_of(name: &Option<String>, default: &str) -> Option<String> {
     std::env::var(var).ok().filter(|v| !v.is_empty())
 }
 
+thread_local! {
+    static DOOR: std::cell::RefCell<Option<Endpoint>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While it stands, a request that this thread sends to the host of this set
+/// is let in as the set says: signed by itself (`digest`, `aws`, `oci`), or
+/// sent again with another token once the one it had is refused.
+struct Door(Option<Endpoint>);
+
+impl Door {
+    /// `url`: where the set is, now.
+    fn of(ep: Option<&Endpoint>, url: Option<&str>) -> Door {
+        let its = ep.map(|e| Endpoint {
+            name: e.name.clone(),
+            url: url.map(String::from),
+            oauth: e.oauth.clone(),
+            login: e.login.clone(),
+            signed: e.signed.clone(),
+            signed_by: e.signed_by.clone(),
+            ..Default::default()
+        });
+        Door(DOOR.replace(its))
+    }
+
+    /// Of a set of tools, whose tokens are its callers' to renew.
+    fn signs(ep: &Endpoint) -> Door {
+        Door::of(Some(ep).filter(|e| e.each_signed()), ep.url.as_deref())
+    }
+
+    fn at(url: &str) -> Option<Endpoint> {
+        let host = |u: &str| url::Url::parse(u).ok()?.host_str().map(String::from);
+        let its = DOOR.with(|d| d.borrow().clone())?;
+        let same = host(its.url.as_deref()?) == host(url);
+        same.then_some(its)
+    }
+}
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        DOOR.set(self.0.take());
+    }
+}
+
 /// The key an agent's model is asked with (`AgentDecl::key_var`).
 fn key_held(a: &AgentDecl) -> Option<String> {
     let var = a.key_var().filter(|v| !v.is_empty())?;
@@ -565,8 +608,9 @@ impl LiveHost {
             file.tools
                 .iter()
                 .chain(&file.handler_sets)
-                .chain(file.events.iter().filter_map(|d| d.door.as_deref()))
-                .flat_map(|e| e.keys())
+                .chain(file.doors())
+                // (A region, or whose account it is, may well be in a text.)
+                .flat_map(|e| e.keys().into_iter().filter(|v| !e.is_plain(v)))
                 .chain(file.events.iter().filter_map(|d| d.key.as_deref()))
                 .map(str::to_string)
                 .chain(
@@ -1019,10 +1063,6 @@ impl LiveHost {
                 let said: Vec<String> = jar.iter().map(|(n, v)| format!("{n}={v}")).collect();
                 req = req.set("cookie", &said.join("; "));
             }
-            // A name and a password that are hashed, with this very request.
-            if let Some(h) = self.digested(ep, &method, to, body.as_deref())? {
-                req = req.set("authorization", &h);
-            }
             for h in &ep.headers {
                 req = req.set(&h.name, h.text.as_deref().unwrap_or_default());
             }
@@ -1035,11 +1075,16 @@ impl LiveHost {
             if let Some(p) = &payment {
                 req = req.set("payment-signature", p);
             }
-            let (body, kind) = (body.clone(), kind.clone());
+            if body.is_some() {
+                req = req.set("content-type", &kind);
+            }
+            // What is signed is this very request, whole.
+            req = self.signs(ep, req, (&method, to), body.as_deref().unwrap_or_default())?;
+            let body = body.clone();
             let send = move || {
                 Box::new(match body {
                     None => req.call(),
-                    Some(b) => req.set("content-type", &kind).send_bytes(&b),
+                    Some(b) => req.send_bytes(&b),
                 })
             };
             // What only reads is not waited for once its race is over, nor
@@ -1445,7 +1490,9 @@ impl LiveHost {
         limit: Option<Duration>,
         most: u64,
     ) -> Result<Result<ureq::Response, Turned>, String> {
-        crate::net::guard(url, self.opened || crate::net::carries_a_key(headers))?;
+        let door = Door::at(url);
+        let keyed = door.is_some() || crate::net::carries_a_key(headers);
+        crate::net::guard(url, self.opened || keyed)?;
         let shown = crate::net::hide(url);
         let agent = self.agent_for(url)?;
         let watch = watched();
@@ -1460,13 +1507,19 @@ impl LiveHost {
         // wait and ask again before the runtime ever hears of it.
         let text = body.to_string();
         let mut tries = 0;
+        let mut again_in = door.is_some();
         let resp = loop {
             tries += 1;
+            let this = match &door {
+                None => req.clone(),
+                Some(ep) => self.signs(ep, req.clone(), ("POST", url), text.as_bytes())?,
+            };
+            let said = this.header("authorization").map(String::from);
             let sent = match &watch {
-                None => req.clone().send_string(&text),
+                None => this.send_string(&text),
                 Some(w) => {
-                    let (req, text) = (req.clone(), text.clone());
-                    *attended(w, move |_| Box::new(req.send_string(&text)))
+                    let text = text.clone();
+                    *attended(w, move |_| Box::new(this.send_string(&text)))
                         .map_err(|m| of_whom(&shown, m))?
                 }
             };
@@ -1475,6 +1528,18 @@ impl LiveHost {
                     Some(why) => return Err(why),
                     None => break r,
                 },
+                // Not let in, so nothing was done: once more, with another
+                // token or with the number that `digest` was given.
+                Err(ureq::Error::Status(401, r))
+                    if std::mem::take(&mut again_in)
+                        && self.in_again(door.as_ref(), said.as_deref(), &r) =>
+                {
+                    let ep = door.as_ref().filter(|e| e.oauth.is_some());
+                    if let Some((ep, k)) = ep.and_then(|e| Some((e, self.key_for(e).ok()??))) {
+                        req = req.set("authorization", &carried(ep, &k));
+                    }
+                    continue;
+                }
                 Err(ureq::Error::Status(code, r)) => {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     let long = self.hold_waits && wait.is_some_and(|w| w > OWN_WAIT_SECS);
@@ -1928,12 +1993,12 @@ impl LiveHost {
         };
         let wanted = req.wants.solid();
         let (base, key) = match a.provider.as_str() {
-            "local" => (self.servers.start(a, self.file.pin_root())?, None),
+            "local" => (self.servers.start(a, self.file.pin_root())?, vec![]),
             "openai" => (
                 a.url
                     .clone()
                     .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                key_held(a),
+                self.lets_in(a)?,
             ),
             other => {
                 return Err(format!(
@@ -1944,7 +2009,7 @@ impl LiveHost {
         };
         let base = base.trim_end_matches('/').to_string();
         let mut headers = beside(a)?;
-        headers.extend(key.map(|k| ("authorization", format!("Bearer {k}"))));
+        headers.extend(key);
         let own = base.contains("://api.openai.com");
         let http = self.agent_for(&base)?;
         let root = self.file.root.clone();
@@ -2309,9 +2374,7 @@ impl LiveHost {
         }
         crate::house::sampling(&mut body, a, crate::house::Door::Anthropic);
         let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
-        if let Some(k) = key_held(a) {
-            headers.push(("x-api-key", k));
-        }
+        headers.extend(self.lets_in(a)?);
         headers.extend(beside(a)?);
         let url = format!("{base}/v1/messages");
         // A task's first turn begins as the first turn of every other item
@@ -2544,10 +2607,7 @@ impl LiveHost {
         if base.contains("//api.openai.com") {
             body["prompt_cache_key"] = json!(cache_key(a, req.task));
         }
-        let mut headers = vec![];
-        if let Some(k) = key_held(a) {
-            headers.push(("authorization", format!("Bearer {k}")));
-        }
+        let mut headers = self.lets_in(a)?;
         headers.extend(beside(a)?);
         let url = format!("{base}/chat/completions");
         let v = if self.in_pieces(req) {
@@ -2727,10 +2787,7 @@ impl LiveHost {
             .as_deref()
             .unwrap_or("https://api.openai.com/v1")
             .trim_end_matches('/');
-        let mut headers = vec![];
-        if let Some(k) = key_held(a) {
-            headers.push(("authorization", format!("Bearer {k}")));
-        }
+        let mut headers = self.lets_in(a)?;
         headers.extend(beside(a)?);
         // Servers say it three ways. Which one this server takes, for this
         // model, is found by asking, and settled by the first reply that
@@ -2969,10 +3026,7 @@ impl LiveHost {
             "tools": req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "schema": t.schema})).collect::<Vec<_>>(),
         });
         crate::house::sampling(&mut body, a, crate::house::Door::Custom);
-        let mut headers = vec![];
-        if let Some(k) = key_of(&a.key, "") {
-            headers.push(("authorization", format!("Bearer {k}")));
-        }
+        let mut headers = self.lets_in(a)?;
         headers.extend(beside(a)?);
         let v = self.post_json(a.url.as_deref().unwrap_or(""), &headers, &body)?;
         // Beside the text, or in a `usage`, as the models' own services have it.
@@ -3047,13 +3101,23 @@ impl LiveHost {
         headers: &[(&str, String)],
         limit: Duration,
     ) -> Result<(u16, Value), String> {
-        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        let door = Door::at(url);
+        crate::net::guard(url, door.is_some() || crate::net::carries_a_key(headers))?;
         let agent = self.agent_for(url)?;
         let mut req = agent.get(url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
         }
-        let (code, text) = match req.call() {
+        let ask = |ep: &Option<Endpoint>| match ep {
+            None => Ok(req.clone().call()),
+            Some(ep) => Ok(self.signs(ep, req.clone(), ("GET", url), &[])?.call()),
+        };
+        let digest = door.as_ref().filter(|e| e.login.is_some());
+        let answer = match ask(&door)? {
+            Err(ureq::Error::Status(401, r)) if self.in_again(digest, None, &r) => ask(&door),
+            other => Ok::<_, String>(other),
+        };
+        let (code, text) = match answer? {
             Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
             Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
             Err(e) => {
@@ -3121,11 +3185,10 @@ impl LiveHost {
             .and_then(|t| t.schema["required"][0].as_str())
             .ok_or("a remote agent hands in a result and is asked for nothing else")?
             .to_string();
-        let mut headers = vec![];
-        match (&a.key, key_of(&a.key, "")) {
-            (_, Some(k)) => headers.push(("authorization", format!("Bearer {k}"))),
-            (Some(var), None) => return Err(format!("its key `{var}` is not set")),
-            (None, None) => {}
+        let lets_in = self.lets_in(a)?;
+        let mut headers = lets_in.clone();
+        if let (Some(var), true) = (&a.key, headers.is_empty()) {
+            return Err(format!("its key `{var}` is not set"));
         }
         headers.extend(beside(a)?);
         // What the other side takes, as it says itself.
@@ -3140,7 +3203,8 @@ impl LiveHost {
                     card
                 } else if code == 401 || code == 403 {
                     return Err(format!(
-                        "{url} does not let it in (HTTP {code}): see the agent's `key`"
+                        "{url} does not let it in (HTTP {code}): see the agent's `{}`",
+                        (a.door.iter().find_map(|d| d.way_in())).map_or("key", |(w, _)| w)
                     ));
                 } else {
                     return Err(format!(
@@ -3205,7 +3269,7 @@ impl LiveHost {
                 req,
                 url,
                 &card,
-                held.as_deref(),
+                (held.as_deref(), &lets_in),
                 &the_task(),
                 &out,
                 &key,
@@ -3963,6 +4027,7 @@ impl LiveHost {
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         let said = self.tools.get(set).and_then(|e| e.tries);
         let _tries = said.map(|n| crate::quiet::Tries::of(Some(n)));
+        let _door = self.tools.get(set).map(Door::signs);
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
                 self.talks.remove(set);
@@ -4108,6 +4173,9 @@ impl LiveHost {
         let mut req = self.agent_for(url)?.get(url).timeout(open);
         for (k, v) in headers.iter().filter(|(k, _)| *k != "accept") {
             req = req.set(k, v);
+        }
+        if let Some(ep) = Door::at(url) {
+            req = self.signs(&ep, req, ("GET", url), &[])?;
         }
         let url_of = url.to_string();
         let opened = move || {
@@ -4381,7 +4449,7 @@ impl LiveHost {
             // For this run alone, and in no file: what it is had for is gone
             // when the run is.
             let asks = self.sign_in(ep, o)?;
-            let post = |form: &str, basic: Option<&str>| self.post_form(&asks.at, form, basic);
+            let post = |form: &str, basic: Option<&str>| self.post_form(asks.to(), form, basic);
             let token = crate::oauth::token(&asks, &[], post)?;
             crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
             return Ok(Some(token));
@@ -4394,7 +4462,7 @@ impl LiveHost {
             }
             let o = &*self.kept_at(ep, o, whose, runs)?;
             let asks = self.sign_in(ep, o)?;
-            let at = asks.at.clone();
+            let at = asks.renews.clone().unwrap_or_else(|| asks.at.clone());
             let token = crate::accounts::token(asks, runs, ep.account(), whose, |form, basic| {
                 self.post_form(&at, form, basic)
             })?;
@@ -4411,7 +4479,7 @@ impl LiveHost {
             let beside = beside.map(|r| r.join(".leash"));
             let folders: Vec<_> = beside.chain(self.tenant_folder.clone()).collect();
             let token = crate::oauth::token(&asks, &folders, |form, basic| {
-                self.post_form(&asks.at, form, basic)
+                self.post_form(asks.to(), form, basic)
             })?;
             crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
             return Ok(Some(token));
@@ -4435,19 +4503,127 @@ impl LiveHost {
         self.tenant_folder = folder.map(std::path::Path::to_path_buf);
     }
 
-    /// What `Authorization` says for a request signed in to this way, now:
-    /// `None` where `digest` has no number to answer with yet.
-    pub(crate) fn authorizes(
+    /// The headers that a request signed in to this way has, now, beside
+    /// those it has already: none where `digest` has no number to answer with
+    /// yet.
+    pub(crate) fn enters(
         &self,
         ep: &Endpoint,
-        method: &str,
-        url: &str,
+        to: (&str, &str),
+        headers: &[(String, String)],
         body: &[u8],
-    ) -> Result<Option<String>, String> {
-        match ep.login.as_ref().is_some_and(|l| l.digest) {
-            true => self.digested(ep, method, url, Some(body)),
-            false => Ok(self.key_for(ep)?.map(|k| carried(ep, &k))),
+    ) -> Result<Vec<(String, String)>, String> {
+        let said = match () {
+            _ if ep.signed.is_some() => return self.by_itself(ep, to, headers, body),
+            _ if ep.each_signed() => self.digested(ep, to.0, to.1, body)?,
+            _ => self.key_for(ep)?.map(|k| carried(ep, &k)),
+        };
+        Ok((said.into_iter())
+            .map(|h| ("authorization".to_string(), h))
+            .collect())
+    }
+
+    /// What signs one request for a cloud (`src/clouds.rs`).
+    fn by_itself(
+        &self,
+        ep: &Endpoint,
+        to: (&str, &str),
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Vec<(String, String)>, String> {
+        use crate::ast::Written;
+        use crate::clouds::Held;
+        let Some(s) = &ep.signed else {
+            return Ok(vec![]);
+        };
+        crate::net::guard(to.1, true)?;
+        let get = |setting: &str| match s.says.iter().find(|(k, _)| *k == setting) {
+            None => Ok(None),
+            Some((_, Written::Text(t))) => Ok(Some(t.clone())),
+            Some((_, Written::Var(k))) if crate::clouds::must(setting) => {
+                self.held(ep, k).map(Some)
+            }
+            Some((_, Written::Var(k))) => self.own_key(ep, &k.var, k.per_tenant),
+        };
+        let all = |setting: &str| get(setting).map(Option::unwrap_or_default);
+        let by = match s.word {
+            "aws" => Held::Aws {
+                id: all("id")?,
+                secret: all("secret")?,
+                session: get("session")?,
+                region: get("region")?,
+                service: get("service")?,
+            },
+            _ => {
+                let var = s.told().find(|(k, _)| *k == "key");
+                let var = var.map_or("key", |(_, k)| k.var.as_str());
+                Held::Oci {
+                    id: [all("tenancy")?, all("user")?, all("fingerprint")?].join("/"),
+                    key: crate::login::Key::read(&all("key")?, var)?,
+                }
+            }
+        };
+        crate::clouds::signed(&by, to, headers, body, chrono::Utc::now())
+    }
+
+    /// `id:secret` or `id:secret:session`, as a queue of Amazon's is told.
+    pub(crate) fn keys_of(&self, ep: &Endpoint) -> Result<String, String> {
+        let mut all = vec![];
+        for setting in ["id", "secret", "session"] {
+            let told = ep.signed.iter().flat_map(|s| s.told());
+            for (_, k) in told.filter(|(s, _)| *s == setting) {
+                match crate::clouds::must(setting) {
+                    true => all.push(self.held(ep, k)?),
+                    false => all.extend(self.own_key(ep, &k.var, k.per_tenant)?),
+                }
+            }
         }
+        Ok(all.join(":"))
+    }
+
+    /// A request with what it is signed with, where each is by itself.
+    fn signs(
+        &self,
+        ep: &Endpoint,
+        req: ureq::Request,
+        to: (&str, &str),
+        body: &[u8],
+    ) -> Result<ureq::Request, String> {
+        if !ep.each_signed() {
+            return Ok(req);
+        }
+        let all = req.header_names();
+        let all = all.into_iter();
+        let said: Vec<(String, String)> = all
+            .filter_map(|n| Some((req.header(&n)?.to_string(), n)))
+            .map(|(v, n)| (n, v))
+            .collect();
+        let more = self.enters(ep, to, &said, body)?;
+        Ok(more.iter().fold(req, |r, (k, v)| r.set(k, v)))
+    }
+
+    /// Whether what was not let in (401) may be when it is asked again.
+    fn in_again(&self, ep: Option<&Endpoint>, said: Option<&str>, r: &ureq::Response) -> bool {
+        let asks = r.all("www-authenticate");
+        let asks: Vec<String> = asks.into_iter().map(String::from).collect();
+        ep.is_some_and(|ep| self.asks_again(ep, said, &asks))
+    }
+
+    /// What lets a request to an agent's model in: its key, or its sign-in.
+    fn lets_in(&self, a: &AgentDecl) -> Result<Vec<(&'static str, String)>, String> {
+        if let Some(ep) = &a.door {
+            let k = self.key_for(ep)?;
+            return Ok(k
+                .map(|k| ("authorization", carried(ep, &k)))
+                .into_iter()
+                .collect());
+        }
+        let key = match a.provider.as_str() {
+            "anthropic" => key_held(a).map(|k| ("x-api-key", k)),
+            "openai" => key_held(a).map(|k| ("authorization", format!("Bearer {k}"))),
+            _ => key_of(&a.key, "").map(|k| ("authorization", format!("Bearer {k}"))),
+        };
+        Ok(key.into_iter().collect())
     }
 
     /// The request that said this was not let in (401), and these are the
@@ -4516,7 +4692,7 @@ impl LiveHost {
         ep: &Endpoint,
         method: &str,
         url: &str,
-        body: Option<&[u8]>,
+        body: &[u8],
     ) -> Result<Option<String>, String> {
         let Some(l) = ep.login.as_ref().filter(|l| l.digest) else {
             return Ok(None);
@@ -4532,7 +4708,6 @@ impl LiveHost {
             None => at.path().to_string(),
         };
         let own = crate::login::own_number();
-        let body = body.unwrap_or_default();
         Ok(Some(asked.answer(
             &user, &password, method, &target, body, nth, &own,
         )))
@@ -4689,6 +4864,12 @@ impl LiveHost {
                 }
                 None => self.signs_in_at(ep, &o.token)?,
             },
+            renews: (o.renew.as_ref())
+                .map(|t| {
+                    let at = self.signs_in_at(ep, t)?;
+                    self.may_lead(ep, &at).map(|()| at)
+                })
+                .transpose()?,
             // The name it was given there is kept with each account.
             client: match o.registers {
                 true => String::new(),
@@ -4875,7 +5056,7 @@ impl LiveHost {
             })?;
             return crate::secrets::read(its.runs.as_deref(), &its.whose).map(Some);
         }
-        let what = match ep.name.starts_with("events ") {
+        let what = match ep.name.starts_with("events ") || ep.name.starts_with("agent ") {
             true => ep.name.clone(),
             false => format!("tools `{}`", ep.name),
         };
@@ -4953,11 +5134,13 @@ impl LiveHost {
         };
         let _quiet = Quiet::of(req.agent.quiet.as_deref());
         let _tries = crate::quiet::Tries::of(req.agent.tries);
+        let _door = Door::of(req.agent.door.as_deref(), req.agent.url.as_deref());
         // (Of a remote agent it is how long its run is waited for.)
         let whole = req.agent.timeout.as_deref();
         let _whole = crate::quiet::Answer::of(whole.filter(|_| req.agent.provider != "remote"));
         let keyless = |m: String| {
-            match m.contains("HTTP 401 ") && req.agent.key_var().is_none() {
+            let none = req.agent.key_var().is_none() && req.agent.door.is_none();
+            match m.contains("HTTP 401 ") && none {
             true => format!("{m}. No key was sent: this agent has a `url:` of its own, and `key: NAME` names the variable that holds the key for it"),
             false => m,
         }
@@ -5362,12 +5545,12 @@ impl Host for LiveHost {
         }
         let a = &a.here();
         let (base, key) = match a.provider.as_str() {
-            "local" => (self.servers.start(a, self.file.pin_root())?, None),
+            "local" => (self.servers.start(a, self.file.pin_root())?, vec![]),
             "openai" => (
                 a.url
                     .clone()
                     .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                key_held(a),
+                self.lets_in(a)?,
             ),
             other => {
                 return Err(format!(
@@ -5409,11 +5592,11 @@ impl Host for LiveHost {
             .agent_for(&base)?
             .post(&url)
             .timeout(std::time::Duration::from_secs(600));
-        if let Some(k) = &key {
-            req = req.set("authorization", &format!("Bearer {k}"));
+        for (name, k) in &key {
+            req = req.set(name, k);
         }
         let said = beside(a)?;
-        crate::net::guard(&url, key.is_some() || crate::net::carries_a_key(&said))?;
+        crate::net::guard(&url, !key.is_empty() || crate::net::carries_a_key(&said))?;
         for (name, text) in &said {
             req = req.set(name, text);
         }

@@ -445,7 +445,7 @@ With a type, the file is JSON and the name is a value of that type: `import "sta
 type by the compiler. It is part of the program: a run goes on with what the file held as it began.
 
 An import stays inside the program's directory. A text may also be kept at an address, `import "https://…" as name`: `leash fetch` reads it and locks what it
-says ([documents](ch13-04-documents.md)).
+says ([documents](ch13-04-documents.md)). `import "{TONE_URL}" as tone` names the variable that holds the address, which `leash fetch` alone reads.
 
 **Example.** With `prompts/welcome.md` holding:
 
@@ -1709,6 +1709,8 @@ main(name: Text = "Ana") {
 | `tools:` | `[refund, notion.*]`, or `none` | the tools it brings to every task it does, offered to it and to no other agent of that task ([What an agent brings](ch08-05-together.md#what-an-agent-brings-tools-and-knows)). `none`: a model that cannot call tools, which is asked for its result directly |
 | `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
+| `key:` | the NAME of a variable, or `X per tenant` | the key the model is asked with |
+| `oauth`, `basic`, `digest`, `aws`, `oci` | a block, or the name of a sign-in (`aws: cloud`) | in place of a `key`, with a `url`: how a model is asked that a cloud or a company keeps [behind a sign-in](ch05-02-providers.md#a-model-behind-a-sign-in) |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
 | `long_answers:` | `digest over 8000 characters`, or `none` | an answer of a tool longer than that is read as what the workflow `digest` makes of it ([Summing up](ch05-01-declaring.md#summing-up-what-is-long)) |
 | `long_conversation:` | `digest over 60000 characters keep 3 turns`, `digest over 20 turns`, or `none` | what was said and answered before the last turns is read as what the workflow makes of it, once it is that much |
@@ -2409,7 +2411,7 @@ main(plan: Document = "plan.pdf", site: List<Image> = [], memo: Audio = "memo.wa
 ```leash,fragment
 tools <name> {
   url: "<address of an MCP server, with {input}>" | <VARIABLE>
-  [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... } | oauth: <name> | basic: <name>]
+  [key: <VARIABLE> [per tenant] | oauth { ... } | basic { ... } | digest { ... } | aws { ... } | oci { ... } | oauth: <name> | ...]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [x402 { ... }]
   [ucp: "<address of the buyer's profile>" [mandate { ... }]]
@@ -2513,7 +2515,8 @@ description and arguments, never the server's. Arguments are checked against
 
 A tool of an MCP server with `resource "docs://{name}"` reads what the server
 holds at that address, instead of calling a tool of the server. Every input
-has its place in the address; `{+path}` keeps the slashes of a path. With
+has its place in the address; `{+path}` keeps the slashes of a path, and `{?version}` leaves out what is none
+([the forms](ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)). With
 `prompt "review"` it has the server fill in a prompt of its own, and answers its
 words (`-> Text`) or its messages (`-> List<T>`, with `role`, `text`, `file`);
 with `list "tools"` it answers what the server has. All three only read:
@@ -2561,18 +2564,20 @@ main(site: Text = "https://nord.example/about") {
 
 ```leash,fragment
 api <name> {
-  url: "<base address, with {input}>" | <VARIABLE>   // or hosts: ["<host>" | "*.<domain>" | "https://<host>/<path>/", ...]
+  url: "<base address, with {input}>" | <VARIABLE>   // "{at}", with hosts: the whole address is an input; or hosts alone: ["<host>" | "*.<domain>" | "https://<host>/<path>/", ...]
   [key: <VARIABLE> [per tenant]
    | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
-   | oauth: <name> | basic: <name> | digest: <name>
-   | oauth { token: "<sign-in address>" | <VARIABLE>, or issuer: "<address>" | <VARIABLE>
+   | aws { id: <VARIABLE>  secret: <VARIABLE>  [session: <VARIABLE>] [region: "<region>" | <VARIABLE>] [service: "<service>" | <VARIABLE>] }
+   | oci { tenancy: "<ocid>" | <VARIABLE>  user: "<ocid>" | <VARIABLE>  fingerprint: "<fingerprint>" | <VARIABLE>  key: <VARIABLE> }
+   | oauth: <name> | basic: <name> | digest: <name> | aws: <name> | oci: <name>
+   | oauth { token: "<sign-in address, with {input}>" | <VARIABLE> [per tenant], or issuer: "<address>" | <VARIABLE> [per tenant]
              client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"] | assertion: <VARIABLE>]
              [refresh: <VARIABLE> | user: <VARIABLE> password: <VARIABLE> | subject: <VARIABLE> [as <kind>] [actor: <VARIABLE> [as <kind>]]
               | grant: assertion [user: <VARIABLE>]]
              [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
-             [body: json] [issued_by: ["<address>", ...]] }
-   | oauth { account: per person  issuer: "<address>" | issuer: discover | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
-             client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
+             [renew: "<address>" | <VARIABLE>] [body: json] [issued_by: ["<address>", ...]] }
+   | oauth { account: per person  issuer: "<address>" | issuer: discover | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"] [renew: "<address>"]
+             client: <VARIABLE> | register [register: "<address>"]  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
@@ -2592,7 +2597,8 @@ api <name> {
 
 **Meaning.** Tools that are plain HTTP requests, for a service with no MCP
 server. Each tool is one request. What the path names (`{email}`) goes into
-the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path); other inputs go in the query for
+the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path, `{?state,tags*}` begins a query and leaves out what is none:
+[the forms of an address](ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)); other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`). `body payload` sends that
 one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
@@ -2603,9 +2609,9 @@ one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as he
 is its name once for each value. The key
 is sent as `Authorization: Bearer …`, in the header `header:` names, in the cookie `cookie:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
-request beside it. With `basic` a name and a password are sent with every request, with `digest` they are proved and not sent. With `oauth`,
+request beside it. With `basic` a name and a password are sent with every request, with `digest` they are proved and not sent. With `aws` and `oci` each request is signed as Amazon's and Oracle's clouds want it. With `oauth`,
 the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). A sign-in that several
-sets share has a name: `oauth erp { ... }`, `basic legacy { ... }` or `digest old { ... }` at the top of a file, and `oauth: erp` in each. With `x402`, it pays a
+sets share has a name: `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }`, `aws cloud { ... }` or `oci house { ... }` at the top of a file, and `oauth: erp` in each. With `x402`, it pays a
 service that asks for money by the call, no more than the tool's `pay: Money`
 (see [Agents that buy](ch08-04-buying.md)). A
 JSON answer is read as the value it is. A `post`, `put`, `patch`,
@@ -6705,16 +6711,18 @@ main(item: Text = "lamp") -> Int {
 
 [SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
 
-### oauth, basic, digest
+### oauth, basic, digest, aws, oci
 
 ```leash,fragment
 [public] oauth <name> { ... [documents: ["<host>" ...]] }
 [public] basic <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE>  [documents: ["<host>" ...]] }
 [public] digest <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE>  [documents: ["<host>" ...]] }
+[public] aws <name> { id: <VARIABLE>  secret: <VARIABLE> ... [documents: ["<host>" ...]] }
+[public] oci <name> { tenancy: ...  user: ...  fingerprint: ...  key: <VARIABLE>  [documents: ["<host>" ...]] }
 ```
 
-**Meaning.** How one signs in to a service, said once at the top of a file for every [`api`](#api) and [`tools`](#tools) that names it: `oauth: <name>`, `basic: <name>`,
-`digest: <name>`. The braces hold what they hold in an `api`. With `account: per person`, the `api`s that share a sign-in share each person's account, and `connect <name> for …`
+**Meaning.** How one signs in to a service, said once at the top of a file for every [`api`](#api), [`tools`](#tools) and [`agent`](#agent) that names it: `oauth: <name>`, `basic: <name>`,
+`digest: <name>`, `aws: <name>`, `oci: <name>`. The braces hold what they hold in an `api`. With `account: per person`, the `api`s that share a sign-in share each person's account, and `connect <name> for …`
 asks for it. An [`events`](#events) block may name one too. `documents:` are the hosts whose documents (a schema, an OpenAPI document, a prompt) [`leash fetch`](ch13-04-documents.md) reads signed in this way. `leash check` warns of one that nothing uses.
 
 **Example.**
@@ -8908,7 +8916,7 @@ workflow note(invoice: Object) -> Text {
 events <name> {
   url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | "rediss://..." | "sqs://..." | "wss://..." | ... | VARIABLE>
   [asyncapi: "<file or address>"] [server: "<name>" [{ <variable>: "<value>" ... }]]
-  [key: <VARIABLE> | oauth { ... } | basic { ... } | digest { ... } | oauth: <name> | ...]
+  [key: <VARIABLE> | oauth { ... } | basic { ... } | digest { ... } | aws { ... } | oci { ... } | oauth: <name> | ...]
   [header: "<header>"]
   source: "<address>"
   [form: <whole | headers | plain>]
@@ -8928,7 +8936,7 @@ events <name> {
 
 **Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
 the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
-`header:` names; in its place, `oauth`, `basic` or `digest` signs in as an [`api`](#api) does. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
+`header:` names; in its place, `oauth`, `basic`, `digest`, `aws` or `oci` signs in as an [`api`](#api) does. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
 not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. With `trail: shared`,
 an event says [where its signal has been](ch15-02-serving.md#from-one-program-to-the-next-trail-shared), and what the block hears goes on from there. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.

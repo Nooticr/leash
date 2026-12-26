@@ -206,6 +206,61 @@ defined, trace headers of the caller. It says nothing that the tool, the `api` o
 the engine says already: a map that holds `Authorization`, or the name of another
 input, fails the call.
 
+### An address with parts that may be left out
+
+An address may hold more than `{id}`. Many services write theirs in a standard form
+([RFC 6570](https://www.rfc-editor.org/rfc/rfc6570)), and Leash reads the same:
+
+*Listing 8-44: orders by state and by tag (main.leash)*
+
+```leash
+use roles { owner }
+
+type Order { id: Text  total: Money }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_KEY
+  tool orders(state: Text?, tags: List<Text>, limit: Int?) -> List<Order> get "/orders{?state,tags*,limit}" "Orders, newest first."
+  tool folder(parts: List<Text>, kind: Text?) -> Text get "/files{/parts*}{?kind}" "What a folder holds."
+}
+
+main(late: Bool = true) -> Int {
+  access { run: [owner] }
+  call orders(state: if late { "late" } else { none }, tags: ["gift", "fragile"], limit: none) -> all: List<Order>
+  call folder(parts: ["2026", "may"], kind: none) -> files: Text
+  return all.len
+}
+
+test "what is not said is left out" {
+  tool orders returns [{ id: "A-1", total: 12.00 EUR }]
+  tool folder returns "2 files"
+  run main() as owner
+  expect result == 1
+  expect called orders(state: "late", tags: ["gift", "fragile"]) 1 times
+}
+```
+
+```text
+ok    what is not said is left out  (10 events)
+1 test(s), 0 failed
+```
+
+The service receives `GET /v1/orders?state=late&tags=gift&tags=fragile`, then `GET /v1/files/2026/may`: what is
+`none` is left out with its name.
+
+| Written | What it is for |
+|---|---|
+| `{?state,limit}` | inputs that go in the query, after a `?` |
+| `{&state}` | the same, where the query has begun: `/orders?lang=en{&state}` |
+| `{?tags*}` | each item of a list by itself. Without the `*`, one entry with commas: `tags=gift,fragile` |
+| `{/parts*}` | each item of a list as a part of the path |
+| `{id:2}` | the first two letters of a text |
+| `{.kind}`, `{;zoom}` | `.pdf`, `;zoom=7` |
+| `{+path}` | a text whose slashes stay |
+
+`leash check` refuses a form that does not fit its input, such as `{tags*}` of a text.
+
 ### Written from the service's own document
 
 Many services publish an OpenAPI document, which lists every request they take.
@@ -816,6 +871,53 @@ host but these:
 A part of the path can differ in the same way: `url: "https://api.example.com/{account}"`.
 `leash doctor` prints each address as it is written.
 
+Where one signs in may differ in the same way, and so may a whole address:
+
+*Listing 8-45: a sign-in for each shop, a server for each branch (main.leash)*
+
+```leash
+use roles { owner }
+
+api shops {
+  url: "https://{shop}.shops.example/v1"
+  oauth { token: "https://{shop}.shops.example/oauth/token"  client: SHOPS_ID  secret: SHOPS_SECRET }
+  tool open_orders(shop: Text) -> List<Int> get "/orders/open" "The numbers of a shop's open orders."
+}
+
+tools library {
+  url: "{at}"
+  hosts: ["*.library.example"]
+  key: LIBRARY_KEY
+  tool find(at: Url, title: Text) -> Text reads "Finds a book."
+}
+
+main(shop: Text, branch: Url) -> Text {
+  access { run: [owner] }
+  call open_orders(shop: shop) -> open: List<Int>
+  call find(at: branch, title: "Emma") -> found: Text
+  return "{open.len} open, {found}"
+}
+
+test "each shop signs in at its own address, and each branch is a server" {
+  run main(shop: "north", branch: "https://east.library.example/mcp") as owner
+  tool open_orders returns [7, 8]
+  tool find returns "on shelf 3"
+  expect result == "2 open, on shelf 3"
+  expect called find(at: "https://east.library.example/mcp") 1 times
+}
+```
+
+```text
+ok    each shop signs in at its own address, and each branch is a server  (10 events)
+1 test(s), 0 failed
+```
+
+- **A part of the sign-in's address.** `{shop}` in `token:` or `issuer:` is an input of every tool of the set. The program always says it, never an agent, for
+  your secret goes there. One token is kept for each address.
+- **`url: "{at}"` with `hosts:`** is a service, a tool server or [another agent](ch05-02-providers.md#an-agent-built-with-something-else) whose whole address comes with the call, at one of
+  the hosts you list.
+- **`token: SIGN_IN_URL per tenant`** gives each [tenant](ch15-02-serving.md) an address of its own, kept with its keys.
+
 ### A service that wants more than a key
 
 Some services are asked with a name and a password, and many want a sign-in that gives a token for an hour (OAuth). Each has a block that takes the
@@ -866,6 +968,8 @@ test "what is left is collected" {
 |---|---|
 | a name and a password with every request | `basic { user: STOCK_USER  password: STOCK_PASSWORD }` |
 | the same, never sent as they are | `digest { user: …  password: … }` |
+| each request signed, as Amazon's cloud does | `aws { id: KEY_ID  secret: KEY_SECRET }`, with `region: "…"  service: "…"` where its host does not say them |
+| each request signed, as Oracle's cloud does | `oci { tenancy: "…"  user: "…"  fingerprint: "…"  key: PRIVATE_KEY }` |
 | a token, for the program itself | `oauth { token: "https://…/token"  client: ID  secret: SECRET }` |
 | each person to sign in, and be acted for on their own account | `oauth { account: per person  … }`, and the step `connect`: [a section of its own](ch08-06-accounts.md) |
 | the key, or the sign-in, of whoever began the run | `per run` in the place of the variable, and `connect stock with token`: [the section after](ch08-07-given-keys.md) |
@@ -877,10 +981,13 @@ test "what is left is collected" {
 | an account of the service (Google, Salesforce) | `signs: PRIVATE_KEY  grant: assertion`, and `user: WHOM` if it acts for one |
 | a certificate of yours, before anything is said | `tls bank { hosts: […]  cert: …  key: … }`: [below](#a-service-that-wants-a-certificate-tls) |
 
+With `aws` and `oci` no key is sent: each request carries a signature of itself, good for some minutes. A machine whose clock is wrong is refused for that.
+A key that lasts a short while has a third part, `session: KEY_SESSION`. Leave the variable empty for a key that has none.
+
 `issuer:` in place of `token:` is the place that says itself where its sign-in is, as most companies' do. Either may be in a variable (`issuer: SIGN_IN_URL`),
 as `url:` may, where the test system signs in elsewhere. `audience: "…"` or
 `resource: "https://…"` says which service the token is for, where the sign-in wants to be told. `secret_in: form` sends the secret in the form and not
-in a header; unsaid, the engine tries the header, then the form. `body: json` asks in JSON, and `issued_by: ["https://…"]` takes no token that another issued.
+in a header; unsaid, the engine tries the header, then the form. `renew: "https://…"` is where a token is renewed, if that is another address. `body: json` asks in JSON, and `issued_by: ["https://…"]` takes no token that another issued.
 
 Several services of one company are often signed in to in one way. Say it once, at the top of a file and with a name, and use the name:
 
@@ -891,12 +998,12 @@ api stock  { url: "https://stock.erp.example.com"   oauth: erp  … }
 api prices { url: "https://prices.erp.example.com"  oauth: erp  … }
 ```
 
-`basic legacy { … }` and `digest old { … }` have names in the same way (`basic: legacy`). In a module, `public oauth erp` is there for the others.
+`basic legacy { … }`, `digest old { … }`, `aws cloud { … }` and `oci house { … }` have names in the same way (`basic: legacy`). In a module, `public oauth erp` is there for the others.
 An [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) signs in the same ways. With `documents: ["schemas.erp.example.com"]` in it, a sign-in with a name is also how [`leash fetch`](ch13-04-documents.md) reads the documents of that host.
 
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
 refused. The token is asked for once, kept in memory while it is good, and is on no journal, unless it has fewer than eight characters: one so short is not looked for, for it would be found in ordinary words. A tool server
-(`tools`) takes `oauth` and `basic` too. In a test nothing is signed in to: `tool left returns 12` answers.
+(`tools`), an agent that is a service (`a2a: yes`) and [a model behind a sign-in](ch05-02-providers.md#a-model-behind-a-sign-in) take the same blocks. In a test nothing is signed in to: `tool left returns 12` answers.
 
 ### A service that wants a certificate: `tls`
 
@@ -1783,7 +1890,8 @@ test "the page is read, then the question answered" {
 - **It is a tool like any other**: offered to an agent, called by the program,
   named in the policy, answered for by a test. It only reads.
 - **The address** takes each input in its place, made fit for an address. For a
-  path with slashes in it, write `{+path}` (in an `api` too: `get "/repos/{repo}/contents/{+path}"`). A value that would climb out of the
+  path with slashes in it, write `{+path}` (in an `api` too: `get "/repos/{repo}/contents/{+path}"`), and for what may be left out
+  `"docs://{name}{?version}"`: [the same forms](#an-address-with-parts-that-may-be-left-out). A value that would climb out of the
   address (`../secret`) is refused, and nothing is sent.
 - **The type** is held as for any tool: the server's JSON is read as your
   `List<Price>`, and a picture or a PDF is kept as a file, of which you get the

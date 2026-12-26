@@ -415,7 +415,10 @@ fn named_seen(
                 | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
             || (depth == 0
-                && matches!(kw, "failures" | "oauth" | "basic" | "digest")
+                && matches!(
+                    kw,
+                    "failures" | "oauth" | "basic" | "digest" | "aws" | "oci"
+                )
                 && sym(toks.get(i + 1), "{"))
             || (depth == 0
                 && (name == "main" || name.ends_with("::main"))
@@ -2310,7 +2313,9 @@ impl<'s> Parser<'s> {
                 f.failures.push(self.failures()?);
             } else if self.arounds(0) {
                 f.arounds.push(self.around()?);
-            } else if (self.is_kw("oauth") || self.is_kw("basic") || self.is_kw("digest"))
+            } else if ["oauth", "basic", "digest", "aws", "oci"]
+                .iter()
+                .any(|w| self.is_kw(w))
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
@@ -2501,7 +2506,7 @@ impl<'s> Parser<'s> {
                     continue;
                 }
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "failures" | "oauth" | "basic" | "digest" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "failures" | "oauth" | "basic" | "digest" | "aws" | "oci" | "fn" | "trait" | "tools" | "api" | "db" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -3662,6 +3667,27 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
+            // `oauth: vertex`, `aws { ... }`: signed in to, in place of a key.
+            let word = match self.peek() {
+                Tok::Ident(w) => w.clone(),
+                _ => String::new(),
+            };
+            let mut door = a.door.take().unwrap_or_else(|| {
+                Box::new(Endpoint {
+                    name: format!("agent {}", a.name),
+                    line: a.line,
+                    ..Default::default()
+                })
+            });
+            if self.signs_in(&mut door)? {
+                a.door = Some(door);
+                a.set.push(word);
+                self.eat_sym(",");
+                continue;
+            }
+            if door.way_in().is_some() || door.signed_by.is_some() {
+                a.door = Some(door);
+            }
             let line = self.line();
             let key = self.ident()?;
             a.set.push(key.clone());
@@ -4086,12 +4112,12 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
-                                "provider", "model", "does", "serve", "url", "key", "headers", "system",
+                                "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
                                 "thinking", "tool_calls", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
@@ -5199,7 +5225,83 @@ impl<'s> Parser<'s> {
         Ok(l)
     }
 
-    /// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }`.
+    /// `aws { id: AWS_ACCESS_KEY_ID  secret: AWS_SECRET_ACCESS_KEY }`, `oci {
+    /// ... }`, from its `{`.
+    fn signed(
+        &mut self,
+        word: &'static str,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<Signed> {
+        let all = crate::clouds::holds(word);
+        let mut s = Signed {
+            word,
+            says: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let at = self.line();
+            if self.setting("documents")? {
+                self.document_hosts(who, at, documents.as_deref_mut())?;
+                self.eat_sym(",");
+                continue;
+            }
+            let its = match (self.peek(), self.peek_n(1)) {
+                (Tok::Ident(w), Tok::Sym(":")) => all.iter().find(|x| x.name == w),
+                _ => None,
+            };
+            let Some(its) = its else {
+                return Err(format!(
+                    "line {at}: `{word}` holds {}: `{word} {{ {} }}`",
+                    crate::clouds::named(word),
+                    crate::clouds::form(word)
+                ));
+            };
+            if s.says.iter().any(|(k, _)| *k == its.name) {
+                return Err(format!("line {at}: {who} says its `{}` twice", its.name));
+            }
+            self.bump();
+            self.bump();
+            let said = match self.peek() {
+                Tok::Str(_) if its.written => {
+                    let text = self.string()?;
+                    let odd = |c: char| c.is_whitespace() || c.is_control() || "/\"{}".contains(c);
+                    if text.is_empty() || text.contains(odd) {
+                        return Err(format!(
+                            "line {at}: `{}: \"{text}\"`: it is one word, as the service writes it",
+                            its.name
+                        ));
+                    }
+                    Written::Text(text)
+                }
+                Tok::Ident(w) if w == "per" && self.is_kw_at(1, "run") => {
+                    return Err(format!(
+                        "line {at}: {who}: what a request is signed with is the program's own, or each tenant's (`{}: {} per tenant`), and does not come with a run",
+                        its.name,
+                        its.like.trim_matches('"')
+                    ));
+                }
+                _ => Written::Var(self.key_var()?),
+            };
+            s.says.push((its.name, said));
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        let there = |x: &str| s.says.iter().any(|(k, _)| *k == x);
+        if let Some(x) = all.iter().find(|x| x.must && !there(x.name)) {
+            return Err(format!(
+                "line {line}: {who} does not say its `{}`: `{word} {{ {} }}`",
+                x.name,
+                crate::clouds::form(word)
+            ));
+        }
+        Ok(s)
+    }
+
+    /// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }`, `aws
+    /// cloud { ... }`.
     #[inline(never)]
     fn sign_in(&mut self) -> PResult<SignIn> {
         let line = self.line();
@@ -5210,6 +5312,8 @@ impl<'s> Parser<'s> {
         let all = Some(&mut documents);
         let how = match word.as_str() {
             "oauth" => How::OAuth(self.oauth(&who, line, all)?.into()),
+            "aws" => How::Signed(self.signed("aws", &who, line, all)?),
+            "oci" => How::Signed(self.signed("oci", &who, line, all)?),
             _ => How::Login(self.login(word == "digest", &who, line, all)?),
         };
         let s = SignIn {
@@ -5220,12 +5324,10 @@ impl<'s> Parser<'s> {
         };
         if !s.documents.is_empty() {
             let door = s.door();
-            let o = door.oauth.iter().flat_map(|o| o.vars());
-            let l = door.login.iter().flat_map(|l| [&l.user, &l.password]);
             let whose = match () {
                 _ if door.per_run() => "per run",
                 _ if door.oauth.as_ref().is_some_and(|o| o.each) => "account: per person",
-                _ if o.chain(l).any(|k| k.per_tenant) => "per tenant",
+                _ if door.signs_in_with().any(|k| k.per_tenant) => "per tenant",
                 _ if (door.oauth.as_ref()).is_some_and(|o| matches!(o.at(), Told::Own(_))) => {
                     "per tenant"
                 }
@@ -5279,12 +5381,15 @@ impl<'s> Parser<'s> {
         }
     }
 
-    /// How a set is signed in to: `oauth { ... }`, `basic { ... }` or `digest
-    /// { ... }`, or one that has a name (`oauth: erp`). Whether one stood here.
+    /// How a set is signed in to: `oauth { ... }`, `basic { ... }`, `digest {
+    /// ... }`, `aws { ... }` or `oci { ... }`, or one that has a name (`oauth:
+    /// erp`). Whether one stood here.
     #[inline(never)]
     fn signs_in(&mut self, e: &mut Endpoint) -> PResult<bool> {
         let word = match self.peek() {
-            Tok::Ident(w) if matches!(w.as_str(), "oauth" | "basic" | "digest") => w.clone(),
+            Tok::Ident(w) if matches!(w.as_str(), "oauth" | "basic" | "digest" | "aws" | "oci") => {
+                w.clone()
+            }
             _ => return Ok(false),
         };
         let named = match self.peek_n(1) {
@@ -5293,15 +5398,25 @@ impl<'s> Parser<'s> {
             _ => return Ok(false),
         };
         let line = self.line();
-        let its = |e: &SignedBy| match e.word.as_str() {
-            "oauth" => word == "oauth",
-            _ => word != "oauth",
-        };
+        fn kind(w: &str) -> u8 {
+            match w {
+                "oauth" => 0,
+                "aws" | "oci" => 1,
+                _ => 2,
+            }
+        }
+        let its = |e: &SignedBy| kind(&e.word) == kind(&word);
         let two = e.signed_by.as_ref().is_some_and(its);
         if word == "oauth" && (e.oauth.is_some() || two) {
             return Err(format!("line {line}: `{}` has two `oauth`", e.name));
         }
-        if word != "oauth" && (e.login.is_some() || two) {
+        if kind(&word) == 1 && (e.signed.is_some() || two) {
+            return Err(format!(
+                "line {line}: `{}` says twice how its requests are signed",
+                e.name
+            ));
+        }
+        if kind(&word) == 2 && (e.login.is_some() || two) {
             return Err(format!(
                 "line {line}: `{}` has a name and a password twice",
                 e.name
@@ -5328,6 +5443,8 @@ impl<'s> Parser<'s> {
         let who = format!("`{word}` of `{}`", e.name);
         match word.as_str() {
             "oauth" => e.oauth = Some(self.oauth(&who, line, None)?),
+            "aws" => e.signed = Some(self.signed("aws", &who, line, None)?),
+            "oci" => e.signed = Some(self.signed("oci", &who, line, None)?),
             _ => e.login = Some(self.login(word == "digest", &who, line, None)?),
         }
         Ok(true)
@@ -5394,7 +5511,7 @@ impl<'s> Parser<'s> {
                 p.expect_sym("]")?;
                 Ok(all)
             };
-            const HOLDS: [&str; 24] = [
+            const HOLDS: [&str; 26] = [
                 "token",
                 "issuer",
                 "client",
@@ -5414,6 +5531,8 @@ impl<'s> Parser<'s> {
                 "account",
                 "authorize",
                 "revoke",
+                "register",
+                "renew",
                 "assertion",
                 "body",
                 "issued_by",
@@ -5422,7 +5541,7 @@ impl<'s> Parser<'s> {
             ];
             if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, and `pkce: required` where that must say it proves who asks"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, and `register` and `renew` addresses where those are of their own"
                 ));
             }
             self.bump();
@@ -5441,6 +5560,8 @@ impl<'s> Parser<'s> {
                 "resource" => o.resource = Some(address(self)?),
                 "authorize" => o.authorize = Some(place(self)?),
                 "revoke" => o.revoke = Some(place(self)?),
+                "register" => o.register = Some(place(self)?),
+                "renew" => o.renew = Some(place(self)?),
                 "issued_by" => {
                     o.issued_by = match self.peek() {
                         Tok::Str(_) => vec![self.string()?],
@@ -5594,6 +5715,8 @@ impl<'s> Parser<'s> {
             o.issuer.as_ref(),
             o.authorize.as_ref(),
             o.revoke.as_ref(),
+            o.register.as_ref(),
+            o.renew.as_ref(),
         ];
         let all = || all.into_iter().flatten();
         let filled = o.written().any(|u| u.contains('{'))
@@ -5620,8 +5743,8 @@ impl<'s> Parser<'s> {
                 "has an `issuer: discover` and a `secret`, `signs` or an `assertion`: that goes to a place the program names, and never to one a server says: write `issuer: \"https://...\"`",
             ),
             (
-                o.discovers && (!no_token || o.issuer.is_some() || o.authorize.is_some() || o.revoke.is_some()),
-                "has an `issuer: discover` and an address of its own (`issuer`, `token`, `authorize`, `revoke`): the server says them all, or the program does",
+                o.discovers && (!no_token || all().count() > 1),
+                "has an `issuer: discover` and an address of its own (`issuer`, `token`, `authorize`, `revoke`, `register`, `renew`): the server says them all, or the program does",
             ),
             (
                 o.discovers && o.resource.is_some(),
@@ -5652,8 +5775,16 @@ impl<'s> Parser<'s> {
                 "has a `client: register` and no `account: per person`: a sign-in that gives a name to whoever asks gives nothing to a program alone",
             ),
             (
-                o.registers && !named,
-                "has a `client: register` and no `issuer`: that is what says where a name is asked for",
+                o.registers && !named && o.register.is_none(),
+                "has a `client: register` and does not say where a name is asked for: an `issuer` says it, or `register: \"https://...\"`",
+            ),
+            (
+                o.register.is_some() && !o.registers,
+                "has a `register` address and no `client: register`: a name is asked for there, and it has one",
+            ),
+            (
+                o.renew.is_some() && !o.each && o.refresh.is_none(),
+                "has a `renew` address and nothing to renew with: a `refresh` token (`refresh: MY_REFRESH_TOKEN`), or `account: per person`",
             ),
             (
                 o.registers && (o.secret.is_some() || o.signs.is_some() || o.given.is_some()),
