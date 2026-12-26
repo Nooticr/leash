@@ -19,7 +19,7 @@ tells the agent its checks up front and the measured values on a refusal.
 Six independent code reviews found defects that the tests had missed, among
 them a failure that told nobody and a reader that truncated a file it was only
 meant to read. Each fix landed with a test where one could be written. The
-suite is about nineteen hundred tests, which CI (`.github/workflows/ci.yml`)
+suite is about 3,300 tests, which CI (`.github/workflows/ci.yml`)
 plays on Linux, macOS and Windows, after `cargo fmt --check` and `cargo
 clippy --all-targets -- -D warnings`; the same three commands are the bar
 for a change made by hand.
@@ -167,6 +167,16 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   People sign in to a service themselves (`account: per person`): tried against a stand-in and in a browser, with no real service. No rate of exchange, tax, duty or sanctions list
   is in the engine: they are a service's to give (`examples/cross-border`), and
   whether a payment is lawful is for whoever runs the program.
+
+- **Message brokers** ([[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server), `events`). Tried for real against mosquitto (MQTT 3.1.1 and 5), NATS with
+  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0), ActiveMQ (AMQP 1.0), Kafka and Redis, and against a schema registry, on one machine; Amazon SQS
+  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Azure Service Bus against nothing. What is heard is given at least
+  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, STOMP, Pulsar, Solace, IBM MQ, Anypoint
+  MQ and Mercure are not spoken: a gateway that speaks one of those above stands between.
+- **Containers** ([[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), `image:`) are run by Docker or Podman on Linux. They have no network or the
+  whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
+- **Sign-ins** (`oauth`, `signed_in`, `introspect`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), [[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server)) were tried against stand-ins written from the
+  published standards, and with no company's own identity provider. An answer of `introspect` that is itself a signed token (RFC 9701) is not read.
 
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`

@@ -16376,6 +16376,16 @@ prints the command if it is not; `leash deploy` never stores credentials.
   is in the engine: they are a service's to give (`examples/cross-border`), and
   whether a payment is lawful is for whoever runs the program.
 
+- **Message brokers** ([§12](#12-the-server), `events`). Tried for real against mosquitto (MQTT 3.1.1 and 5), NATS with
+  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0), ActiveMQ (AMQP 1.0), Kafka and Redis, and against a schema registry, on one machine; Amazon SQS
+  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Azure Service Bus against nothing. What is heard is given at least
+  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, STOMP, Pulsar, Solace, IBM MQ, Anypoint
+  MQ and Mercure are not spoken: a gateway that speaks one of those above stands between.
+- **Containers** ([§3](#3-tools-and-the-applications-code), `image:`) are run by Docker or Podman on Linux. They have no network or the
+  whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
+- **Sign-ins** (`oauth`, `signed_in`, `introspect`, [§3](#3-tools-and-the-applications-code), [§12](#12-the-server)) were tried against stand-ins written from the
+  published standards, and with no company's own identity provider. An answer of `introspect` that is itself a signed token (RFC 9701) is not read.
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that
