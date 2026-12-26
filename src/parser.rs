@@ -13504,10 +13504,11 @@ impl<'s> Parser<'s> {
     #[inline(never)]
     fn step_gives(&mut self, line: usize) -> PResult<Step> {
         if self.eat_kw("return") {
-            self.a_name_first()?;
+            self.a_name_first("return", "returned")?;
             return Ok(Step::Return(self.expr()?, line));
         }
         self.bump();
+        self.a_name_first("yield", "yielded")?;
         Ok(Step::Yield(self.expr()?, line))
     }
 
@@ -15524,12 +15525,31 @@ impl<'s> Parser<'s> {
         Ok(step)
     }
 
-    /// `return race { ... }`: what a block of steps gives has a name first.
-    fn a_name_first(&self) -> PResult<()> {
+    /// `return race { ... }`: what a block of steps gives has a name first,
+    /// and what a step gives.
+    fn a_name_first(&self, gives: &str, given: &str) -> PResult<()> {
+        let beside = self.pos > 0 && self.line() == self.toks[self.pos - 1].line;
         match (self.peek(), self.peek_n(1)) {
+            (Tok::Ident(w), Tok::Sym("{") | Tok::Ident(_)) if beside && w == "try" => {
+                self.stop(&format!("what a `try` gives has a name first, and the name is {given}: `done = try {{ ... }} on fail {{ ... }}`, then `{gives} done`"))
+            }
+            (Tok::Ident(w), Tok::Ident(_)) if beside && w == "for" => {
+                self.stop(&format!("what a loop gives has a name first, and the name is {given}: `done = for x in xs {{ ... yield x }}`, then `{gives} done`"))
+            }
+            (Tok::Ident(w), Tok::Ident(_)) if beside && matches!(w.as_str(), "ask" | "task" | "call" | "run") => {
+                let how = match w.as_str() {
+                    "ask" => "ask owner -> said: Text { label: \"...\" }",
+                    "task" => "task write -> said: Text { ... }",
+                    "call" => "call look(id: 1) -> said: Text",
+                    _ => "run part(id: 1) -> said",
+                };
+                self.stop(&format!(
+                    "`{w}` is a step of its own, and what it gives has a name: `{how}`, then `{gives} said`"
+                ))
+            }
             (Tok::Ident(w), Tok::Sym("{")) if matches!(w.as_str(), "race" | "parallel" | "repeat" | "listen" | "stages") => {
                 self.stop(&format!(
-                    "what a `{w}` gives has a name first, and the name is returned: `done = {w} {{ ... }}`, then `return done`"
+                    "what a `{w}` gives has a name first, and the name is {given}: `done = {w} {{ ... }}`, then `{gives} done`"
                 ))
             }
             _ => Ok(()),

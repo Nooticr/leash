@@ -257,6 +257,53 @@ main() -> Text {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A test may look at the very moment the time is over: what is out then is
+/// given up, as it is a moment later.
+#[test]
+fn a_test_looks_at_the_moment_the_time_is_over() {
+    for at in ["5s", "6s"] {
+        passes(&format!(
+            r#"{SHOP}
+api desk {{ url: "https://desk.invalid"
+  tool slow(s: Int) -> Text post "/slow" "Acts, slowly."
+  tool looks(s: Int) -> Text get "/slow" "Looks, slowly."
+}}
+workflow part() -> Text {{ call slow(s: 1) -> said: Text  return said }}
+workflow calls() -> Text {{
+  out = try within 5s {{ call slow(s: 1) -> said: Text  yield said }} on fail {{ abort }}
+  return out
+}}
+workflow reads() -> Text {{
+  out = try within 5s {{ call looks(s: 1) -> said: Text  yield said }} on fail {{ abort }}
+  return out
+}}
+workflow runs() -> Text {{
+  out = try within 5s {{ run part() -> said  yield said }} on fail {{ abort }}
+  return out
+}}
+workflow agent() -> Text {{
+  out = try within 5s {{
+    task t -> said: Text {{ by: clerk  tools: [slow]  goal: "Ask."  ensure said != "" }}
+    yield said
+  }} on fail {{ abort }}
+  return out
+}}
+test "a call" {{ tool slow takes 10m returns "late"  later {at}  run calls() as owner  expect failed "it was not done within 5s" }}
+test "a look" {{ tool looks takes 10m returns "late"  later {at}  run reads() as owner  expect failed "it was not done within 5s" }}
+test "a run" {{ tool slow takes 10m returns "late"  later {at}  run runs() as owner  expect failed "it was not done within 5s" }}
+test "an agent" {{
+  task t calls slow(s: 1) then returns "x"
+  tool slow takes 10m returns "late"
+  later {at}
+  run agent() as owner
+  expect failed "it was not done within 5s"
+  expect called slow 1 times
+}}
+"#
+        ));
+    }
+}
+
 /// A test of a run that is not done says what it waits for.
 #[test]
 fn a_run_that_waits_says_for_what() {

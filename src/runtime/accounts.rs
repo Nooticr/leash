@@ -70,10 +70,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !given && !self.is_connected(set, &whose) {
             return Err(accounts::none_of(set, &whose, None));
         }
+        // A secret is kept beside the run's own journal, an account where all
+        // the runs find it. A run without a journal has only the second.
+        let runs = match given {
+            true => self.journal.folder(),
+            false => self.board.as_ref().and_then(|b| b.folder()),
+        };
         Ok(Some(Acting {
             set: account.to_string(),
             whose,
-            runs: self.board.as_ref().and_then(|b| b.folder()),
+            runs,
         }))
     }
 

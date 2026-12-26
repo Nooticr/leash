@@ -11,7 +11,7 @@ const MOST_MS: u64 = crate::ast::PARKED_MS as u64;
 
 /// How long past the time of the steps it is one of a call is given up: the
 /// others are told to stop first.
-const PAST_MS: u64 = 200;
+pub(super) const PAST_MS: u64 = 200;
 
 impl<'a, 'h> Runtime<'a, 'h> {
     /// How long `w` is from now, in milliseconds, and how the record says it.

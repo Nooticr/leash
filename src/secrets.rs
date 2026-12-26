@@ -147,10 +147,11 @@ pub fn read(runs: Option<&Path>, name: &str) -> Result<String, String> {
         // In a test it is what the test gave.
         return Err(gone());
     }
-    let Some(runs) = runs else {
-        return held_here().get(name).cloned().ok_or_else(gone);
-    };
-    let path = file(runs, name);
+    // Of a run that writes nothing down, whatever folder it is asked for in.
+    if let Some(secret) = held_here().get(name) {
+        return Ok(secret.clone());
+    }
+    let path = file(runs.ok_or_else(gone)?, name);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(gone()),

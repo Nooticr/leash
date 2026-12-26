@@ -254,6 +254,35 @@ test "own" {
     );
 }
 
+/// A `null` in a list from outside is a value of the list, and answers.
+#[test]
+fn a_null_in_a_list_is_asked_like_the_others() {
+    let doc = r#"{ xs: ["a", none, 3] }"#;
+    let xs = r#"(j.at("xs")?.items ?? [])"#;
+    gives(&format!("{xs}.len"), doc, "3");
+    gives(
+        &format!("{xs}.map(x => x.kind)"),
+        doc,
+        r#"["text","none","number"]"#,
+    );
+    gives(
+        &format!(r#"{xs}.map(x => x.text ?? "-")"#),
+        doc,
+        r#"["a","-","-"]"#,
+    );
+    gives(
+        &format!("{xs}.map(x => x.len + x.items.len + x.keys.len)"),
+        doc,
+        "[0,0,0]",
+    );
+    gives(&format!(r#"{xs}.count(x => x.at("a") == none)"#), doc, "3");
+    gives(
+        &format!(r#"{xs}.filter(x => x.kind != "none").len"#),
+        doc,
+        "2",
+    );
+}
+
 /// A comparison with `none` settles a type for what follows, and not what the
 /// methods of the value are: a Json is read by its key either way.
 #[test]

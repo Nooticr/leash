@@ -91,10 +91,11 @@ of the program, or stops the run and says which field is wrong.
 | `.items` | `List<Json>` | what it lists; `[]` when it is no list |
 | `.keys` | `List<Text>` | its keys, in the order they came; `[]` when it is no object |
 | `.len` | `Int` | how many items or keys it has; 0 for anything else |
-| `.kind` | `Text` | `"object"`, `"list"`, `"text"`, `"number"` or `"bool"` |
+| `.kind` | `Text` | `"object"`, `"list"`, `"text"`, `"number"` or `"bool"`; `"none"` for a `null` in a list |
 
 Nothing is turned into something else on the way: the `.int` of `"3"` is none, and
-so is the `.text` of 3. A `null` reads as what is not there. `j.title` is refused,
+so is the `.text` of 3. A `null` under a key reads as what is not there. One in a list keeps its place in
+`.items`: its `.kind` is `"none"`, and there is nothing in it. `j.title` is refused,
 and the refusal says to write `j.at("title")`.
 
 ```leash

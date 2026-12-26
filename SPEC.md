@@ -5942,7 +5942,7 @@ is what stands at a path of keys and places from 1 (`Json?`), `.get(key)` what
 stands under one key; `.text`, `.int`, `.number`, `.bool` are the value when it is
 that, and none when it is anything else, with nothing turned into something else;
 `.items` (`List<Json>`), `.keys`, `.len`, `.kind` (`"object"`, `"list"`, `"text"`,
-`"number"`, `"bool"`). `.with(path, value)` and `.without(path)` give a new one.
+`"number"`, `"bool"`, and `"none"` of a `null` that stands in a list). `.with(path, value)` and `.without(path)` give a new one.
 `Json.from_json(text)` reads a text; `T.from_json(json)` makes it a value of `T` or
 stops the run. A tool that takes one is sent the value, and not a text that
 writes it. The schema a model or a caller is given for it allows anything. Made of
@@ -6994,7 +6994,7 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   one every item will meet (a service that is down, a key revoked): `trip 5`
   after `isolated as lost` (after `with kind` when it has one) takes five
   items failing in a row for the loop's, not theirs; `trip 40%` takes that
-  share of the items that have ended, read once five have. No item after is
+  share of the items that have ended, read once five have, whether the fifth failed or passed. No item after is
   begun, `loop.tripped` is written (how many ended, failed and in a row, the
   rule, the last reason), and the run fails, saying the loop, the rule, how
   many items were not begun and what the last failure said: `for p in

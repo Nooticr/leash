@@ -39,6 +39,7 @@ What stopped the others, and what else a program may meet:
   (`then returns …`) or a `judge` line that is never asked for fails the test: take it out. So does a run that fails with no line saying so: `expect failed "…"`. A
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
+- *In a loop.* `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
 - *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
 - *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
@@ -2106,6 +2107,15 @@ before: no check, value or instruction is left out.
 - *`leash fetch --key localhost:8080=KEY`* is for one port, several `--key` are all used (the last alone was), and one that no document wanted is said.
 - *Messages.* A wrong item of a list is counted from 1, as `.at(1)` counts*. Two letters the wrong way round are one slip: `mpa` is `map`. `.get("X-Status")` of an attribute that is kept as
   `xstatus` is refused, and said. A number from outside is called one, and not a text. A list a service wants as one text with commas is told so.
+
+**What the readers of the twentieth outside round found.** Those marked * are in 2.8.0 too.
+
+- *A limit that was passed over.* `trip 40%` reads the share of a loop's items that failed once five have ended*, whether the fifth of them failed or passed. It was read only as an item failed: three failures and
+  then two that passed did not stop a loop that says `trip 40%`, and its other items were begun.
+- *A key given to a run* (an input of type `Secret`) is there for a run that writes no journal, under `leash run` alone.
+- *A `null` in a list from outside* is a value of the list like the others: its `.kind` is `"none"` and `.text`, `.int` and the like give none. It passed the check and failed the run.
+- *In a test*, `try within 5s` round a call that `takes 10m` is over at `later 5s`, and not a moment after.
+- *Messages.* `return try { … }`, `return ask owner …`, `yield call look(…)` and their like are answered with the form to write: what a step gives has a name first.
 
 ## 2.8.0 (2026-12-22)
 

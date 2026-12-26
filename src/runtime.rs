@@ -2930,6 +2930,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// An item of a loop with a breaker has ended.
+    fn item_ended(&mut self, f: &For, i: usize, at: &str, path: &str) {
+        let mut said = json!({"seq": f.seq, "item": i});
+        if matches!(f.trip, Trip::Share(_)) {
+            said["read"] = json!(true);
+        }
+        self.emit(at, path, "item.ended", i as u32, said);
+    }
+
+    /// Whether an item ended in a run of 2.8.0 or before, which read the
+    /// share of the failures only where an item failed (`Breaker::passed`).
+    fn ended_as_before(&self, f: &For, i: usize, at: &str) -> bool {
+        let then = self.journal.recorded(at, "item.ended", i as u32);
+        then.is_some_and(|e| e["data"]["seq"] == f.seq && e["data"]["read"] != true)
+    }
+
     /// Who told the run to stop, if anyone has. Not asked while the run is
     /// wound up: what `on cancel` and `on finalize` do is done.
     fn halted(&self) -> Option<crate::host::Stopped> {
@@ -3104,8 +3120,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         for e in outs {
             let at = e["addr"].as_str().unwrap_or("");
-            let (call, until) = (&e["data"]["call"], e["data"]["until"].as_u64());
+            let (call, mut until) = (&e["data"]["call"], e["data"]["until"].as_u64());
             let (full, args) = (call["tool"].as_str().unwrap_or(""), &call["args"]);
+            // One whose time is over with that of the steps around is given up.
+            let late = e["data"]["late"] == true && self.until.is_some();
+            if late {
+                until = until.map(|u| u.saturating_sub(nap::PAST_MS));
+            }
             let acts = call["acts"] == true;
             if self.journal.recorded(at, "wait.done", 0).is_some()
                 || acts && until > Some(self.clock())
@@ -3113,7 +3134,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
             self.emit(at, p, "wait.done", 0, json!({"why": "answer"}));
-            let said = match acts {
+            let said = match acts && !late {
                 true => {
                     let key = call["key"].as_str().unwrap_or("");
                     self.tool_from(a, agent.as_str(), full, args, key)
@@ -6628,13 +6649,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         if f.trip != Trip::Never
                                             && matches!(r, Ok(_) | Err(Stop::Failed(_)))
                                         {
-                                            w.emit(
-                                                &format!("{addr}{idx}"),
-                                                path,
-                                                "item.ended",
-                                                i as u32,
-                                                json!({"seq": f.seq, "item": i}),
-                                            );
+                                            w.item_ended(f, i, &format!("{addr}{idx}"), path);
                                         }
                                         w.journal = whole;
                                         w.scopes.pop();
@@ -6697,7 +6712,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             front.store(at + 1, Ordering::SeqCst);
                                             match seen {
                                                 None => b.waited(),
-                                                Some(Ok(())) => b.passed(),
+                                                Some(Ok(())) => {
+                                                    let at_ = format!("{addr}{idx}");
+                                                    let before = || w.ended_as_before(f, at, &at_);
+                                                    if b.passed(before) {
+                                                        stop.store(true, Ordering::SeqCst);
+                                                        break;
+                                                    }
+                                                }
                                                 Some(Err(why))
                                                     if isolated
                                                         && !run_wide.load(Ordering::SeqCst)
@@ -6804,21 +6826,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let had = self.yields.last().map_or(0, |y| y.len());
                             let r = self.item_steps(f, addr, path, &format!("{idx}[{i}]"));
                             if f.trip != Trip::Never && matches!(r, Ok(_) | Err(Stop::Failed(_))) {
-                                self.emit(
-                                    &format!("{addr}{idx}"),
-                                    path,
-                                    "item.ended",
-                                    i as u32,
-                                    json!({"seq": f.seq, "item": i}),
-                                );
+                                self.item_ended(f, i, &format!("{addr}{idx}"), path);
                             }
                             let now = self.scopes.pop().unwrap_or_default();
                             self.item_at = around;
                             if !matches!(r, Err(Stop::Failed(_))) {
                                 left = now;
                             }
+                            let mut tripped = false;
                             if r.is_ok() {
-                                breaker.lock().unwrap().passed();
+                                let before = || self.ended_as_before(f, i, &format!("{addr}{idx}"));
+                                tripped = breaker.lock().unwrap().passed(before);
                                 came +=
                                     usize::from(self.yields.last().map_or(0, |y| y.len()) > had);
                             }
@@ -6874,6 +6892,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     self.yields.pop();
                                     return other;
                                 }
+                            }
+                            if tripped {
+                                break;
                             }
                             // The items after it are never begun.
                             if enough {
@@ -9293,7 +9314,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.emit(at, p, "wait.started", 0, said);
         let begun = self.journal.recorded(at, "wait.started", 0);
-        let until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
+        let mut until = begun.and_then(|e| e["data"]["until"].as_u64()).unwrap_or(0);
+        // The time of the steps around is over a moment before its own is, and
+        // a test looks at that very moment.
+        if self.until.is_some() && late.is_some() && self.halt.lost() {
+            until = until.saturating_sub(nap::PAST_MS);
+        }
         if now < until {
             return Err(Fault::Waiting);
         }
@@ -17969,7 +17995,7 @@ struct Breaker {
     ended: usize,
     lost: usize,
     in_a_row: usize,
-    /// The reason of the failure that tripped it.
+    /// The reason of the last failure.
     last: Option<String>,
     open: bool,
 }
@@ -18002,14 +18028,30 @@ impl Breaker {
         }
     }
 
-    /// Once open it is frozen: what it says of the trip (how many ended,
-    /// how many in a row) is what it was at that item, whatever ends after.
-    fn passed(&mut self) {
+    /// Whether the share of those that failed is what the loop trips at. It
+    /// is read once so many have ended, which one that passed may be the last
+    /// of.
+    fn too_many(&self) -> bool {
+        let Trip::Share(p) = self.trip else {
+            return false;
+        };
+        self.ended >= TRIP_SHARE_AFTER && self.lost * 100 >= p as usize * self.ended
+    }
+
+    /// An item passed: whether the breaker is open now. Once open it is
+    /// frozen: what it says of the trip (how many ended, how many in a row)
+    /// is what it was at that item, whatever ends after. With `as_before`,
+    /// the item passed in a run of a version that looked at the share only
+    /// when an item failed: that run went on.
+    fn passed(&mut self, as_before: impl FnOnce() -> bool) -> bool {
         if self.open {
-            return;
+            return true;
         }
         self.ended += 1;
         self.in_a_row = 0;
+        // After it, one that passes only lowers the share.
+        self.open = self.ended == TRIP_SHARE_AFTER && self.too_many() && !as_before();
+        self.open
     }
 
     /// An item waits on a person: neither a pass nor a failure, but the
@@ -18028,18 +18070,11 @@ impl Breaker {
         self.ended += 1;
         self.lost += 1;
         self.in_a_row += 1;
-        if !self.open {
-            self.open = match self.trip {
-                Trip::InARow(n) => self.in_a_row >= n,
-                Trip::Share(p) => {
-                    self.ended >= TRIP_SHARE_AFTER && self.lost * 100 >= p as usize * self.ended
-                }
-                Trip::Never => false,
-            };
-            if self.open {
-                self.last = Some(why.to_string());
-            }
-        }
+        self.last = Some(why.to_string());
+        self.open = match self.trip {
+            Trip::InARow(n) => self.in_a_row >= n,
+            _ => self.too_many(),
+        };
         self.open
     }
 

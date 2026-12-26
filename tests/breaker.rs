@@ -303,10 +303,38 @@ fn a_loop_says_what_share_of_its_items_failing_stops_it() {
     assert_eq!(turns, 8);
     assert_eq!(tripped(&j)[0]["trip"], "trip 50%");
 
-    // A share is not read before five items have ended: three failures of
-    // the first four is no evidence yet, and what passes after keeps it under.
-    let (out, _, _) = play(&p, "share-early.jsonl", |n| n <= 2 || n == 4);
+    // A share is not read before five items have ended: two failures of the
+    // first three is no evidence yet, and what passes after keeps it under.
+    let (out, _, _) = play(&p, "share-early.jsonl", |n| n <= 2);
+    assert_eq!(done(out), "8 handled, 2 lost");
+}
+
+/// The share is read as soon as five have ended, whether the fifth failed.
+#[test]
+fn a_share_is_read_when_the_fifth_item_passed_too() {
+    for par in ["", "parallel 2"] {
+        let p = program(10, par, "trip 40%");
+        let (out, _, j) = play(&p, "share5.jsonl", |n| n <= 3);
+        let why = failed(out);
+        assert!(why.contains("3 of the 5 items that ended failed"), "{why}");
+        assert!(why.contains("The last said:"), "{why}");
+        assert_eq!(tripped(&j)[0]["ended"], 5);
+        // Fewer than that: all are played, and later the share only falls.
+        let (out, turns, j) = play(&p, "share1.jsonl", |n| n == 1);
+        assert_eq!(done(out), "9 handled, 1 lost");
+        assert_eq!((turns, tripped(&j).len()), (10, 0));
+    }
+    // A run of 2.8.0, which looked only where an item failed, goes on as it
+    // did: its record says of no item that the share was read.
+    let p = program(10, "", "trip 40%");
+    let (_, _, whole) = play(&p, "share-then.jsonl", |n| n <= 3);
+    let before = whole.lines().take_while(|l| !l.contains("loop.tripped"));
+    let before: Vec<String> = before.map(|l| l.replace(",\"read\":true", "")).collect();
+    let j = journal("share-now.jsonl");
+    std::fs::write(&j, before.join("\n") + "\n").unwrap();
+    let (out, turns) = play_on(&p, &j, |n| n <= 3);
     assert_eq!(done(out), "7 handled, 3 lost");
+    assert_eq!(turns, 5, "the items that had not begun");
 }
 
 #[test]

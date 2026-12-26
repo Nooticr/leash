@@ -376,6 +376,55 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
     }
 }
 
+/// `return` and `yield` take a value, and what a step gives has a name first.
+#[test]
+fn what_a_step_gives_has_a_name_before_it_is_returned() {
+    for (name, step, why) in [
+        (
+            "return-try",
+            "return §try§ { yield 1 } on fail { abort }",
+            "`done = try { ... } on fail { ... }`, then `return done`",
+        ),
+        (
+            "return-within",
+            "return §try§ within 2s { yield 1 } on fail { abort }",
+            "`done = try { ... } on fail { ... }`, then `return done`",
+        ),
+        (
+            "return-for",
+            "return §for§ x in xs { yield x }",
+            "`done = for x in xs { ... yield x }`, then `return done`",
+        ),
+        (
+            "return-race",
+            "return §race§ { yield 1 } or { yield 2 }",
+            "`done = race { ... }`, then `return done`",
+        ),
+        (
+            "return-ask",
+            "return §ask§ owner -> x: Text { label: \"?\" }",
+            "`ask owner -> said: Text { label: \"...\" }`, then `return said`",
+        ),
+        (
+            "return-task",
+            "return §task§ t -> x: Text { }",
+            "`task write -> said: Text { ... }`, then `return said`",
+        ),
+        (
+            "yield-call",
+            "ys = for x in xs { yield §call§ look(id: x) }",
+            "`call look(id: 1) -> said: Text`, then `yield said`",
+        ),
+        (
+            "return-run",
+            "return §run§ part(id: 1)",
+            "`run part(id: 1) -> said`, then `return said`",
+        ),
+    ] {
+        in_main(name, step, why);
+    }
+}
+
 #[test]
 fn a_file_that_declares_as_another_language_does_is_answered_too() {
     let main = "main { say \"x\" }\n";

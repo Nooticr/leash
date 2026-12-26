@@ -1175,10 +1175,9 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
         return crate::span::of_list(name, &recv.out()?, &args).map(Val::from);
     }
     // `m.keys`, once the types said `m` is a map.
+    // (A `null` that stands in a list from outside is a `Json` too, whose
+    // kind is "none" and which holds nothing.)
     if let Some(asked) = name.strip_prefix(crate::json::MARK) {
-        if matches!(recv, Val::Null) {
-            return Err(format!("`.{asked}` is asked of none"));
-        }
         if crate::json::JQ.contains(&asked) {
             return play_jq(asked, &recv, &given);
         }

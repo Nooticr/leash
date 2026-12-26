@@ -26,7 +26,7 @@ pub const METHODS: [(&str, &str, &str); 14] = [
     ("items", "List<Json>", "what it lists, or nothing when it is no list"),
     ("keys", "List<Text>", "its keys, in the order they came, or nothing when it is no object"),
     ("len", "Int", "how many items or keys it has"),
-    ("kind", "Text", "which it is: \"object\", \"list\", \"text\", \"number\" or \"bool\""),
+    ("kind", "Text", "which it is: \"object\", \"list\", \"text\", \"number\", \"bool\", or \"none\" (a `null` in a list)"),
     ("with", "Json", "a new one with a value at a path, in place of what was there: `page.with(\"title\", \"Q3\")`"),
     ("without", "Json", "a new one without what stands at a path: `page.without(\"meta.id\")`"),
     ("jq", "Json?", "the value a jq program gives of it, or none: `order.jq(r\".lines | map(.qty) | add\")`"),

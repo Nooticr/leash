@@ -819,6 +819,27 @@ fn the_command_line_names_where_a_secret_is() {
     assert!(good && said.contains("a cup for bob"), "{said}");
     let (good, said) = run("token=key-of-eve");
     assert!(!good && !said.contains("key-of-eve"), "{said}");
+    // Nor is anything of it written by a run that keeps no record.
+    let args = [
+        "run",
+        "main.leash",
+        "token=ANAS_KEY",
+        "--workflow",
+        "part",
+        "--as",
+        "owner",
+    ];
+    let mut c = command(&dir, &place, &args);
+    let out = c
+        .env("ANAS_KEY", "key-of-ana")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    assert!(
+        out.status.success() && said.contains("a cup for ana"),
+        "{said}"
+    );
     assert_eq!(kept(&dir), 0);
     std::fs::remove_file(dir.join("key.txt")).unwrap();
     assert_eq!(said_in(&dir, &["key-of-"]), Vec::<String>::new());
