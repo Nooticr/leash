@@ -23,6 +23,7 @@ mod began;
 mod branches;
 mod call;
 mod coming;
+mod condense;
 mod desk;
 mod hold;
 mod kept;
@@ -10945,6 +10946,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut formal = false;
         // What this attempt has found out of its model's room.
         let mut room = room::Room::default();
+        // What it has had summed up, and the goal that is told of then.
+        let mut summed = condense::Summed::default();
+        let aim = match crate::condense::of(agent).next() {
+            Some(_) => sieve.spot.plain(&goal),
+            None => String::new(),
+        };
         // The words of people it has read, by their place among the run's.
         let mut heard: Vec<u64> = vec![];
         // Those that stand in what was said before it had the task: read
@@ -11011,7 +11018,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     _ => messages.push(Msg::User(said)),
                 }
             }
-            // What the conversation has outgrown is let go of first.
+            // What is old is summed up, where the agent says so; and what the
+            // conversation has outgrown is let go of.
+            let who = condense::Reader {
+                at: (a, p),
+                task: t,
+                agent,
+                attempt,
+                goal: &aim,
+            };
+            self.conversation_summed(
+                &mut summed,
+                &who,
+                &mut messages,
+                &mut own,
+                &mut sent_upto,
+                &mut sieve,
+                (turn, &key),
+            )?;
             self.made_room(
                 &mut room,
                 agent,
@@ -13249,6 +13273,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     r.name = shown;
                 }
             }
+            // What is long is summed up before the agent reads it.
+            let who = condense::Reader {
+                at: (a, p),
+                task: t,
+                agent,
+                attempt,
+                goal: &aim,
+            };
+            self.answers_summed(
+                &who,
+                &mut results,
+                &mut sieve,
+                &format!("{turn_key}:{turn}"),
+            )?;
             messages.push(Msg::ToolResults(results));
         }
         let never: Vec<String> = t

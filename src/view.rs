@@ -611,7 +611,9 @@ impl View {
                     n.note = match (d["made"].as_str(), who) {
                         (Some("workflow"), Some(a)) => format!("written by {a}"),
                         (Some("task"), Some(a)) => format!("made by {a}"),
-                        (_, Some(a)) => format!("started as a tool by {a}"),
+                        (_, Some(a)) => {
+                            format!("{} {a}", crate::offered::begun_by(&s(&d["key"])))
+                        }
                         _ => "started as a tool".into(),
                     };
                     self.called.entry(addr).or_default().push(n);

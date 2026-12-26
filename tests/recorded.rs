@@ -384,3 +384,60 @@ workflow main(order: Text) -> Text {
     assert!(!out.contains("held") && !out.contains("later"), "{out}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A workflow an agent was given as a tool, and used more than once: each
+/// time is told from the others by what it was given, a line of it where it
+/// is long.
+#[test]
+fn each_play_of_a_workflow_tool_has_its_own_answer() {
+    let src = r##"
+use roles { owner }
+agent small { provider: anthropic model: "claude-haiku-5-5" }
+api shelf {
+  url: "https://shelf.example"
+  tool page(n: Int) -> Text get "/pages/{n}" "One page."
+}
+/// Sums a page up.
+workflow digest(page: Text) -> Text {
+  task shorten -> s: Text { by: small goal: "{page}" ensure s.len < 200 on fail { notify owner "x" } }
+  return s
+}
+main() -> Text {
+  let long = "It is much too long to be written out in the line of a test, which is why a line of it is looked for."
+  task ask -> r: Text {
+    by: small
+    tools: [digest]
+    goal: "Sum up both. {long}"
+    ensure r.len > 2
+    on fail { notify owner "x" }
+  }
+  return r
+}
+test "both" {
+  run main() as owner
+  task ask
+    calls digest(page: "About tea.\n\nGreen and black, and how each of them is made, in so many words that no one would write them all.")
+    then calls digest(page: "About tea.\n\nWhat it costs, in every port it is sold in and in every year it was, in a very long table.")
+    returns "It is made, and it costs."
+  task shorten when page.contains("Green") returns "how it is made"
+  task shorten returns "what it costs"
+  expect result == "It is made, and it costs."
+}
+"##;
+    let dir = std::env::temp_dir().join(format!("leash-recorded-{}-twice", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
+    let path = dir.to_string_lossy().to_string();
+    let program = Program::load(&path).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
+    let said = leash::recorded::written(&path, &reports[0].journal, Some("again"), None).unwrap();
+    assert!(said.failures.is_empty(), "{:?}", said.failures);
+    let said = said.text;
+    assert!(said.contains("task shorten when page.contains("), "{said}");
+    assert!(
+        said.contains("Green and black, and how each of them is made"),
+        "{said}"
+    );
+    assert!(said.contains("what it costs"), "{said}");
+}

@@ -389,3 +389,75 @@ fn what_is_forgotten_leaves_the_records_of_finished_runs() {
     assert_eq!(show, "\"0 0 0 of 0\"");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `recall chat(t) leaving`: how many turns wait to be summed up, none of
+/// them let go by asking.
+#[test]
+fn a_step_asks_how_many_turns_wait_to_be_summed_up() {
+    let src = r##"use roles { owner }
+
+session chat by ticket { window 2 turns  summarized }
+
+type Notes { ticket: Text, summary: Text untrusted }
+memory notes: Notes by ticket
+
+agent helper { provider: anthropic  model: "claude-haiku-5-5" }
+
+workflow talk(ticket: Text, message: Text untrusted) -> Text {
+  recall chat(ticket) leaving -> waiting
+  if waiting.len >= 3 {
+    task fold -> r: Text {
+      by: helper
+      goal:      "So far: {notes.summary}. Add what was said since: {chat}"
+      reads:     [chat(ticket) leaving, notes(ticket)]
+      remembers: notes(ticket) { summary: r }
+      ensure r.words >= 2
+      on fail { notify owner "no summary" }
+    }
+  }
+  task reply -> r: Text {
+    by: helper
+    goal: "Known: {notes.summary}. They say: {message}"
+    history: chat
+    reads: [chat(ticket), notes(ticket)]
+    remembers: chat(ticket) { user: message, assistant: r }
+    ensure r.len > 1
+    on fail { notify owner "no reply" }
+  }
+  return r
+}
+
+test "a talk of six turns is summed up once" {
+  task reply returns "fine"
+  task fold returns "they talked of tea"
+  run talk(ticket: "t", message: "one") as owner
+  run talk(ticket: "t", message: "two") as owner
+  run talk(ticket: "t", message: "three") as owner
+  run talk(ticket: "t", message: "four") as owner
+  run talk(ticket: "t", message: "five") as owner
+  expect notes.len == 0
+  run talk(ticket: "t", message: "six") as owner
+  expect result == "fine"
+  expect notes.first.summary == "they talked of tea"
+}
+"##;
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}: {:?}", r.name, r.failures);
+    }
+    let kept_none = src.replace("window 2 turns  summarized", "window 2 turns");
+    let said = Program::parse(&kept_none).err().unwrap().join("\n");
+    assert!(
+        said.contains("`recall chat(ticket)`: session `chat` lets the turns that leave its window go; say `summarized` in its braces"),
+        "{said}"
+    );
+    let of_a_memory = src.replace(
+        "recall chat(ticket) leaving -> waiting\n  if waiting.len >= 3",
+        "recall notes(ticket) leaving -> waiting\n  if waiting?.summary != none",
+    );
+    let said = Program::parse(&of_a_memory).err().unwrap().join("\n");
+    assert!(
+        said.contains("only a session that is `summarized` keeps the turns that leave its window"),
+        "{said}"
+    );
+}

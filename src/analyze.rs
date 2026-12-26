@@ -2026,7 +2026,11 @@ fn lints(f: &ast::File, report: &mut Report) {
             ));
         }
     } else {
-        let names: HashSet<&str> = f.workflows.iter().map(|w| last(&w.name)).collect();
+        // An agent that has a workflow sum up for it plays that, too.
+        let sums = |a: &&ast::AgentDecl| crate::condense::of(a).next().is_some();
+        let sums = f.agents.iter().filter(sums).map(|a| last(&a.name));
+        let names = f.workflows.iter().map(|w| last(&w.name));
+        let names: HashSet<&str> = names.chain(sums).collect();
         let mut played: Vec<String> = f
             .tests
             .iter()
@@ -2037,11 +2041,9 @@ fn lints(f: &ast::File, report: &mut Report) {
         while i < played.len() {
             let name = played[i].clone();
             for s in srcs.iter().flatten() {
-                for item in s
-                    .items
-                    .iter()
-                    .filter(|it| matches!(it.kind.as_str(), "workflow" | "task") && it.name == name)
-                {
+                for item in s.items.iter().filter(|it| {
+                    matches!(it.kind.as_str(), "workflow" | "task" | "agent") && it.name == name
+                }) {
                     for t in &s.toks[item.from..item.to.min(s.toks.len())] {
                         if let Tok::Ident(n) = &t.tok {
                             if names.contains(last(n)) && !played.iter().any(|p| p == last(n)) {

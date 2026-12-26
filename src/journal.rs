@@ -2996,6 +2996,25 @@ pub fn fmt_event(ev: &Value) -> String {
             d["ms"]
         ),
         "context.trimmed" => trimmed_told(d),
+        "context.summed" => {
+            let what = match d["what"] == "answer" {
+                true => format!("the answer of {}", s(&d["tool"])),
+                false => format!("{} turns", d["turns"]),
+            };
+            let by = s(&d["by"]);
+            match d["summary"].as_str() {
+                Some(now) => format!(
+                    "{what}, {} characters, summed up in {} by {by}",
+                    d["chars"],
+                    now.chars().count()
+                ),
+                None => format!(
+                    "{what}, {} characters, not summed up by {by}: {}",
+                    d["chars"],
+                    s(&d["why"])
+                ),
+            }
+        }
         "task.reused" => format!(
             "the result {} had in run {}, {}",
             s(&d["agent"]),

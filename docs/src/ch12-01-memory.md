@@ -743,7 +743,15 @@ summary. The task that answers reads `notes(ticket.id)` beside
 `chat(ticket.id)`.
 
 The engine does not decide when to summarize, and asks no model on its own:
-the program runs `fold` where it wants, after each reply or once a day. The
+the program runs `fold` where it wants, after each reply or once a day. A step
+can ask how many turns wait, which lets none of them go:
+
+```leash,fragment
+recall chat(ticket.id) leaving -> waiting
+if waiting.len >= 5 { run fold(ticket.id) -> done }
+```
+
+The
 compiler refuses a task that reads the leaving turns and writes no memory,
 since what it read would be lost, and one that also adds a turn to the
 conversation. The turns waiting are bounded: past 1000, or past what one

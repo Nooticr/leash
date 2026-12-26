@@ -120,6 +120,11 @@ impl Trial {
                     x.push(json!([a.tools, knows.clone().collect::<Vec<_>>()]));
                 });
             }
+            for (what, c) in crate::condense::of(a) {
+                all.as_array_mut().into_iter().for_each(|x| {
+                    x.push(json!([what, c.by, c.over, c.turns, c.keep]));
+                });
+            }
             all
         };
         let all: Vec<Value> = self

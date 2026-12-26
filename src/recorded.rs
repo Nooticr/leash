@@ -115,6 +115,21 @@ enum Outside {
     },
 }
 
+/// Where a task was done: its path, and inside a workflow an agent was given
+/// as a tool, or that sums up for it, the address too. Such a workflow may be
+/// played many times in one task, always at the same path.
+fn place(path: &str, addr: &str) -> String {
+    match addr.contains(".tool") {
+        true => format!("{path}\u{0}{addr}"),
+        false => path.to_string(),
+    }
+}
+
+/// The path of such a place.
+fn own_path(place: &str) -> &str {
+    place.split('\u{0}').next().unwrap_or(place)
+}
+
 /// The answers of a recorded run, given again.
 #[derive(Default)]
 pub(crate) struct Tape {
@@ -186,7 +201,7 @@ pub(crate) fn said_for(file: &File, name: &str) -> bool {
 
 impl Tape {
     fn of(file: &File, events: &[Value]) -> Tape {
-        let task_of = |path: &str| crate::memory::task_at(file, path);
+        let task_of = |place: &str| crate::memory::task_at(file, own_path(place));
         let mut tape = Tape {
             ordered: ordered(events),
             ..Default::default()
@@ -219,8 +234,8 @@ impl Tape {
         let stopped = events.iter().any(|e| e["kind"] == "run.cancelled");
         for e in events {
             let (kind, addr) = (text(&e["kind"]), text(&e["addr"]).to_string());
-            let path = text(&e["path"]).to_string();
-            let name = step_name(&path).to_string();
+            let name = step_name(text(&e["path"])).to_string();
+            let path = place(text(&e["path"]), &addr);
             let d = &e["data"];
             // The attempt is the number in its key: `addr|kind|n|ord`.
             let n: usize = text(&e["k"])
@@ -609,7 +624,7 @@ impl Tape {
                         last.lost = true;
                         last.says = Says::Fails(why.into());
                     }
-                    tape.lost.insert(step_name(&p).to_string());
+                    tape.lost.insert(step_name(own_path(&p)).to_string());
                 }
             }
         }
@@ -682,15 +697,15 @@ impl Tape {
         nth: usize,
     ) -> Result<crate::host::Turn, String> {
         use crate::host::{ToolCall, Turn};
-        if !self.seen.iter().any(|(p, _, _)| p == req.path) {
-            self.seen.push((
-                req.path.to_string(),
-                req.task.to_string(),
-                req.scope.clone(),
-            ));
+        // (Its key: the run, the address, the attempt, the turn.)
+        let at = req.key.rsplit(':').nth(2).unwrap_or_default();
+        let at = place(req.path, at);
+        if !self.seen.iter().any(|(p, _, _)| *p == at) {
+            self.seen
+                .push((at.clone(), req.task.to_string(), req.scope.clone()));
         }
         // The candidates of a task are counted over all of its items.
-        let Some(tries) = self.tasks.get(req.path).filter(|t| !t.is_empty()) else {
+        let Some(tries) = self.tasks.get(&at).filter(|t| !t.is_empty()) else {
             let m = format!(
                 "task `{}` did not run there in the recorded run ({})",
                 req.task, req.path
@@ -1502,7 +1517,40 @@ fn told_apart(groups: &[Vec<&Value>], loops: &HashSet<String>) -> Option<Vec<Str
             }
         }
     }
-    None
+    a_line_of(groups)
+}
+
+/// Where only longer texts tell the times apart: a line of one that stands in
+/// each of a group's and in none of the others', `said.contains("...")`.
+fn a_line_of(groups: &[Vec<&Value>]) -> Option<Vec<String>> {
+    // The longest line that is written out, and how many are tried.
+    const LONG: usize = 100;
+    const TRIED: usize = 200;
+    let first = groups.first()?.first()?.as_object()?;
+    let names = first.iter().filter(|(n, v)| v.is_string() && plain_name(n));
+    names.take(8).find_map(|(name, _)| {
+        let of = |g: &Vec<&Value>| -> Option<Vec<String>> {
+            let all = g
+                .iter()
+                .map(|s| s[name.as_str()].as_str().map(String::from));
+            all.collect()
+        };
+        let texts: Vec<Vec<String>> = groups.iter().map(of).collect::<Option<_>>()?;
+        let only = |(i, own): (usize, &Vec<String>)| {
+            let lines = own.first()?.lines().map(str::trim).filter(|l| l.len() > 3);
+            let mut tried = lines.take(TRIED).map(|l| match l.char_indices().nth(LONG) {
+                Some((cut, _)) => &l[..cut],
+                None => l,
+            });
+            let others = || texts.iter().enumerate().filter(|(j, _)| *j != i);
+            let line = tried.find(|l| {
+                own.iter().all(|t| t.contains(l))
+                    && !others().any(|(_, g)| g.iter().any(|t| t.contains(l)))
+            })?;
+            Some(format!("{name}.contains({})", quoted(line)))
+        };
+        texts.iter().enumerate().map(only).collect()
+    })
 }
 
 /// The last answer stands from then on: said once.
@@ -1644,7 +1692,8 @@ impl Writer<'_> {
         }
         for name in names {
             let path = tape.seen.iter().find(|(_, n, _)| n == name);
-            let decl = crate::memory::task_at(self.file, path.map_or(name, |(p, _, _)| p));
+            let decl =
+                crate::memory::task_at(self.file, path.map_or(name, |(p, _, _)| own_path(p)));
             let ty = decl.map(|t| &t.out_type);
             let mut places: Vec<(&Value, Vec<Try>)> = vec![];
             for (path, _, scope) in tape.seen.iter().filter(|(_, n, _)| n == name) {
@@ -2312,7 +2361,8 @@ fn happened(file: &File, events: &[Value], given: &[String]) -> Vec<String> {
             {
                 format!("expect event {kind} in {step}")
             }
-            "ask.timeout" | "signal.timeout" | "race.won" | "context.trimmed" => {
+            "ask.timeout" | "signal.timeout" | "race.won" | "context.trimmed"
+            | "context.summed" => {
                 format!("expect event {kind}")
             }
             "run.spawned" => {
@@ -2478,7 +2528,9 @@ pub fn written(
     tape.seen.sort_by_cached_key(|(path, _, _)| {
         events
             .iter()
-            .find(|e| e["kind"] == "task.started" && e["path"] == path.as_str())
+            .find(|e| {
+                e["kind"] == "task.started" && place(text(&e["path"]), text(&e["addr"])) == *path
+            })
             .map(|e| crate::testing::plan_order(text(&e["addr"])))
     });
 

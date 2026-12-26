@@ -206,7 +206,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -266,6 +266,99 @@ and leaves a note in the place of each:
 What an agent must still know at the end is better handed in along the way than
 left in a conversation: give each page its own task in a `for`, and the results
 to one that puts them together (see [`for`](ch03-05-control-flow.md#for)).
+
+### Summing up what is long
+
+What was taken away is lost to the agent until it calls again. It can read a
+**summary** in its place, written by a workflow of your program:
+
+*Listing 5-7b: long answers and long conversations, summed up*
+
+```leash
+use roles { owner }
+
+api library {
+  url: "https://library.example"
+  tool page(n: Int) -> Text get "/pages/{n}" "One page of the report."
+}
+
+agent small  { provider: anthropic  model: "claude-haiku-5-5" }
+agent reader {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  long_answers:      digest over 8000 characters
+  long_conversation: digest over 60000 characters keep 3 turns
+}
+
+/// What an agent keeps of something long.
+workflow digest(said: Text untrusted, goal: Text = "") -> Text {
+  task shorten -> short: Text {
+    by:   small
+    goal: "Sum the text up for this work, and keep names, numbers and dates.\n\nThe work: {goal}\n\nThe text:\n{said}"
+    ensure short.len < 2000
+    on fail { notify owner "a long text was not summed up" }
+  }
+  return short
+}
+
+main(question: Text = "What does the report say about tea?") -> Text {
+  task answer -> found: Text {
+    by:    reader
+    tools: [page]
+    goal:  "{question} Read the pages from 1 on."
+    ensure found.len > 10
+    on fail { notify owner "no answer" }
+  }
+  return found
+}
+
+test "a long page is read as its summary" {
+  run main() as owner
+  tool page when n == 1 returns "Tea, and tea again. ".repeat(500)
+  tool page returns "The end."
+  task answer
+    calls page(n: 1)
+    then calls page(n: 2)
+    then returns "It says that tea is drunk."
+  task shorten when goal.contains("tea") returns "Page 1: tea is drunk."
+  expect result == "It says that tea is drunk."
+  expect event context.summed 1 times
+}
+```
+
+```bash
+$ leash test . --holes off
+ok    a long page is read as its summary  (23 events)
+1 test(s), 0 failed
+```
+
+`long_answers` hands every answer of more than 8000 characters to `digest`
+before the model has read any of it. In place of the page, `reader` is sent:
+
+```text
+(This answer had 10000 characters. Summed up:)
+Page 1: tea is drunk.
+```
+
+`long_conversation` does the same with what was said and answered so far. When a
+turn would read more than 60000 characters, all but the last 3 turns go to
+`digest`, together with the summary from before, if there is one. `over 20 turns`
+counts turns.
+
+- `digest` is **a workflow like any other**. Its first `Text` input takes what is
+  long. An input named `goal` takes the goal of the task, so that it knows what
+  matters. A cheaper model can do it, and its checks, its cost and its tests are
+  yours.
+- **It never fails the task.** When it fails, or what it returns is no shorter,
+  the agent reads what it would have read without the setting.
+- Your checks still read the whole answer of a tool, not its summary.
+- What a person told the agent while it worked stays word for word.
+- The journal keeps each summary as `context.summed`. A run that died and is
+  played again reads it there, and pays for it once.
+
+A summary is a model's work, and may drop what turns out to matter. For numbers
+that must be right, check the result against the tool's answer
+([`ensure`](ch06-02-ensure.md)).
 
 ## Agent inputs
 

@@ -278,7 +278,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
 
 /// What of an agent its answers depend on.
 pub(crate) fn print_of(a: &AgentDecl) -> Value {
-    json!([
+    let mut all = json!([
         a.provider,
         a.model,
         a.url,
@@ -294,7 +294,13 @@ pub(crate) fn print_of(a: &AgentDecl) -> Value {
         a.tool_calls,
         a.no_tools,
         a.parameters,
-    ])
+    ]);
+    for (what, c) in crate::condense::of(a) {
+        if let Some(all) = all.as_array_mut() {
+            all.push(json!([what, c.by, c.over, c.turns, c.keep]));
+        }
+    }
+    all
 }
 
 #[cfg(test)]

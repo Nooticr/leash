@@ -1503,6 +1503,51 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
     the tools answered, not what is left in the conversation. On a Claude model
     that ties its reasoning to the conversation it was written in, the reasoning
     from before goes with the answers.
+- **Long answers and long conversations, summed up.** Two settings of an agent
+  hand what is long to a **workflow of the program**, and the agent reads what
+  it returns in its place:
+
+  ```leash,fragment
+  agent reader {
+    provider: anthropic
+    model:    "claude-haiku-5-5"
+    long_answers:      digest over 8000 characters
+    long_conversation: digest over 60000 characters keep 3 turns   // or: over 20 turns
+  }
+  workflow digest(said: Text untrusted, goal: Text = "") -> Text { … }
+  ```
+
+  - **`long_answers`** is for one answer of a tool that has more characters than
+    that (200 at least). The answer goes to the workflow before the model has
+    seen any of it. An error, and the answer of a skill, are read as they are.
+  - **`long_conversation`** is for what the task said and was answered so far:
+    before a turn that would read more than that (1000 characters at least, or
+    a number of turns), all but the last turns (`keep`, 2 where nothing is said)
+    is handed over, an earlier summary with it. Their calls and answers leave
+    the conversation, and the summary stands in their place. The task itself
+    (its goal, its inputs, its checks) stays, and so does, word for word, what a
+    person told the agent meanwhile.
+  - **The workflow** takes what is long in its first input that is a `Text`, and
+    the goal of the task in one that is named `goal`, if it has one; any other
+    input needs a default. It returns a `Text`. It is played **inside the run**,
+    under the task: its model, its checks, its `on fail`, its cost and its limits
+    are those of any workflow, it may ask a person, and a test says what its
+    tasks give (`task shorten returns "…"`). The compiler refuses one that is
+    `one per` something or `shows` an answer, and an agent with `tools: none`.
+  - **A summary never fails the task.** Where the workflow fails, or gives
+    nothing, or nothing shorter, the agent reads what it would have read without
+    the setting, and that text is not handed over again in this attempt. Where
+    the room is still too small, the oldest answers go, as above.
+  - **A check loses nothing**: `worked_out`, and any `ensure` on what a tool
+    answered, read the whole answer.
+  - **Trust.** What is handed over is untrusted where what the agent reads is,
+    and so is what comes back; a text that is marked as data stays marked
+    (`spotlight`).
+  - The journal has it as `context.summed`: `what` (`answer` or `conversation`),
+    `by`, how many characters, and `ok` with the `summary`, or `why` there is
+    none. A run played again after a crash reads the same summary, and asks
+    nobody twice.
+  - An agent written `from` another has its settings; `none` takes them away.
 - **`tools: none`** is for a model that cannot call tools (a very small
   model, or one served with no tool support). It is asked for its result
   directly, as a model behind `tool_calls: json` is, is never offered `calc`,
@@ -11936,7 +11981,8 @@ leaving`, a `List<ChatTurn>` oldest first. That task must write a memory
 a turn; once its checks pass, its writes are made and the turns it read are let
 go, held to the version it read (`memory.written` of the session, `leaving`
 empty). The engine asks no model of its own to summarize: the program runs
-the task where it wants. At most 1000 turns wait, and no more than a
+the task where it wants, and a step may ask how many wait, `recall chat(t)
+leaving -> waiting`, which takes none away. At most 1000 turns wait, and no more than a
 conversation may weigh (512 KB with its window); past that the oldest go. A conversation is
 never refused for being long: past that weight what was called for its turns goes first, then its oldest
 turns, and a last turn too heavy by itself is cut, which it says (`… (cut: it was 900000 characters)`).
@@ -12423,7 +12469,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`,
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tools.together`, `tool.denied`,
-`context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
+`context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt, or as the answer to a

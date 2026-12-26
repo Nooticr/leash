@@ -7352,8 +7352,9 @@ fn cmd_status(
                 )
             }
             c if c.is_object() => format!(
-                "  (workflow {}, started as a tool by task {}{}, call {})",
+                "  (workflow {}, {} task {}{}, call {})",
                 leash::offered::written(c["workflow"].as_str().unwrap_or("")),
+                leash::offered::begun_by(c["key"].as_str().unwrap_or("")),
                 c["task"]
                     .as_str()
                     .unwrap_or("")

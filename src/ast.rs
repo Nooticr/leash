@@ -6366,6 +6366,12 @@ pub struct AgentDecl {
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
+    /// `long_answers: digest over 8000 characters`: a longer answer of a tool
+    /// is summed up by that workflow before the agent reads it.
+    pub long_answers: Option<crate::condense::Condense>,
+    /// `long_conversation: digest over 60000 characters keep 3 turns`: so is
+    /// what was said and answered before the last turns.
+    pub long_conversation: Option<crate::condense::Condense>,
     /// `tries: 1`: how many times one request is sent at most while the
     /// provider is busy or briefly down.
     pub tries: Option<u64>,
@@ -8350,13 +8356,12 @@ impl File {
             .iter()
             .any(|i| i.of == of && i.by_trait.as_deref() == Some(by_trait))
     }
-    /// The `enum` that has a shape of this name, and the shape.
     /// Whether a type of the program says what a field of it is where nothing
     /// says it.
     pub fn has_defaults(&self) -> bool {
         self.types.iter().any(|t| !t.held.usual.is_empty())
     }
-
+    /// The `enum` that has a shape of this name, and the shape.
     pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {
         self.types
             .iter()
@@ -8727,6 +8732,12 @@ impl AgentDecl {
         }
         if !writes(self, "max_turns") {
             self.max_turns = base.max_turns;
+        }
+        if !writes(self, "long_answers") {
+            self.long_answers = base.long_answers.clone();
+        }
+        if !writes(self, "long_conversation") {
+            self.long_conversation = base.long_conversation.clone();
         }
         if !writes(self, "tries") {
             self.tries = base.tries;

@@ -410,12 +410,17 @@ impl<'s> Parser<'s> {
                 let read = if self.eat_sym("(") {
                     let (key, src) = self.expr_src()?;
                     self.expect_sym(")")?;
+                    // `recall chat(id) leaving`: those that wait to be summarized.
+                    let leaving = matches!(self.peek(), Tok::Ident(w) if w == "leaving");
+                    if leaving {
+                        self.bump();
+                    }
                     KeptRef {
                         name,
                         key,
                         src,
                         similar: None,
-                        leaving: false,
+                        leaving,
                         when: None,
                         vouched: None,
                         filter: None,

@@ -168,6 +168,12 @@ fn declarations(file: &File) -> u32 {
                     .map(|c| format!(" searches {c}"))
                     .unwrap_or_default(),
         ));
+        for (what, c) in crate::condense::of(a) {
+            all.push_str(&format!(
+                " {what} {} {} {} {}\n",
+                c.by, c.over, c.turns, c.keep
+            ));
+        }
         // What the agent says it can hold and cannot do, when it says.
         if a.context.is_some() || a.no_tools {
             all.push_str(&format!(" limits {:?} {}\n", a.context, a.no_tools));

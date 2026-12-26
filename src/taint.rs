@@ -209,6 +209,8 @@ const DEEP: usize = 12;
 
 struct Taint<'f> {
     f: &'f File,
+    /// Who sums up what the agent of a task reads.
+    sums: crate::condense::Sums<'f>,
     /// A value that says nothing (one of a few names) is followed as well:
     /// it still chooses.
     chooses: bool,
@@ -429,6 +431,7 @@ fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
 fn run_as(f: &File, private: bool, chooses: bool) -> (Vec<String>, Vec<Fact>) {
     let mut t = Taint {
         f,
+        sums: crate::condense::Sums::new(f),
         chooses,
         params: HashMap::new(),
         signals: HashMap::new(),
@@ -2929,6 +2932,12 @@ impl<'f> Taint<'f> {
                 read.join(&self.made_of(&info, &given));
             }
         }
+        // The summary of what it read before is read, too.
+        for w in self.sums.of(t) {
+            if let Some(ret) = self.rets.get(&w.name) {
+                read.join(ret);
+            }
+        }
         let mut origin = read.origin();
         // What a tool answers is read as well.
         let mut tools = vec![];
@@ -3102,6 +3111,18 @@ impl<'f> Taint<'f> {
                     .flatten()
                 {
                     self.give(&child.name, name, &given);
+                }
+            }
+        }
+        // What sums up for an agent is given what the agent reads.
+        if let Some(why) = &seen {
+            let given = T::of(format!("what the agent of task `{}` read, {why}", t.name))
+                .with(if self.private { kinds } else { 0 }, None);
+            for child in self.sums.of(t).to_vec() {
+                if let Ok(told) = crate::condense::told(self.f, child) {
+                    for name in [Some(told.said), told.goal].into_iter().flatten() {
+                        self.give(&child.name, name, &given);
+                    }
                 }
             }
         }

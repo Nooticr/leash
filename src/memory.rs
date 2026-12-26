@@ -869,19 +869,13 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         no_recall(f, r)
                     ),
                 ));
-            } else if r.leaving && !f.session(&r.name).is_some_and(|s| s.summarized) {
+            } else if let Some(why) = keeps_none_leaving(f, r) {
                 out.push((
                     r.line,
-                    match f.session(&r.name) {
-                        Some(s) if !s.lessons => format!(
-                            "task `{}`: `reads: {}({}) leaving`: session `{}` lets the turns that leave its window go; say `summarized` in its braces to keep them for this task",
-                            t.name, r.name, r.src, r.name
-                        ),
-                        _ => format!(
-                            "task `{}`: `reads: {}({}) leaving`: only a session that is `summarized` keeps the turns that leave its window",
-                            t.name, r.name, r.src
-                        ),
-                    },
+                    format!(
+                        "task `{}`: `reads: {}({}) leaving`: {why}",
+                        t.name, r.name, r.src
+                    ),
                 ));
             } else if read.iter().any(|(n, _)| *n == r.name) {
                 out.push((
@@ -1066,6 +1060,22 @@ fn fields_ok(f: &File, r: &crate::ast::Remembers, how: &str, out: &mut Vec<(usiz
 }
 
 /// Whether several subjects of it may be read as `r` says.
+/// Why nothing waits there to be summarized, where turns that left a window
+/// are read (`chat(t) leaving`).
+fn keeps_none_leaving(f: &File, r: &KeptRef) -> Option<String> {
+    if !r.leaving {
+        return None;
+    }
+    match f.session(&r.name) {
+        Some(s) if s.summarized => None,
+        Some(s) if !s.lessons => Some(format!(
+            "session `{}` lets the turns that leave its window go; say `summarized` in its braces to keep them until a task has read them",
+            r.name
+        )),
+        _ => Some("only a session that is `summarized` keeps the turns that leave its window".into()),
+    }
+}
+
 fn can_recall(f: &File, r: &KeptRef) -> bool {
     f.memory(&r.name)
         .is_some_and(|m| r.any || m.recall.is_some())
@@ -1101,14 +1111,16 @@ fn steps_ok(f: &File, out: &mut Vec<(usize, String)>) {
     for k in keeps(f) {
         match &k.op {
             KeepOp::Recall { read, .. } => {
-                if known(&read.name, "recall", k.line, out)
-                    && read.similar.is_some()
-                    && !can_recall(f, read)
-                {
+                if !known(&read.name, "recall", k.line, out) {
+                    continue;
+                }
+                if read.similar.is_some() && !can_recall(f, read) {
                     out.push((
                         k.line,
                         format!("`recall {}`: {}", read.shown(), no_recall(f, read)),
                     ));
+                } else if let Some(why) = keeps_none_leaving(f, read) {
+                    out.push((k.line, format!("`recall {}`: {why}", read.shown())));
                 }
             }
             KeepOp::Remember { write } => {

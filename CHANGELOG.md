@@ -2168,6 +2168,15 @@ Tried on SQLite, Postgres, MySQL and MariaDB. Lists and records go into a query 
 all a program has to know. What the server says is held to rules: it speaks of itself alone, leads only to `https://` addresses outside a private network that `egress` allows, and gets no secret of the program. A call that needs more than the person allowed
 says what was missing, and the next `connect` asks for it. A sign-in that reads who a program is at the program's own address is given that address. `leash connect` now refuses an answer that says it is from another place than the one asked, as the server's page does.
 
+**What is too long for an agent can be summed up by a workflow of the program.** ([Summing up what is long](docs/src/ch05-01-declaring.md#summing-up-what-is-long)) `long_answers: digest over 8000 characters` hands each longer answer of a tool to the workflow `digest`, and the agent reads what it
+returns; `long_conversation: digest over 60000 characters keep 3 turns` does so with what was said before the last turns. The workflow has its own model, checks, cost and tests. A summary never fails the task, and a run played again asks for none twice.
+
+**`recall chat(id) leaving -> waiting`** reads the turns that left the window of a `summarized` session and lets none go, so that a program can wait for enough of them before it sums them up.
+
+**A recorded run is written as a test with every answer of a workflow that an agent used more than once.** `leash test --from` kept the first only, and the test did not pass. Where nothing short tells the times apart, a line of a long input does: `task shorten when page.contains("Green") returns …`.
+
+**A path before a name that has none is told.** `run tidy::digest(x)`, of a file beside `main.leash`, says that `digest` is declared at the program's top; it only said that there is no such workflow.
+
 **A field can have a default: `type Order { id: Text  gift: Bool = false }`.** ([A field with a default](docs/src/ch07-01-records.md#a-field-with-a-default)) What a caller, a model, a tool or a person does not say, the type does, so the program has no `none` to ask
 about. What a memory, a note or a queue kept before the field was there has it too: a type can grow while it is in use. `type Order from "order.json" with defaults` takes those of a schema. A record written with no type that is handed on under a name is not given them, and `leash check` says so.
 

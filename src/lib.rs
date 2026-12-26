@@ -38,6 +38,7 @@ pub mod choice;
 mod cloudevents;
 pub mod code;
 pub mod coded;
+pub mod condense;
 pub mod connect;
 pub mod contained;
 pub mod container;
@@ -5208,14 +5209,16 @@ impl Program {
 
     /// The workflows a run of one may play or begin, itself among them.
     fn reached(&self, workflow: &str) -> Vec<String> {
-        fn walk(f: &ast::File, steps: &[ast::Step], met: &mut Vec<String>) {
+        type In<'f> = (&'f ast::File, condense::Sums<'f>);
+        fn walk(f: &In, steps: &[ast::Step], met: &mut Vec<String>) {
             for s in steps {
                 match s {
                     ast::Step::Workflow(w) => walk(f, &w.body.steps, met),
                     ast::Step::Run(r) => named(f, &r.target, met),
                     ast::Step::Task(t) => {
-                        let offered = t.tools.iter().filter_map(|n| f.offered_workflow(n));
-                        offered.for_each(|w| named(f, &w.name, met));
+                        let offered = t.tools.iter().filter_map(|n| f.0.offered_workflow(n));
+                        let sums = f.1.of(t).iter().copied();
+                        offered.chain(sums).for_each(|w| named(f, &w.name, met));
                     }
                     _ => {}
                 }
@@ -5224,16 +5227,20 @@ impl Program {
                 }
             }
         }
-        fn named(f: &ast::File, name: &str, met: &mut Vec<String>) {
+        fn named(f: &In, name: &str, met: &mut Vec<String>) {
             if !met.iter().any(|n| n == name) {
                 met.push(name.to_string());
-                if let Some(w) = f.workflow(name) {
+                if let Some(w) = f.0.workflow(name) {
                     walk(f, &w.body.steps, met);
                 }
             }
         }
         let mut met = vec![];
-        named(&self.file, workflow, &mut met);
+        named(
+            &(&self.file, condense::Sums::new(&self.file)),
+            workflow,
+            &mut met,
+        );
         met
     }
 

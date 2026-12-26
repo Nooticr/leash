@@ -124,8 +124,16 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
         }
         row[b.len()]
     }
-    let best = known
-        .filter(|k| *k != name)
+    let known: Vec<&str> = known.filter(|k| *k != name).collect();
+    // `digest::digest`, or `tidy::digest`, of a file that stands beside
+    // `main.leash`.
+    let last = name.rsplit_once("::").map(|(_, last)| last);
+    if let Some(k) = last.filter(|l| known.contains(l)) {
+        return format!(
+            " (`{k}` is declared at the program's top, and has no path before its name: a file is a module only in a folder)"
+        );
+    }
+    let best = (known.into_iter())
         .map(|k| (distance(name, k), k))
         .filter(|(d, k)| *d <= 2 && *d < k.chars().count().max(name.chars().count()))
         .min();
@@ -173,7 +181,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 192] = [
+pub const EVENT_KINDS: [&str; 193] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -355,6 +363,7 @@ pub const EVENT_KINDS: [&str; 192] = [
     "way.failed",
     "tries.spent",
     "turn.dropped",
+    "context.summed",
     "context.trimmed",
     "item.ended",
     "ask.waiting",
@@ -5077,6 +5086,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `long_answers: digest over 8000 characters`: a workflow of the program
+    /// that is given a text and returns one.
+    fn sums_up(&mut self, a: &AgentDecl, what: &str, c: &crate::condense::Condense) {
+        let form = "`workflow digest(said: Text) -> Text { ... }`";
+        if a.no_tools {
+            self.err(
+                c.line,
+                format!(
+                    "agent `{}`: `{what}` is of what its tools answer, and it says `tools: none`",
+                    a.name
+                ),
+            );
+        }
+        let Some(w) = self.f.workflow(&c.by) else {
+            let hint = near(&c.by, self.f.workflows.iter().map(|w| w.name.as_str()));
+            return self.err(
+                c.line,
+                format!("agent `{}`: `{what}: {}` names a workflow of the program, which is given what is long and returns what is read in its place: {form}{hint}", a.name, c.by),
+            );
+        };
+        if let Err(why) = crate::condense::told(self.f, w) {
+            self.err(
+                c.line,
+                format!("agent `{}`: `{what}: {}`: {why}: {form}", a.name, c.by),
+            );
+        }
+    }
+
     fn escalations(&mut self, acts: &[Action], inh: &Inherited<'a>, line: usize) {
         for act in acts {
             if let Action::Escalate(r) = act {
@@ -5700,6 +5737,8 @@ impl<'a> Checker<'a> {
                     ("tool_calls", a.tool_calls.is_some()),
                     ("tools", a.no_tools),
                     ("context", a.context.is_some()),
+                    ("long_answers", a.long_answers.is_some()),
+                    ("long_conversation", a.long_conversation.is_some()),
                     ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
                 ];
                 for (setting, _) in theirs.iter().filter(|(_, set)| *set) {
@@ -5820,6 +5859,8 @@ impl<'a> Checker<'a> {
                         ("tool_calls", a.tool_calls.is_some()),
                         ("tools", a.no_tools),
                         ("context", a.context.is_some()),
+                        ("long_answers", a.long_answers.is_some()),
+                        ("long_conversation", a.long_conversation.is_some()),
                         ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
                         ("serve", a.serve.is_some()),
                     ];
@@ -5885,6 +5926,9 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+            }
+            for (what, c) in crate::condense::of(a) {
+                self.sums_up(a, what, c);
             }
             if let Some(why) = crate::desks::cannot_bring(a) {
                 self.err(a.line, why);

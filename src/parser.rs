@@ -3711,6 +3711,8 @@ impl<'s> Parser<'s> {
                         | "hears"
                         | "max_file"
                         | "max_turn_files"
+                        | "long_answers"
+                        | "long_conversation"
                         | "serve"
                         | "temperature"
                         | "top_p"
@@ -3724,6 +3726,8 @@ impl<'s> Parser<'s> {
                     "hears" => a.hears = None,
                     "max_file" => a.max_file = None,
                     "max_turn_files" => a.max_turn_files = None,
+                    "long_answers" => a.long_answers = None,
+                    "long_conversation" => a.long_conversation = None,
                     "temperature" => a.temperature = None,
                     "top_p" => a.top_p = None,
                     "seed" => a.seed = None,
@@ -3824,6 +3828,10 @@ impl<'s> Parser<'s> {
                     a.takes = Some(said);
                 }
                 "hears" => a.hears = Some(self.ident()?),
+                "long_answers" => a.long_answers = Some(self.condensed(&key, &a.name)?),
+                "long_conversation" => {
+                    a.long_conversation = Some(self.condensed(&key, &a.name)?)
+                }
                 "max_file" | "max_turn_files" => {
                     let said = self.string()?;
                     let Some(n) = crate::seen::bytes_said(&said) else {
@@ -4046,13 +4054,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "headers", "system",
-                                "thinking", "tool_calls", "tools", "knows", "skills", "context", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
+                                "thinking", "tool_calls", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -4290,6 +4298,63 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(set)
+    }
+
+    /// `long_answers: digest over 8000 characters` and `long_conversation:
+    /// digest over 60000 characters keep 3 turns` (or `over 20 turns`): the
+    /// workflow that sums up, and from when.
+    fn condensed(&mut self, key: &str, agent: &str) -> PResult<crate::condense::Condense> {
+        let line = self.line();
+        let talk = key == "long_conversation";
+        let takes = match talk {
+            false => "a workflow, and how long an answer may be before it is summed up: `long_answers: digest over 8000 characters`",
+            true => "a workflow, and how much is said before what is old is summed up: `long_conversation: digest over 60000 characters keep 3 turns`, or `over 20 turns`",
+        };
+        let wrong = |why: &str| format!("line {line}: agent `{agent}`: `{key}` takes {takes}{why}");
+        let by = match self.bump() {
+            Tok::Ident(n) => n,
+            _ => return Err(wrong("")),
+        };
+        if !self.eat_kw("over") {
+            return Err(wrong(""));
+        }
+        let Tok::Int(over) = self.bump() else {
+            return Err(wrong(""));
+        };
+        let turns = talk && self.eat_kw("turns");
+        if !turns && !self.eat_kw("characters") {
+            return Err(wrong(""));
+        }
+        let least = match (talk, turns) {
+            (false, _) => crate::condense::LEAST.0,
+            (_, false) => crate::condense::LEAST.1,
+            _ => 1,
+        };
+        let over = usize::try_from(over).unwrap_or(0);
+        if over < least {
+            return Err(wrong(&format!(" ({least} is the least)")));
+        }
+        let mut keep = crate::condense::KEEP;
+        if talk && self.eat_kw("keep") {
+            keep = match self.bump() {
+                Tok::Int(n) if (1..=1000).contains(&n) => n as usize,
+                _ => {
+                    return Err(wrong(
+                        " (`keep` is how many of the last turns stay as they are, at least 1)",
+                    ))
+                }
+            };
+            if !self.eat_kw("turns") {
+                self.eat_kw("turn");
+            }
+        }
+        Ok(crate::condense::Condense {
+            by,
+            over,
+            turns,
+            keep,
+            line,
+        })
     }
 
     /// `quiet: 20s`: how long an answer may say nothing.

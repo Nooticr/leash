@@ -36,6 +36,7 @@ struct Leads {
 
 fn leads(file: &File) -> HashMap<String, Leads> {
     let offered = crate::offered::offered(file);
+    let sums = crate::condense::Sums::new(file);
     fn heard(file: &File, signal: &str, out: &mut Leads) {
         for (l, how) in file.listeners(signal) {
             match how.gathers() {
@@ -53,7 +54,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     /// `answered`: a person has answered on the way here.
     fn steps(
         file: &File,
-        offered: &[(String, String)],
+        (offered, sums): (&[(String, String)], &crate::condense::Sums),
         list: &[Step],
         mut answered: bool,
         out: &mut Leads,
@@ -81,18 +82,19 @@ fn leads(file: &File) -> HashMap<String, Leads> {
                     let mine = t.tools.iter();
                     let full = mine.filter_map(|n| offered.iter().find(|(x, _)| x == n));
                     out.inside.extend(full.map(|(_, f)| f.clone()));
+                    out.inside.extend(sums.of(t).iter().map(|w| w.name.clone()));
                 }
                 Step::Emit(e) => heard(file, &e.signal, out),
                 Step::Workflow(w) => {
                     hooks(file, &w.body, out);
-                    steps(file, offered, &w.body.steps, answered, out)
+                    steps(file, (offered, sums), &w.body.steps, answered, out)
                 }
                 other => {
                     if let Step::Watch(w) = other {
                         heard(file, &w.signal, out);
                     }
                     for b in other.blocks() {
-                        steps(file, offered, b, answered, out);
+                        steps(file, (offered, sums), b, answered, out);
                     }
                 }
             }
@@ -105,7 +107,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
     let one = |w: &Workflow| {
         let mut out = Leads::default();
         hooks(file, &w.body, &mut out);
-        steps(file, &offered, &w.body.steps, false, &mut out);
+        steps(file, (&offered, &sums), &w.body.steps, false, &mut out);
         let leads = Leads {
             inside: known(out.inside),
             begun: known(out.begun),

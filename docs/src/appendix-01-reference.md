@@ -1710,6 +1710,8 @@ main(name: Text = "Ana") {
 | `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
+| `long_answers:` | `digest over 8000 characters`, or `none` | an answer of a tool longer than that is read as what the workflow `digest` makes of it ([Summing up](ch05-01-declaring.md#summing-up-what-is-long)) |
+| `long_conversation:` | `digest over 60000 characters keep 3 turns`, `digest over 20 turns`, or `none` | what was said and answered before the last turns is read as what the workflow makes of it, once it is that much |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
 | `rest:` | `10m after 5 failures` | when its service failed that many times in a row, over all the runs, it is left alone for that long ([A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest)) |
 | `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
@@ -6894,7 +6896,7 @@ on event <event name> { <actions> }
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
 `ensure.failed`, `ensure.passed`, `should.asked`, `should.unmet`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`, `output.taken`,
-`tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
+`tool.called`, `tools.together`, `tool.denied`, `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`
 `queue.aside` (an item failed for the last time), `item.failed`, `tries.spent` (a `try` gave up) and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
 refused.
@@ -8452,7 +8454,8 @@ heads a turn that called for more than the 8000 characters kept.
 With `summarized`, the turns that leave the window are kept beside it (at most
 1000, and within what a conversation may weigh) until a task reads them with
 `reads: [chat(t) leaving]` and passes its checks; that task must write a
-memory, may not add a turn, and the turns it read are let go with its write.
+memory, may not add a turn, and the turns it read are let go with its write. A
+step reads them too, and lets none go: `recall chat(t) leaving -> waiting`.
 
 **Example.**
 

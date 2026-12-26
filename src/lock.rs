@@ -886,6 +886,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     }
     let mut w = Walk {
         f,
+        sums: crate::condense::Sums::new(f),
         takes: HashMap::new(),
         base: 0,
         out,
@@ -976,6 +977,7 @@ struct Around {
 
 struct Walk<'a> {
     f: &'a File,
+    sums: crate::condense::Sums<'a>,
     /// The locks each workflow takes, its own steps and what they run.
     takes: HashMap<&'a str, BTreeMap<usize, Takes>>,
     /// How many of the locks held around are held by whoever runs the
@@ -1034,7 +1036,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The workflows a step plays before it is over: one nested in it, one it
-    /// runs, one it offers its agent as a tool. A run begun with `spawn` is
+    /// runs, one it offers its agent as a tool, one that sums up for the agent. A run begun with `spawn` is
     /// a run of its own, which nobody waits for.
     fn runs(&self, s: &'a Step) -> Vec<&'a Workflow> {
         match s {
@@ -1044,6 +1046,7 @@ impl<'a> Walk<'a> {
                 .tools
                 .iter()
                 .filter_map(|n| self.f.offered_workflow(n))
+                .chain(self.sums.of(t).iter().copied())
                 .collect(),
             _ => vec![],
         }

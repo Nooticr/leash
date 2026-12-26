@@ -173,8 +173,15 @@ pub fn link(file: &mut File) -> Vec<String> {
         for w in &mut file.workflows {
             each_task(&mut w.body.steps, &mut settle);
         }
-        // Those an agent brings with it.
+        // Those an agent brings with it, and those that sum up for it.
         for a in &mut file.agents {
+            let sums = [&mut a.long_answers, &mut a.long_conversation];
+            for c in sums.into_iter().flatten() {
+                if let Some(full) = file_workflow(&c.by) {
+                    found.push((full.clone(), c.line));
+                    c.by = full;
+                }
+            }
             for name in &mut a.tools {
                 if tools.contains(name.as_str()) {
                     continue;
@@ -290,7 +297,7 @@ pub fn link(file: &mut File) -> Vec<String> {
         }
         let describe = match wf.doc.clone().or_else(|| wf.body.label.clone()) {
             Some(d) => d,
-            None if !told.contains(full) => "Answers what a remote agent asks.".into(),
+            None if !told.contains(full) => "Is called by the program, not by an agent.".into(),
             None => {
                 errs.push(format!(
                     "line {}: workflow `{full}` is offered as a tool, and says nothing of what it does: write what it is for in `///` lines just above it (or a `label:`), which is what the agent is told",
@@ -594,6 +601,16 @@ pub struct Called {
     pub made: String,
 }
 
+/// How a workflow played inside a task was begun, before the words for whom:
+/// as a tool its agent called, or by the engine, to sum up what it reads
+/// (`crate::condense`).
+pub fn begun_by(key: &str) -> &'static str {
+    match key.starts_with(crate::condense::KEY) {
+        true => "started to sum up for",
+        false => "started as a tool by",
+    }
+}
+
 impl Called {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -643,9 +660,10 @@ impl Called {
                 self.state_said()
             ),
             _ => format!(
-                "workflow {} at {}, started as a tool by task {task}{agent}, call {}: {}{result}",
+                "workflow {} at {}, {} task {task}{agent}, call {}: {}{result}",
                 written(&self.workflow),
                 self.child,
+                begun_by(&self.key),
                 self.key,
                 self.state_said()
             ),
