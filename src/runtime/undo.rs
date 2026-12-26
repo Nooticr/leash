@@ -166,6 +166,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ),
             (crate::failure::STOPPED, json!(told["stopped"] == true)),
         ];
+        // What fails while things are put right is not where the workflow broke.
+        let mut began = self.began.clone();
         // Played to the end, whoever says stop meanwhile: this is how it stops.
         let winding = std::mem::replace(&mut self.winding, true);
         let mut waits = false;
@@ -205,6 +207,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let not: Vec<String> = self.not_undone(addr, idx);
         if not.is_empty() {
+            self.hands_up(began);
             return result;
         }
         // What was done and could not be put right is for a person to see to.
@@ -227,8 +230,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.told.store(true, Ordering::SeqCst);
             }
         }
+        let after = format!(" (and not put right: {said})");
+        if let Some(b) = &mut began {
+            b.after = format!("{}{after}", b.after);
+        }
+        self.hands_up(began);
         result.map_err(|e| match e {
-            Stop::Failed(why) => Stop::Failed(format!("{why} (and not put right: {said})")),
+            Stop::Failed(why) => Stop::Failed(format!("{why}{after}")),
             e => e,
         })
     }

@@ -818,6 +818,7 @@ leash run sorted word=praise --quiet yes
 ```text
 sorted as question
 -- failed: `kind` is not Kind: expected a Kind, one of "refund", "question", "complaint", got praise
+   at main.leash:4, in main/kind
 ```
 
 Choice types appear again with tasks in [Chapter 6](ch06-01-tasks.md) and

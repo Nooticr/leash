@@ -1461,6 +1461,10 @@ pub(crate) fn listed(t: &str) -> Option<&str> {
 
 /// `T.from_csv(text)`, `T.from_json(text)` and `T.from_xml(text)`.
 fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
+    read_text(how, given, f).map_err(|m| crate::failure::coded(crate::failure::WRONG_TYPE, m))
+}
+
+fn read_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
     let t = given[0].as_str().unwrap_or("");
     let text = given.get(1).and_then(Value::as_str).unwrap_or("");
     if t == "Json" && how == "from_xml" && f.type_decl(t).is_none() {
@@ -1547,6 +1551,10 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
 }
 
 pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
+    held_to(v, t, f).map_err(|m| crate::failure::coded(crate::failure::WRONG_TYPE, m))
+}
+
+fn held_to(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     let ok = match t {
         Type::Text => v.is_string(),
         Type::Int => v.is_i64() || v.is_u64(),
@@ -1601,7 +1609,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             };
             for (i, it) in items.iter().enumerate() {
                 // (The first is 1, as in `.at(1)`.)
-                conform(it, inner, f).map_err(|m| format!("item {}: {m}", i + 1))?;
+                held_to(it, inner, f).map_err(|m| format!("item {}: {m}", i + 1))?;
             }
             true
         }
@@ -1609,7 +1617,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             return if v.is_null() {
                 Ok(())
             } else {
-                conform(v, inner, f)
+                held_to(v, inner, f)
             }
         }
         Type::Map(inner) => {
@@ -1620,7 +1628,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 ));
             };
             for (k, x) in m {
-                conform(x, inner, f).map_err(|e| format!("key {k:?}: {e}"))?;
+                held_to(x, inner, f).map_err(|e| format!("key {k:?}: {e}"))?;
             }
             true
         }
@@ -1639,7 +1647,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 }
             };
             for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
-                conform(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
+                held_to(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
             }
             true
         }
@@ -1648,7 +1656,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 return Ok(());
             };
             if let Some(is) = &decl.held.is {
-                conform(v, is, f).map_err(|e| format!("{name}: {e}"))?;
+                held_to(v, is, f).map_err(|e| format!("{name}: {e}"))?;
                 let of = Map::from_iter([(crate::ast::Held::IT.to_string(), v.clone())]);
                 return match unmet(decl, &of, f).into_iter().next() {
                     Some(why) => Err(format!("{name}: {why}")),
@@ -1666,7 +1674,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 };
                 for (field, ty) in &shape.fields {
                     match v.get(field) {
-                        Some(x) => conform(x, ty, f)
+                        Some(x) => held_to(x, ty, f)
                             .map_err(|e| format!("{}.{field}: {e}", shape.tag()))?,
                         None if matches!(ty, Type::Optional(_)) => {}
                         None => return Err(format!("this {} has no `{field}`", shape.tag())),
@@ -1689,7 +1697,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             };
             for (field, ty) in &decl.fields {
                 match m.get(field) {
-                    Some(x) => conform(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
+                    Some(x) => held_to(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
                     None if matches!(ty, Type::Optional(_)) => {}
                     None => return Err(format!("{name} has no `{field}`")),
                 }

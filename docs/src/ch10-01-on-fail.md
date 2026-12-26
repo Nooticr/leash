@@ -382,6 +382,7 @@ the run would have ended so:
 #10   1             main             workflow.failed     main/draft: aborted by a human
 #11   1             main             run.failed          main/draft: aborted by a human
 -- failed: main/draft: aborted by a human
+   at main.leash:15, in main/draft
 ```
 
 The question waits as long as the person takes. [Roles and
@@ -875,9 +876,10 @@ what comes next:
 | `kind` | the [kind](ch10-02-kinds.md), one of nine words: `"transient"`, `"auth"`, … |
 | `reason` | what was said |
 | `status` | the HTTP status, an `Int?` |
-| `code` | the service's own word, a `Text?`: `card_declined`, read from the JSON it answered |
+| `code` | the service's own word, a `Text?`: `card_declined`, read from the JSON it answered. For what the engine found itself, [its word](ch10-02-kinds.md#the-engines-own-codes): `timed_out` |
 | `title` | what such a failure is called, the same each time, a `Text?`: the `title` of a [problem document](https://www.rfc-editor.org/rfc/rfc9457) |
 | `tool`, `step` | the tool that failed and the name of the step, each a `Text?` |
+| `path`, `at` | where it began, in the run (`main/order[1]/n`) and in the program (`main.leash:12`), each a `Text?` |
 
 It is there for a `try`, a `run`, a `call` and a task that the run went on without. A loop gives one for each item it sets aside,
 with `isolated as lost with failure`. And a program says its own, with `fail … as <kind> code "…" title "…"`, of which it may leave out any but the reason:
@@ -1035,6 +1037,7 @@ $ leash run .
 #6    1             main             hook.fired          on finalize: log finished
 #7    1             main             run.failed          500 is too many for one batch
 -- failed: 500 is too many for one batch
+   at main.leash:6, in main/fail
 ```
 
 and with a small batch:

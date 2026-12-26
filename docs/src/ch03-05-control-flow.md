@@ -669,6 +669,7 @@ leash run double start_cents=100 --view lines
 #8    1             main             workflow.failed     after 5 round(s), still not: cents >= 10000
 #9    1             main             run.failed          after 5 round(s), still not: cents >= 10000
 -- failed: after 5 round(s), still not: cents >= 10000
+   at main.leash:2, in main/doubled
 ```
 
 From 10.00, four doublings reach 160.00. From 1.00, five doublings reach
@@ -716,6 +717,7 @@ leash run forever --quiet yes
 
 ```text
 -- failed: `repeat until left <= 0` went 100 rounds and still did not hold: that is the policy's `limit rounds` (the default is 1000000; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)
+   at main.leash:6, in main/months
 ```
 
 With nothing paid each month, the balance never reaches zero. Without the

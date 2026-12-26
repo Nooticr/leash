@@ -523,6 +523,21 @@ with the key of the customer who began the run, or as the person who signed in a
 - A tool can take one as an input, in its path, a header, a query or its body, or answer one: the token of a service's own sign-in call is then the key of the calls after it.
 - `leash run . token=SHOP_KEY` names the variable that holds it, never the key itself.
 
+**A failure says where it began, and has a code.** ([The engine's own codes](docs/src/ch10-02-kinds.md#the-engines-own-codes)) Of a `within` that ran out, a person's no
+or a value of the wrong type, `work(got).failure` told the reason alone, in words. Now:
+
+```
+let why = work(got).failure
+if (why?.code ?? "") == "timed_out" { notify owner "No answer. It broke at {why?.at ?? "?"}, in {why?.path ?? "?"}" }
+```
+
+- `path` is where in the run, `main/pay[2]/charge`, and `at` where in the program, `main.leash:12`: those of the innermost step, through every workflow,
+  branch, loop and `try` that handed the failure on. An `on fail` reads them as `failure_path` and `failure_at`.
+- `code` was the service's word, or that of a `fail … code`. Where neither gave one, it is the engine's, one of twelve: `wrong_type`, `ensure_failed`, `expression`,
+  `timed_out`, `went_quiet`, `unreachable`, `connection_lost`, `no_result`, `model_declined`, `rejected`, `not_allowed`, `limit_reached`. The kinds are as they were.
+- `leash run` and `leash status` write the place under the reason. In `leash status --json` and over HTTP it is in `failure`.
+- Of several items that failed with the same words, each has its own kind and status, where one could be given another's.
+
 **A package brings its tools and its agents, where the program lets it.** ([Packages](docs/src/ch13-03-packages.md#a-package-that-brings-its-tools)) A catalogue of services kept in a repository of its own was of
 little use: a program had to declare each of its tools again. Now it names the sets, and all that they reach:
 `package shared from "https://github.com/acme/leash-catalog" at "^1.2" { tools: [store]  hosts: ["petstore.example"]  env: [STORE_KEY] }`.

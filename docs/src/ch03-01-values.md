@@ -463,6 +463,7 @@ main(a: Int = 7, b: Int = 2) {
 #3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
 #4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
 -- failed: this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
+   at main.leash:2, in main/say
 ```
 
 `leash run` exits with status 1. A number that grows past the largest `Int`

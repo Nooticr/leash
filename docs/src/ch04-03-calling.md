@@ -96,6 +96,7 @@ otherwise. With a discount of 9000 cents:
 #6    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
 #7    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
 -- failed: ensure failed: sum >= discount: the discount is larger than the order
+   at main.leash:5, in main/total/ensure
 ```
 
 ## A workflow inside another

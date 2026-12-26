@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 mod accounts;
 mod again;
+mod began;
 mod branches;
 mod call;
 mod coming;
@@ -825,6 +826,8 @@ fn failure_values(last: &Value, reason: &str) -> Vec<(&'static str, Value)> {
         ("failure_code", last["code"].as_str().unwrap_or("").into()),
         ("failure_title", last["title"].as_str().unwrap_or("").into()),
         ("failure_step", last["step"].as_str().unwrap_or("").into()),
+        ("failure_path", last["path"].as_str().unwrap_or("").into()),
+        ("failure_at", last["at"].as_str().unwrap_or("").into()),
         ("failure_reason", reason.into()),
     ]
 }
@@ -1406,6 +1409,9 @@ pub struct Runtime<'a, 'h> {
     judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
+    /// Where the last failure began, and how many there have been here.
+    began: Option<Box<began::Began>>,
+    began_n: u32,
     /// How many hooks stand outside the innermost `isolated` loop being
     /// played: those of the workflows that go on without the item. None
     /// outside such a loop.
@@ -1594,6 +1600,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             counter: None,
             debug: None,
             frames: vec![],
+            began: None,
+            began_n: 0,
         }
     }
 
@@ -2024,6 +2032,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
+            began: None,
+            began_n: 0,
             apart: self.apart,
             trying: self.trying.clone(),
             until: self.until,
@@ -3271,6 +3281,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // A computation that goes on for long looks for the word to stop.
         crate::stackless::halting(&self.halt, || expr::eval(e, &env, &[], self.host))
+            .map_err(|m| failure::coded_if_none(failure::EXPRESSION, m))
     }
 
     /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
@@ -5116,6 +5127,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(v) = self.given_by_fork(addr) {
             return Ok(v);
         }
+        let begun = self.began_n;
         // A workflow that had not begun when the run was told to stop does
         // not begin, and so has nothing to wind up.
         if self.journal.recorded(addr, "workflow.started", 0).is_none() {
@@ -5277,6 +5289,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(addr, path, "workflow.done", 0, json!({"def": wf.def}));
             }
             Err(Stop::Failed(m)) => {
+                self.began_at(m, begun, path, wf.line);
                 let d = self.failed_with(m);
                 self.emit(addr, path, "workflow.failed", 0, d)
             }
@@ -5483,7 +5496,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn steps_walked(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
-        for s in steps {
+        // The step being played, and how many failures had begun before it.
+        let mut now = (0, self.began_n);
+        let r = self.steps_one_by_one(steps, addr, path, idx, &mut now);
+        if let Err(Stop::Failed(why)) = &r {
+            self.began_in(why, &steps[now.0], now.1, path, idx);
+        }
+        r
+    }
+
+    fn steps_one_by_one(
+        &mut self,
+        steps: &'a [Step],
+        addr: &str,
+        path: &str,
+        idx: &str,
+        now: &mut (usize, u32),
+    ) -> R<Flow> {
+        for (i, s) in steps.iter().enumerate() {
+            *now = (i, self.began_n);
             // What ran beside this branch may have posted since.
             self.refresh_figures();
             self.figures_read(s, addr, path, idx);
@@ -5680,7 +5711,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     )?;
                     if got.is_none() && w.open {
                         let why = format!("no signal `{}` came in {}", w.signal, w.timeout);
-                        return Err(Stop::Failed(why));
+                        return Err(Stop::Failed(failure::coded(failure::TIMED_OUT, why)));
                     }
                     let (v, with) = got.unwrap_or_default();
                     self.bind(&w.out_name, v);
@@ -5944,7 +5975,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     // What each step produced, in the order written.
-                    type Made = (R<Flow>, HashMap<String, Value>);
+                    // (With where it began, of one that failed.)
+                    type Made = (R<Flow>, HashMap<String, Value>, Option<Box<began::Began>>);
                     let mut made: Vec<Made> = vec![];
                     if !forks.is_empty() {
                         let slots: Vec<Mutex<Option<Made>>> =
@@ -5995,7 +6027,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         let words = std::mem::take(&mut w.words);
                                         ends.lock().unwrap().push((w.skew_ms, words));
                                         let waits = matches!(r, Err(Stop::Waiting));
-                                        *slots[it.lane].lock().unwrap() = Some((r, produced));
+                                        let ended = (r, produced, w.began.take());
+                                        *slots[it.lane].lock().unwrap() = Some(ended);
                                         looks.done(waits.then_some(it));
                                         next = seed.look(looks, lane);
                                     }
@@ -6030,7 +6063,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let r = self.steps(std::slice::from_ref(step), addr, path, idx);
                             let produced = self.scopes.pop().unwrap_or_default();
                             let failed = matches!(r, Err(Stop::Failed(_)));
-                            made.push((r, produced));
+                            made.push((r, produced, self.began.clone().filter(|_| failed)));
                             if failed {
                                 break;
                             }
@@ -6039,18 +6072,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Told to stop while they worked: that is how the whole
                     // ends, whatever each of them was doing. Unless it was
                     // one of them, failing, that stopped the others.
-                    if made.iter().any(|(r, _)| matches!(r, Err(Stop::Cancelled))) {
+                    if made.iter().any(|(r, ..)| matches!(r, Err(Stop::Cancelled))) {
                         let why = made
                             .into_iter()
-                            .find_map(|(r, _)| match r {
-                                Err(Stop::Failed(why)) => Some(why),
+                            .find_map(|(r, _, began)| match r {
+                                Err(Stop::Failed(why)) => Some((why, began)),
                                 _ => None,
                             })
                             .filter(|_| self.halted().is_none());
-                        return Err(why.map_or(Stop::Cancelled, Stop::Failed));
+                        let Some((why, began)) = why else {
+                            return Err(Stop::Cancelled);
+                        };
+                        self.hands_up(began);
+                        return Err(Stop::Failed(why));
                     }
                     let mut waiting = false;
-                    for (r, produced) in made {
+                    for (r, produced, began) in made {
                         match r {
                             Ok(Flow::Next) => {
                                 for (name, v) in produced {
@@ -6059,7 +6096,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             }
                             // One step waiting on a person does not hold the others back.
                             Err(Stop::Waiting) => waiting = true,
-                            other => return other,
+                            other => {
+                                self.hands_up(began);
+                                return other;
+                            }
                         }
                     }
                     if waiting {
@@ -6321,11 +6361,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )));
                     }
                     if !met && !broke {
-                        return Err(Stop::Failed(if r.unbounded {
-                            self.rounds_spent(r, ceiling)
-                        } else {
-                            format!("after {ceiling} round(s), still not: {}", r.src)
-                        }));
+                        let why = match r.unbounded {
+                            true => self.rounds_spent(r, ceiling),
+                            false => format!("after {ceiling} round(s), still not: {}", r.src),
+                        };
+                        return Err(Stop::Failed(failure::coded(failure::LIMIT_REACHED, why)));
                     }
                     if let Some(b) = &r.bind {
                         self.bind(b, last);
@@ -6455,6 +6495,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let run_wide = AtomicBool::new(false);
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
+                        // Where those that failed began to.
+                        let began_of: Mutex<HashMap<usize, Box<began::Began>>> = Mutex::default();
                         let items = &items;
                         let (held, with) = (&held, &with);
                         // Every item reads the notes as the loop found them,
@@ -6486,6 +6528,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     (&next, &stop, &slots, &cancelled, &run_wide, &breaker);
                                 let (front, begun, begun_then) = (&front, &begun, &begun_then);
                                 let (over, looks, lane) = (&over, &looks, &lane);
+                                let began_of = &began_of;
                                 sc.spawn(move || {
                                     // A worker that panics leaves its item's
                                     // slot empty and the front where it is:
@@ -6598,6 +6641,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                             if isolated && !run_wide.load(Ordering::SeqCst) {
                                                 w.item_failed(f, i, count, why, (addr, path, idx));
                                             }
+                                            if let Some(b) = w.began.take() {
+                                                let mut all = began_of.lock().unwrap();
+                                                all.insert(i, b);
+                                            }
                                             if !isolated || run_wide.load(Ordering::SeqCst) {
                                                 stop.store(true, Ordering::SeqCst);
                                                 if stops {
@@ -6683,9 +6730,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             // One of them, failing, stopped the others: that
                             // is how the loop ends, unless the run was told
                             // to stop as well.
-                            let ended = slots.into_iter().find_map(|s| {
+                            let mut began = began_of.into_inner().unwrap_or_default();
+                            let ended = slots.into_iter().enumerate().find_map(|(i, s)| {
                                 let (r, _) = s.into_inner().unwrap_or(None)?;
-                                matches!(r, Err(Stop::Failed(_))).then_some(r)
+                                matches!(r, Err(Stop::Failed(_))).then_some((i, r))
+                            });
+                            let ended = ended.map(|(i, r)| {
+                                self.hands_up(began.remove(&i));
+                                r
                             });
                             return match ended {
                                 Some(failed) if self.halted().is_none() => failed,
@@ -6693,6 +6745,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             };
                         }
                         // Read back in the order of the list, whatever order they ended in.
+                        let mut began = began_of.into_inner().unwrap_or_default();
                         for (i, slot) in slots.into_iter().enumerate() {
                             match slot.into_inner().unwrap_or(None) {
                                 // (No `break` or `continue` stands in a
@@ -6704,11 +6757,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 Some((Err(Stop::Failed(why)), _))
                                     if isolated && !run_wide.load(Ordering::SeqCst) =>
                                 {
+                                    self.hands_up(began.remove(&i));
                                     let failure = self.failure_of(&why);
                                     aside.push((i, why, failure))
                                 }
                                 Some((Err(Stop::Waiting), _)) => waiting = true,
                                 Some((other, _)) => {
+                                    self.hands_up(began.remove(&i));
                                     self.yields.pop();
                                     return other;
                                 }
@@ -6885,7 +6940,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let m = m.unwrap_or_else(|| {
                             format!("ensure failed: {}{}", en.src(), self.said(en))
                         });
-                        return Err(Stop::Failed(m));
+                        return Err(Stop::Failed(failure::coded(failure::ENSURE_FAILED, m)));
                     }
                     self.stop_here()?;
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);
@@ -6909,7 +6964,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if self.apart.is_none() {
                             self.note_deciders(&a, path, &m);
                         }
-                        return Err(Stop::Failed(m));
+                        return Err(Stop::Failed(failure::coded(failure::ENSURE_FAILED, m)));
                     }
                 }
                 Step::Return(e, _) => return Ok(Flow::Return(self.ev(e)?)),
@@ -8563,7 +8618,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // The last refusal had a kind, and the policy in force has a
             // section for it: that section says what happens, and not the
             // plain `on fail`.
-            let last = self.journal.last_failure(&a);
+            let mut last = self.journal.last_failure(&a);
+            if last.is_object() {
+                last["step"] = json!(t.name);
+                last["path"] = json!(p);
+                last["at"] = json!(self.file.place(t.line));
+            }
             let section = taken
                 .last()
                 .copied()
@@ -8783,7 +8843,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(Fault::Budget(why)) => {
                     self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
-                    return self.task_failed(&a, &p, "budget exceeded");
+                    let why = failure::coded(failure::LIMIT_REACHED, "budget exceeded".into());
+                    return self.task_failed(&a, &p, &why);
                 }
                 Err(Fault::Handed(over, turns)) => {
                     let mut data = json!({"attempt": attempt, "from": agent.name, "to": over.to, "why": over.why, "cost": turns});
@@ -8805,6 +8866,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &p,
                         &format!("The program's policy stops the run: {why}"),
                     );
+                    let why = failure::coded(failure::LIMIT_REACHED, why);
                     return self.task_failed(&a, &p, &why);
                 }
                 Err(Fault::Attempt(m, turns)) => {
@@ -8812,13 +8874,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(why) if !m.contains(why.as_str()) => format!("{m} ({why})"),
                         _ => m,
                     };
-                    self.emit(
-                        &a,
-                        &p,
-                        "task.attempt_failed",
-                        attempt,
-                        json!({"attempt": attempt, "reason": m, "cost": turns, "kind": "other"}),
-                    )
+                    let mut d =
+                        json!({"attempt": attempt, "reason": m, "cost": turns, "kind": "other"});
+                    if let Some(c) = failure::code_given(&m) {
+                        d["code"] = json!(c);
+                    }
+                    self.emit(&a, &p, "task.attempt_failed", attempt, d)
                 }
                 Err(Fault::Kinded(f, turns)) => {
                     let m = match refused.first() {
@@ -13131,7 +13192,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .collect();
         Err(Fault::Kinded(
             Failure::of_output(&if never.is_empty() {
-                format!("no result after {its_turns} turns")
+                failure::coded(
+                    failure::NO_RESULT,
+                    format!("no result after {its_turns} turns"),
+                )
             } else {
                 format!(
                     "no result after {its_turns} turns: {} never answered, and the task requires it",
@@ -16983,7 +17047,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     self.actions(acts, &a, &p, "timeout", &Value::Null, None);
                     if acts.iter().any(|x| matches!(x, Action::Abort)) {
-                        return Err(Stop::Failed(format!("{p}: no answer after {after}")));
+                        let why = format!("{p}: no answer after {after}");
+                        return Err(Stop::Failed(failure::coded(failure::TIMED_OUT, why)));
                     }
                     // `timeout 2d then skip`: there is no answer, and the run
                     // goes on.
@@ -17038,7 +17103,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     // The person who said no knows.
                     self.heard();
-                    return Err(Stop::Failed(format!("{p}: rejected by {by}{why}")));
+                    let why = format!("{p}: rejected by {by}{why}");
+                    return Err(Stop::Failed(failure::coded(failure::REJECTED, why)));
                 }
                 Value::Bool(true)
             } else if ans["answer"] == "reject" && optional {
@@ -17059,7 +17125,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"reason": format!("declined by {by}{why}")}),
                 );
                 self.heard();
-                return Err(Stop::Failed(format!("{p}: declined by {by}{why}")));
+                let why = format!("{p}: declined by {by}{why}");
+                return Err(Stop::Failed(failure::coded(failure::REJECTED, why)));
             } else {
                 ans["value"].clone()
             };

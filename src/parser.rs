@@ -13586,7 +13586,7 @@ impl<'s> Parser<'s> {
         n: &mut usize,
         line: usize,
     ) -> Vec<Step> {
-        let mut why = vec![Part::Lit("it was not done within ".into())];
+        let mut why = vec![Part::Lit(crate::ast::NOT_WITHIN.into())];
         match &limit.how {
             // A duration says itself how long it is.
             Lasts::Times(Expr::Call(e, ms, _), _) if ms == crate::span::MS => {
@@ -13601,7 +13601,10 @@ impl<'s> Parser<'s> {
         let late = Why::Words(
             why,
             Some(crate::failure::FailKind::Transient),
-            Default::default(),
+            crate::ast::Named {
+                code: Some(vec![Part::Lit(crate::failure::TIMED_OUT.into())]),
+                title: None,
+            },
         );
         let wait = Step::Wait(Wait {
             time: limit.time.clone(),

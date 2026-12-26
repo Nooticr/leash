@@ -8,6 +8,10 @@
 use super::*;
 use crate::ast::WaitHeld;
 
+fn late(why: String) -> Stop {
+    Stop::Failed(crate::failure::coded(crate::failure::TIMED_OUT, why))
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     pub(super) fn wait_held(
         &mut self,
@@ -38,7 +42,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(b) = &w.out_name {
             self.bind(b, Value::Bool(held));
         } else if let (Some(c), false) = (&w.connect, held) {
-            return Err(Stop::Failed(format!(
+            return Err(late(format!(
                 "`{}`: {} did not sign in to `{}` within {}",
                 w.cond_src,
                 who.as_deref().unwrap_or("nobody"),
@@ -46,7 +50,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 w.timeout
             )));
         } else if !held {
-            return Err(Stop::Failed(format!(
+            return Err(late(format!(
                 "`wait until {}`: it did not hold within {}",
                 w.cond_src, w.timeout
             )));

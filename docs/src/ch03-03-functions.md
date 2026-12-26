@@ -291,6 +291,7 @@ leash run sums n=300000 --quiet yes
 ```text
 1 + ... + 300000 = 45000150000
 -- failed: this `say` holds a value that cannot be worked out: `sum_to` went 250000 calls deep without giving a value, the policy's `limit depth` (the default is 250000; `limit depth unlimited` lifts it): a call that comes last in an `fn` costs no depth, one that something is done with afterwards stays open until it gives its value
+   at main.leash:7, in main/say
 ```
 
 In `sum_to`, the call `sum_to(n - 1)` is not the last thing done: its value

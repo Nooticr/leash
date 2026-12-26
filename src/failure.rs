@@ -200,6 +200,23 @@ impl Failure {
         )
     }
 
+    /// The engine's own word for it, where no service gave it one.
+    fn own_code(&self) -> Option<&'static str> {
+        if let (Some(c), None) = (code_given(&self.reason), self.status) {
+            return Some(c);
+        }
+        match (self.kind, self.status) {
+            (_, Some(_)) => None,
+            (FailKind::Declined, _) => Some(DECLINED),
+            _ if crate::rest::said(&self.reason) => Some(UNREACHABLE),
+            (FailKind::Output, _) if self.reason.starts_with("ensure failed: ") => {
+                Some(ENSURE_FAILED)
+            }
+            (FailKind::Output, _) => Some(WRONG_TYPE),
+            _ => code_by_words(&self.reason),
+        }
+    }
+
     /// As it goes on the `task.attempt_failed` event.
     pub fn data(&self) -> serde_json::Value {
         let mut d = serde_json::json!({"kind": self.kind.name()});
@@ -214,6 +231,8 @@ impl Failure {
         }
         if let Some(c) = code_of(&self.reason) {
             d["code"] = c.into();
+        } else if let Some(c) = self.own_code() {
+            d["code"] = c.into();
         }
         if let Some(t) = title_of(&self.reason) {
             d["title"] = t.into();
@@ -227,6 +246,121 @@ impl Failure {
         d
     }
 }
+
+// What the engine calls the failures it finds itself, for a program to tell
+// one from another by (SPEC §6, *The engine's own codes*).
+pub const WRONG_TYPE: &str = "wrong_type";
+pub const ENSURE_FAILED: &str = "ensure_failed";
+pub const EXPRESSION: &str = "expression";
+pub const TIMED_OUT: &str = "timed_out";
+pub const WENT_QUIET: &str = "went_quiet";
+pub const UNREACHABLE: &str = "unreachable";
+pub const CONNECTION_LOST: &str = "connection_lost";
+pub const NO_RESULT: &str = "no_result";
+pub const DECLINED: &str = "model_declined";
+pub const REJECTED: &str = "rejected";
+pub const NOT_ALLOWED: &str = "not_allowed";
+pub const LIMIT_REACHED: &str = "limit_reached";
+
+pub const CODES: [&str; 12] = [
+    WRONG_TYPE,
+    ENSURE_FAILED,
+    EXPRESSION,
+    TIMED_OUT,
+    WENT_QUIET,
+    UNREACHABLE,
+    CONNECTION_LOST,
+    NO_RESULT,
+    DECLINED,
+    REJECTED,
+    NOT_ALLOWED,
+    LIMIT_REACHED,
+];
+
+/// The word of the engine's that this is, if it is one.
+pub fn own(code: &str) -> Option<&'static str> {
+    CODES.into_iter().find(|c| *c == code)
+}
+
+thread_local! {
+    /// The last failure the engine found here, and what it calls it.
+    static GIVEN: std::cell::RefCell<Option<(&'static str, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `why`, found by the engine itself: what it calls it is kept beside the
+/// words, which go up as they are and may have others put before them.
+pub fn coded(code: &'static str, why: String) -> String {
+    GIVEN.with(|g| *g.borrow_mut() = Some((code, why.clone())));
+    why
+}
+
+/// The same, unless what stands inside it has a word of its own already.
+pub fn coded_if_none(code: &'static str, why: String) -> String {
+    match code_given(&why) {
+        Some(_) => why,
+        None => coded(code, why),
+    }
+}
+
+/// What the engine called the failure these words tell of.
+pub fn code_given(why: &str) -> Option<&'static str> {
+    GIVEN.with(|g| {
+        let g = g.borrow();
+        let (code, said) = g.as_ref()?;
+        (!said.is_empty() && why.contains(said.as_str())).then_some(*code)
+    })
+}
+
+/// For a thread that works in the place of another.
+pub fn given() -> Option<(&'static str, String)> {
+    GIVEN.with(|g| g.borrow().clone())
+}
+
+pub fn take_given(from: Option<(&'static str, String)>) {
+    if from.is_some() {
+        GIVEN.with(|g| *g.borrow_mut() = from);
+    }
+}
+
+/// A call that no answer came to: from the words that say why, as its kind.
+fn code_by_words(msg: &str) -> Option<&'static str> {
+    let low = msg.to_lowercase();
+    if low.contains("went quiet") {
+        return Some(WENT_QUIET);
+    }
+    let of = [
+        (UNREACHABLE, UNREACHED),
+        (TIMED_OUT, LATE),
+        (CONNECTION_LOST, LOST),
+    ];
+    (of.into_iter().find(|(_, words)| has(&low, words))).map(|(c, _)| c)
+}
+
+const UNREACHED: &[&str] = &[
+    "nothing is listening there",
+    "host name is not found",
+    "connection refused",
+    "no connection within",
+];
+
+const LATE: &[&str] = &[
+    "timed out",
+    "timeout",
+    "no answer within",
+    "was not done within",
+    "deadline_exceeded",
+    "deadline exceeded",
+];
+
+const LOST: &[&str] = &[
+    "connection reset",
+    "connection closed",
+    "body closed before",
+    "the stream broke off",
+    "broken pipe",
+    "unexpected eof",
+];
 
 /// The type of a failure as a value, and of its kind. The program has them
 /// where it names one, and where `work(...)` gives one.
@@ -289,7 +423,7 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
         (
             "code",
             maybe(Type::Text),
-            "the name the service, or a `fail ... code \"...\"`, gave it; none without one",
+            "the name the service, or a `fail ... code \"...\"`, gave it, or the engine's own for what it found itself: `timed_out`; none without one",
         ),
         (
             "tool",
@@ -299,7 +433,17 @@ pub fn derive_types(file: &mut crate::ast::File) -> Vec<String> {
         (
             "step",
             maybe(Type::Text),
-            "the step that failed, by its name; none for a `fail`",
+            "the step that failed, by the name it gives; none for one that gives none",
+        ),
+        (
+            "path",
+            maybe(Type::Text),
+            "where in the run it began: `main/pay[2]/charge`, as `leash trace` writes it",
+        ),
+        (
+            "at",
+            maybe(Type::Text),
+            "where in the program: `main.leash:12`",
         ),
     ];
     file.types.push(TypeDecl {
@@ -339,6 +483,7 @@ pub fn of_a_step(
     }
     let last = e["path"].as_str().unwrap_or("").rsplit('/').next();
     f["step"] = last.unwrap_or("").split('[').next().into();
+    f["path"] = e["path"].clone();
     as_value(&f)
 }
 
@@ -407,16 +552,27 @@ pub fn as_value(f: &serde_json::Value) -> serde_json::Value {
         "code": text("code"),
         "tool": text("tool"),
         "step": text("step"),
+        "path": text("path"),
+        "at": text("at"),
     })
 }
 
 /// A failure as `leash status` and the server tell it: its kind, why, and
+/// Where it began, for a person: `main.leash:12, in main/pay[2]/charge`.
+pub fn place(d: &serde_json::Value) -> Option<String> {
+    let at = d["at"].as_str()?;
+    Some(match d["path"].as_str() {
+        Some(p) => format!("{at}, in {p}"),
+        None => at.to_string(),
+    })
+}
+
 /// what else its event says of it.
 pub fn said(d: &serde_json::Value) -> serde_json::Value {
     let mut f = serde_json::json!({
         "kind": d["kind"].as_str().unwrap_or("other"), "reason": d["reason"],
     });
-    for k in ["code", "title", "status", "tool", "step"] {
+    for k in ["code", "title", "status", "tool", "step", "path", "at"] {
         if !d[k].is_null() && d[k] != "" {
             f[k] = d[k].clone();
         }
@@ -433,7 +589,7 @@ pub const STOPPED: &str = "stopped";
 
 /// The names an `on fail` message can read, besides the program's own. They
 /// give way to a program's own name of the same spelling.
-pub const NAMES: [&str; 8] = [
+pub const NAMES: [&str; 10] = [
     "failure",
     "source",
     "failed_tool",
@@ -441,6 +597,8 @@ pub const NAMES: [&str; 8] = [
     "failure_code",
     "failure_title",
     "failure_step",
+    "failure_path",
+    "failure_at",
     REASON,
 ];
 

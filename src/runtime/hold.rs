@@ -238,6 +238,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A lock that was not had in time, and who held it: perhaps this run,
     /// in a step of its own.
     fn late_said(&self, h: &Hold, d: &Value) -> Stop {
+        let late = |why| Stop::Failed(failure::coded(failure::TIMED_OUT, why));
         if d["none"] == true {
             return Stop::Failed(format!(
                 "`hold {}`: there is none to choose from: the list is empty",
@@ -249,13 +250,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut held = by.as_array().into_iter().flatten().peekable();
         let its = |x: &Value| own.iter().any(|o| x["run"] == o.as_str());
         if held.peek().is_some() && held.all(its) {
-            return Stop::Failed(format!(
+            return late(format!(
                 "`hold {}`: not had within {}: this run holds it itself, in a step around this one or beside it",
                 h.names(),
                 h.patience()
             ));
         }
-        Stop::Failed(format!(
+        late(format!(
             "`hold {}`: not had within {}: {}. A run that died without letting go holds it until it is played again, or until a person frees it (`leash locks <program>`)",
             h.names(),
             h.patience(),

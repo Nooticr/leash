@@ -266,6 +266,15 @@ pub struct Program {
     pub on_model: Option<String>,
 }
 
+/// A file as it stands from the program's folder; what stands elsewhere, by
+/// the name it was found under.
+fn from_folder(file: &str, root: &Path) -> String {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (f, r) = (real(Path::new(file)), real(root));
+    let from = f.strip_prefix(&r).map(|p| p.to_string_lossy().to_string());
+    from.unwrap_or_else(|_| file.trim_start_matches("./").to_string())
+}
+
 pub(crate) fn locate(err: &str, files: &[String]) -> String {
     let parsed = err
         .strip_prefix("line ")
@@ -2559,6 +2568,7 @@ impl Program {
         }
         migrate::seal(&mut merged);
         merged.made_base = base;
+        merged.places = files.iter().map(|f| from_folder(f, &root)).collect();
         Ok(Program {
             file: std::sync::Arc::new(merged),
             plan: plan::plan_hash_of(
@@ -2837,6 +2847,8 @@ pub struct Run {
     /// Handlers of the application that failed while the run went on, each
     /// with what it said.
     pub handlers_failed: Vec<(String, String)>,
+    /// Where a run that failed began to: `main.leash:12, in main/pay`.
+    pub broke: Option<String>,
 }
 
 /// Who is told of a run by its id.
@@ -3503,8 +3515,16 @@ impl<'a> Engine<'a> {
             _ => vec![],
         };
         let handlers_failed = rt.journal.with(|j| unchecked::handlers_failed(&j.events));
+        let broke = match outcome {
+            Outcome::Failed(_) => rt.journal.with(|j| {
+                let e = j.of_kind("run.failed").next_back()?;
+                failure::place(&e["data"])
+            }),
+            _ => None,
+        };
         Ok(Run {
             outcome,
+            broke,
             pending: rt.journal.pending(),
             resumed_from,
             unchecked,

@@ -116,6 +116,7 @@ leash run . --as clerk --view lines order=A-5 cents=90000
 #6    1             main             notify.sent         -> owner: `main` failed: `shop.refund` blocked by gate: rule `refunds` does not allow this call
 #7    1             main             run.failed          `shop.refund` blocked by gate: rule `refunds` does not allow this call
 -- failed: `shop.refund` blocked by gate: rule `refunds` does not allow this call
+   at main.leash:20, in main/receipt
 ```
 
 Each call writes `rule.applied` first: the rule, the level, and where the

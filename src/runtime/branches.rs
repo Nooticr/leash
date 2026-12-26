@@ -414,9 +414,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// One of them has failed the block.
     fn fails(&mut self, c: &Contest, at: &Place, b: &mut Board, lane: usize, why: String) {
         let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
-            "reason": why, "left": {"at": at.shown(), "but": []}});
+            "reason": why, "failure": self.failed_with(&why),
+            "left": {"at": at.shown(), "but": []}});
         self.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
         b.end = Some(End::Failed(why));
+        b.began = self.began.take();
     }
 
     fn tally(&self) -> std::sync::MutexGuard<'_, Counted> {

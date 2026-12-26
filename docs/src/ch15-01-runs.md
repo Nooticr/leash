@@ -775,6 +775,7 @@ leash run . --journal again.jsonl --quiet yes
 
 ```text
 -- failed: `call send`: HTTP 503 from POST http://127.0.0.1:9602/send: "the press is down"
+   at main.leash:12, in issue/printed
 ```
 
 ```text

@@ -170,12 +170,14 @@ pub(crate) fn step_of(last_call: &str) -> Result<(), String> {
 /// that asks for it: counted with it, and stopped with it.
 pub(crate) fn on_a_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, String> {
     let state = STATE.with(|s| s.borrow().clone());
-    let (out, steps) = std::thread::scope(|sc| {
+    let (out, steps, code) = std::thread::scope(|sc| {
         std::thread::Builder::new()
             .stack_size(SPILL_STACK)
             .spawn_scoped(sc, move || {
                 STATE.with(|s| *s.borrow_mut() = state);
-                (f(), STATE.with(|s| s.borrow().steps))
+                let out = f();
+                let steps = STATE.with(|s| s.borrow().steps);
+                (out, steps, crate::failure::given())
             })
             .map_err(|why| format!("no room to go deeper ({why})"))
             .map(|h| {
@@ -185,6 +187,7 @@ pub(crate) fn on_a_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Result<
     })?;
     // What the thread spent is what this evaluation has spent.
     STATE.with(|s| s.borrow_mut().steps = steps);
+    crate::failure::take_given(code);
     Ok(out)
 }
 

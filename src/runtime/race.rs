@@ -183,6 +183,8 @@ pub(super) struct Came {
 /// How a contest stands, as every worker sees it.
 #[derive(Default)]
 pub(super) struct Board {
+    /// Where the failure that ended it began.
+    pub began: Option<Box<super::began::Began>>,
     pub ready: VecDeque<usize>,
     /// Branches that have not begun, for what they come after has not ended.
     pub held: Vec<usize>,
@@ -584,9 +586,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.wound_up(c, &at, &begun)?;
             }
             if let (None, Some(f)) = (&won, &failed) {
-                return Err(Stop::Failed(
-                    f["data"]["reason"].as_str().unwrap_or("").to_string(),
-                ));
+                let why = f["data"]["reason"].as_str().unwrap_or("").to_string();
+                self.began_as(&why, &f["data"]["failure"]);
+                return Err(Stop::Failed(why));
             }
             let mut came = Came {
                 yields: vec![],
@@ -621,6 +623,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.takes_no_more(c, &at);
         }
         self.words.extend(board.words);
+        let began = board.began;
         // Branches have clocks of their own in a test, and what follows them
         // begins when the last of them has ended.
         let clocks = board.ended.values().map(|e| e.clock);
@@ -664,6 +667,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             Some(End::Failed(why)) => {
                 self.wound_up(c, &at, &others)?;
+                self.hands_up(began);
                 Err(Stop::Failed(why))
             }
             Some(End::Waiting) => Err(Stop::Waiting),
@@ -1453,9 +1457,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Err(Stop::Failed(why)) => {
                     let d = json!({"seq": c.seq, "def": c.def, "of": c.count(), "lane": lane,
-                        "reason": why, "left": {"at": at.steps.shown(), "but": []}});
+                        "reason": why, "failure": w.failed_with(&why),
+                        "left": {"at": at.steps.shown(), "but": []}});
                     w.emit(&at.own(), at.path, "race.failed", c.seq as u32, d);
                     b.end = Some(End::Failed(why));
+                    b.began = w.began.take();
                     over.over();
                 }
                 Err(Stop::Cancelled) => {

@@ -5616,6 +5616,18 @@ pub struct Fail {
     pub line: usize,
 }
 
+/// How the failure of a time limit begins, as the parser writes it.
+pub const NOT_WITHIN: &str = "it was not done within ";
+
+impl Fail {
+    /// The end of a `within` that ran out: the program wrote no `fail`.
+    pub fn of_a_limit(&self) -> bool {
+        matches!(&self.why, Why::Words(w, _, named)
+            if named.code.is_some()
+                && matches!(w.first(), Some(Part::Lit(l)) if l == NOT_WITHIN))
+    }
+}
+
 /// What a program calls a failure of its own: `code "out-of-stock"`, for who
 /// deals with it; `title "Out of stock"`, for who is shown it.
 #[derive(Debug, Clone, Default)]
@@ -7707,6 +7719,9 @@ pub const NARROWED: usize = 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
+    /// The files it was read from, by the numbers its lines carry, as they
+    /// stand from its folder.
+    pub places: Vec<String>,
     /// Where the file says something of itself that is no part of its plan
     /// (`crate::marks::left_out`).
     pub aside: Vec<(usize, String, usize)>,
@@ -7900,6 +7915,20 @@ impl Clone for Worked {
 }
 
 impl File {
+    /// Where a line of the program stands: `main.leash:12`.
+    pub fn place(&self, line: usize) -> String {
+        if line == 0 {
+            return String::new();
+        }
+        let file = self.places.get(line / crate::FILE_SPAN);
+        let file = file.or(self.places.first()).map(String::as_str);
+        format!(
+            "{}:{}",
+            file.unwrap_or("main.leash"),
+            line % crate::FILE_SPAN
+        )
+    }
+
     /// The directory the locks are read from.
     pub fn pin_root(&self) -> Option<&std::path::Path> {
         self.pins.as_deref().or(self.root.as_deref())

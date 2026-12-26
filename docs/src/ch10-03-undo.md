@@ -58,6 +58,7 @@ $ leash run . --as owner --view lines
 #14   1             main             notify.sent         -> owner: `main` failed: the card was refused for 500
 #15   1             main             run.failed          the card was refused for 500
 -- failed: the card was refused for 500
+   at main.leash:10, in main/fail
 ```
 
 Where an `undo` stands, nothing is played: it is written down (`undo.ready`), with the

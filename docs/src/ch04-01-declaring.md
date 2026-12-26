@@ -152,6 +152,7 @@ leash run desk --view lines lines=@order.json discount=5000
 #5    1             main             workflow.failed     ensure failed: sum >= discount: the discount is larger than the order
 #6    1             main             run.failed          ensure failed: sum >= discount: the discount is larger than the order
 -- failed: ensure failed: sum >= discount: the discount is larger than the order
+   at main.leash:6, in main/ensure
 ```
 
 The exit code says how a run ended: `0` done, `1` failed, `2` waiting for a

@@ -1180,7 +1180,9 @@ leash run . --quiet yes cents=90000
 A-17: refunded A-17
 
 -- failed: there is no order A-404
+   at main.leash:14, in main/fail
 -- failed: `call refund` was not made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+   at main.leash:15, in main/receipt
 ```
 
 When every value of a `call` is written out in the program, the compiler

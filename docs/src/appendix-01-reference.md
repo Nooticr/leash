@@ -366,7 +366,7 @@ Other words mean something in one place only (`to`, `note`, `notes`,
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
 eval, `worked_out` in a task's checks, and `failure`, `source`,
-`failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason` in an `on fail` message.
+`failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_path`, `failure_at`, `failure_reason` in an `on fail` message.
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
 
@@ -6509,7 +6509,7 @@ is refused.
 - Levels are read nearest first. A level with a section for the kind plays
   it; a level with only a plain `on fail` plays that, and stops there.
 - In the messages: `failure` (the kind), `source` (the tool set or provider),
-  `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason`.
+  `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_path`, `failure_at`, `failure_reason`.
 
 **Example.**
 

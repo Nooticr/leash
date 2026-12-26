@@ -7225,10 +7225,12 @@ goes on without it. `isolated as lost with failure` gives one for each item.
 | `kind: FailureKind` | the kind (§7), a choice of the nine words: `"transient"`, `"auth"`, … |
 | `reason: Text` | what it said |
 | `status: Int?` | the HTTP status, where a service answered with one |
-| `code: Text?` | the service's own word for it (`card_declined`), read from the JSON it answered: `error.code`, `code`, `errors[0].code`, `error` or `type`, the first that is a word; or the one a `fail … as … code` gave |
+| `code: Text?` | the service's own word for it (`card_declined`), read from the JSON it answered: `error.code`, `code`, `errors[0].code`, `error` or `type`, the first that is a word; or the one a `fail … as … code` gave; or [the engine's own](#the-engines-own-codes) for what it found itself, `timed_out` |
 | `title: Text?` | what such a failure is called, the same each time: the `title` of a problem document (RFC 9457), or the one a `fail … title` gave |
 | `tool: Text?` | the tool that failed, `shop.pay` |
-| `step: Text?` | the step it failed at, by the name it gives |
+| `step: Text?` | the step it failed at, by the name it gives; none for one that gives none |
+| `path: Text?` | where in the run it began: `main/pay[2]/charge`, as `leash trace` writes it. A step with no name is told by its word: `main/pay/ensure` |
+| `at: Text?` | where in the program: `main.leash:12`, from the program's folder |
 
 **A program says its own failures**: `fail "no stock of {sku}" as validation code
 "out_of_stock"`. The kind is one of §7 (`other` where none is said), the code a word of
@@ -7239,6 +7241,31 @@ The type is there once a program reads or makes one; a program with a type `Fail
 its own keeps that, and `work(…).failure` is then refused.
 
 A failure is as untrusted as the tool that said it: `reason` and `code` of an `untrusted` tool are marked.
+
+`path` and `at` are of the innermost step that broke, through every workflow, branch and `try` that handed the failure on;
+one that is read and failed with again keeps those it had. `leash run` and `leash status` write them under the reason.
+
+#### The engine's own codes
+
+A failure that no service and no `fail` gave a code has one of these where the engine itself found what was wrong, so that a
+program tells one from another without reading a reason. The kinds are as in §7: `timed_out` may be `transient` or `other`.
+
+| Code | What it says |
+|---|---|
+| `wrong_type` | a value is not of the type it has to be: an answer of a tool or a model, an input, a result, what `T.from_json(…)` was given |
+| `ensure_failed` | an `ensure` does not hold |
+| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list |
+| `timed_out` | a `within` ran out, or the `timeout` of a question, a `wait until` or a `hold`; or a service did not answer in time |
+| `went_quiet` | nothing came for as long as `quiet` allows |
+| `unreachable` | nobody listens at the address, its host is not found, or the service is left alone for now (`rest`) |
+| `connection_lost` | the connection broke before the whole answer was there |
+| `no_result` | a model gave no result in its turns |
+| `model_declined` | a model will not do it |
+| `rejected` | a person said no, to a question or to a call |
+| `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
+| `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
+
+A service that answered has the last word: an HTTP 504 has its `status`, and the code its body gives or none. What the engine cannot name has no code.
 
 ### An answer gone through while it is written: `as it comes`
 
@@ -8780,8 +8807,8 @@ The `notify` and `ask` of an `on fail`, plain or by
 kind, and the condition of a section, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 `crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
 empty for a model), `failure_status` (the HTTP status, empty if none), `failure_code` (the service's own word for
-it, `card_declined`, or the program's; empty if none; §6), `failure_title` (what such a failure is called; empty if none), `failure_step` (the step it
-failed at, by the name it gives) and `failure_reason` (what it said). A name the program has of its own is the
+it, `card_declined`, the program's, or the engine's; empty if none; §6), `failure_title` (what such a failure is called; empty if none), `failure_step` (the step it
+failed at, by the name it gives), `failure_path` and `failure_at` (where it began, in the run and in the program; §6) and `failure_reason` (what it said). A name the program has of its own is the
 program's. The kind is also on the journal's `task.attempt_failed`,
 `task.failed` and `tool.returned`, in `leash status` (`cost.failures` counts
 the refused attempts by kind), in the lines of `leash status`'s tree (`[auth]

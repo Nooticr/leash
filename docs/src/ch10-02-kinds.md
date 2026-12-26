@@ -448,7 +448,7 @@ the plain policy alone took three attempts.
 
 ## What a message can read
 
-The `notify` and `ask` of an `on fail`, plain or by kind, can name eight
+The `notify` and `ask` of an `on fail`, plain or by kind, can name ten
 values that describe the failure:
 
 | Name | Holds |
@@ -457,9 +457,11 @@ values that describe the failure:
 | `source` | the tool set (`crm`), or the provider of a model (`openai`) |
 | `failed_tool` | the tool, `crm.find`; empty for a model |
 | `failure_status` | the HTTP status, empty if there was none |
-| `failure_code` | the service's own word for it, `card_declined`, read from the JSON it answered; empty if there was none |
+| `failure_code` | the service's own word for it, `card_declined`, read from the JSON it answered, or [the engine's](#the-engines-own-codes), `timed_out`; empty if there was none |
 | `failure_title` | what the service calls such a failure, `Out of stock`; empty if it does not say |
-| `failure_step` | the name of the step that failed: that of its result, `held` |
+| `failure_step` | the name of the step that failed: that of its result, `held`; empty for one that gives none |
+| `failure_path` | where in the run it began, `main/order[1]/held` |
+| `failure_at` | where in the program, `main.leash:12` |
 | `failure_reason` | what the service said |
 
 The hooks at a workflow's end read less: `on error` has `failure` and `failure_reason`, `on cancel` has `failure_reason` (the
@@ -652,7 +654,7 @@ ok    the item is locked for a moment  (14 events)
 2 test(s), 0 failed
 ```
 
-The condition is an expression that gives a yes or a no. It reads the six
+The condition is an expression that gives a yes or a no. It reads the
 values of [the messages](#what-a-message-can-read), and what the program has
 there; it calls no tool. `failure_status` is text, since there may be none.
 
@@ -664,6 +666,91 @@ there; it calls no tool. `failure_status` is text, since there may be none.
 
 None of the first three sections says how it ends, so each leaves that to the
 plain one: the owner is told, and the run goes on without the item.
+
+### The engine's own codes
+
+Not every failure comes from a service. An `ensure` does not hold, a person says no, an hour is over. The engine found these itself,
+and gives each a code of its own:
+
+| Code | What it says |
+|---|---|
+| `wrong_type` | a value is not of the type it has to be: an answer, an input, a result, what `T.from_json(…)` was given |
+| `ensure_failed` | an `ensure` does not hold |
+| `expression` | something cannot be worked out: a division by zero, an `.at(n)` outside its list |
+| `timed_out` | a `within`, the `timeout` of a question, a `wait until` or a `hold` ran out, or a service did not answer in time |
+| `went_quiet` | nothing came for as long as `quiet` allows |
+| `unreachable` | nobody listens at the address, its host is not found, or the service is left alone for now ([`rest`](#a-service-that-is-down-rest)) |
+| `connection_lost` | the connection broke before the whole answer was there |
+| `no_result` | a model gave no result in its turns |
+| `model_declined` | a model will not do it |
+| `rejected` | a person said no, to a question or to a call |
+| `not_allowed` | a gate, the policy, a breaker or a tool's own `require` did not let the call out |
+| `limit_reached` | a limit of the policy, a budget, or the rounds of a `repeat` |
+
+A service that answered keeps its own word, and so does a `fail … code "…"` of the program: `failure_code` is the engine's only
+where neither gave one.
+
+Here a claim is approved by a manager. No answer within a day is not the same as a no:
+
+*Listing 10-26b: a no, and no answer (main.leash)*
+
+```leash
+use roles { owner, manager }
+
+workflow decide(claim: Text, cents: Int) -> Text {
+  ensure cents > 0 else "a claim of nothing"
+  ask manager -> ok: Bool {
+    label: "Pay this claim?"
+    show: claim
+    timeout 1d then abort
+  }
+  return "paid"
+}
+
+main(claim: Text = "C-7", cents: Int = 4200) -> Text {
+  got = try { run decide(claim, cents) -> done  yield done } on fail { skip }
+  let why = work(got).failure
+  if why == none { return got ?? "" }
+  match why.code ?? "" {
+    "timed_out" => {
+      notify owner "{claim}: no answer in a day. It broke at {why.at ?? "?"}, in {why.path ?? "?"}"
+      return "asked again tomorrow"
+    }
+    "rejected" => { return "refused" }
+    _ => { return "not looked at: {why.reason}" }
+  }
+}
+
+test "nobody answers" {
+  run main() as owner
+  later 1d
+  expect result == "asked again tomorrow"
+  expect notified owner "C-7: no answer in a day. It broke at main.leash:5, in main/decide[0]/ok"
+}
+
+test "the manager says no" {
+  run main() as owner
+  answer ok with reject as manager
+  expect result == "refused"
+}
+
+test "nothing to pay" {
+  run main(cents: 0) as owner
+  expect result == "not looked at: ensure failed: cents > 0: a claim of nothing"
+}
+```
+
+`path` and `at` are those of the step that broke, however many workflows and `try`s handed the failure on. A person reads the same
+under the reason of a run that failed:
+
+```bash
+leash run . --workflow decide --as owner claim=C-7 cents=0 --quiet yes
+```
+
+```text
+-- failed: ensure failed: cents > 0: a claim of nothing
+   at main.leash:4, in decide/ensure
+```
 
 ## A step that takes too long, and one that has stopped
 

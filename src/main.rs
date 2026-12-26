@@ -5707,6 +5707,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             }
             Outcome::Failed(m) => {
                 println!("-- failed: {m}");
+                if let Some(at) = &run.broke {
+                    println!("   at {at}");
+                }
                 handlers.into_iter().for_each(aside);
                 Ok(1)
             }
@@ -5955,6 +5958,9 @@ fn told_in_tree(
         }
         Outcome::Failed(m) => {
             println!("\x1b[31m✗ {m}{OFF}");
+            if let Some(at) = &run.broke {
+                println!("  {DIM}at {at}{OFF}");
+            }
             handlers();
             println!();
             kept("kept");
@@ -7159,6 +7165,9 @@ fn cmd_status(
         println!("no longer paused: it goes on when it is next played");
     } else if let Some(why) = s["reason"].as_str() {
         println!("why: {why}");
+        if let Some(at) = leash::failure::place(&s["failure"]) {
+            println!("where: {at}");
+        }
     }
     if s["cancelling"] == true {
         println!("told to stop: whoever plays it stops before its next step");

@@ -175,6 +175,7 @@ With the agent switched to `provider: http` and a script that plays it:
 #19   1             main             workflow.failed     main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
 #20   1             main             run.failed          main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
 -- failed: main/reply: ensure failed: reply.words >= 8 (reply.words is 1): two sentences, not a word
+   at main.leash:4, in main/reply
 ```
 
 Look at the reason: `reply.words >= 8 (reply.words is 1): two sentences, not

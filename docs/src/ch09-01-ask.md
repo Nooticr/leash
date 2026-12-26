@@ -287,6 +287,7 @@ recorded: owner answered `reject` to 1.2. Run again with the same journal to con
 #9    1             main             workflow.failed     main/ok: rejected by owner
 #10   1             main             run.failed          main/ok: rejected by owner
 -- failed: main/ok: rejected by owner
+   at main.leash:14, in main/ok
 ```
 
 A question whose answer is a choice type (`ask owner -> kind: Kind { ... }`)

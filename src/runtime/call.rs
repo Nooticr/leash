@@ -74,7 +74,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // Nothing would mend it: written down all the same.
                         // A run woken for another reason must not find that
                         // what was refused then is let through now.
-                        Err(Stop::Failed(why)) => json!({"reason": why, "ends": true}),
+                        Err(Stop::Failed(why)) => {
+                            let mut d = json!({"reason": why, "ends": true});
+                            if let Some(code) = failure::code_given(&why) {
+                                d["code"] = json!(code);
+                            }
+                            d
+                        }
                         Err(stop) => return Err(stop),
                     };
                     d["attempt"] = json!(n + 1);
@@ -90,6 +96,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let why = f["reason"].as_str().unwrap_or("").to_string();
                 return Err(Stop::Failed(why));
             }
+            // What its `on fail` reads of where it is.
+            let mut f = f;
+            f["step"] = json!(Some(&c.out_name).filter(|n| !n.is_empty()));
+            f["path"] = json!(p);
+            f["at"] = json!(self.file.place(c.line));
             let kind = f["kind"].as_str().and_then(FailKind::parse);
             let kind = kind.unwrap_or(FailKind::Other);
             let (sect, of) = match self.in_charge(&levels, &f)? {
@@ -186,10 +197,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (Err(why), false) = (self.time_left(), out) {
             self.emit(a, p, "budget.exceeded", n, json!({"reason": why}));
             self.note_deciders(a, p, "Budget spent: the workflow stops here");
-            return Err(Stop::Failed(format!(
-                "`call {}` was not made: {why}",
-                c.tool
-            )));
+            let why = format!("`call {}` was not made: {why}", c.tool);
+            return Err(Stop::Failed(failure::coded(failure::LIMIT_REACHED, why)));
         }
         let full = self
             .file
@@ -217,10 +226,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // takes (a text that is not one of a type's choices).
         if let Some(contract) = self.file.contract(&full) {
             if let Err(why) = expr::conform_args(&args, contract, self.file) {
-                return Err(Stop::Failed(format!(
-                    "`call {}` was not made: {why}",
-                    c.tool
-                )));
+                let code = match failure::code_given(&why) {
+                    Some(own) => own,
+                    None => failure::NOT_ALLOWED,
+                };
+                let why = format!("`call {}` was not made: {why}", c.tool);
+                return Err(Stop::Failed(failure::coded(code, why)));
             }
         }
         // In a test, an answer that takes a while is there once so much time
@@ -359,7 +370,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 n,
                 json!({"tool": full, "require": src, "args": args}),
             );
-            return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
+            return Err(Stop::Failed(not_let(format!(
+                "`{full}` blocked by gate: {src}"
+            ))));
         }
         // Not connected a moment ago: not asked again yet.
         // (One whose service is left alone, no try of it calls.)
@@ -378,7 +391,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if let Some(why) = self.not_to_send(&full, &args, None) {
             self.emit(a, p, "tool.denied", n, json!({"tool": full, "why": why}));
-            return Err(Stop::Failed(format!("`call {}`: {why}", c.tool)));
+            return Err(Stop::Failed(not_let(format!("`call {}`: {why}", c.tool))));
         }
         // Where the call goes, and what it is given: the policy's
         // word, before anyone is asked to approve it.
@@ -398,12 +411,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if r.reason == "egress" && crate::web::by_address(self.file, &full) {
                     return Ok(Err(no_way(&full, &r.why)));
                 }
-                return Err(Stop::Failed(format!(
+                return Err(Stop::Failed(not_let(format!(
                     "`call {}` blocked by {}: {}",
                     c.tool,
                     r.by(),
                     r.why
-                )));
+                ))));
             }
         };
         let key = moment.clone();
@@ -415,7 +428,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 n,
                 json!({"tool": full, "require": why, "args": args, "key": key}),
             );
-            return Err(Stop::Failed(format!("`{full}` blocked: {why}")));
+            return Err(Stop::Failed(not_let(format!("`{full}` blocked: {why}"))));
         }
         let needs = crate::policy_scope::needs(self.file, None, &full);
         let asked: Option<String> = needs
@@ -432,12 +445,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Checked at compile time: a `call` step needs
                 // its answer, so its approval is not skipped.
                 Ok(Some(why)) => {
-                    return Err(Stop::Failed(format!(
+                    return Err(Stop::Failed(late(format!(
                         "`call {}`: nobody answered in time ({why})",
                         c.tool
-                    )))
+                    ))))
                 }
-                Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
+                Err(Held::Shut(m)) => return Err(Stop::Failed(not_let(m))),
                 // The program's own step is answered by no agent: a no is
                 // its failure, which its `on fail` may speak of.
                 Err(Held::Refused(m)) | Err(Held::Told(m, _)) => {
@@ -461,12 +474,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Ok(None) => {}
             // Checked at compile time, as for `approve`.
             Ok(Some(why)) => {
-                return Err(Stop::Failed(format!(
+                return Err(Stop::Failed(late(format!(
                     "`call {}`: nobody answered in time ({why})",
                     c.tool
-                )))
+                ))))
             }
-            Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
+            Err(Held::Shut(m)) => return Err(Stop::Failed(not_let(m))),
             Err(Held::Refused(m)) | Err(Held::Told(m, _)) => {
                 return Err(Stop::Failed(refused_step(&c.tool, &m)))
             }
@@ -635,11 +648,21 @@ pub(super) const NO_WAY: &str = "blocked by egress: ";
 /// or that a person refused it, and why.
 fn refused_step(tool: &str, m: &str) -> String {
     if m.starts_with("nobody answered") {
-        return format!("`call {tool}`: nobody answered in time");
+        return late(format!("`call {tool}`: nobody answered in time"));
     }
     let why = m.split_once(": ").map(|(_, w)| w);
-    format!(
-        "`call {tool}`: a person refused it{}",
-        super::scope::said(why)
+    let why = super::scope::said(why);
+    failure::coded(
+        failure::REJECTED,
+        format!("`call {tool}`: a person refused it{why}"),
     )
+}
+
+/// A call that the program's own policy does not let out.
+fn not_let(why: String) -> String {
+    failure::coded(failure::NOT_ALLOWED, why)
+}
+
+fn late(why: String) -> String {
+    failure::coded(failure::TIMED_OUT, why)
 }

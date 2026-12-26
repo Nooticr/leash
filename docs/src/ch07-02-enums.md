@@ -116,6 +116,7 @@ leash run . --quiet yes category=refund
 BUG: 8h
 
 -- failed: `kind` is not Kind: expected a Kind, one of "billing", "bug", "question", got refund
+   at main.leash:6, in main/kind
 ```
 
 ### A model hands in a choice

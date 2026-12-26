@@ -306,37 +306,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let r = e["data"][k].as_str().filter(|r| !r.is_empty());
             r.is_some_and(|r| why.ends_with(r))
         };
-        let step = |e: &Value| {
+        let step = |d: &mut Value, e: &Value| {
             let last = e["path"].as_str().unwrap_or("").rsplit('/').next();
             let last = last.unwrap_or("").split('[').next().unwrap_or("");
-            json!(last)
+            d["step"] = json!(last);
+            d["path"] = e["path"].clone();
         };
+        // Several may have said the same (the items of a loop, side by
+        // side): the one it is about is the one where this failure began.
+        let began = self.beginning(why);
+        let there = began.map(|b| b.path.as_str());
+        let of = |j: &crate::journal::Journal, kind: &str, k: &str| {
+            let mut all = j.of_kind(kind).rev().filter(|e| ends(e, k));
+            let last = all.next()?;
+            let its = |e: &&Value| {
+                let at = e["path"].as_str().unwrap_or("");
+                there.is_none_or(|p| p == at || p.starts_with(at) && kind == "fail.given")
+            };
+            if its(&last) {
+                return Some(last.clone());
+            }
+            Some(all.take(200).find(its).unwrap_or(last).clone())
+        };
+        let mut given = false;
         let mut f = self.journal.with(|j| {
             // The words of the program itself, and what it says they are.
-            let given = j.of_kind("fail.given").rev().find(|e| ends(e, "reason"));
-            if let Some(e) = given.filter(|e| e["data"]["kind"].is_string()) {
-                return Some(e["data"].clone());
+            if let Some(e) = of(j, "fail.given", "reason") {
+                given = true;
+                if e["data"]["kind"].is_string() {
+                    return Some(e["data"].clone());
+                }
             }
-            let task = j.of_kind("task.failed").rev().find(|e| ends(e, "reason"));
-            if let Some(e) = task {
+            if let Some(e) = &of(j, "task.failed", "reason") {
                 let at = e["addr"].as_str().unwrap_or("");
                 let last = j.at(at).rev().find(|e| e["kind"] == "task.attempt_failed");
                 let mut d = last.map_or(json!({}), |l| l["data"].clone());
-                d["step"] = step(e);
+                step(&mut d, e);
                 if e["data"]["kind"].is_string() {
                     d["kind"] = e["data"]["kind"].clone();
                 }
                 return Some(d);
             }
-            if let Some(e) = j.of_kind("call.failed").rev().find(|e| ends(e, "reason")) {
+            if let Some(e) = &of(j, "call.failed", "reason") {
                 let mut d = e["data"].clone();
-                d["step"] = step(e);
+                step(&mut d, e);
                 return Some(d);
             }
             let refused = |e: &&Value| e["data"]["ok"] == false && ends(e, "result");
             let tool = j.of_kind("tool.returned").rev().find(refused)?;
             let mut d = tool["data"].clone();
-            d["step"] = step(tool);
+            step(&mut d, tool);
             Some(d)
         });
         let was = f.take().unwrap_or(Value::Null);
@@ -345,7 +364,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         out.insert("kind".into(), json!(kind.unwrap_or(FailKind::Other).name()));
         out.insert("reason".into(), json!(why));
         for k in [
-            "tool", "source", "status", "code", "title", "step", "wait_ms",
+            "tool", "source", "status", "code", "title", "step", "path", "at", "wait_ms",
         ] {
             if !was[k].is_null() {
                 out.insert(k.into(), was[k].clone());
@@ -361,6 +380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 out.insert(k.into(), said);
             }
         }
+        super::began::told(began, given, &mut out);
         Value::Object(out)
     }
 }

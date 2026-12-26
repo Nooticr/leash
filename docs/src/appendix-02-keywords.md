@@ -324,7 +324,7 @@ the places listed.
 | `result` | what the run handed back | in a test's `expect`, an eval |
 | `case` | the case being played | in an eval |
 | `worked_out` | what a task's tools answered | in a task's checks |
-| `failure`, `source`, `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
+| `failure`, `source`, `failed_tool`, `failure_status`, `failure_code`, `failure_title`, `failure_step`, `failure_path`, `failure_at`, `failure_reason` | what failed, where, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
 | `tenant` | the profile of the client business the run is for | in a program that declares tenants |
 | `received` | the signals that began the run: `id`, `at`, `by`, `priority` | in a workflow that listens for a signal ([Waiting](ch11-02-waiting.md)) |
 
