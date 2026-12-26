@@ -9,7 +9,7 @@
 //! changes from one run to the next: no date, no absolute path, everything
 //! sorted.
 
-use crate::ast::{Repeats, Type, EVERY};
+use crate::ast::{Type, EVERY};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -522,18 +522,13 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             let mut notes = vec![];
             if !t.method.is_empty() {
                 let whole = t.whole.as_ref().map(|b| format!(" body {b}"));
-                let form = match t.form {
-                    Some(Repeats::Name) => " as form",
-                    Some(Repeats::Brackets) => " as form[]",
-                    None if t.parts => " as parts",
-                    None if t.json => " as json",
-                    None => "",
-                };
+                let form = t.body_as().map(|how| format!(" {how}"));
                 notes.push(format!(
-                    "{} {}{}{form}",
+                    "{} {}{}{}",
                     t.verb(),
                     t.path,
-                    whole.unwrap_or_default()
+                    whole.unwrap_or_default(),
+                    form.unwrap_or_default()
                 ));
             }
             notes.push(if acts { "acts" } else { "reads" }.to_string());

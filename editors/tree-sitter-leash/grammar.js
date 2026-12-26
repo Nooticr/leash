@@ -274,8 +274,9 @@ module.exports = grammar({
         field('name', choice($.identifier, alias(choice(...SOFT_KEYWORDS), $.identifier))),
         optional(seq(':', field('type', $._type))),
         repeat(field('mark', $._mark)),
-        // `size: Int as "page[size]" = 20`, `etag: Text as header "If-Match"`
-        optional(seq('as', optional(choice('query', 'header')), field('sent', $.string))),
+        // `size: Int as "page[size]" = 20`, `etag: Text as header "If-Match"`,
+        // `lang: Text as cookie "lang"`
+        optional(seq('as', optional(choice('query', 'header', 'cookie')), field('sent', $.string))),
         optional(seq('=', field('default', $._expression))),
       ),
     ),

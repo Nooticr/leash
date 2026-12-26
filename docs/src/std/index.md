@@ -196,6 +196,31 @@ test "to_json quotes a text" {
 }
 ```
 
+### `to_xml(self, root: Text) -> Text`
+
+The value written as XML, inside an element called `root`: each field of a record, and each key of a
+map, as an element of its name, a list as its element once for each item, `none` left out. A key that begins with `@` is an
+attribute, and `#text` the words of the element itself. A name that XML cannot have stops the run, and so does a list with no field around it.
+
+```leash
+type Line { sku: Text, qty: Int }
+type Order { id: Text, line: List<Line>, note: Text? }
+
+main(id: Text) -> Text {
+  return Order { id: id, line: [Line { sku: "a & b", qty: 2 }], note: none }.to_xml("order")
+}
+
+test "to_xml writes the fields as elements" {
+  run main(id: "A-7")
+  expect result == "<order><id>A-7</id><line><sku>a &amp; b</sku><qty>2</qty></line></order>"
+  expect Map { "@id": "7", "#text": "open" }.to_xml("state") == "<state id=\"7\">open</state>"
+  expect Order.from_xml(result).line.at(1)?.qty == 2
+}
+```
+
+A tool of a service [sends its inputs so](../ch08-01-declaring.md#a-service-that-speaks-xml-as-xml) by itself.
+[`Type.from_xml(text)`](functions.md#typefrom_xmltext-text---type) reads one.
+
 ### `vouch(self, why: Text) -> T`
 
 The value itself, with the program's word, in `why`, that it is safe where

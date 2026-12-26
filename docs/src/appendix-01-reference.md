@@ -874,6 +874,7 @@ main {
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
 | `Type.from_json(text)`, `List<Type>.from_json(text)` | `Type`, or a list of them: a JSON text held to the type |
+| `Type.from_xml(text)`, `List<Type>.from_xml(text)` | `Type`, or a list of them: an XML document read by the names of the type's fields |
 | `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
 | `work(task)` | `TaskWork`: what the agent of a task did: see [work](#work) |
 | `today`, `started` | the day (`YYYY-MM-DD`, in the program's [zone](#zone)) and the moment (UTC) the run began |
@@ -2510,12 +2511,12 @@ api <name> {
    | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
              client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
-  [header: "<header name>" | query: "<name>"]
+  [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
   [tries: <N>]
-  tool <name>(<input>: <type> [as [query | header] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json] "<description>"
+  tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] "<description>"
   tool <name> {
     <get|post|put|patch|delete|head|options> "<path>"
     describe: "<description>"
@@ -2531,11 +2532,12 @@ the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path)
 `get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`). `body payload` sends that
 one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
-its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`. An input goes under its own name, or the
-one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as header "If-Match"` in a header, whatever the method; of a `Map<Text, Text>`, `as query` and
+its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`; `as xml "order"` as the elements of one
+([A service that speaks XML](ch08-01-declaring.md#a-service-that-speaks-xml-as-xml)), and `as "text/csv"` announces a body as that. An input goes under its own name, or the
+one `as "page[size]"` says; `as query "dry_run"` puts it in the query and `as header "If-Match"` in a header, `as cookie "lang"` in a cookie, whatever the method; of a `Map<Text, Text>`, `as query` and
 `as headers` do so with each entry, under its key. A list in a query
 is its name once for each value. The key
-is sent as `Authorization: Bearer …`, in the header `header:` names, or in the address under the name `query:` gives (`...?api_key=…`,
+is sent as `Authorization: Bearer …`, in the header `header:` names, in the cookie `cookie:` names, or in the address under the name `query:` gives (`...?api_key=…`,
 shown nowhere). A `///` beside an input says what it is for, to the agent. A path that is empty or begins with `?` is the `url` itself. `headers` are said in every
 request beside it. With `basic` a name and a password are sent with every request, with `digest` they are proved and not sent. With `oauth`,
 the engine signs in for a token and sends that ([the ways of signing in](ch08-01-declaring.md#a-service-that-wants-more-than-a-key)). A sign-in that several
@@ -8532,6 +8534,7 @@ expose "<path>" as <role> {
   [describe: "<what it does>"]
   key: <VARIABLE> | open: yes | signed_in: <"<issuer>" | VARIABLE> for <"<audience>" | VARIABLE> [tenant "<claim>"]
   [claims: { <input>: "<claim>", ... }]
+  [introspect: { client: <"<name>" | VARIABLE>  secret: <VARIABLE>  [at: <"<address>" | VARIABLE>]  [keep: <duration, 0s to 10m>] }]
   [limit: <N> per <second | minute | hour | day>]
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 1s to 10m>]
@@ -8549,7 +8552,7 @@ expose "<path>" as <role> {
 allowed to run the workflow) and who may call: `key:` names the variable that
 holds the token callers present, `open: yes` lets anyone in, or `signed_in:` takes the token of
 a person who signed in at that issuer, and is for this program; `claims:` then reads inputs from it, which
-are not the caller's to give, and each person's runs are theirs alone
+are not the caller's to give, and each person's runs are theirs alone; `introspect:` has the place asked whether the token is still good
 ([Callers who signed in](ch15-02-serving.md#callers-who-signed-in-signed_in)). There is no
 default. `wait:` is the longest a call may be held until its run is done, and holds only one that asks for it, with `?wait=20` in its address
 or `Prefer: wait=20`. A caller can begin a run, follow it, answer what it asks
@@ -8605,6 +8608,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
 route <get | post | put | patch | delete> "<path, with {inputs}>" as <role> {
   key: <VARIABLE> | open: yes | signed_in: <"<issuer>" | VARIABLE> for <"<audience>" | VARIABLE> [tenant "<claim>"]
   [claims: { <input>: "<claim>", ... }]
+  [introspect: { client: <"<name>" | VARIABLE>  secret: <VARIABLE>  [at: <"<address>" | VARIABLE>]  [keep: <duration, 0s to 10m>] }]
   [limit: <N> per <second | minute | hour | day>]
   [origins: ["<scheme://host>", ...] | any]
   [wait: <duration, 0s to 10m>]

@@ -173,16 +173,27 @@ impl Head {
 /// The body of an answer as the value it is: JSON where it is that, else a
 /// text. A tool that answers a `Text` is given the words as they came, and
 /// not JSON read and written anew; one text sent as JSON is that text.
-fn value_of(text: String, kind: &str, output: Option<&Type>) -> Value {
+fn value_of(text: String, kind: &str, tool: &ApiTool, f: &File) -> Result<Value, String> {
+    let output = tool.output.as_ref();
     if output.map(Type::solid) != Some(&Type::Text) {
-        return serde_json::from_str(&text).unwrap_or(Value::String(text));
+        return Ok(match (serde_json::from_str(&text), output) {
+            (Ok(v), _) => v,
+            // XML, for a tool that says what of it is wanted.
+            (Err(_), Some(ty))
+                if crate::xml::values::is_its_type(kind) && !text.trim().is_empty() =>
+            {
+                crate::xml::values::of_type(&text, ty, f)
+                    .map_err(|why| format!("`{}` answered XML: {why}", tool.name))?
+            }
+            _ => Value::String(text),
+        });
     }
-    match serde_json::from_str(&text) {
+    Ok(match serde_json::from_str(&text) {
         Ok(Value::String(only)) if kind.contains("json") => Value::String(only),
         // "There is none", of a tool that may give nothing.
         Ok(Value::Null) if matches!(output, Some(Type::Optional(_))) => Value::Null,
         _ => Value::String(text),
-    }
+    })
 }
 
 impl Reply {
@@ -639,6 +650,7 @@ impl LiveHost {
         let mut lined = vec![];
         let mut asked = vec![];
         let mut maps = vec![];
+        let mut cookies: Vec<(String, String)> = vec![];
         let mut inputs = tool.inputs.clone();
         if !tool.sent_as.is_empty() {
             for (k, v) in std::mem::take(&mut left) {
@@ -654,7 +666,19 @@ impl LiveHost {
                     Some((Place::Query, name)) => {
                         asked.extend(in_an_address(name, &v, ty_of(&k)));
                     }
-                    Some((Place::Header | Place::Headers | Place::Queries, _)) if v.is_null() => {}
+                    Some((Place::Header | Place::Headers | Place::Queries | Place::Cookie, _))
+                        if v.is_null() => {}
+                    Some((Place::Cookie, name)) => {
+                        let text = crate::expr::text(&v);
+                        if !crate::endpoint::cookie_value(&text) {
+                            return Err(format!(
+                                "`{}`: `{k}` goes in the cookie \"{name}\", which holds plain letters, digits and signs, and no space, quote, comma, semicolon or backslash: {}",
+                                tool.name,
+                                crate::expr::short(&v, 80)
+                            ));
+                        }
+                        cookies.push((name.to_string(), text));
+                    }
                     Some((Place::Header, name)) => {
                         lined.push((name.to_string(), in_a_header(tool, &k, name, &v)?));
                     }
@@ -673,7 +697,8 @@ impl LiveHost {
                 if place == Place::Queries {
                     let said = ep.query.as_deref() == Some(&name)
                         || tool.inputs.iter().any(|(n, _)| {
-                            its(n) == name && !matches!(tool.sent(n), Some((Place::Header, _)))
+                            its(n) == name
+                                && !matches!(tool.sent(n), Some((Place::Header | Place::Cookie, _)))
                         });
                     if said || name.trim().is_empty() {
                         return Err(format!(
@@ -782,22 +807,33 @@ impl LiveHost {
             }
             _ => None,
         };
+        let media = tool.media.clone();
         let (body, kind): (Option<Vec<u8>>, String) = match (alone, &whole) {
             _ if in_parts.is_some() => {
                 let (kind, body) = in_parts.unwrap_or_default();
                 (Some(body), kind)
             }
             _ if tool.form.is_some() => form(tool.form.unwrap_or(Repeats::Name))?,
-            (Some(f), _) => (Some(f.bytes), f.mime),
+            (Some(f), _) => (Some(f.bytes), media.unwrap_or(f.mime)),
             (None, Some(Value::String(text))) if as_text => (
                 Some(text.clone().into_bytes()),
-                "text/plain; charset=utf-8".into(),
+                media.unwrap_or("text/plain; charset=utf-8".into()),
             ),
-            (None, Some(v)) => (Some(v.to_string().into_bytes()), "application/json".into()),
+            (_, said) if tool.xml.is_some() => {
+                let root = tool.xml.as_deref().unwrap_or("");
+                let all = Value::Object(left.clone());
+                let text = crate::xml::values::document(root, said.as_ref().unwrap_or(&all))
+                    .map_err(|why| format!("`{}` sends XML: {why}", tool.name))?;
+                (Some(text.into_bytes()), "application/xml".into())
+            }
+            (None, Some(v)) => (
+                Some(v.to_string().into_bytes()),
+                media.unwrap_or("application/json".into()),
+            ),
             (None, None) if in_query => (None, String::new()),
             (None, None) => (
                 Some(Value::Object(left.clone()).to_string().into_bytes()),
-                "application/json".into(),
+                media.unwrap_or("application/json".into()),
             ),
         };
         let body: Option<std::sync::Arc<[u8]>> = body.map(Into::into);
@@ -807,7 +843,9 @@ impl LiveHost {
         let named: Vec<_> = (ep.headers.iter())
             .map(|h| (h.name.as_str(), String::new()))
             .collect();
-        crate::net::guard(&url, key_set.is_some() || crate::net::carries_a_key(&named))?;
+        // A cookie is most often what says who asks.
+        let keyed = key_set.is_some() || !cookies.is_empty();
+        crate::net::guard(&url, keyed || crate::net::carries_a_key(&named))?;
         let shown = crate::net::hide(&url);
         let watch = watched();
         // One that may be given up is given up at the other end too.
@@ -827,6 +865,9 @@ impl LiveHost {
             (Some(rules), _) => crate::web::agent_for(rules, &url, call_limit(ep), wire.as_ref())?,
         };
         let mut hops = 0;
+        // Who is sent XML answers in it.
+        let mut xml_too = tool.xml.is_some()
+            || (tool.media.as_deref()).is_some_and(crate::xml::values::is_its_type);
         // A busy service is asked again so often, one that broke off half as
         // often: it may have done what it was asked.
         let most = ep.tries.unwrap_or(6);
@@ -857,13 +898,32 @@ impl LiveHost {
                     Some(Type::Text) => given.is_some(),
                     _ => false,
                 };
-                req = req.set("accept", if any { "*/*" } else { "application/json" });
+                req = req.set(
+                    "accept",
+                    match (any, xml_too) {
+                        (true, _) => "*/*",
+                        (_, true) => "application/xml, text/xml;q=0.9, application/json;q=0.8",
+                        _ => "application/json",
+                    },
+                );
             }
+            let mut jar = cookies.clone();
             if let Some(k) = key_set.as_ref().filter(|_| keyed.is_none()) {
-                req = match &ep.header {
-                    Some(h) => req.set(h, k),
-                    None => req.set("authorization", &carried(ep, k)),
+                req = match (&ep.header, &ep.cookie) {
+                    (Some(h), _) => req.set(h, k),
+                    (None, Some(c)) if crate::endpoint::cookie_value(k) => {
+                        jar.push((c.clone(), k.clone()));
+                        req
+                    }
+                    (None, Some(c)) => {
+                        return Err(format!("the key of `{}` cannot be a cookie (\"{c}\"): it holds a space, a quote, a comma, a semicolon or a backslash", ep.name))
+                    }
+                    (None, None) => req.set("authorization", &carried(ep, k)),
                 };
+            }
+            if !jar.is_empty() {
+                let said: Vec<String> = jar.iter().map(|(n, v)| format!("{n}={v}")).collect();
+                req = req.set("cookie", &said.join("; "));
             }
             // A name and a password that are hashed, with this very request.
             if let Some(h) = self.digested(ep, &method, to, body.as_deref())? {
@@ -916,11 +976,17 @@ impl LiveHost {
                             let text = r.into_string().unwrap_or_default();
                             if crate::failure::done(Some(code), &text, &tool.fails) {
                                 let text = crate::redact::text(&text);
-                                return Ok(value_of(text, &kind, tool.output.as_ref()));
+                                return value_of(text, &kind, tool, &self.file);
                             }
                             return Err(why);
                         };
+                        let host = |u: &str| url::Url::parse(u).ok().map(|u| u.origin());
+                        let from = host(&url);
                         url = crate::web::next(held, &url, to)?;
+                        // A cookie is of the place it was given for.
+                        if host(&url) != from {
+                            cookies.clear();
+                        }
                         if let Some(why) = crate::hosts::refusal(ep, &url) {
                             return Err(format!("egress: {why}"));
                         }
@@ -974,7 +1040,7 @@ impl LiveHost {
                         }
                     };
                     let text = text.map_err(|e| format!("{shown}: {e}"))?;
-                    return Ok(value_of(text, &ctype, tool.output.as_ref()));
+                    return value_of(text, &ctype, tool, &self.file);
                 }
                 // Busy or briefly down: asked again, under the same key.
                 Err(ureq::Error::Status(code, r))
@@ -1004,6 +1070,15 @@ impl LiveHost {
                 {
                     renewed = true;
                     key_set = self.key_for(ep)?;
+                }
+                // It has no JSON to give. What only reads is asked again for
+                // XML: another may have done what it was asked first.
+                Err(ureq::Error::Status(406, _))
+                    if !xml_too
+                        && tool.only_asks()
+                        && !crate::endpoint::gives_reply(tool.output.as_ref()) =>
+                {
+                    xml_too = true;
                 }
                 // The service gives a number to answer with, or another in
                 // place of one it has had enough of.
@@ -1066,7 +1141,7 @@ impl LiveHost {
                         }
                         let text = crate::redact::text(&text);
                         let kind = head.kind.as_str().unwrap_or("");
-                        return Ok(value_of(text, kind, tool.output.as_ref()));
+                        return value_of(text, kind, tool, &self.file);
                     }
                     let short = cut(&text);
                     // Services echo the key they were given, and the address

@@ -111,6 +111,7 @@ enum Goes {
     Path,
     Query,
     Header,
+    Cookie,
     /// A field of the body.
     Field,
     /// The whole of it.
@@ -123,6 +124,7 @@ impl Goes {
             Goes::Path => "in its path",
             Goes::Query => "in its query",
             Goes::Header => "as a header",
+            Goes::Cookie => "as a cookie",
             Goes::Field => "in its body",
             Goes::Body => "as its body",
         }
@@ -135,6 +137,7 @@ fn goes(t: &ApiTool, name: &str) -> Goes {
         _ if in_path.iter().any(|(n, _)| *n == name) => Goes::Path,
         Some((Place::Header | Place::Headers, _)) => Goes::Header,
         Some((Place::Query | Place::Queries, _)) => Goes::Query,
+        Some((Place::Cookie, _)) => Goes::Cookie,
         _ if t.whole.as_deref() == Some(name) => Goes::Body,
         _ if t.whole.is_some() || t.bodiless() => Goes::Query,
         _ => Goes::Field,
@@ -193,6 +196,7 @@ impl Read {
                 Place::Own => true,
                 Place::Query => goes(its, m) == Goes::Query,
                 Place::Header => goes(its, m) == Goes::Header,
+                Place::Cookie => goes(its, m) == Goes::Cookie,
                 // More than the document says.
                 Place::Queries | Place::Headers => false,
             };
@@ -300,6 +304,8 @@ impl Read {
         t.form = its.form;
         t.parts = its.parts;
         t.json = its.json;
+        t.xml = its.xml.clone();
+        t.media = its.media.clone();
         t.sent_as = (op.pairs.iter())
             .filter_map(|(n, m)| {
                 let name = called(its, m);
@@ -307,6 +313,7 @@ impl Read {
                 let place = match goes(its, m) {
                     Goes::Path => return None,
                     Goes::Header => Place::Header,
+                    Goes::Cookie => Place::Cookie,
                     Goes::Query if whole.is_none() && !its.bodiless() => Place::Query,
                     _ => own?,
                 };

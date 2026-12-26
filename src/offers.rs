@@ -1375,6 +1375,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "tool",
                     "header",
                     "query",
+                    "cookie",
                     "headers",
                     "timeout",
                     "quiet",

@@ -234,7 +234,7 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
     for (name, ty) in &t.inputs {
         match t.sent(name) {
             Some((Place::Header, _)) => continue,
-            Some((Place::Query | Place::Queries | Place::Headers, _)) => {
+            Some((Place::Query | Place::Queries | Place::Headers | Place::Cookie, _)) => {
                 out.push(format!(
                     "`{name}`: a call of an agent has no query and no headers from a map: `as header \"x-name\"` is one place, and its message the other"
                 ));
@@ -297,8 +297,8 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
             "\"{what}\" says where to call: the `webhook` of this program, `call_back: \"/told\"` in the api, or an input `url: Text`"
         ));
     }
-    if t.whole.is_some() || t.form.is_some() || t.parts || t.json {
-        out.push("`body`, `as form`, `as parts` and `as json` are ways to write a request of HTTP: here each input has its place in the call".into());
+    if t.whole.is_some() || t.body_as().is_some() {
+        out.push("`body`, `as form`, `as parts`, `as json` and `as xml` are ways to write a request of HTTP: here each input has its place in the call".into());
     }
     if let Some(why) = answers(f, does, t) {
         out.push(why);

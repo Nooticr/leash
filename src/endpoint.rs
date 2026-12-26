@@ -399,6 +399,18 @@ pub fn header_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// `session_id`: what a cookie can be called (RFC 6265).
+pub fn cookie_name(name: &str) -> bool {
+    let ok = |b: u8| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b);
+    !name.is_empty() && name.bytes().all(ok)
+}
+
+/// What a cookie can hold: no space, and none of the signs that end it.
+pub fn cookie_value(text: &str) -> bool {
+    let ok = |b: u8| b.is_ascii_graphic() && !b"\",;\\".contains(&b);
+    text.bytes().all(ok)
+}
+
 /// Whether a header is where a caller shows who they are.
 pub fn holds_a_key(name: &str) -> bool {
     ["authorization", "proxy-authorization", "cookie"]

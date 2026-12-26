@@ -1229,6 +1229,7 @@ impl<'a> Checker<'a> {
                     (e.oauth.is_some(), "oauth"),
                     (e.header.is_some(), "header"),
                     (e.query.is_some(), "query"),
+                    (e.cookie.is_some(), "cookie"),
                 ] {
                     if there {
                         self.err(
@@ -1514,6 +1515,84 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `as xml "order"` and `as "text/csv"`: why a body cannot be written so.
+    fn body_words(&self, t: &ApiTool) -> Option<String> {
+        let of = |b: &String| t.inputs.iter().find(|(n, _)| n == b).map(|(_, ty)| ty);
+        let whole = t.whole.as_ref().and_then(of);
+        let how = match (&t.xml, &t.media) {
+            (Some(root), _) => format!("`as xml {root:?}`"),
+            (None, Some(media)) => format!("`as {media:?}`"),
+            _ => return None,
+        };
+        if t.bodiless() || t.only_asks() {
+            return Some(format!("{how}: a `{}` has no body", t.method));
+        }
+        let a_text = |ty: &Type| matches!(ty.solid(), Type::Text | Type::Url);
+        if let Some(root) = &t.xml {
+            let holds_a_file = |(n, ty): &&(String, Type)| {
+                crate::sent::holds_a_file(ty, self.f) && t.whole.as_ref().is_none_or(|b| b == n)
+            };
+            if !crate::xml::values::a_name(root) {
+                return Some(format!(
+                    "{how}: that is no name of an element, which is a letter, then letters, digits, `-`, `_`, `.` and `:`, as in `as xml \"order\"`; what the tool does is said after it"
+                ));
+            }
+            if whole.is_some_and(a_text) {
+                return Some(format!(
+                    "{how} writes a value as XML, and `{0}` is a text: one that is XML already is sent as `body {0} as \"application/xml\"`",
+                    t.whole.as_deref().unwrap_or("")
+                ));
+            }
+            if whole.is_some_and(|ty| matches!(ty.solid(), Type::List(_))) {
+                return Some(format!(
+                    "{how}: a list is an element for each item, and a document is one element: without `body {0}` it is `<{root}><{0}>…</{0}><{0}>…</{0}></{root}>`",
+                    t.whole.as_deref().unwrap_or("")
+                ));
+            }
+            if let Some((n, _)) = t.inputs.iter().find(holds_a_file) {
+                return Some(format!("{how}: `{n}` is a file, which goes in no element: `as parts` sends it beside the others"));
+            }
+            return None;
+        }
+        let media = t.media.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+        let (kind, _) = media.split_once(';').unwrap_or((&media, ""));
+        let kind = kind.trim();
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+        };
+        if !kind
+            .split_once('/')
+            .is_some_and(|(a, b)| plain(a) && plain(b))
+            || !media.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+        {
+            return Some(format!("{how}: the type of a body is written \"application/xml\", \"text/csv\" or the like; what the tool does is said after it, or before its request"));
+        }
+        if kind == "application/x-www-form-urlencoded" || kind == "multipart/form-data" {
+            let word = if kind.starts_with('m') {
+                "parts"
+            } else {
+                "form"
+            };
+            return Some(format!("{how}: that is a form, `as {word}`"));
+        }
+        if whole.is_some_and(|ty| a_text(ty) || crate::sent::is_file(ty)) {
+            return None;
+        }
+        if crate::xml::values::is_its_type(kind) {
+            return Some(format!(
+                "{how}: what it sends is written as XML with `as xml \"order\"`, one element of that name; a text that is XML already is one input, `body document as {:?}`",
+                t.media.as_deref().unwrap_or("")
+            ));
+        }
+        (!kind.contains("json")).then(|| {
+            format!(
+                "{how}: a value is sent as JSON, and that is none: `body NAME` with an input that is a `Text` or a `File` sends what it holds",
+            )
+        })
+    }
+
     /// What an input says of where it goes (`as "page[size]"`, `as header
     /// "If-Match"`) is somewhere it can go, and nothing else is there.
     fn sent_as(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
@@ -1543,6 +1622,7 @@ impl<'a> Checker<'a> {
             let again = match place {
                 _ if own || a_map => false,
                 Place::Header => !there.insert((0, low)),
+                Place::Cookie => !there.insert((3, called.to_string())),
                 _ if is_a_query => !there.insert((1, called.to_string())),
                 _ => !there.insert((2, called.to_string())),
             };
@@ -1579,10 +1659,26 @@ impl<'a> Checker<'a> {
                 {
                     format!("is a header that `{}` says in every request already", e.name)
                 }
-                Place::Header if !one_line() => {
+                Place::Cookie if e.proto.is_some() || e.a2a.is_some() => {
+                    "is of a request of HTTP, which this is not: `as header \"x-name\"`".to_string()
+                }
+                Place::Cookie if !crate::endpoint::cookie_name(called) => {
+                    "is no name of a cookie: letters, digits, `-` and `_`, as in \"session_id\"".to_string()
+                }
+                Place::Cookie if e.cookie.as_deref() == Some(called) => {
+                    format!("is the cookie of the key (`cookie: \"{called}\"` in `{}`), which is the engine's to give", e.name)
+                }
+                Place::Cookie
+                    if (e.headers.iter().map(|h| h.name.as_str()))
+                        .chain(t.sent_as.iter().filter(|(_, p, _)| *p == Place::Header).map(|(_, _, c)| c.as_str()))
+                        .any(|h| h.eq_ignore_ascii_case("cookie")) =>
+                {
+                    "is one of the cookies of the request, and a header `Cookie` says them all: write each as an input".to_string()
+                }
+                Place::Header | Place::Cookie if !one_line() => {
                     "is one line of text: the input is a text, a number, a yes or no, or one of a few words".to_string()
                 }
-                Place::Header => continue,
+                Place::Header | Place::Cookie => continue,
             };
             self.err(
                 t.line,
@@ -1743,6 +1839,9 @@ impl<'a> Checker<'a> {
         if e.query.is_some() {
             no("a call has no address of its own for a key to go in: `key` alone sends `authorization: Bearer`, and `header` names another place");
         }
+        if e.cookie.is_some() {
+            no("a call has no cookies: `key` alone sends `authorization: Bearer`, and `header` names another place");
+        }
         if e.login.as_ref().is_some_and(|l| l.digest) {
             no("`digest` is worked out from a request of HTTP: `basic { ... }`, `key` or `oauth { ... }` say who asks");
         }
@@ -1770,6 +1869,9 @@ impl<'a> Checker<'a> {
         }
         if e.proto.is_some() || e.document.is_some() {
             no("`a2a` says that each tool is a call of Agent2Agent, and `proto` and `openapi` that it is one of another service: an api is of one kind");
+        }
+        if e.cookie.is_some() {
+            no("an agent is told the key in a header, `Authorization: Bearer` or the one its card names (`header` says another), and never in a cookie");
         }
         if e.query.is_some() {
             no("an agent is told the key in a header, `Authorization: Bearer` or the one its card names (`header` says another), and never in its address");
@@ -1864,8 +1966,8 @@ impl<'a> Checker<'a> {
                 e.name, t.method
             ));
         } else if let Some(read) = &p.read {
-            if t.form.is_some() || t.parts {
-                why.push("`as form` and `as parts` are ways to write the body of a request of HTTP: here it is a message".into());
+            if t.body_as().is_some() {
+                why.push("`as form`, `as parts`, `as xml` and the like are ways to write the body of a request of HTTP: here it is a message".into());
             }
             if crate::endpoint::gives_reply(t.output.as_ref()) {
                 why.push("a call answers a message, and no `HttpReply`".into());
@@ -1953,6 +2055,28 @@ impl<'a> Checker<'a> {
                         t.line,
                         format!("{said}, and tool `{}` has an input of that name: the key is the engine's to give", t.name),
                     );
+                }
+            }
+            if let Some(c) = &e.cookie {
+                let said = format!("api `{}`: `cookie: \"{c}\"`", e.name);
+                let why = if e.key.is_none() && e.oauth.is_none() {
+                    "says which cookie the key is, and there is no key: `key: SERVICE_KEY`; a cookie that comes with the call is an input, `session: Text as cookie \"session\"`"
+                } else if e.header.is_some() || e.query.is_some() {
+                    "the key goes in one place: a header, the address or a cookie"
+                } else if !crate::endpoint::cookie_name(c) {
+                    "its name alone, letters, digits, `-` and `_`, as in `cookie: \"session_id\"`"
+                } else if e
+                    .headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case("cookie"))
+                {
+                    "`headers` says the cookies of every request already"
+                } else {
+                    ""
+                };
+                if !why.is_empty() {
+                    let sep = if why.starts_with("says") { " " } else { ": " };
+                    self.err(e.line, format!("{said}{sep}{why}"));
                 }
             }
             for (line, why) in crate::hosts::problems(self.f, e) {
@@ -2113,6 +2237,9 @@ impl<'a> Checker<'a> {
                     if !why.is_empty() {
                         self.err(t.line, format!("tool `{}`: `as form`: {why}", t.name));
                     }
+                }
+                if let Some(why) = self.body_words(t) {
+                    self.err(t.line, format!("tool `{}`: {why}", t.name));
                 }
                 // A file goes in a body: its path is of no use elsewhere.
                 let in_path = t.holes().unwrap_or_default();
@@ -3819,9 +3946,13 @@ impl<'a> Checker<'a> {
     fn signed_in(&mut self, w: &Workflow, e: &Expose, s: &SignedIn, what: &str) {
         let line = s.line.max(e.line);
         if s.issuer == Told::default() {
+            let word = match s.introspect {
+                Some(_) if s.claims.is_empty() => "`introspect` asks about",
+                _ => "`claims` are read from",
+            };
             self.err(
                 line,
-                format!("{what}: `claims` are read from the token of who signed in: say where that is, `signed_in: \"https://login.example.com\" for \"desk\"`"),
+                format!("{what}: {word} the token of who signed in: say where that is, `signed_in: \"https://login.example.com\" for \"desk\"`"),
             );
             return;
         }
@@ -3852,6 +3983,9 @@ impl<'a> Checker<'a> {
                 format!("{what}: `for` names this program as the sign-in knows it (its tokens' `aud`), and is not empty: else a token for another program opens it"),
             );
         }
+        if let Some(i) = &s.introspect {
+            self.introspect(i, what);
+        }
         let mut had: Vec<&str> = vec![];
         for (name, claim) in &s.claims {
             let p = w.params.iter().find(|p| p.name == *name);
@@ -3872,6 +4006,43 @@ impl<'a> Checker<'a> {
                 line,
                 format!("{what}: `claims: {{ {name}: \"{claim}\" }}` {why}"),
             );
+        }
+    }
+
+    /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`.
+    fn introspect(&mut self, i: &Introspect, what: &str) {
+        let what = format!("{what}: `introspect`");
+        const FORM: &str = "`introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`";
+        if i.client == Told::default() || i.secret.is_empty() {
+            self.err(
+                i.line,
+                format!("{what} says as whom the place is asked, with the name and the secret it gave this program: {FORM}"),
+            );
+        }
+        let capitals = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+        if !i.secret.chars().all(capitals) {
+            self.err(
+                i.line,
+                format!("{what}: `secret` is the NAME of a variable on the server, in capitals (`DESK_SECRET`): `{}` is not one", i.secret),
+            );
+        }
+        if let Some(Told::Text(at)) = &i.at {
+            let far = at.strip_prefix("https://").is_some_and(|r| !r.is_empty());
+            let near = at.starts_with("http://") && crate::net::is_local(at);
+            if !far && !near || at.contains(['#', '{']) || at.contains(char::is_whitespace) {
+                self.err(
+                    i.line,
+                    format!("{what}: `at` is the address where the place is asked about a token, on `https://`: \"{at}\" is not one"),
+                );
+            }
+        }
+        if let Some(d) = &i.keep {
+            if !crate::expr::duration_ms(d).is_some_and(|ms| (0..=600_000).contains(&ms)) {
+                self.err(
+                    i.line,
+                    format!("{what}: `keep` is at most 10m: a token that was taken back is good here for that long"),
+                );
+            }
         }
     }
 
@@ -10357,7 +10528,7 @@ impl<'a> Checker<'a> {
                     None => {
                         // `T.from_json(text)`, where an `fn` of the program
                         // has that name too.
-                        let own = ["from_json", "from_csv"].iter();
+                        let own = ["from_json", "from_csv", "from_xml"].iter();
                         let shadow = (own.filter(|n| what == format!("`{n}`"))).map(|n| {
                             format!(": the language reads a text with `T.{n}(text)`, and an `fn` of the program that has its name stands in its way: give yours another")
                         });

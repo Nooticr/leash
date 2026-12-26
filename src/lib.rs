@@ -4777,6 +4777,8 @@ impl Program {
             }
             let told = e.signed_in.iter().flat_map(|s| [&s.issuer, &s.audience]);
             let told = told.chain(&e.opens.client).filter_map(|t| t.var());
+            let asks = e.signed_in.iter().filter_map(|s| s.introspect.as_ref());
+            let told = told.chain(asks.flat_map(|i| i.vars()));
             for var in told.chain(e.opens.secret.as_deref()) {
                 out.push(Need {
                     what: format!("endpoint {} (`signed_in`)", e.path),

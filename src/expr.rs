@@ -725,7 +725,9 @@ pub(crate) fn built_in(name: &str, given: Vec<Val>, file: &File) -> Result<Val, 
                 .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
                 .map_err(|e| format!("`{name}`: {e}"))?
         }
-        None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, file)?,
+        None if matches!(name, "from_csv" | "from_json" | "from_xml") => {
+            from_text(name, &given, file)?
+        }
         None if matches!(name, "above" | "under") => {
             crate::staff::answers_to(file, name, given[0].as_str().unwrap_or(""))?
         }
@@ -1456,10 +1458,14 @@ pub(crate) fn listed(t: &str) -> Option<&str> {
     t.strip_prefix("List<")?.strip_suffix('>')
 }
 
-/// `T.from_csv(text)` and `T.from_json(text)`.
+/// `T.from_csv(text)`, `T.from_json(text)` and `T.from_xml(text)`.
 fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
     let t = given[0].as_str().unwrap_or("");
     let text = given.get(1).and_then(Value::as_str).unwrap_or("");
+    if t == "Json" && how == "from_xml" && f.type_decl(t).is_none() {
+        return crate::xml::values::of_type(text, &Type::Json, f)
+            .map_err(|e| format!("`Json.from_xml`: {e}"));
+    }
     // A text that writes a document of any shape.
     if t == "Json" && how == "from_json" && f.type_decl(t).is_none() {
         let v = serde_json::from_str(text)
@@ -1478,6 +1484,10 @@ fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
         Some(_) => Type::List(Box::new(ty)),
         None => ty,
     };
+    if how == "from_xml" {
+        return crate::xml::values::of_type(text, &ty, f)
+            .map_err(|e| format!("`{t}.from_xml`: {e}"));
+    }
     if how == "from_json" {
         let v: Value = match given.get(1) {
             // A `Json` is read already.

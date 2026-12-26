@@ -1650,7 +1650,7 @@ query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`. One
 that is `none` is left out of the query, and what a path names is never optional.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
 "X-Api-Key"`, or in the address under the name given by `query: "api_key"` (`...?q=tea&api_key=K`), for a service that takes it
-nowhere else: it is put there as the request leaves, and no message, journal or answer has that address. A path that is empty, or
+nowhere else: it is put there as the request leaves, and no message, journal or answer has that address. `cookie: "SESSION"` sends it as the cookie of that name. A path that is empty, or
 begins with `?`, is the `url` itself. What an input is for is said in a `///` beside it or on the line before, and an agent is told it. What a service wants said in every request beside it goes in
 `headers { "Notion-Version": "2022-06-28"  "X-Org": ORG_ID }`: a text, or the NAME of a
 variable; an MCP server's `tools` take it too, and so may be said `Accept`, for a service that answers in a form of its own
@@ -1754,7 +1754,7 @@ tool remove(path: Text, sha: Text, message: Text) -> Json once by sha delete "/c
 ```
 
 **Under the service's own name, and where it reads it.** An input may say, after its type, what the service calls it, and that it goes
-in the query or in a header:
+in the query, in a header or in a cookie:
 
 ```
 tool list_orders(status: List<Text>? = none, size: Int as "page[size]" = 20) -> List<Order>  get "/orders"  "Orders."
@@ -1767,6 +1767,11 @@ tool change(order: Text, note: Text, dry: Bool as query "dry_run" = false, etag:
 own name. Refused: two inputs under one name in one place, one that is in the path or is the whole body, a file in an address or a
 header, a header the engine writes (`Authorization`, `Content-Type`, `Idempotency-Key`…) or that `headers` says already, and `as` in an
 MCP tool. A header is one line of printable ASCII: a value that is not fails the call, and nothing is sent.
+
+*Cookies.* `lang: Text as cookie "lang"` goes in the request's one `Cookie` header, beside the other inputs that say so and the key where it is one
+(`cookie: "SESSION"` of the `api`): `Cookie: lang=fr; SESSION=…`. One that is none is left out. The name is one that a cookie can have, no two of a tool have the same, and none
+that of the key's; a `header "Cookie"` cannot stand beside them. A value is printable ASCII with no space, `;`, `,`, `"` or `\`: another fails the call, and nothing is sent. The engine keeps no cookie
+that a service sets, and sends none on to another host.
 
 *Names that come with the call.* `more: Map<Text, Text> as query` puts each entry of a map in the query under its key, and `extra: Map<Text, Text> as headers` each in a header.
 A value is a text, a number, a yes or no or one of a few words, and in the query a list of those; a `Json` that is an object does as well. One that is `none` is left out. A map says
@@ -1793,6 +1798,35 @@ is its name once for each (`tags=a&tags=b`); `as form[]` writes the brackets tha
 is one field (`18.50 EUR`). It is refused for a `get` or a `delete`. With a file among the inputs the form goes as
 `multipart/form-data`, and its fields keep these names (`metadata[order]`, `tags[]`). `as parts` sends that form with no file in it
 too, for a service that reads no other.
+
+**As XML.** `as xml "order"` after the path sends the inputs as the elements of one, whose name it says, as `application/xml`:
+
+```
+type Line { sku: Text  qty: Int? }
+type Reply { id: Int  state: Text  line: List<Line> }
+
+api erp {
+  url: "https://erp.example"  key: ERP_KEY
+  tool place(ref: Text as "@ref", line: List<Line>, note: Text? = none) -> Reply  post "/orders" as xml "order"  "Places an order."
+  tool send(order: Order, dry: Bool) -> Reply  post "/orders" body order as xml "order"  "Sends one whole."
+  tool raw(document: Text) -> Json  post "/soap" body document as "text/xml; charset=utf-8"  "Sends a document as it is."
+}
+```
+
+`place(ref: "A-7", line: [Line { sku: "k1", qty: 2 }])` sends `<order ref="A-7"><line><sku>k1</sku><qty>2</qty></line></order>`, after `<?xml version="1.0" encoding="UTF-8"?>`.
+
+- *A value as XML.* A field, or a key of a map, is an element of its name; a list is the element once for each item, and none for an empty one; what is none is left out; an amount is `18.50 EUR`. A key `@ref`, or an
+  input `as "@ref"`, is an attribute of what it stands in, and a key `#text` its own words. A name that XML cannot have (`unit price`), a list where there is one element, a character that XML has not and more than 100 elements
+  one inside another fail the call before anything is sent. A name may have a prefix (`"soap:Envelope"`), whose `@xmlns:soap` is an attribute like another.
+- *A document at hand* is a `Text`, sent as it is by `body document as "application/xml"`. `as "MEDIA/TYPE"` says how any body that is a text, a file or a JSON is announced: `as "application/merge-patch+json"`, `body rows as "text/csv"`.
+- *What is answered* in XML (`application/xml`, `text/xml`, `…+xml`) is read by the type of the tool, whatever was sent: a field is the element of its name, or else the attribute; a list is every element of that name; `text` of a record
+  that has no such element is its own words; a `Money` is `18.50 EUR`, or a number with a `currency` (or `currencyID`, `Ccy`) beside it. Names are compared as they are written, then without their prefix,
+  then with `_` for `-` and `.`. What the type names and the document lacks is none where it may be, and else fails the call, saying what is there. A `Json` is the whole document (`{"order": {"@ref": "A-7", "line": […]}}`:
+  one element of a name is itself, several are a list, and every value is a text). A `Text` is the document as it was written.
+- *What is asked for.* A tool that sends XML asks for XML first and takes JSON; any other asks for JSON. Where a service answers that it has none to give (`406`), a tool that only asks is sent once more, for XML. `headers { "Accept": "…" }` says it instead.
+- An entity that the document declares is not read (the call fails), nothing it names is fetched, and what is not well formed fails the call. There is no XML Schema, no signature and no order of elements but that of the inputs.
+
+`value.to_xml("order")` writes any value so in a text, and `Order.from_xml(text)`, `List<Line>.from_xml(text)` and `Json.from_xml(text)` read one, by the same rules (§5).
 
 **A file is sent itself.** An input that is an `Image`, an `Audio`, a `Video`, a `Document`, a `Model3D` or a `File`
 is held in a run as the path of a file of this machine, which means nothing to another. What goes is the file:
@@ -1917,7 +1951,7 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
   kept in `.signins.json`, for this user alone, in the program's `.leash` and in
   the folder of the runs (a tenant's in its own folder, and nowhere else).
   Runs side by side take turns at it. A new value in the variable begins anew.
-- **Not done**: the engine asks no service about a token it holds (introspection, RFC 7662): it learns that one is over by its time, or by a 401.
+- **Not done**: the engine asks no service about a token that it holds itself: it learns that one is over by its time, or by a 401. (It does ask about its callers', below: `introspect`, §12.)
 
 ### A sign-in with a name
 
@@ -2013,7 +2047,7 @@ may have tools of both kinds.
 
 - **The document is a file of the program**, in its own folder, read each time the program is and part of its plan. A version of a program that is kept for a run keeps it. One that stays at its web address
   is read once, by `leash fetch` ([below](#documents-kept-at-an-address)).
-- **What the document says** is not said again: the method and the path; which input goes in the path, the query, a header or the body; whether the body is JSON, a form or a form in parts; and where
+- **What the document says** is not said again: the method and the path; which input goes in the path, the query, a header, a cookie or the body; whether the body is JSON, XML, a form or a form in parts; and where
   the service is (`servers`, the first), unless the `api` has a `url`.
 - **An input is the operation's** under the name the service gives it, or that name as this language writes it (`order_id` for `orderId`, `per_page` for `per-page`), or the one that `as "…"` says; `as header` and `as query` tell two of one
   name apart. `body NAME` takes the fields of the body as one record; where the body is a list, or no record, the input that is nothing else is the body.
@@ -2021,7 +2055,7 @@ may have tools of both kinds.
   service needs and none it does not know, a choice has none but its words, and an `Int` stands for a `number`, not the other way about. What is answered may leave fields out, and has none that the document has not, a choice has
   every word the service may answer, and a `number` is no `Int`. `Json`, `Text`, `HttpReply` and a file take any answer. A field that the service fills in (`readOnly`) may be sent or left out.
 - **What may be missing is let through**: a field the document does not say is always there, and the type says is, is no error, for few documents say it (`required`). A call whose answer lacks it fails.
-- **What cannot be a tool** (a body of XML, a cookie that must be there) is refused with the reason. A shape that is one of several is `Json` to the document, and fits any type.
+- **What cannot be a tool** (a body in a form the engine does not write, as `application/x-protobuf`) is refused with the reason. A shape that is one of several is `Json` to the document, and fits any type.
 
 `leash tools add` ([below](#the-machine-the-engine-runs-on)) writes the same requests out in full, with their types, and needs the document no more.
 
@@ -3799,8 +3833,9 @@ address, twenty at most, as contracts in comments, ready to keep.
 Swagger 2.0, in JSON or YAML. Each request is a tool, under its `operationId`; its parameters and the fields of its body are inputs, a
 name the program cannot say or a place that is not its own said with `as`; the shapes it names are types, a field the service fills in
 (`readOnly`) left out of what is sent and one it never shows (`writeOnly`) out of what is read; what the document says of each is its
-description; how a caller is let in is the `key`, `header`, `query`, `headers` or `oauth` of the `api`. A shape that is one of several is
-`Json`. A request no tool makes (an XML body, a cookie) is left out and said, in the file and by the command. `--only` chooses: a tag, a
+description; how a caller is let in is the `key`, `header`, `query`, `cookie`, `headers` or `oauth` of the `api`. A shape that is one of several is
+`Json`. A body that is XML goes `as xml`, its attributes and names said with `as`; where the document nests what an input cannot say (an attribute inside a list, a namespace), it is one `Text`, and its
+description shows how it is written. A request no tool makes (a body of another kind) is left out and said, in the file and by the command. `--only` chooses: a tag, a
 path and all below it, `GET /pets/{id}`, an operation's id, or `all`, which a document of more than 60 requests asks for. Nothing reads
 the document again: the file is the program's. (An `api` can also be [held to the document](#a-service-held-to-its-openapi-document-openapi) itself.)
 
@@ -5716,6 +5751,7 @@ itself names `Number` is used in place of this one.
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
 | `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Number` (`12,50` too where semicolons stand between the fields), a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
 | `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))`; a JSON list as records, `List<Rate>.from_json(text)` |
+| `T.from_xml(text)` | `T`: an XML document as a value of a type, by the names of its fields (*As XML*, §3): `Order.from_xml(text)`; the elements inside its first one as records, `List<Line>.from_xml(text)`; the document as it is, `Json.from_xml(text)`. What is not well formed, or lacks what the type has, stops the run. `value.to_xml("order")` writes one |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
 cannot be taken).
@@ -5801,7 +5837,7 @@ program's method takes none of these names (§5, *Methods*).
 | `Money` | `.is_zero`, `.is_positive`, `.is_negative` | `.minor` (`Int`), `.currency`, `.amount` (`"1060.50"`), `.grouped` (`"1,060.50 EUR"`), `.abs`, `.min(b)`, `.max(b)`, `.times(rate)`, `.converted(rate, currency)`, `.shares(n)` (`List<Money>`) |
 | `Duration` | | `.in_ms` (`Int`), `.in_seconds`, `.in_minutes`, `.in_hours`, `.in_days` (`Number`: `(90s).in_minutes` is 1.5), `.in_units` (`"1h30m"`), `.to_iso` (`"PT1H30M"`), `.abs`, `.min(b)`, `.max(b)` |
 | `List<Int>`, `List<Number>`, `List<Money>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`, `Number?`, `Money?`) |
-| anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`) |
+| anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`), `.to_xml("order")` (a record as an element of that name) |
 
 Lists also take, as Rust's iterators do: `.find(x => …)` (the first item a
 condition keeps, or none), `.position(x => …)` (where it stands, from 1),
@@ -15148,6 +15184,11 @@ a `route`. Each of the two is a text or the name of a variable of the server.
   each person's own. The journal says who began the run and who answered it (`"who"`), which is what `not starter` and `quorum` (§8) go by.
 - *Tenants.* Under `/tenants/{id}/…` the token must name that tenant, in the claim that `tenant "org_id"` says (a text, or a list
   that holds it). With no `tenant` in the line, nobody is let in there. At the plain address, one who has a tenant is told to use its own.
+- *A place that is asked*: `introspect: { client: ORDERS_ID  secret: ORDERS_SECRET }`, beside `signed_in`. The token of each call is put to the place that gave it (RFC 7662), which says whether it is good now, whose it is and for
+  whom. So a door takes tokens that say nothing themselves (opaque ones), and one that was taken back opens nothing any more. `client` (a text or a variable) and `secret` (a variable) are what the place gave this program to ask with;
+  they go in a header, or in the form where the place says so or takes nothing else. It is asked where its description says (`introspection_endpoint`), or at `at: "https://…"`. What it answers is held to the same: `active`, `iss` and `exp` where it says them, for `AUDIENCE`
+  (`aud`, or `client_id` where it names none), with a `sub`; `claims` and `tenant` are read from it. Its answer holds for `keep: 30s` (as long, unsaid; `0s` to `10m`), and never past `exp`. No signature is checked, for nothing the token says itself is believed; one that says
+  it is of another place, or over, is refused unasked. While the place does not answer, or does not take the secret, callers are told `503`, and the server says why. Someone signed in on the engine's own page stays so as `lasts` says.
 - *Finding the way.* A `401` names where to sign in, as RFC 9728 has it (`WWW-Authenticate: Bearer
   resource_metadata="…"`, and the document at `/.well-known/oauth-protected-resource/orders`), which is how an
   assistant that is given `/mcp` learns to send its person there. The card has `sign_in`, and OpenAPI and the agent's card
@@ -15158,7 +15199,7 @@ a `route`. Each of the two is a text or the name of a variable of the server.
 
 The engine's own page signs people in (`page: yes`, *A page people sign in to*, above); a page of your application sends the token it has.
 
-What it does not do: no place is asked whether a token was taken back: one is good until it runs out, so let them be short. The
+Without `introspect`, no place is asked whether a token was taken back: one is good until it runs out, so let them be short. The
 role is still the door's: every caller of `/orders` is a `customer`. Doors for other roles are other doors; what one person
 may do and another may not is an `ensure` or an `if` on what the claims say.
 
@@ -15259,7 +15300,7 @@ nobody hears its answer. `keep journals last 1000` keeps so many of them.
 **XML.** `text.elements("item")` is each element of a name in an XML text (a feed, a site map), as it is written, one inside another
 of its name being a part of that one; `text.element("title")` is the words of the first, or none, with the entities of XML and `CDATA`
 read; `text.attribute("link", "href")` what an attribute says in the first that has it, or none. Names are compared as written,
-prefixes included. No entity that a document declares is known, nothing is fetched, and what is not well formed is read as far as it goes.
+prefixes included. (A document whose form is known is read whole by `T.from_xml(text)`, which is strict.) No entity that a document declares is known, nothing is fetched, and what is not well formed is read as far as it goes.
 
 **Text in a page.** `html.from_html` is the words of a page, as `fetch_page` gives them. `text.escape_html` writes `& < > " '` so that they are shown. `text.to_html`
 reads Markdown (headings, paragraphs, lists, quotes, tables, code, rules; bold, italic, struck out,

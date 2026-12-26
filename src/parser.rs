@@ -3221,7 +3221,7 @@ impl<'s> Parser<'s> {
         Ok(())
     }
 
-    /// `as "page[size]"`, `as query "dry_run"`, `as header "If-Match"`,
+    /// `as "page[size]"`, `as query "dry_run"`, `as header "If-Match"`, `as cookie "session"`,
     /// after the type of an input: what the service calls it, and where it
     /// reads it.
     fn sent_as(&mut self, input: &str, tool: &str, api: bool) -> PResult<(String, Place, String)> {
@@ -3232,10 +3232,11 @@ impl<'s> Parser<'s> {
             Tok::Ident(w) if w == "query" && matches!(self.peek_n(1), Tok::Str(_)) => Place::Query,
             Tok::Ident(w) if w == "query" => Place::Queries,
             Tok::Ident(w) if w == "header" => Place::Header,
+            Tok::Ident(w) if w == "cookie" => Place::Cookie,
             Tok::Ident(w) if w == "headers" => Place::Headers,
             _ => {
                 return Err(format!(
-                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, or `as header \"If-Match\"`; of a map, `as query` or `as headers`"
+                    "line {line}: tool `{tool}`: after `as` comes what the service calls `{input}`, in quotes: `as \"page[size]\"`, or `as query \"dry_run\"`, `as header \"If-Match\"`, `as cookie \"session\"`; of a map, `as query` or `as headers`"
                 ))
             }
         };
@@ -4412,6 +4413,8 @@ impl<'s> Parser<'s> {
                 e.header = Some(name);
             } else if self.setting("query")? {
                 e.query = Some(self.string()?);
+            } else if self.setting("cookie")? {
+                e.cookie = Some(self.string()?);
             } else if self.setting("proto")? {
                 if e.proto.is_some() {
                     return Err(format!("line {line}: api `{}` has two `proto`", e.name));
@@ -5354,9 +5357,25 @@ impl<'s> Parser<'s> {
                 t.json = true;
                 return Ok(());
             }
+            if self.is_kw("xml") {
+                self.bump();
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(&format!(
+                        "tool `{}`: `as xml` is followed by the name of the element around what it sends: `as xml \"order\"`. A text that is XML already is sent with its type, `body {} as \"application/xml\"`",
+                        t.name,
+                        t.whole.as_deref().unwrap_or("document")
+                    ));
+                }
+                t.xml = Some(self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}"));
+                return Ok(());
+            }
+            if let Tok::Str(_) = self.peek() {
+                t.media = Some(self.string()?);
+                return Ok(());
+            }
             if !self.eat_kw("form") {
                 return Err(format!(
-                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`), the fields of a form, or `as parts`, a form in parts",
+                    "line {line}: tool `{}`: a body is JSON unless the program says `as form` (`post \"/charges\" as form \"...\"`), the fields of a form, `as parts`, a form in parts, `as xml \"order\"`, one element of that name, or its media type, `as \"text/csv\"`",
                     t.name
                 ));
             }
@@ -10195,6 +10214,12 @@ impl<'s> Parser<'s> {
                     self.expect_sym("}")?;
                     e.signed_in.get_or_insert_with(Default::default).claims = claims;
                 }
+                "introspect" => {
+                    let i = self.introspect()?;
+                    e.signed_in
+                        .get_or_insert_with(Default::default)
+                        .introspect = Some(i);
+                }
                 "limit" => {
                     let Tok::Int(n) = self.bump() else {
                         return Err(format!(
@@ -10293,7 +10318,7 @@ impl<'s> Parser<'s> {
                 }
                 other if route.is_some() => {
                     return Err(format!(
-                        "line {l}: a route takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
+                        "line {l}: a route takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `reply`, `streams`, `body`, `headers` and `scripts`, not `{other}`"
                     ))
                 }
                 "a2a" => e.a2a = self.yes_or_no("a2a", l)?,
@@ -10328,7 +10353,7 @@ impl<'s> Parser<'s> {
                 }
                 other => {
                     return Err(format!(
-                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `{other}`"
+                        "line {l}: an endpoint takes `describe`, `key`, `signed_in`, `claims`, `introspect`, `open`, `limit`, `origins`, `wait`, `streams`, `a2a`, `ag_ui`, `mcp`, `page` and `files`, not `{other}`"
                     ))
                 }
             }
@@ -10336,6 +10361,53 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(e)
+    }
+
+    /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET  keep: 30s }`
+    fn introspect(&mut self) -> PResult<Introspect> {
+        const FORM: &str = "`introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`";
+        let line = self.line();
+        let mut i = Introspect {
+            line,
+            ..Introspect::default()
+        };
+        if !self.is_sym("{") {
+            return Err(format!(
+                "line {line}: `introspect` says as whom the place that gave a token is asked about it: {FORM}"
+            ));
+        }
+        self.bump();
+        while !self.is_sym("}") {
+            let l = self.line();
+            let k = self.ident()?;
+            self.expect_sym(":")?;
+            let told = |p: &mut Self| match p.peek() {
+                Tok::Str(_) => p.string().map(Told::Text),
+                _ => p.key_name().map(Told::Var),
+            };
+            match k.as_str() {
+                "client" => i.client = told(self)?,
+                "at" => i.at = Some(told(self)?),
+                "secret" if matches!(self.peek(), Tok::Str(_)) => return Err(format!(
+                    "line {l}: `secret` is the NAME of the variable that holds it, without quotes (`secret: DESK_SECRET`): the secret itself is never written in a program"
+                )),
+                "secret" => i.secret = self.key_name()?,
+                "keep" => {
+                    i.keep = Some(match self.bump() {
+                        Tok::Dur(d) => d,
+                        _ => return Err(format!(
+                            "line {l}: `keep` is a duration, how long an answer about a token holds: `keep: 30s`, or `0s` to ask at each request"
+                        )),
+                    })
+                }
+                other => return Err(format!(
+                    "line {l}: `introspect` takes `client`, `secret`, `at` and `keep`, not `{other}`"
+                )),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(i)
     }
 
     fn yes_or_no(&mut self, setting: &str, l: usize) -> PResult<bool> {
@@ -18383,6 +18455,7 @@ impl<'s> Parser<'s> {
             return Ok(Expr::Rule(name, args));
         }
         // `List<OrderLine>.from_json(text)`: a list of them.
+        let reads = |m: &str| matches!(m, "from_csv" | "from_json" | "from_xml");
         let name = match name == "List" && self.a_list_read() {
             true => {
                 self.bump();
@@ -18403,7 +18476,7 @@ impl<'s> Parser<'s> {
         // a type read out of a file's text, field by field.
         if upper
             && self.is_sym(".")
-            && matches!(self.peek_n(1), Tok::Ident(m) if m == "from_csv" || m == "from_json")
+            && matches!(self.peek_n(1), Tok::Ident(m) if reads(m))
             && matches!(self.peek_n(2), Tok::Sym("("))
         {
             self.bump();
@@ -18442,7 +18515,7 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym(">"))
             && matches!(self.peek_n(3), Tok::Sym("."))
-            && matches!(self.peek_n(4), Tok::Ident(m) if m == "from_csv" || m == "from_json" || habits::reads(m))
+            && matches!(self.peek_n(4), Tok::Ident(m) if matches!(m.as_str(), "from_csv" | "from_json" | "from_xml") || habits::reads(m))
     }
 
     /// `Map { "nord": 3, "{name}": 4 }`: values under texts, in the order they

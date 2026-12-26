@@ -65,11 +65,11 @@ paths:
       responses: { "200": { content: { application/json: {} } } }
   /xml:
     post:
-      requestBody: { content: { application/xml: { schema: {} } } }
+      requestBody: { content: { application/x-protobuf: { schema: {} } } }
       responses: { "200": {} }
   /session:
     get:
-      parameters: [{ name: sid, in: cookie, required: true, schema: { type: string } }]
+      parameters: [{ name: my sid, in: cookie, required: true, schema: { type: string } }]
       responses: { "200": {} }
 components:
   securitySchemes: { token: { type: http, scheme: bearer } }
@@ -173,8 +173,8 @@ fn a_document_is_an_api_of_the_program() {
             "// The service also has: x-rate",
             "  next: Text?,\n",
             // What has no request the engine makes, and why.
-            "// - POST /xml: its body is application/xml",
-            "// - GET /session: it wants a cookie, `sid`",
+            "// - POST /xml: its body is application/x-protobuf",
+            "// - GET /session: it wants a cookie of no name that one can have, `my sid`",
         ],
     );
     let order = w.text.split("type Order {").nth(1).unwrap();

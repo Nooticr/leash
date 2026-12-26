@@ -1383,6 +1383,8 @@ test "two stories, the newest first" {
 }
 ```
 
+A document whose form you know is read whole, as a value of a type, with [`Type.from_xml(text)`](functions.md#typefrom_xmltext-text---type).
+
 Nothing a document names is fetched, and an entity it declares for itself stands as it is written. What is not well
 formed is read as far as it goes. Words of HTML in an element are read with
 [`from_html`](#written-as-html). What came from outside stays `untrusted`, element by element.

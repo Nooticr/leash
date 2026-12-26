@@ -214,6 +214,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         keys: vec![],
         headers: vec![],
         query: None,
+        cookie: None,
     };
     let mut w = Writer {
         doc: &doc,

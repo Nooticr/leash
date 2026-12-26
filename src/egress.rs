@@ -421,6 +421,17 @@ pub fn destinations(f: &File) -> Vec<Dest> {
                 line: s.line,
             });
         }
+        let at = s.introspect.as_ref().and_then(|i| i.at.as_ref());
+        if let Some((at, url)) = at.and_then(|at| Some((at, at.now()?))) {
+            out.push(Dest {
+                what: format!("endpoint {} (where it asks about a token)", e.path),
+                url,
+                literal: at.var().is_none(),
+                var: at.var().map(String::from),
+                agent: None,
+                line: s.line,
+            });
+        }
     }
     // What the code of the engine's sandbox may speak to.
     for s in f.sandbox.iter().filter(|_| crate::code::offered(f)) {

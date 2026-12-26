@@ -452,6 +452,46 @@ test "from_json holds the text to the type" {
 }
 ```
 
+### `Type.from_xml(text: Text) -> Type`
+
+`List<Type>.from_xml(text)` gives a list of them, from the elements inside the first one, which
+are all of one name. `Json.from_xml(text)` gives the document as it is, under the name of its first element.
+
+An XML document as a value of a declared type, read by the names of the fields:
+
+- A field is the element of its name, or, where there is none, the attribute.
+- A list is every element of that name, in their order.
+- `text`, where there is no element called so, is the words of the element itself.
+- A field that may be none is none where the document lacks it. Another that is missing stops the
+  run, and so do a field of the wrong type and a text that is not well formed.
+- Prefixes count for nothing (`<cbc:ID>` is `ID`), and `line_no` is found under `line-no` too.
+
+```leash
+type Line { sku: Text, qty: Int }
+type Order { id: Text, total: Money, line: List<Line>, note: Text? }
+
+main(document: Text) -> Text {
+  let order = Order.from_xml(document)
+  return "{order.id}: {order.line.len} lines, {order.total}"
+}
+
+test "from_xml reads a document by the type" {
+  run main(document: """
+    <order id="A-7">
+      <total currency="EUR">18.5</total>
+      <line sku="k1" qty="2"/>
+      <line><sku>k2</sku><qty>1</qty></line>
+    </order>
+  """)
+  expect result == "A-7: 2 lines, 18.50 EUR"
+  expect Json.from_xml("<a b='1'><c>2</c></a>").at("a.@b") == "1"
+  expect List<Line>.from_xml("<all><l><sku>x</sku><qty>1</qty></l></all>").len == 1
+}
+```
+
+To take a few words out of a long document, or out of one that is not well formed, ask
+[the text itself](text.md#xml-and-feeds). [`to_xml`](index.md#to_xmlself-root-text---text) writes one.
+
 ### `labelled(text: Text, label: Text) -> Text?`
 
 What follows a label and its `:` (or `=`) on the first line that has them:

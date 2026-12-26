@@ -1593,7 +1593,46 @@ pub struct SignedIn {
     /// The inputs that are read from the token, each from which claim: they
     /// are known, and no caller's to give.
     pub claims: Vec<(String, String)>,
+    /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`: the place
+    /// is asked whether a token is good (`src/signed/asked.rs`).
+    pub introspect: Option<Introspect>,
     pub line: usize,
+}
+
+/// How a door asks the place its callers sign in at about their token.
+#[derive(Debug, Clone, Default)]
+pub struct Introspect {
+    /// This program's name there, and the variable that holds its secret.
+    pub client: Told,
+    pub secret: String,
+    /// Where it is asked, if the place does not say it itself.
+    pub at: Option<Told>,
+    /// How long an answer holds: 30 s, if it does not say.
+    pub keep: Option<String>,
+    pub line: usize,
+}
+
+impl Introspect {
+    /// The variables it names.
+    pub fn vars(&self) -> Vec<&str> {
+        let told = [Some(&self.client), self.at.as_ref()];
+        let told = told.into_iter().flatten().filter_map(Told::var);
+        told.chain([self.secret.as_str()]).collect()
+    }
+
+    /// With the values in hand: none where one of them is not set.
+    pub fn now(&self) -> Option<crate::signed::asked::Asking> {
+        let keep = self.keep.as_deref().and_then(crate::expr::duration_ms);
+        Some(crate::signed::asked::Asking {
+            client: self.client.now()?,
+            secret: Told::Var(self.secret.clone()).now()?,
+            at: match &self.at {
+                Some(at) => Some(at.now()?),
+                None => None,
+            },
+            keep: std::time::Duration::from_millis(keep.unwrap_or(30_000) as u64),
+        })
+    }
 }
 
 /// A text written in the program, or the NAME of the variable that holds it.
@@ -6514,6 +6553,8 @@ pub struct Endpoint {
     /// (`query: "api_key"` for `...?api_key=K`), for a service that takes it
     /// in no header.
     pub query: Option<String>,
+    /// For an `api`: the cookie that is the key (`cookie: "session"`).
+    pub cookie: Option<String>,
     /// `headers { "Notion-Version": "2022-06-28" }`: what every request to
     /// the service says beside, the same each time.
     pub headers: Vec<Header>,
@@ -6754,6 +6795,8 @@ pub enum Place {
     Query,
     /// `as header "If-Match"`: a header of this request.
     Header,
+    /// `as cookie "session"`: a cookie of this request.
+    Cookie,
     /// `as query`: a map (or a JSON object) of them, each under its key.
     Queries,
     /// `as headers`: a map of headers, each under its key.
@@ -6767,6 +6810,7 @@ impl Place {
             Place::Own => format!("{called:?}"),
             Place::Query => format!("query {called:?}"),
             Place::Header => format!("header {called:?}"),
+            Place::Cookie => format!("cookie {called:?}"),
             Place::Queries => "query".into(),
             Place::Headers => "headers".into(),
         }
@@ -6800,6 +6844,12 @@ pub struct ApiTool {
     /// `delete "/files/{path}" as json`: its inputs are the fields of a JSON
     /// it sends, as those of a `post` are.
     pub json: bool,
+    /// `post "/orders" as xml "order"`: its body is XML, one element of that
+    /// name with what it is given inside.
+    pub xml: Option<String>,
+    /// `post "/orders" body text as "application/xml"`: the media type its
+    /// body is said to be.
+    pub media: Option<String>,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
     /// `input { ... }` was written, even empty: the tool's arguments are
@@ -6855,9 +6905,22 @@ pub struct ApiTool {
 }
 
 impl ApiTool {
+    /// How its body is written, in the program's words, when it says so.
+    pub fn body_as(&self) -> Option<String> {
+        Some(match (&self.form, &self.xml, &self.media) {
+            (Some(Repeats::Name), _, _) => "as form".into(),
+            (Some(Repeats::Brackets), _, _) => "as form[]".into(),
+            (_, Some(root), _) => format!("as xml {root:?}"),
+            (_, _, Some(media)) => format!("as {media:?}"),
+            _ if self.parts => "as parts".into(),
+            _ if self.json => "as json".into(),
+            _ => return None,
+        })
+    }
+
     /// Whether its request has no body: what it is given goes in the address.
     pub fn bodiless(&self) -> bool {
-        let said = self.whole.is_some() || self.form.is_some() || self.parts || self.json;
+        let said = self.whole.is_some() || self.body_as().is_some();
         match self.method.as_str() {
             "get" | "head" | "options" => true,
             "delete" => !said,

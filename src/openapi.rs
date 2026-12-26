@@ -1174,7 +1174,22 @@ impl Writer<'_> {
                         says,
                     });
                 }
-                "cookie" if must => return Err(format!("it wants a cookie, `{name}`")),
+                "cookie" if self.door.cookie.as_deref() == Some(name) => {}
+                "cookie" if crate::endpoint::cookie_name(name) => {
+                    let (ty, null) = self.in_a_line(shape, &near);
+                    inputs.push(Input {
+                        name: free(&inputs, name, "cookie", self.door),
+                        ty: mark(ty, null || !must),
+                        sent: format!(" as cookie {}", quoted(name)),
+                        may_miss: !must,
+                        says,
+                    });
+                }
+                "cookie" if must => {
+                    return Err(format!(
+                        "it wants a cookie of no name that one can have, `{name}`"
+                    ))
+                }
                 _ => {}
             }
         }
@@ -1425,11 +1440,14 @@ impl Writer<'_> {
             });
             format!(" body {name}")
         };
+        let xml = of(&crate::xml::values::is_its_type);
         let (kind, held) = match json_one.or(form).or(parts) {
             Some(x) => x,
             None => {
-                if of(&|k| k.starts_with("text/")).is_some() && of(&|k| k.contains("xml")).is_none()
-                {
+                if let Some((kind, held)) = xml {
+                    return Ok(self.xml_body(o, body, kind, &held["schema"], inputs));
+                }
+                if of(&|k| k.starts_with("text/")).is_some() {
                     return Ok(whole(inputs, "Text".into(), &Value::Null));
                 }
                 let raw = |k: &str| {
@@ -1501,6 +1519,229 @@ impl Writer<'_> {
         done
     }
 
+    /// The body of a request that is XML: its fields as the elements and
+    /// attributes of one, where an input can say its name there; else the
+    /// document itself, a text.
+    fn xml_body(
+        &mut self,
+        o: &Op,
+        body: &Value,
+        kind: &str,
+        shape: &Value,
+        inputs: &mut Vec<Input>,
+    ) -> String {
+        let (own, named) = follow(self.doc, shape).unwrap_or((shape, None));
+        let near = named.unwrap_or(&o.name).to_string();
+        let joined = self.joined(own, 0);
+        let root = own["xml"]["name"].as_str().or(named).unwrap_or("");
+        let fields = joined["properties"]
+            .as_object()
+            .filter(|f| !f.is_empty() && joined["oneOf"].is_null() && joined["anyOf"].is_null());
+        // What it is called there, when an input can say it.
+        let called = |v: &Value, k: &str| -> Option<String> {
+            let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+            let xml = match &v["xml"] {
+                Value::Null => &own["xml"],
+                xml => xml,
+            };
+            if xml["prefix"].is_string() || xml["namespace"].is_string() {
+                return None;
+            }
+            let name = xml["name"].as_str().unwrap_or(k);
+            if own["type"] == json!("array") || own["items"].is_object() {
+                let items = follow(self.doc, &own["items"]).map_or(&own["items"], |(v, _)| v);
+                let each = items["xml"]["name"].as_str().unwrap_or(k);
+                let plain = xml["wrapped"] != json!(true) && self.plain_xml(items, 1);
+                return plain.then(|| each.to_string());
+            }
+            if xml["attribute"] == json!(true) {
+                return Some(format!("@{name}"));
+            }
+            self.plain_xml(own, 1).then(|| name.to_string())
+        };
+        let ready = !own["xml"]["namespace"].is_string()
+            && !own["xml"]["prefix"].is_string()
+            && crate::xml::values::a_name(root);
+        let names: Option<Vec<(String, String)>> = fields.filter(|_| ready).and_then(|f| {
+            f.iter()
+                .filter(|(_, v)| self.goes(v))
+                .map(|(k, v)| Some((k.clone(), called(v, k)?)))
+                .collect()
+        });
+        let (Some(names), Some(fields)) = (names, fields) else {
+            let name = free(inputs, "payload", "body", self.door);
+            let mut says = said_of(body, own, 160);
+            let mut like = String::new();
+            let root = if root.is_empty() { "…" } else { root };
+            self.xml_like(root, own, 0, &mut like);
+            if like.chars().count() > 400 {
+                like = like.chars().take(400).chain(['…']).collect();
+            }
+            if !says.is_empty() {
+                let end = if says.ends_with(['.', '…']) {
+                    " "
+                } else {
+                    ". "
+                };
+                says.push_str(end);
+            }
+            says.push_str(&format!("The document, in XML: {like}"));
+            inputs.push(Input {
+                name: name.clone(),
+                ty: "Text".into(),
+                sent: String::new(),
+                may_miss: false,
+                says,
+            });
+            return format!(" body {name} as {}", quoted(kind));
+        };
+        let must = required(&joined);
+        self.sending = true;
+        for (k, said) in names {
+            let v = &fields[&k];
+            let (ty, null) = self.ty(v, &format!("{near} {k}"));
+            let must = must.contains(k.as_str()) && !self.not_needed(v);
+            let its = free(inputs, &k, "body", self.door);
+            let of = follow(self.doc, v).map_or(v, |(v, _)| v);
+            inputs.push(Input {
+                sent: match its == said {
+                    true => String::new(),
+                    false => format!(" as {}", quoted(&said)),
+                },
+                name: its,
+                ty: mark(ty, null || !must),
+                may_miss: !must,
+                says: said_of(v, of, 160),
+            });
+        }
+        self.sending = false;
+        format!(" as xml {}", quoted(root))
+    }
+
+    /// Whether a value of a shape is written in XML under the names that its
+    /// fields have in it, none of them an attribute or in an element of its
+    /// own.
+    fn plain_xml(&self, shape: &Value, deep: usize) -> bool {
+        self.xml_as(shape, deep, false, &mut HashSet::new())
+    }
+
+    /// The same, or (`read`) whether it is read so: an attribute is a field
+    /// then, and what stands before a `:` is passed over.
+    fn xml_as(
+        &self,
+        shape: &Value,
+        deep: usize,
+        read: bool,
+        had: &mut HashSet<*const Value>,
+    ) -> bool {
+        let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
+        // A shape may hold itself, and many others the same one.
+        if deep > 12 || !had.insert(own as *const Value) {
+            return true;
+        }
+        let whole = self.joined(own, 0);
+        let fields = whole["properties"].as_object();
+        fields.into_iter().flatten().all(|(k, v)| {
+            let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+            let xml = match &v["xml"] {
+                Value::Null => &own["xml"],
+                xml => xml,
+            };
+            let same = |x: &Value| x["name"].as_str().is_none_or(|n| n == k);
+            let marked = xml["prefix"].is_string() || xml["namespace"].is_string();
+            if !read && (marked || xml["attribute"] == json!(true)) {
+                return false;
+            }
+            if own["type"] == json!("array") || own["items"].is_object() {
+                let items = follow(self.doc, &own["items"]).map_or(&own["items"], |(v, _)| v);
+                return xml["wrapped"] != json!(true)
+                    && same(&items["xml"])
+                    && self.xml_as(items, deep + 1, read, had);
+            }
+            same(xml) && self.xml_as(own, deep + 1, read, had)
+        })
+    }
+
+    /// `<order id="…"><line>…</line></order>`: how a document of a shape
+    /// looks.
+    fn xml_like(&self, name: &str, shape: &Value, deep: usize, out: &mut String) {
+        let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
+        let whole = self.joined(own, 0);
+        let fields = whole["properties"].as_object().filter(|f| !f.is_empty());
+        let xml = |v: &Value| -> Value {
+            let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+            match &v["xml"] {
+                Value::Null => own["xml"].clone(),
+                xml => xml.clone(),
+            }
+        };
+        let with = |x: &Value, name: &str| match x["prefix"].as_str() {
+            Some(p) if !p.is_empty() => format!("{p}:{name}"),
+            _ => name.to_string(),
+        };
+        let mine = xml(shape);
+        let name = with(&mine, mine["name"].as_str().unwrap_or(name));
+        out.push_str(&format!("<{name}"));
+        if let Some(at) = mine["namespace"].as_str() {
+            let prefix = mine["prefix"].as_str().filter(|p| !p.is_empty());
+            let prefix = prefix.map(|p| format!(":{p}")).unwrap_or_default();
+            out.push_str(&format!(" xmlns{prefix}='{at}'"));
+        }
+        let Some(fields) = fields.filter(|_| deep < 5 && out.len() < 2000) else {
+            out.push_str(&format!(">…</{name}>"));
+            return;
+        };
+        for (k, v) in fields {
+            let x = xml(v);
+            if x["attribute"] == json!(true) {
+                let k = with(&x, x["name"].as_str().unwrap_or(k));
+                out.push_str(&format!(" {k}='…'"));
+            }
+        }
+        out.push('>');
+        for (k, v) in fields {
+            let x = xml(v);
+            if x["attribute"] == json!(true) {
+                continue;
+            }
+            let own = follow(self.doc, v).map_or(v, |(v, _)| v);
+            if own["type"] == json!("array") || own["items"].is_object() {
+                let around = with(&x, x["name"].as_str().unwrap_or(k));
+                let wrapped = x["wrapped"] == json!(true);
+                if wrapped {
+                    out.push_str(&format!("<{around}>"));
+                }
+                let each = if wrapped { &around } else { k };
+                self.xml_like(each, &own["items"], deep + 1, out);
+                if wrapped {
+                    out.push_str(&format!("</{around}>"));
+                }
+            } else {
+                self.xml_like(k, v, deep + 1, out);
+            }
+        }
+        out.push_str(&format!("</{name}>"));
+    }
+
+    /// The type of an answer in XML: that of its shape where its fields are
+    /// found under their names, else what the document holds.
+    fn xml_answer(&mut self, o: &Op, shape: &Value) -> String {
+        let own = follow(self.doc, shape).map_or(shape, |(v, _)| v);
+        let whole = self.joined(own, 0);
+        let fields = whole["properties"]
+            .as_object()
+            .is_some_and(|f| !f.is_empty());
+        let one = whole["oneOf"].is_null() && whole["anyOf"].is_null();
+        if fields && one && self.xml_as(own, 0, true, &mut HashSet::new()) {
+            let (ty, null) = self.ty(shape, &format!("{} answer", o.name));
+            return mark(ty, null);
+        }
+        match fields {
+            true => "Json".into(),
+            false => "Text".into(),
+        }
+    }
+
     /// The type of what an operation answers.
     fn answer(&mut self, o: &Op) -> String {
         let all = o.op["responses"].as_object();
@@ -1529,8 +1770,13 @@ impl Writer<'_> {
                 return mark(ty, null);
             }
             let kind = kinds.keys().next().map_or("", String::as_str);
+            if let Some((_, held)) =
+                (kinds.iter()).find(|(k, _)| crate::xml::values::is_its_type(k))
+            {
+                return self.xml_answer(o, &held["schema"]);
+            }
             return match kind {
-                k if k.starts_with("text/") || k.contains("xml") => "Text",
+                k if k.starts_with("text/") => "Text",
                 k if k.starts_with("image/") => "Image",
                 k if k.starts_with("audio/") => "Audio",
                 k if k.starts_with("video/") => "Video",
@@ -1579,6 +1825,7 @@ struct Door {
     /// no inputs.
     headers: Vec<String>,
     query: Option<String>,
+    cookie: Option<String>,
 }
 
 /// The way in that most of the operations ask for.
@@ -1594,7 +1841,7 @@ fn door(doc: &Value, set: &str, ops: &[&Op], at: Option<&str>) -> Door {
         (Some("http"), Some(s), _) if s.eq_ignore_ascii_case("bearer") => 0,
         (Some("oauth2"), ..) if w["flows"]["clientCredentials"].is_object() => 1,
         (Some("apiKey"), _, Some("header")) => 2,
-        (Some("apiKey"), _, Some("query")) => 3,
+        (Some("apiKey"), _, Some("query" | "cookie")) => 3,
         (Some("oauth2" | "openIdConnect"), ..) => 4,
         (Some("http"), ..) => 5,
         _ => 9,
@@ -1685,6 +1932,12 @@ fn door(doc: &Value, set: &str, ops: &[&Op], at: Option<&str>) -> Door {
                 d.lines.push(format!("query: {}", quoted(&called)));
                 d.keys.push(key);
                 d.query = Some(called);
+            }
+            ("apiKey", "cookie") if crate::endpoint::cookie_name(&called) => {
+                d.lines.push(format!("key: {key}"));
+                d.lines.push(format!("cookie: {}", quoted(&called)));
+                d.keys.push(key);
+                d.cookie = Some(called);
             }
             ("oauth2", _) if token.is_some() => {
                 let mut scopes: Vec<String> = vec![];

@@ -1331,6 +1331,9 @@ test "the orders read are those of who asks" {
   [`not starter`](ch09-02-approvals.md) goes by.
 - A token is read again at each call. One that has run out, is for another program or was signed by someone else is a `401` that says which. While the
   sign-in cannot be reached and its keys are not known, callers get a `503`: come back, not "you are wrong".
+- **`introspect: { client: ORDERS_ID  secret: ORDERS_SECRET }`** has the place that gave the token asked about it. A signed token is good until it runs out, also when the person was
+  signed out or dismissed a minute ago; and some places give tokens that say nothing themselves. With `introspect` both are settled there: a token that was taken back opens nothing any more. `client` and
+  `secret` are what that place gave your program to ask with. An answer holds for 30 seconds, so that not every call waits for a second one; `keep: 0s` asks each time.
 
 ```bash
 curl -X POST "localhost:7700/orders?wait=20" -H "Authorization: Bearer $THEIR_TOKEN" \

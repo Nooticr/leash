@@ -149,7 +149,7 @@ pub(super) fn reads(method: &str) -> bool {
 pub(super) fn read_as(of: &str, method: &Tok) -> Option<String> {
     match method {
         Tok::Ident(m) if reads(m) => Some(format!(
-            "`{of}.{m}(...)`: a value of a type is read out of a JSON text with `{of}.from_json(text)`, and lists of them out of a table with `List<Lead>.from_csv(text)`"
+            "`{of}.{m}(...)`: a value of a type is read out of a JSON text with `{of}.from_json(text)` (`from_xml` for XML), and lists of them out of a table with `List<Lead>.from_csv(text)`"
         )),
         _ => None,
     }

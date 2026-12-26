@@ -1969,7 +1969,7 @@ impl<'f> Taint<'f> {
                     t.join(&self.whole(x));
                 }
                 let ty = match method {
-                    "to_json" | "to_text" | "join" => Some(Type::Text),
+                    "to_json" | "to_text" | "to_xml" | "join" => Some(Type::Text),
                     // Made of what was vouched for alone.
                     _ if recv.ty.as_ref().is_some_and(Type::is_hole) && t.is_clean() => {
                         Some(Type::hole())

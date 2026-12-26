@@ -344,9 +344,16 @@ fn declarations(file: &File) -> u32 {
                                         false => format!(" as {:?}", t.sent_as),
                                     }
                                     + if t.parts { " as parts" } else { "" }
+                                    + &match t.xml.is_some() || t.media.is_some() {
+                                        true => format!(" {}", t.body_as().unwrap_or_default()),
+                                        false => String::new(),
+                                    }
                             })
                             .collect();
                         let query = e.query.as_ref().map(|q| format!(" query {q:?}"));
+                        let query = (e.cookie.as_ref())
+                            .map(|c| format!(" cookie {c:?}"))
+                            .or(query);
                         let proto = e.proto.as_ref().map(|p| format!(" proto {:?}", p.path));
                         format!(
                             " api {:?}{}{}{} [{}]",

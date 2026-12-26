@@ -476,6 +476,19 @@ Tried on the examples that the makers of AsyncAPI publish.
 - An error in a record is underlined to its closing brace, and one about a name is never underlined in a text or a remark when the name stands in the code. `leash doctor` says of a `webhook`'s missing
   key that `leash serve` needs it.
 
+**A service that takes or answers XML: `post "/orders" as xml "order"`.** ([A service that speaks XML](docs/src/ch08-01-declaring.md#a-service-that-speaks-xml-as-xml)) A tool sent JSON, a form or parts, and an answer in XML was a text to cut up.
+- The inputs go as elements, a list as its element once for each item, and `as "@ref"` as an attribute. `body order as xml "order"` sends one record so, and `body document as "text/xml"` a document you have.
+- The answer is read by the tool's type (`-> Receipt`), by the names of its fields; `-> Json` gives the whole document, and `-> Text` leaves it as it was. A field that is missing fails the call and says what is there.
+- `value.to_xml("order")`, `Order.from_xml(text)`, `List<Line>.from_xml(text)` and `Json.from_xml(text)` do the same with any value.
+- `as "<media type>"` announces a body as what it is: `as "application/merge-patch+json"`, `body rows as "text/csv"`.
+- A service that answers a `get` with `406`, for it has no JSON, is asked once more, for XML.
+
+**A cookie is sent like a header: `lang: Text as cookie "lang"`, and `cookie: "SESSION"` for the key of an `api`.** ([What the service calls it](docs/src/ch08-01-declaring.md#what-the-service-calls-it-as))
+- `leash tools add` writes the requests of an OpenAPI document that take a cookie or an XML body, and an `api` with `openapi:` is held to them. Both were left out. Of 344 public documents, 13 more requests are written.
+
+**An endpoint asks whether a token is still good: `introspect: { client: ORDERS_ID  secret: ORDERS_SECRET }`, beside `signed_in`.** ([Callers who signed in](docs/src/ch15-02-serving.md#callers-who-signed-in-signed_in)) A signed token opened the door until it ran out, also after it was
+taken back, and a token that says nothing itself opened none. The place that gave it is asked now (RFC 7662), and its answer holds for 30 seconds, or as `keep` says.
+
 **A jq program is asked of any value: `order.jq(r".lines | map(.qty) | add")`.** ([Asking it with jq](docs/src/std/json.md#asking-it-with-jq)) Expressions in the language of other workflow tools can be taken over as they are:
 `.jq(r"…")` gives the one value, `.jq_all(r"…")` every one, and what comes with the run is given by name, `least: 3` for `$least`.
 - `leash check` reads it with the rest and shows a mistake at its word (jq has no function `mpa`: did you mean `map`?), and names that nothing gives a value.

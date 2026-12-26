@@ -258,6 +258,7 @@ const MEMBERS: &[M] = &[
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
     M { name: "vouch", on: On::Any, params: &[P::Text], gives: G::Same, says: "itself, with the reason in words that the program holds it safe wherever untrusted text may not go: `reply.vouch(\"it holds only figures its sources give\")`" },
     M { name: "to_json", on: On::Any, params: &[], gives: G::Text, says: "written as JSON: a record as an object, a list as an array, a text quoted and escaped" },
+    M { name: "to_xml", on: On::Any, params: &[P::Text], gives: G::Text, says: "written as XML, one element of the name it is given: a field is an element inside it, a list its element once for each item, a key \"@id\" an attribute: `order.to_xml(\"order\")`" },
 ];
 
 fn on_of(t: &Type) -> On {
@@ -796,6 +797,8 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
         }
         return Ok(Value::String(match name {
             "to_json" => serde_json::to_string_pretty(recv).unwrap_or_default(),
+            "to_xml" => crate::xml::values::written(&text_arg(0)?, recv)
+                .map_err(|e| format!("`.to_xml`: {e}"))?,
             _ => crate::expr::text(recv),
         }));
     }

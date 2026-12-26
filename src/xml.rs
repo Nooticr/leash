@@ -11,6 +11,8 @@
 //! other stands as it is written. What is not well formed is read as far as it
 //! goes, and never stops a run.
 
+pub mod values;
+
 /// One piece of a document, and where it stands.
 enum Bit<'t> {
     /// Characters: their text, and whether they are written as they are (a

@@ -1390,6 +1390,14 @@ fn build_for(
                     ));
                 }
             }
+            for var in s.introspect.iter().flat_map(|i| i.vars()) {
+                if !std::env::var(var).is_ok_and(|v| !v.trim().is_empty()) {
+                    return Err(format!(
+                        "endpoint \"{}\" (`{}`): it asks about its callers' tokens with what `{var}` says (`introspect`), and `{var}` is not set",
+                        e.path, w.name
+                    ));
+                }
+            }
             let at = s.issuer.now().unwrap_or_default();
             if !(at.starts_with("https://")
                 || at.starts_with("http://") && crate::net::is_local(&at))
@@ -8167,11 +8175,15 @@ fn let_in_at(
             .filter(|_| e.page)
             .ok_or_else(|| no("you are not signed in here any more"))?
     } else {
-        crate::signed::person(&issuer, &audience, token, &crate::signed::get).map_err(|why| {
-            match why {
-                crate::signed::No::Token(m) => Shut::Token(m),
-                crate::signed::No::Away(m) => Shut::Away(m),
-            }
+        use crate::signed::{asked, get, person, request, No};
+        let who = match s.introspect.as_ref().map(|i| i.now()) {
+            None => person(&issuer, &audience, token, &get),
+            Some(Some(how)) => asked::person(&issuer, &audience, token, &how, &request),
+            Some(None) => Err(No::Away("a variable of `introspect` is not set".into())),
+        };
+        who.map_err(|why| match why {
+            No::Token(m) => Shut::Token(m),
+            No::Away(m) => Shut::Away(m),
         })?
     };
     of_this_tenant(tenant, s, &who)?;
@@ -8459,17 +8471,27 @@ fn try_the_sign_ins(server: &Arc<Server>, tag: &str) {
     let file = &server.program.file;
     let doors = endpoint::all(file).into_iter().map(|(_, e)| e);
     let routes = endpoint::routes(file).into_iter().map(|(_, r)| &r.door);
-    let mut all: Vec<String> = doors
+    let mut all: Vec<(String, Option<crate::signed::asked::Asking>)> = doors
         .chain(routes)
-        .filter_map(|e| e.signed_in.as_ref()?.issuer.now())
+        .filter_map(|e| e.signed_in.as_ref())
+        .filter_map(|s| Some((s.issuer.now()?, s.introspect.as_ref().and_then(|i| i.now()))))
         .collect();
-    all.sort();
-    all.dedup();
+    let of = |a: &(String, Option<crate::signed::asked::Asking>)| {
+        let how = a.1.as_ref();
+        (a.0.clone(), how.map(|h| (h.client.clone(), h.at.clone())))
+    };
+    all.sort_by_key(of);
+    all.dedup_by_key(|a| of(a));
     let tag = tag.to_string();
     if !all.is_empty() {
         std::thread::spawn(move || {
-            for at in all {
-                if let Err(why) = crate::signed::ready(&at, &crate::signed::get) {
+            for (at, how) in all {
+                use crate::signed::{asked, get, ready, request};
+                let there = match &how {
+                    None => ready(&at, &get),
+                    Some(how) => asked::ready(&at, how, &request),
+                };
+                if let Err(why) = there {
                     eprintln!(
                         "leash: {tag}{}, where callers sign in, cannot be read, and until it can nobody is let in there: {why}",
                         crate::net::hide(&at)

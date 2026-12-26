@@ -37,7 +37,7 @@ The form of the block:
 api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE> | basic { ... } | digest { ... } | oauth { ... }]
-  [header: "<header name>" | query: "<name>"]
+  [header: "<header name>" | query: "<name>" | cookie: "<name>"]
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
@@ -56,7 +56,7 @@ api <name> {
   a key written in quotes is refused. The key is sent as `Authorization:
   Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`). A service that
   takes its key in the address says under which name: `query: "api_key"` sends
-  `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal. A service that wants
+  `...?q=tea&api_key=...`. That address is shown nowhere, neither in a message nor in the journal. `cookie: "SESSION"` sends it as a cookie. A service that wants
   another word than `Bearer` before it (`Authorization: Token ...`, `Bot ...`) has the word in the variable: with
   `header: "Authorization"`, what `SHOP_KEY` holds is sent as it is. For a name and a password, or a
   sign-in, see [below](#a-service-that-wants-more-than-a-key).
@@ -192,6 +192,7 @@ api shop {
 | `as "page[size]"` | where it would go anyway, under that name |
 | `as query "dry_run"` | in the query of the address, also of a `post` |
 | `as header "If-Match"` | in a header of the request; with `none`, no header is sent |
+| `as cookie "lang"` | in the request's `Cookie` header, beside the other cookies; with `none`, it is left out |
 | `as query`, of a map | each entry in the query, under its key: `more: Map<Text, Text> as query` |
 | `as headers`, of a map | each entry in a header, under its key |
 
@@ -238,8 +239,8 @@ In `pets.leash`:
 says `all`: an agent does badly with a hundred tools, and nobody reads them.
 
 OpenAPI 3.0, 3.1 and Swagger 2.0 are read, in JSON and in YAML. A request that a
-tool cannot make (an XML body, a cookie) is left out, and the command says which
-and why.
+tool cannot make (a body that is neither JSON, XML, a form, a text nor a file) is
+left out, and the command says which and why.
 
 The file belongs to the program from then on. Nothing reads the document again, so
 a change of the service changes nothing until you add it once more under another
@@ -865,6 +866,63 @@ api stripe {
 What is inside another value is written with its way in brackets, as these services read it: `metadata[order]=A-1`. A list of
 plain values is its name once for each (`tag=a&tag=b`); `as form[]` writes `tag[]=a&tag[]=b`. With `body answers as form`, the fields are those of that one
 input. With a file among the inputs, the form goes in parts (`multipart/form-data`), each field under the same name.
+
+### A service that speaks XML: `as xml`
+
+Banks, carriers, public registers and the ERP in the basement often take and answer XML. `as xml "order"` after the path
+sends the inputs as elements inside one that is called `order`:
+
+*Listing 8-34: an order sent and answered in XML (main.leash)*
+
+```leash
+type Line { sku: Text, qty: Int }
+type Receipt { id: Int, state: Text, line: List<Line> }
+
+api erp {
+  url: "https://erp.example"
+  key: ERP_KEY
+  tool place(
+    ref: Text as "@ref",        /// our number for the order
+    line: List<Line>,
+    note: Text? = none,
+  ) -> Receipt post "/orders" as xml "order" "Places an order."
+}
+
+main(ref: Text) -> Text {
+  call place(ref: ref, line: [Line { sku: "lamp", qty: 2 }]) -> r: Receipt
+  return "{r.id} is {r.state}"
+}
+
+test "it says where the order stands" {
+  run main(ref: "A-7")
+  tool place returns Receipt { id: 9, state: "open", line: [] }
+  expect result == "9 is open"
+}
+```
+
+What goes over the wire is
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<order ref="A-7"><line><sku>lamp</sku><qty>2</qty></line></order>
+```
+
+- Each input is an element, and so is each field inside it. A list is its element once for each item. What is `none` is left out.
+- `as "@ref"` makes an input an attribute of the element around it. `as "Buyer"` calls an element something else.
+- With `body order as xml "order"`, the elements are the fields of that one input, and the other inputs go in the query.
+- A document you have already is a `Text`: `body document as "text/xml"` sends it as it is. `as "<media type>"` says how any body is
+  announced (`as "application/merge-patch+json"`, `body rows as "text/csv"`).
+
+An answer in XML is read by the tool's type, whatever was sent. `<receipt id="9"><state>open</state></receipt>` is a `Receipt` with `id: 9`: a field is the element of its name, or the
+attribute; a list is every element of that name, so here an empty one. Prefixes count for nothing (`<ns:state>`). A field that is not there fails the call, unless its type may be none
+(`Text?`):
+
+```text
+`place` answered XML: `<receipt>` has no `id`, as an element or as an attribute: it holds `<state>`
+```
+
+`-> Json` gives the whole document, to [ask with a path](std/json.md): `doc.at("receipt.@id")`. `-> Text` gives it as it was written. A value of your own is
+written with [`to_xml`](std/index.md#to_xmlself-root-text---text) and read with [`from_xml`](std/functions.md#typefrom_xmltext-text---type), by the same rules.
 
 ### A file that is sent
 

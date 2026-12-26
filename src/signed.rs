@@ -11,6 +11,8 @@
 //! The keys are read at the address that place publishes them at, kept for a
 //! while, and read again when a token names one that is not among them.
 
+pub mod asked;
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
 use ring::signature as rs;
@@ -149,17 +151,10 @@ pub fn person(
     if !for_us {
         return Err(no("it is for another program than this one"));
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    match claims["exp"].as_f64() {
-        None => return Err(no("it does not say until when it is good (`exp`)")),
-        Some(t) if t + LEEWAY <= now => return Err(no("it has run out: sign in again")),
-        Some(_) => {}
+    if !claims["exp"].is_number() {
+        return Err(no("it does not say until when it is good (`exp`)"));
     }
-    if claims["nbf"].as_f64().is_some_and(|t| t - LEEWAY > now) {
-        return Err(no("it is not good yet"));
-    }
+    in_time(&claims)?;
     let subject = match claims["sub"].as_str() {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => return Err(no("it does not say who its bearer is (`sub`)")),
@@ -169,6 +164,35 @@ pub fn person(
         subject,
         claims,
     })
+}
+
+/// Whether what a token says, or its place of it, is of now.
+fn in_time(claims: &Value) -> Result<(), No> {
+    let no = |m: &str| Err(No::Token(m.to_string()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    if claims["exp"].as_f64().is_some_and(|t| t + LEEWAY <= now) {
+        return no("it has run out: sign in again");
+    }
+    if claims["nbf"].as_f64().is_some_and(|t| t - LEEWAY > now) {
+        return no("it is not good yet");
+    }
+    Ok(())
+}
+
+/// What a token says itself, if it is one that does (a JWT).
+fn says(token: &str) -> Option<Value> {
+    let parts: Vec<&str> = token.split('.').collect();
+    let [head, body, _] = parts[..] else {
+        return None;
+    };
+    let read = |part: &str| -> Option<Value> {
+        let v: Value = serde_json::from_slice(&B64.decode(part).ok()?).ok()?;
+        v.is_object().then_some(v)
+    };
+    read(head).filter(|h| h["alg"].is_string())?;
+    read(body)
 }
 
 /// The place answers: one that did not a moment ago is asked for its keys

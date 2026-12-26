@@ -3178,7 +3178,10 @@ impl<'a> Typer<'a> {
         locals: &mut Vec<(String, Ty)>,
         line: usize,
     ) -> Option<Ty> {
-        if matches!(method, "exists" | "to_text" | "to_json" | "or" | "vouch") {
+        if matches!(
+            method,
+            "exists" | "to_text" | "to_json" | "to_xml" | "or" | "vouch"
+        ) {
             return None;
         }
         let mut given = vec![];
@@ -3486,7 +3489,7 @@ impl<'a> Typer<'a> {
                     map(made.unwrap_or_else(Type::hole))
                 }
             }
-            "exists" | "to_text" | "to_json" | "or" | "vouch" => return None,
+            "exists" | "to_text" | "to_json" | "to_xml" | "or" | "vouch" => return None,
             _ => {
                 self.err(
                     line,
@@ -4077,7 +4080,7 @@ impl<'a> Typer<'a> {
                 self.agent_made(name, args, &[], scopes, locals, line)
             }
             Expr::Rule(name, args)
-                if matches!(name.as_str(), "from_csv" | "from_json")
+                if matches!(name.as_str(), "from_csv" | "from_json" | "from_xml")
                     && matches!(args.first(), Some(Expr::Lit(serde_json::Value::String(_)))) =>
             {
                 let Some(Expr::Lit(serde_json::Value::String(t))) = args.first() else {
@@ -4090,7 +4093,7 @@ impl<'a> Typer<'a> {
                         self.fits(&got, &Type::Text, line, &format!("what `{t}.{name}` reads"));
                     }
                 }
-                if t == "Json" && name == "from_json" && self.f.type_decl(t).is_none() {
+                if t == "Json" && name != "from_csv" && self.f.type_decl(t).is_none() {
                     return Some(Type::Json);
                 }
                 let (t, a_list) = match crate::expr::listed(t) {
@@ -4132,7 +4135,7 @@ impl<'a> Typer<'a> {
                 let one = Type::Named(t.to_string());
                 match (ok, name.as_str()) {
                     (false, _) => None,
-                    (true, "from_json") if a_list => Some(Type::List(Box::new(one))),
+                    (true, "from_json" | "from_xml") if a_list => Some(Type::List(Box::new(one))),
                     (true, "from_csv") => Some(Type::List(Box::new(one))),
                     (true, _) => Some(one),
                 }

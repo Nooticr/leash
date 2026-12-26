@@ -2655,6 +2655,10 @@
     "extra": true
   },
   {
+    "type": "cookie",
+    "named": false
+  },
+  {
     "type": "decimal",
     "named": true
   },
