@@ -594,6 +594,10 @@ same again (a `404`, a `422`). `on fail { retry 5 }` on the call makes it again 
 those too. To be choosier, write the kinds: `on fail transient { retry 5 backoff 2s }`
 beside a plain `on fail { retry 0 … }`.
 
+**The policy is the call's, not that of its inputs.** They are worked out before anything is asked, and one that cannot be (`stock(item: items.at(7))` of a list
+of three) ends the workflow, whatever the call says of failures: it is the program's own mistake. A [`try`](#several-steps-that-are-one-piece-of-work-try)
+around the call catches that too.
+
 The inputs of a call, and the goal of a task, may read `attempt`: 1 the first time, 2
 the second. `call ask(at: if attempt > 1 { "spare" } else { "main" }) -> …` goes
 elsewhere when the first place fails.

@@ -559,9 +559,23 @@ fn real_main() -> i32 {
             // `--filter a --filter b` is `--filter a,b`, and so is a `--key`.
             match flags.get_mut(name) {
                 Some(was) if matches!(name, "filter" | "key") => *was = format!("{was},{value}"),
-                // Each `--set a=1` is one more of them.
-                Some(was) if name == "set" => *was = format!("{was}\u{1f}{value}"),
-                _ => {
+                // Each `--set a=1` is one more of them, and each address a
+                // trace goes to.
+                Some(was)
+                    if matches!(name, "set" | "trace")
+                        || (name == "to" && pos.first().is_some_and(|c| c == "trace")) =>
+                {
+                    *was = format!("{was}\u{1f}{value}")
+                }
+                Some(was) => {
+                    if *was != value {
+                        eprintln!(
+                            "leash: `--{name}` is given twice: `{value}`, the last, is taken"
+                        );
+                    }
+                    *was = value;
+                }
+                None => {
                     flags.insert(name.to_string(), value);
                 }
             }
@@ -723,6 +737,7 @@ fn real_main() -> i32 {
                 | "tick"
                 | "org"
                 | "tenants"
+                | "fetch"
         )
     );
     let tools_cmd = pos.first().is_some_and(|c| c == "tools" || c == "policy");
@@ -1908,12 +1923,19 @@ fn cmd_tools_check(program: &str, flags: &HashMap<String, String>) -> Result<i32
 
 /// The name a trace's spans come under: `--service`, or what an OpenTelemetry
 /// exporter reads.
-/// Where the traces of runs go: `--trace URL`, or the variable `LEASH_TRACE`
-/// where the command line says nothing; `--trace no` sends none.
-fn trace_to(flags: &HashMap<String, String>) -> Option<String> {
+/// Where the traces of runs go: each `--trace URL`, or the addresses of the
+/// variable `LEASH_TRACE`, with spaces between, where the command line says
+/// nothing; `--trace no` sends none.
+fn trace_to(flags: &HashMap<String, String>) -> Vec<String> {
     let own = || std::env::var("LEASH_TRACE").ok();
-    let to = flags.get("trace").cloned().or_else(own)?;
-    (!matches!(to.trim(), "" | "no")).then_some(to)
+    let to = flags.get("trace").cloned().or_else(own).unwrap_or_default();
+    let mut all: Vec<String> = vec![];
+    for one in to.split(['\u{1f}', ' ']).map(str::trim) {
+        if !matches!(one, "" | "no") && !all.iter().any(|o| o == one) {
+            all.push(one.to_string());
+        }
+    }
+    all
 }
 
 fn trace_service(flags: &HashMap<String, String>) -> String {
@@ -1941,8 +1963,11 @@ fn trace_words(flags: &HashMap<String, String>) -> Result<bool, String> {
 fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let events = leash::trace::read(journal)?;
     let trace = leash::trace::otlp_with(&events, &trace_service(flags), trace_words(flags)?)?;
-    if let Some(to) = flags.get("to") {
-        leash::trace::send(&trace, to)?;
+    for (nth, to) in (flags.get("to").iter())
+        .flat_map(|t| t.split('\u{1f}'))
+        .enumerate()
+    {
+        leash::trace::send(&trace, to, nth)?;
         let n = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
             .as_array()
             .map_or(0, |s| s.len());
@@ -5457,7 +5482,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         if let Some(j) = &journal {
             engine = engine.journal(j);
-        } else if traced.is_some() || !buses.is_empty() {
+        } else if !traced.is_empty() || !buses.is_empty() {
             // Kept nowhere: what is traced is what went by.
             let went_by = went_by.clone();
             engine = engine.on_event(move |ev| went_by.lock().unwrap().push(ev.clone()));
@@ -5594,20 +5619,23 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         // A run that has ended is sent to the collector named: a trace of a
         // run still waiting on a person is sent when it ends.
-        if let Some(to) = &traced {
-            if !matches!(run.outcome, Outcome::Waiting) {
-                let events = match journal.as_deref() {
-                    Some(j) => leash::trace::read(j),
-                    None => Ok(std::mem::take(&mut *went_by.lock().unwrap())),
-                };
-                let sent = events
-                    .and_then(|ev| {
-                        leash::trace::otlp_with(&ev, &trace_service(flags), trace_words(flags)?)
-                    })
-                    .and_then(|t| leash::trace::send(&t, to));
-                if let Err(e) = sent {
-                    eprintln!("the trace was not sent: {e}");
-                }
+        if !traced.is_empty() && !matches!(run.outcome, Outcome::Waiting) {
+            let events = match journal.as_deref() {
+                Some(j) => leash::trace::read(j),
+                None => Ok(std::mem::take(&mut *went_by.lock().unwrap())),
+            };
+            let made = events.and_then(|ev| {
+                leash::trace::otlp_with(&ev, &trace_service(flags), trace_words(flags)?)
+            });
+            // One that does not take it keeps it from none of the others.
+            let sent: Vec<Result<(), String>> = match &made {
+                Ok(t) => (traced.iter().enumerate())
+                    .map(|(nth, to)| leash::trace::send(t, to, nth))
+                    .collect(),
+                Err(e) => vec![Err(e.clone())],
+            };
+            for e in sent.into_iter().filter_map(Result::err) {
+                eprintln!("the trace was not sent: {e}");
             }
         }
         if tree {
@@ -7841,25 +7869,35 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
         .get("says")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve_ops::set_says(says);
-    if let Some(url) = trace_to(flags) {
+    let traced = trace_to(flags);
+    if !traced.is_empty() {
         let (service, words) = (trace_service(flags), trace_words(flags)?);
         // The address alone: what stands before an `@` or behind a `?` may be
         // a password or a key.
-        let (scheme, rest) = url.split_once("://").unwrap_or(("", &url));
-        let shown = rest.split(['?', '#']).next().unwrap_or(rest);
-        let shown = shown.rsplit('@').next().unwrap_or(shown);
+        let shown = |url: &String| {
+            let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+            let shown = rest.split(['?', '#']).next().unwrap_or(rest);
+            let shown = shown.rsplit('@').next().unwrap_or(shown);
+            format!("{scheme}://{shown}")
+        };
         let said = format!(
-            "leash: the runs' traces are sent to {scheme}://{shown}, as the service `{service}`{}",
+            "leash: the runs' traces are sent to {}, as the service `{service}`{}",
+            traced.iter().map(shown).collect::<Vec<_>>().join(" and "),
             match words {
                 true => ", with what the models and the tools said",
                 false => "",
             }
         );
-        leash::trace_out::begin(leash::trace_out::To {
-            url: url.clone(),
-            service,
-            words,
-        })?;
+        let to = traced.into_iter().enumerate();
+        leash::trace_out::begin(
+            to.map(|(nth, url)| leash::trace_out::To {
+                url,
+                nth,
+                service: service.clone(),
+                words,
+            })
+            .collect(),
+        )?;
         println!("{said}");
     } else if flags.contains_key("trace-words") {
         return Err("--trace-words goes with --trace".into());

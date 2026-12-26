@@ -746,10 +746,7 @@ fn who_may_run_the_workflow_is_held() {
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a",
         "workflow make_banner(theme: Text, size: Text = \"1200x628\") -> Text {\n  agent: a\n  access { run: [owner] }",
     );
-    refused(
-        &src,
-        "only owner may run it, but this workflow can be started by anyone",
-    );
+    refused(&src, "only owner may run it, but `");
     accepted(&src.replace(
         "  on fail { retry 1",
         "  access { run: [owner]  decide: [owner] }\n  on fail { retry 1",

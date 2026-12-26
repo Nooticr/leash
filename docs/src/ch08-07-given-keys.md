@@ -207,4 +207,4 @@ A run that goes on for days outlives a token that is good for an hour. For that,
 given on and nothing else, the record of the run never has it, and it is deleted when the run is over. `claims: { token: bearer }` gives a run the token of who
 called it, and `subject: per run` changes that for one of the next service.
 
-The next section is about [agents that work together](ch08-05-together.md).
+The next section is about [reading a database](ch08-08-databases.md).

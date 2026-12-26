@@ -48,6 +48,8 @@ This chapter has four sections:
   once, and agents that act for each of them there.
 - [With a key the run is given](ch08-07-given-keys.md): the key, or the sign-in, of
   whoever begins the run, given on to the next service and written down nowhere.
+- [Reading a database](ch08-08-databases.md): tools that are queries, which an agent
+  may use and never write.
 - [Agents that work together](ch08-05-together.md): what an agent brings to every
   task it does, a task that goes from one agent to another, and agents that talk
   with one of them leading.

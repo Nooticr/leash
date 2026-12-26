@@ -217,11 +217,16 @@ fn a_time_is_written_and_worked_out_as_any_other() {
     );
     // Worked out to nothing: it is no time.
     let p = accepted(
-        "use roles { owner }\nmain(n: Int = 0) -> Text { x = try within n * 1m { yield \"a\" } on fail { skip }  return x ?? work(x).failed ?? \"-\" }\ntest \"none\" { run main() as owner  expect result == \"a\" }",
+        "use roles { owner }\nmain(n: Int = 0) -> Text { x = try within n * 1m { yield \"a\" } on fail { skip }  return x ?? work(x).failed ?? \"-\" }\ntest \"none\" { run main() as owner  expect result == \"a\" }\ntest \"less\" { run main(n: -3) as owner  expect result == \"a\" }",
     );
     let said = p.test()[0].failures.join("\n");
     assert!(
         said.contains("`within n * 1m` comes to 0s, and steps are given 10ms or more"),
+        "{said}"
+    );
+    let said = p.test()[1].failures.join("\n");
+    assert!(
+        said.contains("comes to less than no time (-3 times 1m)"),
         "{said}"
     );
 }

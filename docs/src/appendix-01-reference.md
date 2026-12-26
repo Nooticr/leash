@@ -1713,7 +1713,7 @@ main(name: Text = "Ana") {
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
-| `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset). Not on one that `does:` |
+| `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset): past it, the run is told to stop, a `transient` failure too. Not on one that `does:` |
 | `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
@@ -6441,7 +6441,7 @@ on fail {
   [notify <role> "<message>"] ...
   [ask <role> "<message>" { retry | provide | abort } | skip | abort]
 }
-on fail <kind>[, <kind>] { [retry <N | unlimited> [in place] [for <duration>]] [backoff <duration> [by <N> | plus <duration>] [up to <duration>] [jitter [<duration> to <duration>]]] [wait [<duration>]] [notify ...] [ask ... | skip | abort] }
+on fail <kind>[, <kind>] { [retry <N | unlimited> [in place] [for <duration>]] [backoff <duration> [by <N> | plus <duration>] [up to <duration>] [jitter [equal | full | decorrelated | <duration> to <duration>]]] [wait [<duration>]] [notify ...] [ask ... | skip | abort] }
 on fail as <a policy with a name>
 ```
 
@@ -9712,7 +9712,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:4:3: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+main.leash:4:3: a label is plain text, the same in every run: it cannot hold `{...}`. What differs goes in `show:` (or in the `goal` of a task)
        4 |   ask owner -> ok: Approval { label: "Send to {name}?" }
 ```
 
@@ -9901,7 +9901,7 @@ Flags of `leash run`:
 | `--view tree\|lines` | the plan as a live tree, or one line an event |
 | `--unchecked fail` | end in failure (4) when the run took a text no check read |
 | `--background yes` | start the run and return at once |
-| `--trace URL` | send the run's trace to an OTLP collector when it ends; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none |
 | `--env-file FILE` | where keys come from, before the environment and `.env` |
 
 Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or

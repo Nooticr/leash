@@ -62,7 +62,7 @@ main.leash:5:11: `network` is not a kind of failure (the kinds: transient, auth,
 ```leash,fragment
 on fail [<kind>[, <kind>]] [when <condition>] {
   retry <N>
-  backoff <duration> [up to <duration>] [jitter]
+  backoff <duration> [by <N> | plus <duration>] [up to <duration>] [jitter ...]
   wait [<duration>]
   notify <role> "<message>"
   ask <role> "<message>" { retry | abort } | abort
@@ -82,7 +82,7 @@ a task, in any order. Its parts:
   `backoff 2s up to 30s` stops growing at 30 seconds. After
   it, `jitter` takes up to half off each pause, a part that differs from run
   to run: a hundred runs that failed at the same moment do not all come back
-  at the same moment.
+  at the same moment ([other ways to spread them](#spread-the-retries)).
 - A pause may also be worked out, from what the step can read and what is known of the failure: `backoff base`,
   `backoff n * 1s jitter 0s to n * 1s`, `retry for patience`, each a [`Duration`](std/time.md#durations).
 - `when <condition>`: this section is only for the failures the condition is
@@ -265,7 +265,21 @@ follows: `retry for 1h backoff 1m plus 1m  notify owner "still closed"  abort`. 
 hour is not waited for.
 
 **A thousand runs that fail together** come back together, and the service falls over again. `jitter`, after the `backoff`, takes up to half off each
-wait, a part that is each run's own. `jitter 1s to 10s` adds between one and ten seconds instead.
+wait, a part that is each run's own.
+
+#### Spread the retries
+
+What each `jitter` makes of a wait:
+
+| Written | What is waited |
+|---|---|
+| `backoff 10s up to 1m jitter` (or `jitter equal`) | between half of the wait and the whole of it |
+| `backoff 10s up to 1m jitter full` | anything from nothing to the whole wait: the widest spread, and the shortest wait on average |
+| `backoff 1s by 3 up to 1m jitter decorrelated` | anything from the first wait to `by` times the wait before |
+| `backoff 10s up to 1m jitter 1s to 10s` | the wait, and between one and ten seconds more |
+
+None is longer than `up to`: there, a wait with `jitter 1s to 10s` is shortened so that what is added still fits. Each kind of failure may have its own:
+`on fail quota { retry 6 backoff 30s jitter }  on fail transient { retry 5 backoff 1s jitter full }`.
 
 ### A used-up quota: `quota`
 

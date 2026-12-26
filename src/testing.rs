@@ -983,22 +983,34 @@ fn lateness(
     failed.map_or(Ok(()), Err)
 }
 
-/// Whether a task of this name stands in a `repeat`, a `listen` or `stages`:
-/// it may be done several times, and `round` says which this is.
-fn in_rounds(file: &File, name: &str) -> bool {
+/// Where a task of this name stands that may be done several times: a
+/// `repeat`, a `listen` or `stages`, whose `round` says which this is.
+#[derive(Clone, Copy, PartialEq)]
+enum Rounds {
+    /// Each round of a loop.
+    Loop,
+    /// Each stage that is begun, whichever it is.
+    Stages,
+}
+
+fn in_rounds(file: &File, name: &str) -> Option<Rounds> {
     use crate::ast::Step;
-    fn within(steps: &[Step], name: &str, round: bool) -> bool {
-        steps.iter().any(|s| {
-            let round = round || matches!(s, Step::Repeat(_) | Step::Listen(_) | Step::Stages(_));
+    fn within(steps: &[Step], name: &str, round: Option<Rounds>) -> Option<Rounds> {
+        steps.iter().find_map(|s| {
+            let round = match s {
+                Step::Repeat(_) | Step::Listen(_) => Some(Rounds::Loop),
+                Step::Stages(_) => Some(Rounds::Stages),
+                _ => round,
+            };
             match s {
-                Step::Task(t) => round && t.name == name,
+                Step::Task(t) => round.filter(|_| t.name == name),
                 Step::Workflow(w) => within(&w.body.steps, name, round),
-                _ => (s.blocks().into_iter()).any(|b| within(b, name, round)),
+                _ => (s.blocks().into_iter()).find_map(|b| within(b, name, round)),
             }
         })
     }
     let mut all = file.workflows.iter();
-    all.any(|w| within(&w.body.steps, name, false))
+    all.find_map(|w| within(&w.body.steps, name, None))
 }
 
 /// Whether these two are asked in two ways of one race, and never in one.
@@ -4129,8 +4141,9 @@ fn play_run<'f>(
                     k => format!("its first {k} answers were enough"),
                 };
                 let round = match in_rounds(file, n) {
-                    false => String::new(),
-                    true => format!(". It is done anew in each round it stands in, and each begins with the first answer again: one for the second is `task {n} when round == 2 returns ...`"),
+                    None => String::new(),
+                    Some(Rounds::Loop) => format!(". It is done anew in each round it stands in, and each begins with the first answer again: one for the second is `task {n} when round == 2 returns ...`"),
+                    Some(Rounds::Stages) => format!(". It is done anew each time its stage is played, and each begins with the first answer again: `round` counts the stages begun, whichever they are, so that one for the third stage is `task {n} when round == 3 returns ...`"),
                 };
                 report.failures.push(format!(
                     "`task {n}` has {} answers in turn (`then`), and {} never asked for: {what}{round}",

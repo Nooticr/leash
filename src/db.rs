@@ -818,6 +818,11 @@ fn postgres(
 ) -> Result<Vec<Map<String, Value>>, String> {
     use postgres::types::ToSql;
     let (plain, rootcert) = take_param(dsn, "sslrootcert");
+    // Over TLS a certificate is always held to an authority and to the host
+    // it is for (`tls`): what `verify-full` asks, and more than `verify-ca`.
+    let plain = ["verify-full", "verify-ca"].iter().fold(plain, |d, how| {
+        d.replace(&format!("sslmode={how}"), "sslmode=require")
+    });
     let rootcert = rootcert.or_else(|| std::env::var("PGSSLROOTCERT").ok());
     let mut config: postgres::Config = plain.parse().map_err(|e| {
         format!(

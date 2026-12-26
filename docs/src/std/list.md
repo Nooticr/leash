@@ -282,6 +282,24 @@ test "sum" {
 }
 ```
 
+### `average(self) -> Int?`
+
+What the items of a `List<Int>` come to on average, to the nearest whole number, or `none` when the list is empty. That of a `List<Number>` is a
+[`Number`](number.md), with its decimals.
+
+```leash
+main(days: List<Int> = [3, 12, 7]) {
+  say "{days.average ?? 0} days on average"
+}
+
+test "average" {
+  run main()
+  expect [3, 12, 7].average == 7
+  expect [1, 2].average == 2
+  expect range(1, 0).average == none
+}
+```
+
 ### `min(self) -> Int?`
 
 The smallest item of a `List<Int>`, or `none` when it is empty. Asked of

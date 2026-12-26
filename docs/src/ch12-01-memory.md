@@ -785,9 +785,9 @@ ok    a reply that fails its checks leaves nothing behind  (13 events)
 2 test(s), 0 failed
 ```
 
-What a session does not do is summarise. A program that must keep what
-matters from a long conversation has a task read the turns about to leave
-the window and write a memory; the engine does not do it for you.
+A session makes no summary by itself: turns that leave its window are let go. A
+program that must keep what mattered in them says `summarized`, and has a task
+that reads them and writes a memory ([above](#summarizing-what-leaves-the-window)).
 
 ## Summary
 

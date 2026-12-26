@@ -588,6 +588,11 @@ pub enum Jitter {
     None,
     /// `jitter`: up to half off each wait.
     Half,
+    /// `jitter full`: anything from no wait at all to the whole of it.
+    Full,
+    /// `jitter decorrelated`: anything from the first wait to `by` times the
+    /// one before it.
+    Loose,
     /// `jitter 1s to 5s`: so much more, at the least and at the most.
     Between(Box<Pause>, Box<Pause>),
 }
@@ -610,6 +615,8 @@ impl Backoff {
         match &self.jitter {
             Jitter::None => {}
             Jitter::Half => out.push_str(" jitter"),
+            Jitter::Full => out.push_str(" jitter full"),
+            Jitter::Loose => out.push_str(" jitter decorrelated"),
             Jitter::Between(a, b) => out.push_str(&format!(" jitter {a} to {b}")),
         }
         out
@@ -4557,6 +4564,9 @@ pub enum Width {
     /// Worked out as the loop begins, and as it was written.
     Of(Expr, String),
 }
+
+/// The most items of a loop that are played at once.
+pub const SIDE_BY_SIDE: i64 = 1000;
 
 impl Width {
     pub fn fixed(&self) -> Option<i64> {

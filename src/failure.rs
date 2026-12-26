@@ -349,6 +349,7 @@ const LATE: &[&str] = &[
     "timeout",
     "no answer within",
     "was not done within",
+    "was still under way after",
     "deadline_exceeded",
     "deadline exceeded",
 ];
@@ -730,6 +731,7 @@ fn by_words(msg: &str) -> FailKind {
             "timeout",
             "went quiet",
             "was not done within",
+            "was still under way after",
             "connection reset",
             "connection closed",
             "body closed before",
@@ -1046,8 +1048,9 @@ pub struct Retries {
     pub plus: Option<u64>,
     /// The longest one wait of the backoff may be (`up to 30s`).
     pub most: Option<u64>,
-    /// Whether each wait of the backoff is cut by a part of its own.
-    pub jitter: bool,
+    /// How each wait of the backoff is told from those of other runs, where
+    /// it is not made longer (`more`).
+    pub jitter: Jitter,
     /// Or made longer by one, between these two.
     pub more: Option<(u64, u64)>,
     /// How long after the first wait began a try may still begin.
@@ -1067,13 +1070,32 @@ impl Retries {
                 .saturating_add(plus.saturating_mul(u64::from(n.saturating_sub(1))))
                 .min(self.most.unwrap_or(3_600_000)),
         };
-        let own = || u64::from(crate::journal::key_of(&[of, &n.to_string()]));
-        match (self.jitter, self.more) {
-            (_, Some((least, most))) => {
-                ms.saturating_add(least + (most - least).saturating_mul(own() % 1001) / 1000)
+        let own = |n: u32| u64::from(crate::journal::key_of(&[of, &n.to_string()]));
+        if let Some((least, most)) = self.more {
+            let more = least + (most - least).saturating_mul(own(n) % 1001) / 1000;
+            // `up to` is the longest of them, with what is added: the wait
+            // is cut for it, and what tells the runs apart stays.
+            let ms = match self.most {
+                Some(up) => ms.min(up.saturating_sub(most)),
+                None => ms,
+            };
+            return ms.saturating_add(more).min(self.most.unwrap_or(u64::MAX));
+        }
+        match self.jitter {
+            Jitter::Half => ms / 2 + ms / 2 * (own(n) % 1000) / 1000,
+            Jitter::Full => ms.saturating_mul(own(n) % 1001) / 1000,
+            Jitter::Loose => {
+                let (first, up) = (self.backoff.unwrap_or(0), self.most.unwrap_or(3_600_000));
+                let mut ms = first.min(up);
+                // (After so many the first of them no longer matters.)
+                for n in n.saturating_sub(200).max(1)..=n {
+                    let to = ms.saturating_mul(u64::from(self.by)) / 100;
+                    let more = to.saturating_sub(first);
+                    ms = (first + more.saturating_mul(own(n) % 1001) / 1000).min(up);
+                }
+                ms
             }
-            (true, None) => ms / 2 + ms / 2 * (own() % 1000) / 1000,
-            (false, None) => ms,
+            Jitter::None | Jitter::Between(..) => ms,
         }
     }
 
@@ -1142,7 +1164,7 @@ pub fn retries_by<E>(
         by: 200,
         plus: None,
         most: None,
-        jitter: false,
+        jitter: Jitter::None,
         more: None,
         limit: None,
     };
@@ -1164,7 +1186,7 @@ pub fn retries_by<E>(
                 if let Some(plus) = &b.plus {
                     r.plus = long(plus)?;
                 }
-                r.jitter = matches!(b.jitter, Jitter::Half);
+                r.jitter = b.jitter.clone();
                 if let Jitter::Between(least, most) = &b.jitter {
                     let (least, most) = (long(least)?, long(most)?);
                     r.more = least.zip(most).map(|(a, b)| (a.min(b), a.max(b)));

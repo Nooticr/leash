@@ -1270,12 +1270,23 @@ fn attrs(list: &[(String, Value)]) -> Vec<Value> {
 /// Sends a trace to a collector's OTLP/HTTP endpoint (`http://host:4318`, or
 /// the full `…/v1/traces`). Headers come from `OTEL_EXPORTER_OTLP_HEADERS`
 /// (`name=value,name=value`), as for any OpenTelemetry exporter.
-pub fn send(trace: &Value, to: &str) -> Result<(), String> {
-    post(trace, to).map_err(|(_, why)| why)
+///
+/// `nth`: which of several collectors this is, from 0. What the first is
+/// signed in to with is never shown to the others.
+pub fn send(trace: &Value, to: &str, nth: usize) -> Result<(), String> {
+    post(trace, to, nth).map_err(|(_, why)| why)
+}
+
+/// The variable that holds the headers of a collector.
+fn headers_of(nth: usize) -> String {
+    match nth {
+        0 => "OTEL_EXPORTER_OTLP_HEADERS".into(),
+        n => format!("OTEL_EXPORTER_OTLP_HEADERS_{}", n + 1),
+    }
 }
 
 /// The same, and of one that was not taken, whether it may be another time.
-pub(crate) fn post(trace: &Value, to: &str) -> Result<(), (bool, String)> {
+pub(crate) fn post(trace: &Value, to: &str, nth: usize) -> Result<(), (bool, String)> {
     let url = if to.trim_end_matches('/').ends_with("/v1/traces") {
         to.to_string()
     } else {
@@ -1284,7 +1295,7 @@ pub(crate) fn post(trace: &Value, to: &str) -> Result<(), (bool, String)> {
     let mut req = ureq::post(&url)
         .timeout(std::time::Duration::from_secs(30))
         .set("content-type", "application/json");
-    if let Ok(headers) = std::env::var("OTEL_EXPORTER_OTLP_HEADERS") {
+    if let Ok(headers) = std::env::var(headers_of(nth)) {
         for h in headers.split(',') {
             if let Some((k, v)) = h.split_once('=') {
                 // Written as in an address: `Bearer%20...`.

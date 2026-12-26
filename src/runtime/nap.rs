@@ -118,7 +118,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let times = self.ev(e)?;
                 let ms = crate::number::times(&times, unit)
                     .map_err(|why| Stop::Failed(format!("`{word} {time}`: {why}")))?;
-                (ms, spelled(ms))
+                let said = match times.as_f64() {
+                    Some(n) if n < 0.0 => format!("less than no time ({times} times {unit})"),
+                    _ => spelled(ms),
+                };
+                (ms, said)
             }
             Lasts::Until(e) => {
                 let day = self.ev(e)?;

@@ -25,6 +25,8 @@ struct Inherited<'a> {
     can_decide: bool,
     autonomy: Autonomy,
     access: Option<&'a Access>,
+    /// The workflow that says so, or that no other around it speaks for.
+    of: &'a str,
 }
 
 struct Checker<'a> {
@@ -646,6 +648,7 @@ pub fn check(f: &File) -> Vec<String> {
             can_decide: w.from_task,
             autonomy: Autonomy::Auto,
             access: None,
+            of: "",
         };
         c.workflow(w, &mut scopes, inh);
     }
@@ -7608,6 +7611,24 @@ impl<'a> Checker<'a> {
         {
             self.err(g.line, "each of these `stages` goes on at another, and none is the last: the run would go round until it fails. One of them comes to its end with no `go to`, or leaves with a `return`, or with `begin again` for a run that never ends".into());
         }
+        // A value handed out by a stage that goes on at another all the same.
+        fn lost(steps: &[Step], then: bool) -> Option<usize> {
+            steps.iter().enumerate().find_map(|(k, s)| {
+                let on = then || goes_on(&steps[k + 1..]);
+                match s {
+                    Step::Yield(_, line) => on.then_some(*line),
+                    Step::If(i) => lost(&i.then, on).or_else(|| lost(&i.els, on)),
+                    Step::Hold(h) => lost(&h.steps, on),
+                    Step::Seq(list) => lost(list, on),
+                    _ => None,
+                }
+            })
+        }
+        for s in &g.list {
+            if let Some(line) = lost(&s.steps, false) {
+                self.err(line, format!("what this `yield` hands out is lost: a `yield` leaves nothing, and stage `{}` goes on with a `go to` after it. Write the `go to` where nothing is yielded: `if ... {{ yield ... }} else {{ go to ... }}`", s.name));
+            }
+        }
         match &g.bind {
             Some(b) => {
                 if !g.list.iter().any(|s| yields(&s.steps, false)) {
@@ -7909,6 +7930,9 @@ impl<'a> Checker<'a> {
         self.early_asks(&w.name, &w.body);
         let b = &w.body;
         self.ty(&w.out_type, w.line);
+        if b.access.is_some() || inh.access.is_none() {
+            inh.of = &w.name;
+        }
         if let Some(acc) = &b.access {
             // `pass: [holder]`: whoever has the question in hand, no role.
             let own = acc.own.iter().flat_map(|(k, roles)| {
@@ -8357,7 +8381,7 @@ impl<'a> Checker<'a> {
 
     fn branches(&mut self, b: &'a Branches, scopes: &mut Scopes, inh: &Inherited<'a>) {
         let leaves = b.list.iter().any(|b| crate::ast::leaves(&b.steps));
-        self.leave.push(Some("a `parallel` block (or between a `start` and its `await`): its steps are played side by side, in no order to stop in"));
+        self.leave.push(Some("a branch of a `parallel`, whose others are played beside it: `stop news` ends the branch `news`, and the loop around them goes on or is left after the branches, by what they gave"));
         let given_up = self.given_up;
         if leaves {
             self.given_up = Some("a `parallel` that one of its branches may leave with a `return`");
@@ -8827,10 +8851,12 @@ impl<'a> Checker<'a> {
                             self.err(
                                 r.line,
                                 format!(
-                                    "`run {}`: only {} may run it, but this workflow can be started by {}",
+                                    "`run {}`: only {} may run it, but `{}`, which runs it for them, can be started by {}. Its own `access {{ run: [{}] }}` says who may",
                                     r.target,
                                     limit.run.join(", "),
-                                    outside.map(String::as_str).unwrap_or("anyone")
+                                    inh.of,
+                                    outside.map(String::as_str).unwrap_or("anyone"),
+                                    limit.run.join(", ")
                                 ),
                             );
                         }
@@ -9060,6 +9086,12 @@ impl<'a> Checker<'a> {
                         };
                         for i in before..self.errs.len() {
                             let name = own(&self.errs[i]);
+                            // One that has no name of the program's own.
+                            if name.starts_with('\u{b7}') {
+                                let of = w.each().map(|(s, _)| s).next().unwrap_or_default();
+                                self.errs[i].push_str(&format!(". The value a signal brings has the name given to it after `->`: `signal {of} where s == id -> s`"));
+                                continue;
+                            }
                             self.the_signal_is(i..i + 1, &name, "the name after `->`");
                         }
                         if before == self.errs.len() {
@@ -9679,6 +9711,9 @@ impl<'a> Checker<'a> {
                         Some(Width::Fixed(n)) if *n < 1 => {
                             self.err(f.line, "`parallel` needs a count of at least 1".into());
                         }
+                        Some(Width::Fixed(n)) if *n > crate::ast::SIDE_BY_SIDE => {
+                            self.err(f.line, format!("`parallel {n}`: a loop plays up to 1000 of its items at once; the others wait for their turn, however many they are"));
+                        }
                         Some(Width::Of(e, _)) => self.names(e, scopes, &mut vec![], f.line),
                         _ => {}
                     }
@@ -10106,11 +10141,13 @@ impl<'a> Checker<'a> {
                         self.err(
                             t.line,
                             format!(
-                                "task `{}` is offered `{}` as a tool: only {} may run it, but this workflow can be started by {}",
+                                "task `{}` is offered `{}` as a tool: only {} may run it, but `{}`, whose agent runs it for them, can be started by {}. Its own `access {{ run: [{}] }}` says who may",
                                 t.name,
                                 child.name,
                                 limit.run.join(", "),
-                                outside.map(String::as_str).unwrap_or("anyone")
+                                inh.of,
+                                outside.map(String::as_str).unwrap_or("anyone"),
+                                limit.run.join(", ")
                             ),
                         );
                     }

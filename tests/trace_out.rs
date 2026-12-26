@@ -28,6 +28,8 @@ struct Collector {
     down: Arc<Mutex<usize>>,
     spans: Arc<Mutex<Vec<Value>>>,
     asked: Arc<Mutex<usize>>,
+    /// The `x-key` of each request.
+    keys: Arc<Mutex<Vec<String>>>,
 }
 
 impl Collector {
@@ -37,6 +39,8 @@ impl Collector {
         let (down, spans) = (Arc::new(Mutex::new(down)), Arc::new(Mutex::new(vec![])));
         let asked = Arc::new(Mutex::new(0));
         let (left, kept, count) = (down.clone(), spans.clone(), asked.clone());
+        let keys = Arc::new(Mutex::new(vec![]));
+        let held = keys.clone();
         std::thread::spawn(move || {
             for s in at.incoming().flatten() {
                 let mut r = BufReader::new(&s);
@@ -47,6 +51,9 @@ impl Collector {
                     r.read_line(&mut line).unwrap();
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         length = v.trim().parse().unwrap();
+                    }
+                    if let Some(v) = line.strip_prefix("x-key:") {
+                        held.lock().unwrap().push(v.trim().to_string());
                     }
                     if line.trim().is_empty() {
                         break;
@@ -85,6 +92,7 @@ impl Collector {
             down,
             spans,
             asked,
+            keys,
         }
     }
 
@@ -124,7 +132,8 @@ fn served(dir: &PathBuf, to: &str) -> Server {
     let port = support_port::free_port();
     let child = Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(["serve", ".", "--port", &port.to_string(), "--runs", "runs"])
-        .args(["--trace", to, "--service", "desk"])
+        .args(["--service", "desk"])
+        .args(to.split(' ').flat_map(|t| ["--trace", t]))
         .current_dir(dir)
         .env_remove("LEASH_TOKEN")
         .stdin(Stdio::null())
@@ -142,15 +151,57 @@ fn served(dir: &PathBuf, to: &str) -> Server {
     panic!("the server never was ready");
 }
 
+/// Several collectors: each is sent the whole, with the headers that are its
+/// own, and one that is down keeps it from none of the others.
+#[test]
+fn a_trace_goes_to_each_collector_that_is_named() {
+    let dir = std::env::temp_dir().join(format!("leash-trace-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), "main() -> Text { return \"x\" }").unwrap();
+    let (a, down, b) = (Collector::new(0), Collector::new(9), Collector::new(0));
+    let run = |args: &[&str], own: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.args(["run", "."]).args(args).current_dir(&dir);
+        c.env("NO_PROXY", "127.0.0.1").env("LEASH_TRACE", own);
+        c.env("OTEL_EXPORTER_OTLP_HEADERS", "x-key=first");
+        c.env("OTEL_EXPORTER_OTLP_HEADERS_3", "x-key=third");
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8_lossy(&o.stderr).to_string()
+    };
+    let said = run(
+        &["--trace", &a.at, "--trace", &down.at, "--trace", &b.at],
+        "",
+    );
+    assert!(said.contains("the trace was not sent"), "{said}");
+    assert_eq!(a.names(), ["run main", "workflow main"]);
+    assert_eq!(b.names(), a.names());
+    let keys = |c: &Collector| c.keys.lock().unwrap().clone();
+    assert_eq!(
+        (keys(&a), keys(&b)),
+        (vec!["first".into()], vec!["third".into()])
+    );
+    // The second has a variable of its own, and is not shown the first's.
+    assert_eq!(keys(&down), Vec::<String>::new());
+    run(&[], &format!("{} {}", a.at, b.at));
+    assert_eq!((a.names().len(), b.names().len()), (4, 4));
+    run(&["--trace", "no"], &a.at);
+    assert_eq!(a.names().len(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn each_span_is_sent_once_as_it_ends() {
     let dir = std::env::temp_dir().join(format!("leash-trace-out-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.leash"), DESK).unwrap();
-    // It is down as the run begins.
+    // It is down as the run begins; another beside it is not.
     let to = Collector::new(2);
-    let mut one = served(&dir, &to.at);
+    let beside = Collector::new(0);
+    let both = format!("{} {}", to.at, beside.at);
+    let mut one = served(&dir, &both);
     let trace = "4bf92f3577b34da6a3ce929d0e0e4736";
     let begun: Value = ureq::post(&format!("{}/runs", one.1))
         .set("traceparent", &format!("00-{trace}-00f067aa0ba902b7-01"))
@@ -176,7 +227,7 @@ fn each_span_is_sent_once_as_it_ends() {
     #[cfg(not(unix))]
     let _ = one.0.kill();
     let _ = one.0.wait();
-    let two = served(&dir, &to.at);
+    let two = served(&dir, &both);
     ureq::post(&format!("{}/runs/{id}/answers", two.1))
         .send_json(json!({"ask": "1.2", "answer": "approve", "as": "owner"}))
         .unwrap();
@@ -190,6 +241,7 @@ fn each_span_is_sent_once_as_it_ends() {
     std::thread::sleep(Duration::from_millis(2500));
     let all = to.spans.lock().unwrap().clone();
     assert_eq!(all.len(), 5, "sent again: {:?}", to.names());
+    assert_eq!(beside.names(), to.names());
     // In the trace of whoever began it, under the span that called; and
     // nothing of what the run was given.
     assert!(all.iter().all(|s| s["traceId"] == trace), "{all:?}");

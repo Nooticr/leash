@@ -160,6 +160,58 @@ test "x" {
     );
 }
 
+/// Waits that are told apart in other ways: the whole of one, or reckoned
+/// from the one before. None is ever longer than `up to`.
+#[test]
+fn a_wait_is_spread_over_the_whole_of_it_or_from_the_one_before() {
+    let of = |how: &str| {
+        let src = format!("main -> Int {{ call stock(item: \"lamp\") -> left: Int {{ on fail {{ retry 9 {how} }} }}  return left }}\n");
+        leash::failure::retries(&acts(&shop(&src)))
+    };
+    let waits = |how: &str, n: u32| -> Vec<u64> {
+        let r = of(how);
+        (0..400)
+            .map(|k| r.held_ms(n, &format!("run {k}")))
+            .collect()
+    };
+    // The whole of it: from nothing to what the wait would have been.
+    let all = waits("backoff 10s up to 30s jitter full", 3);
+    assert!(all.iter().all(|ms| *ms <= 30_000));
+    assert!(all.iter().any(|ms| *ms < 1_500) && all.iter().any(|ms| *ms > 28_500));
+    // `equal` is the half that `jitter` alone is.
+    assert_eq!(
+        waits("backoff 10s jitter equal", 2),
+        waits("backoff 10s jitter", 2)
+    );
+    // From the first wait to three times the one before.
+    let how = "backoff 1s by 3 up to 20s jitter decorrelated";
+    let first = waits(how, 1);
+    assert!(
+        first.iter().all(|ms| (1_000..=3_000).contains(ms)),
+        "{first:?}"
+    );
+    let later = waits(how, 8);
+    assert!(later.iter().all(|ms| (1_000..=20_000).contains(ms)));
+    assert!(later.iter().any(|ms| *ms < 3_000) && later.iter().any(|ms| *ms > 15_000));
+    let r = of(how);
+    for k in 0..200 {
+        let run = format!("run {k}");
+        for n in 1..12 {
+            let (was, is) = (r.held_ms(n, &run), r.held_ms(n + 1, &run));
+            assert!(is <= (was * 3).min(20_000), "{run} {n}: {was} then {is}");
+        }
+    }
+    // What is added stays under `up to`, and still tells the runs apart.
+    let all = waits("backoff 10s up to 30s jitter 1s to 5s", 6);
+    assert!(
+        all.iter().all(|ms| (26_000..=30_000).contains(ms)),
+        "{all:?}"
+    );
+    assert!(all.iter().any(|ms| *ms < 27_000) && all.iter().any(|ms| *ms > 29_000));
+    let all = waits("backoff 1s up to 4s jitter 1s to 5s", 2);
+    assert!(all.iter().all(|ms| (1_000..=4_000).contains(ms)), "{all:?}");
+}
+
 /// What the first `call` of `main` says of its failures.
 fn acts(src: &str) -> Vec<leash::ast::Action> {
     let f = leash::parser::parse_file(src).unwrap();

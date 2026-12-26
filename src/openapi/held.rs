@@ -92,7 +92,9 @@ impl Asked {
     /// Whether it is the schema itself: no path begins with a brace or has
     /// two lines.
     fn is_the_schema(&self) -> bool {
-        self.from.trim_start().starts_with('{') || self.from.trim().contains('\n')
+        let from = self.from.trim();
+        // (A `.proto` on one line is no file's name either.)
+        from.starts_with('{') || from.contains('\n') || from.contains(';')
     }
 
     /// What is wrong in a schema that stands in the program, at the line of
@@ -471,6 +473,9 @@ impl Kept<'_> {
     /// A schema that stands in the program; gives the name it has, and where
     /// in it the type is.
     fn given(&mut self, text: &str, dir: &Path) -> Result<Found, String> {
+        if text.contains("syntax = \"proto") || text.contains("syntax=\"proto") {
+            return Err("this is a `.proto`: the types of one are read from its file, `type Order from \"orders.proto\"`, and only a JSON Schema or an Avro schema is written in the program".into());
+        }
         let mut doc = value_of(text)?;
         if crate::avro::is_one(&doc) {
             let key = format!("written {}", self.docs.len());

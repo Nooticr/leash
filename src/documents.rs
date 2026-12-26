@@ -500,11 +500,16 @@ impl<'k> Asks<'k> {
     /// Why a host may not have let the program in, and what to say then.
     fn hint(&self, address: &str) -> String {
         let host = crate::net::host_of(address);
+        // A key for the host alone would go to whatever else it serves.
+        let keyed = match url::Url::parse(address).ok().and_then(|u| u.port()) {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_string(),
+        };
         let more = match self.unread.first() {
             None => String::new(),
             Some(why) => format!(" (a sign-in for it may stand in what could not be read: {why})"),
         };
-        format!("If it wants a key: `leash fetch --key {host}=NAME_OF_A_VARIABLE`; if it is signed in to, a sign-in with a name says so: `oauth erp {{ ... documents: [\"{host}\"] }}`{more}")
+        format!("If it wants a key: `leash fetch --key {keyed}=NAME_OF_A_VARIABLE`; if it is signed in to, a sign-in with a name says so: `oauth erp {{ ... documents: [\"{host}\"] }}`{more}")
     }
 }
 

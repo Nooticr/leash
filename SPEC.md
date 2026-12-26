@@ -2501,8 +2501,9 @@ the SQL.
   tenant's own is `SHOP_DB`). What a database says back is shown without the
   connection string or any password in it.
 - **TLS.** Postgres is reached over TLS when the server offers it (`sslmode=`
-  in the string as Postgres reads it: `disable`, `prefer`, `require`), its
-  certificate checked against the machine's authorities; a server with a
+  in the string as Postgres reads it: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`), its
+  certificate checked against the machine's authorities and the host it is for, whichever of them it says (`prefer`, the default, goes on without TLS when the
+  server offers none; the last three do not); a server with a
   certificate of its own authority names it with `sslrootcert=/path/ca.pem` in
   the string (or `PGSSLROOTCERT`). MySQL is reached over TLS when the string
   asks: `ssl=true`, or `root_cert_path=/path/ca.pem` for its own authority.
@@ -7229,7 +7230,7 @@ text = stages at most 9 {
   run goes on after the `stages`. So a stage with no `go to` is an end, and there may be several.
 - **What a stage reads** is what it is given. Its inputs have a type and may have a default (worked out as it begins, from what the workflow has made before the
   `stages`). `go to` gives them by name; all but those with a default. A name made in one stage is not known in another. What was made before the `stages` is known in all.
-- **What it gives**: `text = stages …` is what the last stage yielded. Then every stage that can be the last yields, whichever way it goes. Without a name there is no `yield`.
+- **What it gives**: `text = stages …` is what the last stage yielded. Then every stage that can be the last yields, whichever way it goes. Without a name there is no `yield`. A `yield` leaves nothing: one that a `go to` follows whichever way the run goes is refused, since what it hands out would be lost.
 - `round` is how many stages have begun, this one included. `previous(…)` is a loop's word, and is not for `stages`: what the next one needs is given to it.
 - **How many**: `at most N` (a number from 1, or worked out as they begin) is how many are played in all. One more fails the run, and says between which two. Without it, `limit rounds` holds
   them (§8), as it does a `repeat until`.
@@ -8842,8 +8843,12 @@ The program has the type once it has such a tool, or a route. A tool may be a `h
   1m, and `backoff 5s by 1` is 5s each time. `plus` says how much longer instead: `backoff 2s plus 5s up to 15s` is 2s,
   7s, 12s, 15s, 15s. `backoff 2s jitter`
   takes up to half off each, a part that is each run's own, so that a thousand runs that
-  failed together do not come back together, and `backoff 2s jitter 1s to 5s` adds between one and five
-  seconds to each; a run played again waits as it did. Each
+  failed together do not come back together (`jitter equal` is the same). `jitter full` waits anything from nothing to
+  the whole of each, which spreads them the widest. `backoff 1s by 3 up to 1m jitter decorrelated` goes by the wait
+  before instead of by how many there were: anything from the first wait (1s) to `by` times the last one, and it has no
+  `plus`. `backoff 2s jitter 1s to 5s` adds between one and five seconds to each. `up to` is the longest wait there is,
+  with what a jitter adds: for `backoff 10s up to 30s jitter 1s to 5s` the longest are of 26 to 30 seconds.
+  A run played again waits as it did. Each
   is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
   with the kind, the retry and `ms`), so a run killed while it holds waits
   only what is left. A hold of more than five minutes does not keep a
@@ -14271,6 +14276,10 @@ the events' keys, so exporting a journal again gives the same trace.
 **Always on.** `LEASH_TRACE=http://localhost:4318` in the environment is `--trace`
 for every `run` and `serve` whose command line does not say it; `--trace no` sends
 none. A run that keeps no journal is traced as one that does.
+
+**Several collectors.** Each `--trace URL` is one more (in `LEASH_TRACE`, addresses with spaces between; `--to` for
+`leash trace`): each is sent the whole, on its own, so that one that is down keeps it from none of the others. The headers of the first are those of
+`OTEL_EXPORTER_OTLP_HEADERS`, of the second those of `OTEL_EXPORTER_OTLP_HEADERS_2`, and so on: what one is signed in to with is never shown to another.
 
 **From a server.** `leash serve --trace URL` sends what its runs do while they
 do it: a span goes out some seconds after its step ends, once, and the run's

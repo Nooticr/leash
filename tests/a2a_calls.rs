@@ -1252,8 +1252,10 @@ fn a_silent_stream_is_not_waited_for_longer_than_its_time() {
         r#"timeout: 1s  on fail { notify owner "x"  abort }"#,
     );
     let began = Instant::now();
-    let (out, _) = played("silent", &src);
+    let (out, journal) = played("silent", &src);
     assert!(began.elapsed() < Duration::from_secs(20));
+    // A time that is over passes, as that of a task does.
+    assert!(journal.contains(r#""kind":"transient""#), "{journal}");
     let Outcome::Failed(why) = &out else {
         panic!("{out:?}")
     };

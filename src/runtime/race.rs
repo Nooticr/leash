@@ -440,10 +440,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => Ok(None),
             Some(Width::Fixed(n)) => Ok(Some(*n)),
             Some(Width::Of(e, src)) => match self.ev(e)?.as_i64() {
-                Some(n) if n >= 1 => Ok(Some(n)),
+                Some(n) if (1..=crate::ast::SIDE_BY_SIDE).contains(&n) => Ok(Some(n)),
                 Some(0) if self.over_nothing(f)? => Ok(Some(1)),
                 got => Err(Stop::Failed(format!(
-                    "`for {} in ... parallel {src}`: it is a count of items, 1 or more, not {}",
+                    "`for {} in ... parallel {src}`: it is a count of items, from 1 to 1000, not {}",
                     f.var,
                     got.map_or("this".to_string(), |n| n.to_string())
                 ))),

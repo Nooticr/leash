@@ -336,10 +336,17 @@ fn a_key_goes_to_the_host_it_is_for() {
         said.contains("main.leash:1") && said.contains("it answered 401"),
         "{said}"
     );
+    // With its port: what else that machine serves is not shown the key.
+    let at = web.at.trim_start_matches("http://");
     assert!(
-        said.contains("`leash fetch --key 127.0.0.1=NAME_OF_A_VARIABLE`"),
+        said.contains(&format!("`leash fetch --key {at}=NAME_OF_A_VARIABLE`")),
         "{said}"
     );
+    // The variable may stand in the `.env` beside the program.
+    f.put(".env", "KEPT_BESIDE=k3y\n");
+    f.ok(&["fetch", "--key", &format!("{at}=KEPT_BESIDE")]);
+    std::fs::remove_dir_all(f.0.join(".leash")).unwrap();
+    std::fs::remove_file(f.0.join("packages.lock")).unwrap();
     assert!(f
         .no(&["fetch", "--key", "127.0.0.1=NOT_SET_ANYWHERE"])
         .contains("`NOT_SET_ANYWHERE` is not set"));

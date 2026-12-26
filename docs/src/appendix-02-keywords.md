@@ -230,7 +230,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
 | `around`, `proceed` | steps before and after each step of a kind, and the step itself among them | [`on fail`](ch10-01-on-fail.md#steps-around-each-step-around) |
 | `step` | in an `around`: the step it stands around, `step.name`, `step.given`, `step.output` | [`on fail`](ch10-01-on-fail.md#steps-around-each-step-around) |
-| `backoff`, `jitter` | in `on fail`: wait before each retry, doubled (`by 3`, `plus 5s`, `up to 1m`); each cut by a part of its own, or made longer (`jitter 1s to 5s`) | [Kinds of failure](ch10-02-kinds.md) |
+| `backoff`, `jitter` | in `on fail`: wait before each retry, doubled (`by 3`, `plus 5s`, `up to 1m`); each cut by a part of its own (`jitter`, `jitter full`, `jitter decorrelated`), or made longer (`jitter 1s to 5s`) | [Kinds of failure](ch10-02-kinds.md) |
 | `retry for` | in `on fail`: tries for so long, `retry for 1h backoff 1m` | [Kinds of failure](ch10-02-kinds.md#until-it-works-retry-unlimited) |
 | `failures`, `on fail as` | what is done about failures, said once and used by name | [`on fail`](ch10-01-on-fail.md#the-same-policy-in-several-places-failures) |
 | `skip` | in the `on fail` of a `call`: goes on without its answer | [`on fail`](ch10-01-on-fail.md#a-call-that-fails) |

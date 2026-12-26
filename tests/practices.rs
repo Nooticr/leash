@@ -551,7 +551,7 @@ fn a_trace_is_sent_to_a_collector_as_otlp_http() {
             .unwrap();
         String::from_utf8_lossy(&got).to_string()
     });
-    leash::trace::send(&trace, &format!("http://127.0.0.1:{port}")).unwrap();
+    leash::trace::send(&trace, &format!("http://127.0.0.1:{port}"), 0).unwrap();
     let request = collector.join().unwrap();
     assert!(request.starts_with("POST /v1/traces HTTP/1.1"), "{request}");
     assert!(request

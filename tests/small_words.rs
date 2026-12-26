@@ -28,6 +28,23 @@ api shop { url: "https://shop.example"
 "#;
 
 #[test]
+fn a_loop_plays_up_to_a_thousand_items_at_once() {
+    holds(
+        r#"use roles { owner }
+main(wide: Int = 1000) -> Int {
+  let all = for n in range(1, 4) parallel wide { yield n }
+  return all.sum
+}
+test "a thousand" { run main() as owner  expect result == 10 }
+test "one more" { run main(wide: 1001) as owner  expect failed "it is a count of items, from 1 to 1000, not 1001" }
+"#,
+    );
+    let src = "main() -> Int { let all = for n in range(1, 4) parallel 5000 { yield n }  return all.sum }";
+    let why = Program::parse(src).err().unwrap_or_default().join("\n");
+    assert!(why.contains("up to 1000 of its items at once"), "{why}");
+}
+
+#[test]
 fn the_most_rounds_of_a_loop_may_be_worked_out() {
     holds(
         r#"use roles { owner }

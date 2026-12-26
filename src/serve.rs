@@ -5339,6 +5339,13 @@ fn handle_request(server: &Arc<Server>, stream: Conn, mut req: Request) -> std::
                 b["answer"].as_str().unwrap_or(""),
                 b["as"].as_str().unwrap_or(""),
             );
+            if let Some(lacks) = ["ask", "answer"].iter().find(|k| !b[**k].is_string()) {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": format!("this says no `{lacks}`: an answer is {{\"ask\": \"1.2\", \"answer\": \"approve\", \"value\": ..., \"as\": \"owner\"}}, the question by its `id` and one of its `choices`")}),
+                );
+            }
             let file = &server.program.file;
             if let Err(m) = crate::staff::says(file, role, b["who"].as_str().unwrap_or("")) {
                 return respond(&stream, 403, &json!({"error": m}));

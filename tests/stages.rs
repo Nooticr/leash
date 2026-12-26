@@ -223,6 +223,15 @@ fn what_makes_no_sense_is_refused() {
     let one = |body: &str| format!("workflow w() -> Text {{ {body}  return \"a\" }}");
     let no = |body: &str, why: &str| refused(&one(body), why);
     no("go to x", "stands outside any `stages`");
+    // A `yield` leaves nothing: the stage went on, and its value was lost.
+    no(
+        "r = stages { a { if true { yield \"early\" }  go to b } b { yield \"late\" } }",
+        "what this `yield` hands out is lost",
+    );
+    no(
+        "r = stages { a { yield \"early\"  if true { go to b } else { go to b } } b { yield \"late\" } }",
+        "stage `a` goes on with a `go to` after it",
+    );
     no(
         "stages { a { go to bb } b { go to b } }",
         "did you mean `b`?",
@@ -422,6 +431,33 @@ test "no" {
         assert!(said.contains(&line), "{line}\n{said}");
     }
     assert!(!said.contains("stage `refused`"), "{said}");
+}
+
+/// An answer that is never asked for: `round` counts the stages, not the
+/// times one of them is played.
+#[test]
+fn a_test_is_told_what_round_counts_here() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+workflow draft() -> Text {
+  text = stages {
+    write { task words -> t: Text { by: writer  goal: "write"  ensure t.words <= 200 }  if round < 3 { go to check }  yield t }
+    check { go to write }
+  }
+  return text
+}
+test "x" {
+  run draft() as owner
+  task words returns "one" then returns "two"
+  expect result == "one"
+}
+"#;
+    let said = Program::parse(src).unwrap().test()[0].failures.join("\n");
+    assert!(
+        said.contains("`round` counts the stages begun") && said.contains("when round == 3"),
+        "{said}"
+    );
 }
 
 /// A `match` in every arm of which the run goes on, or gives the value, does

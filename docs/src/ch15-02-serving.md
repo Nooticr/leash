@@ -1166,6 +1166,8 @@ A collector that is down is sent what it missed when it is back, and no run
 waits for it. `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ..."` adds what
 the collector asks for.
 
+- **Several collectors.** Each `--trace URL` is one more: `--trace http://collector:4318 --trace https://langfuse.example.com/api/public/otel`. Each is sent
+  the whole. The second reads its headers from `OTEL_EXPORTER_OTLP_HEADERS_2`, the third from `…_3`, so that no collector is shown the key of another.
 - **What was said is not sent** unless you ask: `--trace-words yes` adds what
   the models and the tools were given, what they answered, and the reason of
   each failure. That is your customers' text, going to another system. What a

@@ -40,7 +40,9 @@ What stopped the others, and what else a program may meet:
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
 - *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
-- *In a loop.* `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
+- *In a text.* `{{name}}` is refused: a value stands in a text between single braces, `{name}`. For a brace of the text itself, write `\{`.
+- *In the tools of an MCP server.* A tool the program names in `use` that the server does not list fails its task, and `leash tools lock` refuses an input whose type is not the server's.
+- *In a loop.* More than `parallel 1000` is refused. `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
 - *In a trace.* A failure is told by its kind, its status and its code, and a question about a call by the tool's name. `--trace-words yes` adds the words.
 - *In what a budget counts.* `budget { time: … }` counts the time of the program's own `call`s too, beside that of the agents' turns and tools. A workflow whose calls are long may come to its end sooner.
 - *On a machine with a proxy.* `NO_PROXY` holds for every request the engine makes, those to models included, and a proxy variable that is set and empty names none.
@@ -2128,6 +2130,18 @@ before: no check, value or instruction is left out.
 - *A run gone on with from an earlier step* names every note, memory and queue it could not put right: one was passed over where an `undo { … }` for something else stood below it.
 - *A task that a person leads, in a test*, is told apart from another workflow's task of the same name that an agent leads: `task panel hands over to …` was refused for the one the test does not play.
 - *Messages.* `return try { … }`, `return ask owner …`, `yield call look(…)` and their like are answered with the form to write: what a step gives has a name first.
+
+- *How retries are spread.* `backoff 2s jitter full` waits anything from nothing to the whole wait, and `jitter decorrelated` reckons each wait from the one before it. No wait is longer than `up to`, whatever a jitter adds.
+- *Several collectors for the traces.* `--trace A --trace B` sends the whole to both*: the first was dropped, in silence. Each has headers of its own (`OTEL_EXPORTER_OTLP_HEADERS`, `…_2`), and one that is down keeps nothing from the other. In `LEASH_TRACE`, addresses stand with spaces between.
+- *A value between two braces*, `"Help with {{request}}"`, as other tools write their prompts, is refused*: it was read as a record of one field, and the model was sent `{"request":"a room"}`.
+- *What a stage hands out* with `yield` and then leaves by a `go to` was lost without a word: it is refused.
+- *`parallel` takes 1000 at the most*, as the reference said*: a larger number was accepted, and began that many at once.
+- *A database of Postgres* is reached with `sslmode=verify-full` or `verify-ca` in its connection string*, which were refused as unknown, though the certificate was always checked. The book has a page on [databases](docs/src/ch08-08-databases.md).
+- *`leash fetch`* reads the `.env` beside the program, like the other commands*, and its hint names the port of the address*: `--key 127.0.0.1=NAME` sent a key to whatever else that machine serves.
+- *A flag given twice*, where one alone is read, is said, with the one that is taken.
+- *A remote agent whose `timeout:` is over* fails as `transient`*, as the reference said: it was `other`, so an `on fail transient` never saw it.
+- *A `default` in a JSON Schema* is told of by `leash analyze`: nothing fills it in, and a field left out is `none`.
+- *Messages.* A `label:` that is a value or holds one is answered with `show:`; a refused `access` names the workflow to change; an `events` address of a broker there is not lists those there are; `break` in a named branch, a `.proto` written in a program, a signal read by its own name in a `where`, an answer over HTTP with the wrong name, and a negative time each say what to write.
 
 **How good an answer is, as a number, and as a judge sees it.** A `score` of an `eval` may be a number: `score "short": result.words at most 20` says what it comes to on average, how far it goes, and which runs are past it.
 A second `run` in an eval plays another workflow on each run that ended done, and the scores read what it says: `run graded(answer: result, want: case.want) -> close`, `score "close": close at least 0.8`. So a model may judge, or three of them, or one

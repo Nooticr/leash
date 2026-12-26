@@ -1378,10 +1378,14 @@ impl<'s> Parser<'s> {
     /// A label is a name shown to people, the same on every run.
     fn label(&mut self) -> PResult<String> {
         let line = self.line();
+        // `label: question`: a value where a text is wanted.
+        if matches!(self.peek(), Tok::Ident(_)) {
+            return self.stop("a label is plain text between quotes, the same in every run: what differs goes in `show:` (`ask owner -> ok: Bool { label: \"Do we go on?\"  show: question }`)");
+        }
         let raw = self.raw_string()?;
         if raw.contains('{') {
             return Err(format!(
-                "line {line}: a label is plain text: it cannot hold `{{...}}` (put values in `goal` or `show`)"
+                "line {line}: a label is plain text, the same in every run: it cannot hold `{{...}}`. What differs goes in `show:` (or in the `goal` of a task)"
             ));
         }
         Ok(plain(&raw))
@@ -11023,6 +11027,13 @@ impl<'s> Parser<'s> {
                 (d.url, d.url_var) = match self.peek() {
                     // A broker's: `mqtt://`, `kafka://`.
                     Tok::Str(s) if crate::broker::kind_of(s).is_some() => self.place(&what)?,
+                    Tok::Str(s)
+                        if s.contains("://")
+                            && !["http://", "https://"].iter().any(|h| s.starts_with(h)) =>
+                    {
+                        let of = s.split("://").next().unwrap_or("");
+                        return self.stop(&format!("{what}: `{of}://` is no address events are sent to: they go to a service over `https`, or to a message broker, by {}", crate::broker::NAMES));
+                    }
                     _ => self.address(&what)?,
                 };
             } else if self.setting("key")? {
@@ -13030,8 +13041,25 @@ impl<'s> Parser<'s> {
                 Some(most)
             }
         };
+        // `jitter full`, and not a time that has this name: `jitter full to x`.
+        let how = |p: &Self| match (p.peek(), p.peek_n(1)) {
+            (_, Tok::Sym("." | "*" | "+" | "-" | "/" | "(")) => None,
+            (_, Tok::Ident(w)) if w == "to" => None,
+            (Tok::Ident(w), _) if w == "full" => Some(Jitter::Full),
+            (Tok::Ident(w), _) if w == "decorrelated" => Some(Jitter::Loose),
+            (Tok::Ident(w), _) if w == "equal" => Some(Jitter::Half),
+            _ => None,
+        };
         let jitter = match self.eat_kw("jitter") {
             false => Jitter::None,
+            true if how(self).is_some() => {
+                let how = how(self).unwrap_or_default();
+                if matches!(how, Jitter::Loose) && plus.is_some() {
+                    return self.err("`jitter decorrelated` is reckoned from the wait before, `by` times as long at the most: it has no `plus`");
+                }
+                self.bump();
+                how
+            }
             // `jitter 1s to 5s`: so much more, from one to the other.
             true if self.time_ahead() => {
                 let least = self.pause(
@@ -13040,7 +13068,7 @@ impl<'s> Parser<'s> {
                     "the least it adds, and the most: `jitter 1s to 5s`",
                 )?;
                 let takes = format!(
-                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait"
+                    "line {line}: `jitter {least}` goes on with the most it adds, a duration no shorter than the least: `jitter {least} to 5s`; `jitter` alone takes up to half off each wait, `jitter full` up to the whole of it"
                 );
                 if !self.eat_kw("to") || !self.time_ahead() {
                     return Err(takes);
@@ -13086,7 +13114,12 @@ impl<'s> Parser<'s> {
                 if matches!(self.peek(), Tok::Str(_)) {
                     return self.stop(habits::A_LOG);
                 }
-                v.push(Action::Log(self.ident()?));
+                let word = self.ident()?;
+                // `log warn "x"`, as a logger of another language has it.
+                if matches!(self.peek(), Tok::Str(_)) {
+                    return self.stop(habits::A_LOG);
+                }
+                v.push(Action::Log(word));
             } else if self.eat_kw("notify") {
                 let role = self.ident()?;
                 let msg = if matches!(self.peek(), Tok::Str(_)) {
@@ -19214,6 +19247,18 @@ impl<'s> Parser<'s> {
             };
             let inner = &rest[i + 1..i + j];
             let e = self.value_in_text(inner, line)?;
+            // `{{request}}`, as other tools write it: here a record, and the
+            // model would read `{"request": "..."}`.
+            if let Expr::Struct(of, items) = &e {
+                if let ("", [StructItem::Field(name, Expr::Var(v))]) = (of.as_str(), &items[..]) {
+                    let bare = inner.trim().trim_start_matches('{').trim_end_matches('}');
+                    if name == v && bare.trim() == name {
+                        return Err(format!(
+                            "line {line}: `{{{{{name}}}}}` is a value between two braces, which is a record with one field (`{{\"{name}\": ...}}`): a value stands in a text between single ones, `{{{name}}}`, and a brace of the text itself is written `\\{{`"
+                        ));
+                    }
+                }
+            }
             if !lit.is_empty() {
                 out.push(Part::Lit(plain(&std::mem::take(&mut lit))));
             }

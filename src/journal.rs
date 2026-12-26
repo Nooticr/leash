@@ -1777,9 +1777,12 @@ impl Journal {
                 .iter()
                 .filter_map(|e| e["data"]["id"].as_str())
                 .collect();
+            let hint = match open[..] {
+                [] => "nothing waits now".to_string(),
+                _ => format!("Waiting now: {}", open.join(", ")),
+            };
             return Err(format!(
-                "nothing is waiting under `{id}`. Waiting now: {}",
-                open.join(", ")
+                "nothing is waiting under `{id}`: a question is answered by its `id`, the address of the step that asks. {hint}"
             ));
         };
         let d = &ask["data"];

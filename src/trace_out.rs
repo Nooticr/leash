@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone)]
 pub struct To {
     pub url: String,
+    /// Which of several this is, from 0 (`trace::send`).
+    pub nth: usize,
     /// `service.name`.
     pub service: String,
     /// What the models were asked and answered, and what the tools were given
@@ -61,42 +63,57 @@ struct Trouble {
     until: Option<Instant>,
 }
 
-static OUT: OnceLock<Arc<Out>> = OnceLock::new();
+/// Each collector is sent to on its own: one that is down keeps none of the
+/// others waiting.
+static OUT: OnceLock<Vec<Arc<Out>>> = OnceLock::new();
+
+fn outs() -> impl Iterator<Item = &'static Arc<Out>> {
+    OUT.get().into_iter().flatten()
+}
 
 /// From now on, the runs this process plays are sent there.
-pub fn begin(to: To) -> Result<(), String> {
-    if !to.url.starts_with("http://") && !to.url.starts_with("https://") {
+pub fn begin(all: Vec<To>) -> Result<(), String> {
+    if let Some(to) =
+        (all.iter()).find(|to| !to.url.starts_with("http://") && !to.url.starts_with("https://"))
+    {
         return Err(format!(
             "--trace takes the address of an OpenTelemetry collector, `http://localhost:4318`, not `{}`",
             to.url
         ));
     }
-    let out = Arc::new(Out {
-        to,
-        runs: Mutex::default(),
-        stood: Condvar::new(),
-        looking: Mutex::default(),
-    });
-    if OUT.set(out.clone()).is_err() {
+    let all: Vec<Arc<Out>> = (all.into_iter())
+        .map(|to| {
+            Arc::new(Out {
+                to,
+                runs: Mutex::default(),
+                stood: Condvar::new(),
+                looking: Mutex::default(),
+            })
+        })
+        .collect();
+    if OUT.set(all).is_err() {
         return Err("the traces of this process go somewhere already".into());
     }
-    std::thread::spawn(move || loop {
-        let runs = lock(&out.runs);
-        drop(out.stood.wait_timeout(runs, EVERY));
-        out.look(false);
-    });
+    for out in outs() {
+        std::thread::spawn(move || loop {
+            let runs = lock(&out.runs);
+            drop(out.stood.wait_timeout(runs, EVERY));
+            out.look(false);
+        });
+    }
     Ok(())
 }
 
 /// A run is played from here on, from what its journal holds now.
 pub(crate) fn walks(path: &str) {
-    let Some(out) = OUT.get() else { return };
-    let mut runs = lock(&out.runs);
-    let run = runs.entry(path.to_string()).or_insert_with(|| Followed {
-        sent: played(&std::fs::read_to_string(path).unwrap_or_default()),
-        ..Default::default()
-    });
-    run.walking = true;
+    for out in outs() {
+        let mut runs = lock(&out.runs);
+        let run = runs.entry(path.to_string()).or_insert_with(|| Followed {
+            sent: played(&std::fs::read_to_string(path).unwrap_or_default()),
+            ..Default::default()
+        });
+        run.walking = true;
+    }
 }
 
 /// The lines of a journal that were there when its run last stood. What comes
@@ -121,18 +138,22 @@ fn played(journal: &str) -> usize {
 
 /// It ended, or waits for somebody.
 pub(crate) fn stands(path: &str) {
-    let Some(out) = OUT.get() else { return };
-    if let Some(run) = lock(&out.runs).get_mut(path) {
-        (run.walking, run.due, run.not_before) = (false, true, None);
+    for out in outs() {
+        if let Some(run) = lock(&out.runs).get_mut(path) {
+            (run.walking, run.due, run.not_before) = (false, true, None);
+        }
+        out.stood.notify_one();
     }
-    out.stood.notify_one();
 }
 
 /// The server stops: what has ended and was not sent is sent now.
 pub(crate) fn flush() {
-    if let Some(out) = OUT.get() {
-        out.look(true);
-    }
+    // Side by side: one that does not answer takes its time from no other.
+    std::thread::scope(|s| {
+        for out in outs() {
+            s.spawn(|| out.look(true));
+        }
+    });
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -298,7 +319,7 @@ impl Out {
         let load = std::mem::take(load);
         if !load.parts.is_empty() {
             let trace = serde_json::json!({ "resourceSpans": load.parts });
-            if let Err((again, why)) = crate::trace::post(&trace, &self.to.url) {
+            if let Err((again, why)) = crate::trace::post(&trace, &self.to.url, self.to.nth) {
                 if again {
                     return Err(why);
                 }
