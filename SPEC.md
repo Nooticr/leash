@@ -2194,10 +2194,10 @@ as for a `remote` agent (above), and where there is none the calls go to the `ur
 
 | `rpc` | In 0.3 | Takes | Gives |
 |---|---|---|---|
-| `"SendMessage"` | `message/send` | `text`, and `task`, `context`, `history`, `accepts`, `metadata`; every other input is sent by its name | a `RemoteTask`, as it stands at once; or any other type: what the agent hands over, waited for |
-| `"SendStreamingMessage"` | `message/stream` | the same | a `RemoteTask`, once the task is over or asks something |
+| `"SendMessage"` | `message/send` | `text`, and `task`, `context`, `history`, `accepts`, `metadata`, `refers`, `extensions`, `message_metadata`; every other input is sent by its name | a `RemoteTask`, as it stands at once; or any other type: what the agent hands over, waited for |
+| `"SendStreamingMessage"` | `message/stream` | the same | a `RemoteTask`, once the task is over or asks something; or each event till then, a `List<RemoteTask>` or a `List<Json>` |
 | `"GetTask"` | `tasks/get` | `task`, `history` | a `RemoteTask` |
-| `"SubscribeToTask"` | `tasks/resubscribe` | `task` | a `RemoteTask`, once it is over or asks something |
+| `"SubscribeToTask"` | `tasks/resubscribe` | `task` | the same as of `"SendStreamingMessage"` |
 | `"ListTasks"` | `tasks/list` | `context`, `state`, `since`, `most`, `history` | a `List<RemoteTask>`, the latest first |
 | `"CancelTask"` | `tasks/cancel` | `task`, `metadata` | a `RemoteTask`, or nothing |
 | `"CreateTaskPushNotificationConfig"` | `tasks/pushNotificationConfig/set` | `task`, `url`, `token`, `id` | its `id`, `task` and `url`: a type with those |
@@ -2206,6 +2206,13 @@ as for a `remote` agent (above), and where there is none the calls go to the `ur
 
 - Either name of a call is understood, and it is sent as the agent speaks. A wrong name, an input the call has no place for, one that is
   missing or of another type are errors of `leash check`. `text as text`, `id as task`: an input may have a name of its own.
+- **What goes with a message.** `refers: List<Text>` are other tasks it is about (`referenceTaskIds`); `extensions: List<Text>` the extensions of the protocol it uses,
+  by their addresses, which go in the header that agents ask for as well (`A2A-Extensions`, in 0.3 `X-A2A-Extensions`); `message_metadata` what is said of the message itself, where `metadata` is of the request.
+  The protocol's own names for an input are understood too: `taskId`, `contextId`, `historyLength`, `acceptedOutputModes`, `referenceTaskIds`.
+- **All of it, by the program: `body params`.** `tool send(params: Json) -> RemoteTask rpc "SendMessage" body params` takes the parameters whole, as the protocol has them: a `Json`, a map or a record. They may be in
+  the words of either version, and are sent in those the agent speaks. A message is given what every one has and this one lacks: its `messageId`, its `role`, the address of `call_back`. No other input stands beside it but one `as header`.
+- **Each event of a stream.** `-> List<Json>` gives them in their order, in the words of 1.0 (`{"task"}`, `{"message"}`, `{"statusUpdate"}`, `{"artifactUpdate"}`), and `-> List<RemoteTask>` each by itself, as a webhook `from a2a` reads it: the `text` is the
+  piece that came with it. The list is there when the task is over or asks something, or at the `timeout`: not before. Where the agent does not stream, or the stream broke off, it goes on with how the task stood each time it was looked at. More than 10,000 fail the call.
 - **`RemoteTask`** is a type the program has when it names it: `id: Text` (empty where the agent answered at once and began no task), `context: Text?`, `state: RemoteState`,
   `text: Text` and `data: List<Json>`, what it hands over or, of a task that asks or failed, what it says; and `files: List<File>`,
   kept here. `RemoteState` is one of `"submitted"`, `"working"`, `"completed"`, `"failed"`, `"canceled"`, `"input-required"`, `"rejected"`,

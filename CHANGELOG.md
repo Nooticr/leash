@@ -523,6 +523,17 @@ with the key of the customer who began the run, or as the person who signed in a
 - A tool can take one as an input, in its path, a header, a query or its body, or answer one: the token of a service's own sign-in call is then the key of the calls after it.
 - `leash run . token=SHOP_KEY` names the variable that holds it, never the key itself.
 
+**All that a message of Agent2Agent can say.** ([An agent that is a service](docs/src/ch08-01-declaring.md#an-agent-that-is-a-service)) A tool took a fixed list of inputs, and gave how a task stood at the end. Now:
+
+```
+tool translate(text: Text, refers: List<Text>, extensions: List<Text>) -> List<RemoteTask> rpc "SendStreamingMessage" "Translates, and says how it goes."
+tool send(params: Json) -> RemoteTask rpc "SendMessage" body params "Sends any message of the protocol."
+```
+
+- `refers` are other tasks the message is about, `extensions` those of the protocol it uses, `message_metadata` what is said of the message. The protocol's own names (`taskId`, `referenceTaskIds`) are understood.
+- `-> List<RemoteTask>` or `-> List<Json>` gives each event of a stream, once it has ended.
+- `body params` gives a call all its parameters, in the words of either version of the protocol, sent in those the agent speaks.
+
 **A failure says where it began, and has a code.** ([The engine's own codes](docs/src/ch10-02-kinds.md#the-engines-own-codes)) Of a `within` that ran out, a person's no
 or a value of the wrong type, `work(got).failure` told the reason alone, in words. Now:
 

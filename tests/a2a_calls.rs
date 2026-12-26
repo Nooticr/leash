@@ -363,6 +363,237 @@ fn a_stream_is_heard_to_its_end() {
     gives("no-stream", &a, "", steps, "T1 completed One, two.");
 }
 
+/// Each event of a stream is given too, by itself: as the protocol has it,
+/// in the words of 1.0, or as a webhook that is called back reads it.
+#[test]
+fn a_stream_is_given_event_by_event() {
+    const EACH: &str = r#"
+  tool raw(text: Text) -> List<Json> rpc "SendStreamingMessage" "d"
+  tool each(text: Text) -> List<RemoteTask> rpc "SendStreamingMessage" "d"
+  tool follow(task: Text) -> List<RemoteTask> rpc "SubscribeToTask" "d"
+"#;
+    let new = vec![
+        (0, json!({"task": task("TASK_STATE_SUBMITTED", json!({}))})),
+        (2, stands("TASK_STATE_WORKING")),
+        (2, grows("One, ", false)),
+        (2, grows("two.", true)),
+        (2, stands("TASK_STATE_COMPLETED")),
+    ];
+    let old = vec![
+        (
+            0,
+            json!({"kind": "task", "id": "T1", "contextId": "C1", "status": {"state": "submitted"}}),
+        ),
+        (
+            2,
+            json!({"kind": "status-update", "taskId": "T1", "contextId": "C1", "status": {"state": "working"}, "metadata": {"step": 1}, "final": false}),
+        ),
+        (
+            2,
+            json!({"kind": "artifact-update", "taskId": "T1", "contextId": "C1", "append": false, "artifact": {"artifactId": "a", "parts": [{"kind": "text", "text": "One, "}]}}),
+        ),
+        (
+            2,
+            json!({"kind": "artifact-update", "taskId": "T1", "contextId": "C1", "append": true, "artifact": {"artifactId": "a", "parts": [{"kind": "text", "text": "two."}]}}),
+        ),
+        (
+            2,
+            json!({"kind": "status-update", "taskId": "T1", "contextId": "C1", "status": {"state": "completed"}, "final": true}),
+        ),
+    ];
+    for (name, is_old, events) in [("events", false, new.clone()), ("events-old", true, old)] {
+        let a = Agent::new(is_old, true, move |method, _| match method {
+            "SendStreamingMessage" | "message/stream" => Streams(events.clone(), false),
+            "SubscribeToTask" | "tasks/resubscribe" => Streams(events[1..].to_vec(), false),
+            _ => Refuses(-32601),
+        });
+        let steps = r#"call each(text: "Count") -> all: List<RemoteTask>
+  call follow(task: "T1") -> more: List<RemoteTask>
+  call raw(text: "Count") -> raw: List<Json>
+  let words = for t in all { yield "{t.state}:{t.text}" }
+  let kinds = for e in raw { yield e.keys.join("") }
+  return "{words.join(" ")} | {more.len} {more.at(1).id} | {kinds.join(" ")} | {raw.at(3).at("artifactUpdate")?.at("artifact")?.at("parts")}""#;
+        let (out, journal) = played(name, &program(&a.at, "", EACH, steps));
+        let Outcome::Done(v) = &out else {
+            panic!("{out:?}\n{journal}")
+        };
+        assert_eq!(
+            v,
+            "submitted: working: working:One,  working:two. completed: | 4 T1 | task statusUpdate artifactUpdate artifactUpdate statusUpdate | [{\"text\":\"One, \"}]",
+            "{name}"
+        );
+        assert_eq!(journal.contains(r#""metadata":{"step":1}"#), is_old);
+    }
+    // Where the stream broke off, how the task stood when it was looked at is
+    // the last of them.
+    let begun = new[..3].to_vec();
+    let a = Agent::new(false, true, move |method, _| match method {
+        "SendStreamingMessage" => Streams(begun.clone(), true),
+        "GetTask" => Answers(task("TASK_STATE_COMPLETED", with_text("One, two."))),
+        _ => Refuses(-32601),
+    });
+    let steps = r#"call each(text: "Count") -> all: List<RemoteTask>
+  return "{all.len} {all.at(4).state} {all.at(4).text}""#;
+    let (out, journal) = played("events-break", &program(&a.at, "", EACH, steps));
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "4 completed One, two."),
+        "{out:?}\n{journal}"
+    );
+}
+
+/// What a message says beside its words has its own place in it, and an
+/// extension goes in the header that agents ask for too.
+#[test]
+fn a_message_says_all_that_the_protocol_has() {
+    const SAYS: &str = r#"
+  tool ask(text: Text, about: List<Text> as "refers", extensions: List<Text>, urgent: Map<Text, Bool> as "message_metadata", metadata: Json) -> RemoteTask rpc "SendMessage" "d"
+  tool also(text: Text, taskId: Text, contextId: Text, historyLength: Int, referenceTaskIds: List<Text>) -> RemoteTask rpc "SendStreamingMessage" "d"
+"#;
+    for old in [false, true] {
+        let a = Agent::new(old, false, move |method, _| match method {
+            "SendMessage" => Answers(json!({"task": task("TASK_STATE_COMPLETED", json!({}))})),
+            "message/send" => Answers(
+                json!({"kind": "task", "id": "T1", "contextId": "C1", "status": {"state": "completed"}}),
+            ),
+            _ => Refuses(-32601),
+        });
+        let steps = r#"call ask(text: "Go on", about: ["T8", "T9"], extensions: ["https://x.example/ext/a", "https://x.example/ext/b"], urgent: { "now": true }, metadata: Json.from_json("[1]")) -> t: RemoteTask
+  call also(text: "And", taskId: "T1", contextId: "C1", historyLength: 2, referenceTaskIds: ["T7"]) -> u: RemoteTask
+  return "{t.state} {u.state}""#;
+        let name = if old { "says-old" } else { "says" };
+        let (out, journal) = played(name, &program(&a.at, "", SAYS, steps));
+        assert!(
+            matches!(&out, Outcome::Done(v) if v == "completed completed"),
+            "{out:?}\n{journal}"
+        );
+        let sent = a.sent();
+        let (first, second) = (&sent[0].2, &sent[1].2);
+        let m = &first["message"];
+        assert_eq!(m["referenceTaskIds"], json!(["T8", "T9"]));
+        assert_eq!(m["metadata"], json!({"now": true}));
+        assert_eq!(first["metadata"], json!([1]));
+        assert_eq!(
+            m["extensions"],
+            json!(["https://x.example/ext/a", "https://x.example/ext/b"])
+        );
+        assert_eq!(m["parts"].as_array().unwrap().len(), 1);
+        let head = if old {
+            "x-a2a-extensions"
+        } else {
+            "\na2a-extensions"
+        };
+        let head = format!("{head}: https://x.example/ext/a, https://x.example/ext/b\r\n");
+        assert!(sent[0].1.contains(&head), "{}", sent[0].1);
+        assert!(!sent[1].1.contains("a2a-extensions"));
+        let m = &second["message"];
+        assert_eq!(
+            (&m["taskId"], &m["contextId"]),
+            (&json!("T1"), &json!("C1"))
+        );
+        assert_eq!(m["referenceTaskIds"], json!(["T7"]));
+        assert_eq!(m["parts"].as_array().unwrap().len(), 1);
+        assert_eq!(second["configuration"]["historyLength"], 2);
+    }
+}
+
+/// `body params`: all that a call is given, said by the program in the words
+/// of either version, and sent in those of the agent's.
+#[test]
+fn a_program_says_the_parameters_itself() {
+    const OWN: &str = r#"
+  tool send(params: Json) -> RemoteTask rpc "SendMessage" body params "d"
+  tool get(params: Map<Text, Text>) -> RemoteTask rpc "GetTask" body params "d"
+  tool tasks(params: Json) -> List<RemoteTask> rpc "ListTasks" body params "d"
+  tool tell(params: Json) -> Json rpc "CreateTaskPushNotificationConfig" body params "d"
+  tool told(params: Json) -> Json rpc "GetTaskPushNotificationConfig" body params "d"
+"#;
+    for old in [false, true] {
+        let a = Agent::new(old, false, move |method, _| match method {
+            "SendMessage" | "GetTask" => Answers(task("TASK_STATE_COMPLETED", json!({}))),
+            "message/send" | "tasks/get" => Answers(
+                json!({"kind": "task", "id": "T1", "contextId": "C1", "status": {"state": "completed"}}),
+            ),
+            "ListTasks" | "tasks/list" => Answers(json!({"tasks": []})),
+            _ => Answers(json!({"id": "P1", "taskId": "T1", "url": "https://me.example"})),
+        });
+        let steps = r#"call send(params: Json.from_json(r"""{"message": {"role": "user", "kind": "message", "parts": [{"kind": "text", "text": "old"}], "extensions": ["https://x.example/e"]}, "configuration": {"blocking": true}}""")) -> a: RemoteTask
+  call send(params: Json.from_json(r"""{"message": {"messageId": "M7", "parts": [{"text": "new"}, {"data": {"n": 1}, "metadata": {"k": 2}}], "theirs": true}, "more": 5}""")) -> b: RemoteTask
+  call get(params: { "id": "T1", "tenants": "x" }) -> c: RemoteTask
+  call tasks(params: Json.from_json(r"""{"status": "TASK_STATE_WORKING", "pageToken": "P"}""")) -> d: List<RemoteTask>
+  call tell(params: Json.from_json(r"""{"taskId": "T1", "url": "https://me.example", "authentication": {"scheme": "Basic"}}""")) -> e: Json
+  call told(params: Json.from_json(r"""{"id": "T1", "pushNotificationConfigId": "P1"}""")) -> f: Json
+  return "{a.state} {b.state} {c.state} {d.len}""#;
+        let name = if old { "own-old" } else { "own" };
+        let (out, journal) = played(name, &program(&a.at, "", OWN, steps));
+        assert!(
+            matches!(&out, Outcome::Done(v) if v == "completed completed completed 0"),
+            "{out:?}\n{journal}"
+        );
+        let sent: Vec<Value> = a.sent().into_iter().map(|s| s.2).collect();
+        let (m, n) = (&sent[0]["message"], &sent[1]["message"]);
+        assert!(m["messageId"].as_str().is_some_and(|i| i.len() > 5), "{m}");
+        assert_eq!(n["messageId"], "M7");
+        assert_eq!(n["theirs"], true);
+        assert_eq!(sent[1]["more"], 5);
+        assert!(a.sent()[0]
+            .1
+            .contains("a2a-extensions: https://x.example/e\r\n"));
+        match old {
+            false => {
+                assert_eq!(m["role"], "ROLE_USER");
+                assert_eq!(m["parts"], json!([{"text": "old"}]));
+                assert!(m["kind"].is_null());
+                assert_eq!(
+                    n["parts"][1],
+                    json!({"data": {"n": 1}, "metadata": {"k": 2}})
+                );
+                assert_eq!(
+                    sent[0]["configuration"],
+                    json!({"returnImmediately": false})
+                );
+                assert_eq!(sent[1]["configuration"], json!({"returnImmediately": true}));
+                assert_eq!(sent[3]["status"], "TASK_STATE_WORKING");
+                assert_eq!(
+                    sent[4],
+                    json!({"taskId": "T1", "url": "https://me.example", "authentication": {"scheme": "Basic"}})
+                );
+                assert_eq!(sent[5], json!({"taskId": "T1", "id": "P1"}));
+            }
+            true => {
+                assert_eq!(
+                    (&n["role"], &n["kind"]),
+                    (&json!("user"), &json!("message"))
+                );
+                assert_eq!(
+                    n["parts"][1],
+                    json!({"kind": "data", "data": {"n": 1}, "metadata": {"k": 2}})
+                );
+                assert_eq!(sent[0]["configuration"], json!({"blocking": true}));
+                assert_eq!(sent[1]["configuration"], json!({"blocking": false}));
+                assert_eq!(sent[3]["status"], "working");
+                assert_eq!(
+                    sent[4],
+                    json!({"taskId": "T1", "pushNotificationConfig": {"url": "https://me.example", "authentication": {"scheme": "Basic"}}})
+                );
+                assert_eq!(
+                    sent[5],
+                    json!({"id": "T1", "pushNotificationConfigId": "P1"})
+                );
+            }
+        }
+        assert_eq!(sent[2], json!({"id": "T1", "tenants": "x"}));
+        assert_eq!(sent[3]["pageToken"], "P");
+        // One with no message in it is not sent.
+        let steps = "call send(params: Json.from_json(\"{\\\"message\\\": 1}\")) -> a: RemoteTask\n  return a.id";
+        let (out, _) = played(&format!("{name}-empty"), &program(&a.at, "", OWN, steps));
+        assert!(
+            matches!(&out, Outcome::Failed(why) if why.contains("`send`: `params`: it holds no message")),
+            "{out:?}"
+        );
+        assert_eq!(a.sent().len(), 6);
+    }
+}
+
 /// A tool that gives a value waits for it; one the agent will not give is let
 /// go of there.
 #[test]
@@ -628,6 +859,30 @@ main() {{ access {{ run: [owner] }}  return "x" }}"#
         (
             yes(r#"tool all() -> RemoteTask rpc "ListTasks" "d""#),
             "List<RemoteTask>",
+        ),
+        (
+            yes(r#"tool ask(text: Text) -> List<RemoteTask> rpc "SendMessage" "d""#),
+            "gives each event of it with `-> List<RemoteTask>`",
+        ),
+        (
+            yes(r#"tool ask(p: Json, task: Text) -> RemoteTask rpc "SendMessage" body p "d""#),
+            "`task`: `body p` is all that \"SendMessage\" is given",
+        ),
+        (
+            yes(r#"tool ask(p: Text) -> RemoteTask rpc "SendMessage" body p "d""#),
+            "a `Json`, a map or a record",
+        ),
+        (
+            yes(r#"tool card(p: Json) -> Json rpc "GetExtendedAgentCard" body p "d""#),
+            "is given nothing",
+        ),
+        (
+            yes(r#"tool ask(text: Text, refers: Text) -> RemoteTask rpc "SendMessage" "d""#),
+            "is a list of texts",
+        ),
+        (
+            yes(r#"tool ask(task: Text, refers: List<Text>) -> RemoteTask rpc "SendMessage" "d""#),
+            "nothing is in it",
         ),
         (
             yes(r#"tool set(task: Text) -> Json rpc "CreateTaskPushNotificationConfig" "d""#),

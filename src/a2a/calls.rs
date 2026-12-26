@@ -147,6 +147,9 @@ impl Does {
                 ("history", Int, false),
                 ("accepts", Texts, false),
                 ("metadata", Any, false),
+                ("refers", Texts, false),
+                ("extensions", Texts, false),
+                ("message_metadata", Any, false),
             ],
             Does::Get => &[("task", Text, true), ("history", Int, false)],
             Does::List => &[
@@ -176,12 +179,24 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     CALLS.iter().flat_map(|(new, old, _)| [*new, *old])
 }
 
+/// The protocol's own names for what a call takes by a shorter one: who
+/// writes them means the same.
+const ALSO: [(&str, &str); 5] = [
+    ("taskId", "task"),
+    ("contextId", "context"),
+    ("historyLength", "history"),
+    ("acceptedOutputModes", "accepts"),
+    ("referenceTaskIds", "refers"),
+];
+
 /// What the protocol is given under an input's name.
 fn called<'t>(t: &'t ApiTool, name: &'t str) -> &'t str {
-    match t.sent(name) {
+    let to = match t.sent(name) {
         Some((Place::Own, called)) => called,
         _ => name,
-    }
+    };
+    let own = ALSO.iter().find(|(theirs, _)| *theirs == to);
+    own.map_or(to, |(_, ours)| ours)
 }
 
 fn is_text(f: &File, ty: &Type) -> bool {
@@ -216,6 +231,13 @@ pub fn gives_it_raw(ty: Option<&Type>) -> bool {
     ty.is_some_and(|t| t.solid() == &Type::Json)
 }
 
+/// Whether a call that is answered by a stream gives each event of it: as
+/// the protocol has them, or as this program reads one alone.
+pub fn gives_events(does: Does, ty: Option<&Type>) -> bool {
+    matches!(does, Does::Stream | Does::Follow)
+        && matches!(ty.map(Type::solid), Some(Type::List(of)) if **of == Type::Json || is(of, TASK))
+}
+
 /// Why a tool of an agent is no call of the protocol.
 pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
     let Some(does) = Does::named(&t.path) else {
@@ -230,10 +252,16 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
     let mut out = vec![];
     let takes = does.takes();
     let what = &t.path;
-    let has = |n: &str| t.inputs.iter().any(|(i, _)| called(t, i) == n);
+    let whole = t.whole.as_deref();
+    let has = |n: &str| whole.is_some() || t.inputs.iter().any(|(i, _)| called(t, i) == n);
+    if let Some(b) = whole {
+        out.extend(whole_misfits(f, does, t, b));
+    }
     for (name, ty) in &t.inputs {
         match t.sent(name) {
             Some((Place::Header, _)) => continue,
+            // It is all that the call is given.
+            _ if whole.is_some() => continue,
             Some((Place::Query | Place::Queries | Place::Headers | Place::Cookie, _)) => {
                 out.push(format!(
                     "`{name}`: a call of an agent has no query and no headers from a map: `as header \"x-name\"` is one place, and its message the other"
@@ -282,11 +310,20 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
             ));
         }
     }
-    let beside = ["task", "context", "history", "accepts", "metadata"];
+    let beside = [
+        "task",
+        "context",
+        "history",
+        "accepts",
+        "metadata",
+        "refers",
+        "extensions",
+        "message_metadata",
+    ];
     let says = (t.inputs.iter()).any(|(i, _)| {
         !beside.contains(&called(t, i)) && !matches!(t.sent(i), Some((Place::Header, _)))
     });
-    if does.says() && !says {
+    if does.says() && !says && whole.is_none() {
         out.push(format!(
             "\"{what}\" sends a message, and nothing is in it: an input `text: Text` is its words, a file goes with it, and any other is a value sent by its name"
         ));
@@ -297,12 +334,42 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
             "\"{what}\" says where to call: the `webhook` of this program, `call_back: \"/told\"` in the api, or an input `url: Text`"
         ));
     }
-    if t.whole.is_some() || t.body_as().is_some() {
-        out.push("`body`, `as form`, `as parts`, `as json` and `as xml` are ways to write a request of HTTP: here each input has its place in the call".into());
+    if t.body_as().is_some() {
+        out.push("`as form`, `as parts`, `as json` and `as xml` are ways to write a request of HTTP: here each input has its place in the call, or one is all of it (`body params`)".into());
     }
     if let Some(why) = answers(f, does, t) {
         out.push(why);
     }
+    out
+}
+
+/// `body params`: why that input is not all that the call is given.
+fn whole_misfits(f: &File, does: Does, t: &ApiTool, body: &str) -> Vec<String> {
+    let mut out = vec![];
+    let Some((_, ty)) = t.inputs.iter().find(|(n, _)| n == body) else {
+        return vec![format!("`body {body}`: it has no input `{body}`")];
+    };
+    let what = &t.path;
+    if does.takes().is_empty() {
+        out.push(format!("\"{what}\" is given nothing: there is no `body`"));
+    }
+    let holds_values = matches!(f.solid(ty), Type::Json | Type::Map(_))
+        || matches!(f.solid(ty), Type::Named(_)) && !is_text(f, ty);
+    if !holds_values || matches!(ty, Type::Optional(_)) {
+        out.push(format!(
+            "`body {body}` is all that \"{what}\" is given, by the protocol's own names: a `Json`, a map or a record"
+        ));
+    }
+    if crate::sent::holds_a_file(ty, f) {
+        out.push(format!(
+            "`body {body}` holds a file, which has its place among the inputs of a message: leave out `body`"
+        ));
+    }
+    let more = (t.inputs.iter())
+        .filter(|(n, _)| n != body && !matches!(t.sent(n), Some((Place::Header, _))));
+    out.extend(more.map(|(n, _)| {
+        format!("`{n}`: `body {body}` is all that \"{what}\" is given, and there is no other place for it (`as header \"x-name\"` is one)")
+    }));
     out
 }
 
@@ -319,7 +386,12 @@ fn answers(f: &File, does: Does, t: &ApiTool) -> Option<String> {
         ));
     }
     if does.of_a_task() {
-        return None;
+        let tasks = matches!(solid, Type::List(of) if is(of, TASK));
+        return (tasks && !gives_events(does, Some(ty))).then(|| {
+            format!(
+                "\"{what}\" answers one task: `-> {TASK}`. A call that is answered by a stream (\"SendStreamingMessage\", \"SubscribeToTask\") gives each event of it with `-> List<{TASK}>`"
+            )
+        });
     }
     let fine = match does {
         Does::Cancel => is(ty, TASK) || solid == &Type::Json,
@@ -352,13 +424,26 @@ pub struct Given {
     pub known: Map<String, Value>,
     /// In the order the tool has them, with their types.
     pub rest: Vec<(String, Type, Value)>,
+    /// `body params`: all of it as the program says it, of a call that sends
+    /// a message; of another, what has no name above.
+    pub own: Map<String, Value>,
 }
 
 pub fn given(t: &ApiTool, does: Does, args: &mut Map<String, Value>) -> Given {
     let mut out = Given {
         known: Map::new(),
         rest: vec![],
+        own: Map::new(),
     };
+    if let Some(b) = &t.whole {
+        if let Some(Value::Object(said)) = args.remove(b) {
+            match does.says() {
+                true => out.own = said,
+                false => (out.known, out.own) = by_our_names(does, said),
+            }
+        }
+        return out;
+    }
     for (name, ty) in &t.inputs {
         if matches!(t.sent(name), Some((Place::Header, _))) {
             continue;
@@ -382,9 +467,10 @@ pub fn given(t: &ApiTool, does: Does, args: &mut Map<String, Value>) -> Given {
 /// A state as the protocol writes it in a version, from the word a program
 /// has for it.
 fn state_in(version: Version, word: &str) -> String {
-    let of = STATES.iter().find(|(_, old)| *old == word);
+    let of = (STATES.iter()).find(|(new, old)| *old == word || *new == word);
     match (of, version) {
         (Some((new, _)), Version::V1) => new.to_string(),
+        (Some((_, old)), Version::V03) => old.to_string(),
         _ => word.to_string(),
     }
 }
@@ -443,6 +529,76 @@ impl CallBack {
     }
 }
 
+/// Parameters by the protocol's names, of either version, as the inputs of a
+/// tool have them; and those that have no place there.
+fn by_our_names(
+    does: Does,
+    mut said: Map<String, Value>,
+) -> (Map<String, Value>, Map<String, Value>) {
+    let mut known = Map::new();
+    let mut of_address = matches!(does, Does::SetCall | Does::GetCall | Does::DropCall);
+    if let Some(Value::Object(config)) = said.remove("pushNotificationConfig") {
+        for (n, v) in config {
+            said.entry(n).or_insert(v);
+        }
+    }
+    // The address is `id` in 1.0; in 0.3 that is the task.
+    if let Some(id) = said.remove("pushNotificationConfigId") {
+        known.insert("id".into(), id);
+        of_address = false;
+    }
+    let task = said.remove("taskId").or_else(|| {
+        let its = !of_address || does != Does::SetCall;
+        its.then(|| said.remove("id")).flatten()
+    });
+    if let Some(task) = task {
+        known.insert("task".into(), task);
+    }
+    if of_address {
+        if let Some(id) = said.remove("id") {
+            known.insert("id".into(), id);
+        }
+    }
+    let names: &[(&str, &str)] = match does {
+        Does::Get => &[("historyLength", "history")],
+        Does::List => &[
+            ("contextId", "context"),
+            ("status", "state"),
+            ("statusTimestampAfter", "since"),
+            ("historyLength", "history"),
+            ("pageSize", "most"),
+        ],
+        Does::Cancel => &[("metadata", "metadata")],
+        Does::SetCall => &[("url", "url"), ("token", "token")],
+        _ => &[],
+    };
+    for (theirs, ours) in names {
+        if let Some(v) = said.remove(*theirs) {
+            known.insert(ours.to_string(), v);
+        }
+    }
+    known.retain(|_, v| !v.is_null());
+    (known, said)
+}
+
+/// With what a program says besides, by names of the protocol that no input
+/// has.
+pub fn with_its_own(
+    does: Does,
+    version: Version,
+    mut out: Value,
+    own: &Map<String, Value>,
+) -> Value {
+    let at = match (does, version) {
+        (Does::SetCall, Version::V03) => &mut out["pushNotificationConfig"],
+        _ => &mut out,
+    };
+    for (n, v) in own {
+        at[n] = v.clone();
+    }
+    out
+}
+
 /// The parameters of a call that says nothing: which task, which of them all.
 pub fn params(
     does: Does,
@@ -498,7 +654,13 @@ pub fn message(
     back: Option<&CallBack>,
 ) -> Value {
     let mut message = json!({"messageId": id, "role": "ROLE_USER", "parts": parts});
-    for (to, from) in [("taskId", "task"), ("contextId", "context")] {
+    for (to, from) in [
+        ("taskId", "task"),
+        ("contextId", "context"),
+        ("referenceTaskIds", "refers"),
+        ("extensions", "extensions"),
+        ("metadata", "message_metadata"),
+    ] {
         if let Some(v) = known.get(from) {
             message[to] = v.clone();
         }
@@ -533,6 +695,92 @@ pub fn message(
     out
 }
 
+/// The same where the program says them itself, whole: in the words of either
+/// version, and sent in those of the one that is spoken. What it leaves out
+/// that every message has, it is given.
+pub fn own(
+    version: Version,
+    id: &str,
+    said: &Map<String, Value>,
+    back: Option<&CallBack>,
+) -> Result<Value, String> {
+    let mut out = Value::Object(said.clone());
+    let message = said.get("message").and_then(Value::as_object);
+    let parts = message.and_then(|m| m.get("parts")?.as_array().filter(|p| !p.is_empty()));
+    let (Some(message), Some(parts)) = (message, parts) else {
+        return Err("it holds no message, which is sent: `{\"message\": {\"parts\": [{\"text\": \"...\"}]}}`".into());
+    };
+    let mut message = message.clone();
+    if message.get("messageId").is_none_or(Value::is_null) {
+        message.insert("messageId".into(), json!(id));
+    }
+    let agent = matches!(
+        message.get("role").and_then(Value::as_str),
+        Some("agent" | "ROLE_AGENT")
+    );
+    let (role, parts): (_, Vec<Value>) = match version {
+        Version::V1 => {
+            message.remove("kind");
+            let up = |p: &Value| match p["kind"].is_string() {
+                true => super::part_up(p),
+                false => p.clone(),
+            };
+            let role = if agent { "ROLE_AGENT" } else { "ROLE_USER" };
+            (role, parts.iter().map(up).collect())
+        }
+        Version::V03 => {
+            message.insert("kind".into(), json!("message"));
+            let down = |p: &Value| match p["kind"].is_string() {
+                true => p.clone(),
+                false => super::part_down(p),
+            };
+            let role = if agent { "agent" } else { "user" };
+            (role, parts.iter().map(down).collect())
+        }
+    };
+    message.insert("role".into(), json!(role));
+    message.insert("parts".into(), json!(parts));
+    out["message"] = Value::Object(message);
+    let mut how = (said
+        .get("configuration")
+        .and_then(Value::as_object)
+        .cloned())
+    .unwrap_or_default();
+    let (now, waits) = (how.remove("returnImmediately"), how.remove("blocking"));
+    let now = (now.and_then(|v| v.as_bool())).or(waits.and_then(|v| v.as_bool()).map(|w| !w));
+    let (told, other) = ("taskPushNotificationConfig", "pushNotificationConfig");
+    let theirs = how.remove(told).or_else(|| how.remove(other));
+    let theirs = theirs.or_else(|| back.map(|b| b.config(version)));
+    let now = now.unwrap_or(true);
+    let to = match version {
+        Version::V1 => {
+            how.insert("returnImmediately".into(), json!(now));
+            told
+        }
+        Version::V03 => {
+            how.insert("blocking".into(), json!(!now));
+            other
+        }
+    };
+    if let Some(v) = theirs {
+        how.insert(to.into(), v);
+    }
+    out["configuration"] = Value::Object(how);
+    Ok(out)
+}
+
+/// The header that says which extensions of the protocol a message uses, as
+/// an agent asks for beside the message itself.
+pub fn extensions(version: Version, params: &Value) -> Option<(&'static str, String)> {
+    let all = params["message"]["extensions"].as_array()?;
+    let all: Vec<&str> = all.iter().filter_map(Value::as_str).collect();
+    let name = match version {
+        Version::V1 => "a2a-extensions",
+        Version::V03 => "x-a2a-extensions",
+    };
+    (!all.is_empty()).then(|| (name, all.join(", ")))
+}
+
 /// What came of one address, by a program's names for it. Never the token.
 pub fn address(of: &Value) -> Value {
     let inner = match &of["pushNotificationConfig"] {
@@ -554,12 +802,12 @@ pub fn heard(one: &Value) -> Value {
         Some("message") => json!({"message": message_up(one)}),
         Some("status-update") => {
             json!({"statusUpdate": {"taskId": one["taskId"], "contextId": one["contextId"],
-                "status": status_with(&one["status"], false)}})
+                "status": status_with(&one["status"], false), "metadata": one["metadata"]}})
         }
         Some("artifact-update") => {
             json!({"artifactUpdate": {"taskId": one["taskId"], "contextId": one["contextId"],
                 "artifact": super::artifact_with(&one["artifact"], super::part_up),
-                "append": one["append"], "lastChunk": one["lastChunk"]}})
+                "append": one["append"], "lastChunk": one["lastChunk"], "metadata": one["metadata"]}})
         }
         Some("task") => json!({"task": task_with(one, false)}),
         // A task of 1.0 stands alone in some answers.
@@ -574,11 +822,42 @@ pub fn heard(one: &Value) -> Value {
 pub struct Gathered {
     task: Value,
     message: Value,
+    /// Every event by itself, where somebody reads them.
+    events: Option<Vec<Value>>,
 }
 
+/// Events of one stream that are kept, at most.
+pub const EVENTS: usize = 10_000;
+
 impl Gathered {
+    /// One that keeps each event too, if so.
+    pub fn with_events(kept: bool) -> Gathered {
+        Gathered {
+            events: kept.then(Vec::new),
+            ..Default::default()
+        }
+    }
+
+    /// What it says when it is asked anew: that is how it stands now.
+    pub fn again(&mut self, one: &Value) {
+        (self.task, self.message) = (Value::Null, Value::Null);
+        self.add(one);
+    }
+
+    /// The events so far, in their order.
+    pub fn events(&self) -> Option<&[Value]> {
+        self.events.as_deref()
+    }
+
     pub fn add(&mut self, one: &Value) {
         let one = heard(one);
+        // (One that is asked for again and again and stands as it did says
+        // nothing new.)
+        if let Some(all) = self.events.as_mut().filter(|_| one.is_object()) {
+            if all.last() != Some(&one) && all.len() <= EVENTS {
+                all.push(one.clone());
+            }
+        }
         if one["task"].is_object() {
             self.task = one["task"].clone();
         } else if one["message"].is_object() {

@@ -466,6 +466,46 @@ test "nothing comes, and it is stopped" {
 - **News is short.** An agent may say `completed` and nothing more, so the program looks at the task before it uses what came.
 - A message is sent once, for an agent may not know one it was sent before. The calls that only look are asked again when the network fails.
 
+A message can say more than its words, and an agent that streams says more than its result:
+
+*Listing 8-26j: a second translation, and how it went (main.leash)*
+
+```leash
+use roles { editor }
+
+api bureau_desk {
+  url: "https://agents.example.com/translate"
+  key: BUREAU_KEY
+  a2a: yes
+  tool translate(text: Text, into: Text, refers: List<Text>, extensions: List<Text>) -> List<RemoteTask> rpc "SendStreamingMessage" "Translates, and says how it goes."
+  tool send(params: Json) -> RemoteTask rpc "SendMessage" body params "Sends any message of the protocol."
+}
+
+workflow again(text: Text, before: Text) -> Text {
+  access { run: [editor] }
+  call translate(text: text, into: "fr", refers: [before], extensions: ["https://agents.example.com/ext/glossary"]) -> steps: List<RemoteTask>
+  for s in steps { say "{s.state}: {s.text}" }
+  return steps.map(s => s.text).join("")
+}
+
+test "each step of it is there" {
+  tool translate returns [
+    RemoteTask { id: "t2", state: "submitted", text: "", data: [], files: [] },
+    RemoteTask { id: "t2", state: "working", text: "Bon", data: [], files: [] },
+    RemoteTask { id: "t2", state: "working", text: "soir", data: [], files: [] },
+    RemoteTask { id: "t2", state: "completed", text: "", data: [], files: [] }
+  ]
+  run again(text: "Good evening", before: "t1") as editor
+  expect result == "Bonsoir"
+}
+```
+
+- **`refers`** names earlier tasks the message is about, and **`extensions`** the extensions of the protocol it uses. `message_metadata` holds anything
+  else said of the message.
+- **`List<RemoteTask>`** gives every event of the stream, each with the piece that came with it. `List<Json>` gives them as the protocol has them. You have the list
+  when the stream has ended, not before.
+- **`body params`** hands over all that the call is given, by the protocol's own names. Use it for what has no input of its own.
+
 ### Held to an OpenAPI document
 
 What a `.proto` is to a service that speaks gRPC, an OpenAPI document is to one over HTTP. An

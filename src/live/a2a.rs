@@ -172,6 +172,26 @@ impl Desk<'_> {
         json!({"jsonrpc": "2.0", "id": 1, "method": does.name(self.to.version), "params": params})
     }
 
+    /// The header that says which extensions a message uses, unless the
+    /// program says it itself.
+    fn extends(&self, params: &Value) -> Result<Option<crate::ast::Header>, String> {
+        let Some((name, text)) = calls::extensions(self.to.version, params) else {
+            return Ok(None);
+        };
+        let is = |n: &str| n.eq_ignore_ascii_case(name);
+        let said = (self.ep.headers.iter()).any(|h| is(&h.name))
+            || (self.beside.iter()).any(|(n, _)| self.tool.sent(n).is_some_and(|(_, to)| is(to)));
+        if said {
+            return Ok(None);
+        }
+        let text = in_a_header(self.tool, "extensions", name, &json!(text))?;
+        Ok(Some(crate::ast::Header {
+            name: name.into(),
+            text: Some(text),
+            var: None,
+        }))
+    }
+
     /// One request, and what is in its answer.
     fn ask(&self, does: Does, params: Value, key: &str) -> Result<Value, No> {
         let mut ep = self.ep.clone();
@@ -183,6 +203,7 @@ impl Desk<'_> {
         let slash = if self.to.url.ends_with('/') { "/" } else { "" };
         let mut inputs = self.beside.clone();
         inputs.push((BODY.into(), Type::Json));
+        ep.headers.extend(self.extends(&params).map_err(No::Broke)?);
         let asks = ApiTool {
             name: self.tool.name.clone(),
             method: "post".into(),
@@ -234,7 +255,9 @@ impl Desk<'_> {
                     None => ("authorization", carried(ep, k)),
                 });
             }
-            headers.extend((ep.headers.iter()).map(|h| (&*h.name, h.value().unwrap_or_default())));
+            let extends = self.extends(&params).map_err(No::Broke)?;
+            let its = ep.headers.iter().chain(&extends);
+            headers.extend(its.map(|h| (&*h.name, h.value().unwrap_or_default())));
             for (n, _) in &self.beside {
                 let v = &self.held[n];
                 if let (Some((_, name)), false) = (self.tool.sent(n), v.is_null()) {
@@ -265,7 +288,16 @@ impl Desk<'_> {
     fn made(&self, does: Does, given: &Given, key: &str) -> Result<Value, No> {
         let version = self.to.version;
         let known = &given.known;
-        let params = |does| calls::params(does, version, known, None);
+        let params = |does| {
+            calls::with_its_own(
+                does,
+                version,
+                calls::params(does, version, known, None),
+                &given.own,
+            )
+        };
+        let gathers =
+            || Gathered::with_events(calls::gives_events(does, self.tool.output.as_ref()));
         match does {
             Does::Send | Does::Stream => {
                 let told = match does {
@@ -276,13 +308,19 @@ impl Desk<'_> {
                     "" => crate::inbox::fresh_id("message"),
                     key => key.to_string(),
                 };
-                let parts = self.parts(given).map_err(No::Broke)?;
-                let mut known = known.clone();
-                if let (None, Some(modes)) = (known.get("accepts"), self.wants()) {
-                    known.insert("accepts".into(), modes);
-                }
-                let said = calls::message(version, &named, parts, &known, told.as_ref());
-                let mut all = Gathered::default();
+                let said = match &self.tool.whole {
+                    Some(b) => calls::own(version, &named, &given.own, told.as_ref())
+                        .map_err(|m| No::Broke(format!("`{}`: `{b}`: {m}", self.tool.name)))?,
+                    None => {
+                        let parts = self.parts(given).map_err(No::Broke)?;
+                        let mut known = known.clone();
+                        if let (None, Some(modes)) = (known.get("accepts"), self.wants()) {
+                            known.insert("accepts".into(), modes);
+                        }
+                        calls::message(version, &named, parts, &known, told.as_ref())
+                    }
+                };
+                let mut all = gathers();
                 let streams =
                     does == Does::Stream && self.card["capabilities"]["streaming"] != false;
                 if streams {
@@ -304,7 +342,7 @@ impl Desk<'_> {
                 self.until_done(all, false, false)
             }
             Does::Follow => {
-                let mut all = Gathered::default();
+                let mut all = gathers();
                 if self.card["capabilities"]["streaming"] != false {
                     match self.heard(does, params(does), "", &mut all) {
                         Ok(()) => {}
@@ -316,8 +354,7 @@ impl Desk<'_> {
                     }
                 }
                 if !all.rests() {
-                    all = Gathered::default();
-                    all.add(&self.ask(Does::Get, params(Does::Get), "")?);
+                    all.again(&self.ask(Does::Get, params(Does::Get), "")?);
                 }
                 self.until_done(all, true, false)
             }
@@ -329,10 +366,11 @@ impl Desk<'_> {
                     Some(_) => self.given(all),
                 }
             }
-            Does::List => self.list(known),
+            Does::List => self.list(params(does), known),
             Does::SetCall => {
                 let told = self.told(known, true).map_err(No::Broke)?;
                 let params = calls::params(does, version, known, told.as_ref());
+                let params = calls::with_its_own(does, version, params, &given.own);
                 let set = self.ask(does, params, key)?;
                 Ok(match self.tool.output {
                     None => json!({}),
@@ -353,9 +391,8 @@ impl Desk<'_> {
     }
 
     /// Every task that is asked for, page after page.
-    fn list(&self, known: &Map<String, Value>) -> Result<Value, No> {
+    fn list(&self, mut params: Value, known: &Map<String, Value>) -> Result<Value, No> {
         let most = known.get("most").and_then(Value::as_u64);
-        let mut params = calls::params(Does::List, self.to.version, known, None);
         let mut out = vec![];
         loop {
             let left = most.map_or(PAGE, |m| m.saturating_sub(out.len() as u64));
@@ -403,7 +440,8 @@ impl Desk<'_> {
     /// The tool answers what the task hands over, and not how it stands.
     fn wants_the_value(&self) -> bool {
         let ty = self.tool.output.as_ref();
-        ty.is_some() && !calls::gives_the_task(ty) && !calls::gives_it_raw(ty)
+        let events = Does::named(&self.tool.path).is_some_and(|d| calls::gives_events(d, ty));
+        ty.is_some() && !events && !calls::gives_the_task(ty) && !calls::gives_it_raw(ty)
     }
 
     /// In which forms the answer is taken, where the tool's type says.
@@ -505,6 +543,9 @@ impl Desk<'_> {
 
     /// What was heard, as the tool answers it.
     fn given(&self, all: Gathered) -> Result<Value, No> {
+        if let Some(events) = all.events() {
+            return self.every(events).map_err(No::Broke);
+        }
         let nothing = || No::Broke(format!("{}: it said nothing of a task", self.shown));
         let whole = all.whole().ok_or_else(nothing)?;
         let ty = self.tool.output.as_ref();
@@ -550,6 +591,28 @@ impl Desk<'_> {
         client::files_of(&parts, ty, file)
             .and_then(|v| v.map_or_else(|| client::result_of(&parts, &schema), Ok))
             .map_err(|m| No::Broke(format!("{}: {m}", self.shown)))
+    }
+
+    /// Each event of a stream by itself: as the protocol has it, or as a
+    /// webhook that is called back reads it.
+    fn every(&self, events: &[Value]) -> Result<Value, String> {
+        if events.len() > calls::EVENTS {
+            return Err(format!(
+                "{}: it said more than {} things of one task: read it with `-> RemoteTask`, which is how it stood at the end",
+                self.shown,
+                calls::EVENTS
+            ));
+        }
+        let raw = match self.tool.output.as_ref().map(Type::solid) {
+            Some(Type::List(of)) => !calls::gives_the_task(Some(of)),
+            _ => true,
+        };
+        (events.iter())
+            .map(|one| match raw {
+                true => Ok(crate::a2a::whole(one)),
+                false => self.as_task(one),
+            })
+            .collect()
     }
 
     /// Looks at a task again and again until it is over or asks something,

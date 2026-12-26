@@ -2781,7 +2781,7 @@ api <name> {
   url: "https://<host>/<path>" | <VARIABLE>
   a2a: <yes | "1.0" | "0.3">
   [call_back: "<path of a webhook from a2a>"]
-  tool <name>(<input>: <type> [as "<place>"] [= <default>], ...) [-> <type>] [once [by <input>]] rpc "<call>" "<description>"
+  tool <name>(<input>: <type> [as "<place>"] [= <default>], ...) [-> <type>] [once [by <input>]] rpc "<call>" [body <input>] "<description>"
 }
 ```
 
@@ -2791,10 +2791,10 @@ goes with it: `key`, `oauth`, `timeout`, `tries`, limits, approvals.
 
 | `rpc` | Inputs | Type |
 |---|---|---|
-| `"SendMessage"` | `text: Text`; `task`, `context: Text`; `history: Int`; `accepts: List<Text>`; `metadata`; any other goes beside the text as data, a file as a file | `RemoteTask`: as it stands at once. Any other type: what the agent hands over, waited for |
-| `"SendStreamingMessage"` | the same | `RemoteTask`: once the task is over or asks something |
+| `"SendMessage"` | `text: Text`; `task`, `context: Text`; `history: Int`; `accepts: List<Text>`; `metadata`; `refers: List<Text>`; `extensions: List<Text>`; `message_metadata`; any other goes beside the text as data, a file as a file | `RemoteTask`: as it stands at once. Any other type: what the agent hands over, waited for |
+| `"SendStreamingMessage"` | the same | `RemoteTask`: once the task is over or asks something. `List<RemoteTask>`, `List<Json>`: each event till then |
 | `"GetTask"` | `task`, `history` | `RemoteTask` |
-| `"SubscribeToTask"` | `task` | `RemoteTask`: once it is over or asks something |
+| `"SubscribeToTask"` | `task` | the same as of `"SendStreamingMessage"` |
 | `"ListTasks"` | `context`, `state: RemoteState`, `since: Text`, `most: Int`, `history` (not in 0.3) | `List<RemoteTask>`, the latest first |
 | `"CancelTask"` | `task`, `metadata` | `RemoteTask`, or none |
 | `"CreateTaskPushNotificationConfig"` | `task`, `url`, `token`, `id` | a record of `id`, `task`, `url` |
@@ -2806,6 +2806,10 @@ goes with it: `key`, `oauth`, `timeout`, `tries`, limits, approvals.
 **`RemoteTask`**, a type of the engine: `id: Text` (empty of an answer that began no task), `context: Text?`, `state: RemoteState`, `text: Text`, `data: List<Json>`, `files: List<File>`.
 **`RemoteState`**: `"submitted"`, `"working"`, `"completed"`, `"failed"`, `"canceled"`, `"input-required"`, `"rejected"`, `"auth-required"`, `"unknown"`.
 
+- `refers` are other tasks the message is about (`referenceTaskIds`), `extensions` the addresses of the protocol's extensions it uses (sent in the header `A2A-Extensions` too), `message_metadata` what is said of
+  the message, and `metadata` of the request. The protocol's names for an input are understood: `taskId`, `contextId`, `historyLength`, `acceptedOutputModes`, `referenceTaskIds`.
+- `body params` gives the call its parameters whole: one input, a `Json`, a map or a record, by the protocol's names of either version. A `messageId`, a `role` and the address of `call_back` are added where they are missing.
+- An event of a `List<Json>` is in the words of 1.0. One of a `List<RemoteTask>` holds what came with it alone. The list comes whole, at the end of the stream, with at most 10,000 of them.
 - A tool that waits does so for the `timeout` of the `api` (60 seconds if it says none). One that gives a `RemoteTask` then gives it as it stands; one that gives a value fails, and the task it
   had begun is told to stop.
 - The calls that look are asked again after a failure of the network. A message is sent once, unless the `api` says `tries`.
