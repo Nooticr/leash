@@ -11,6 +11,7 @@
 //! caller is `input-required`, and the result is its one artifact. Everything
 //! is worded as 1.0 words it; 0.3 is a translation at the edge.
 
+pub(crate) mod calls;
 pub(crate) mod client;
 
 use crate::ast::*;

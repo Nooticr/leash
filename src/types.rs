@@ -7166,6 +7166,11 @@ impl<'a> Typer<'a> {
                         self.err(t.line, format!("`history: {src}`: {why}"));
                     }
                 }
+                if let Some((which, src)) = &t.conversation {
+                    let got = self.expr(which, scopes, &mut vec![], t.line);
+                    let want = Type::Optional(Box::new(Type::Text));
+                    self.fits(&got, &want, t.line, &format!("`conversation: {src}`"));
+                }
                 if let Some(sys) = &t.system {
                     self.parts(sys, scopes, t.line);
                 }

@@ -37,7 +37,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             names.extend(round.iter().cloned());
         }
         let mut bound = vec![t.out_name.clone()];
-        for (e, _) in t.fixes.iter().chain(&t.example).chain(&t.history) {
+        let said = t.history.iter().chain(&t.conversation);
+        for (e, _) in t.fixes.iter().chain(&t.example).chain(said) {
             expr::reads(e, &mut bound, &mut names);
         }
         for w in t.kept.reads.iter().filter_map(|r| r.when.as_ref()) {

@@ -1528,6 +1528,18 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     }
     if !addr.is_empty() {
         accounts::known(server, addr);
+        let calls = |e: &crate::ast::Endpoint| {
+            let back = e.a2a.as_ref().and_then(|a| a.call_back.as_ref());
+            back.is_some()
+        };
+        let file = &server.program.file;
+        if let Some(root) = file.root.as_ref().filter(|_| file.tools.iter().any(calls)) {
+            let under = match server.me.as_str() {
+                "" => String::new(),
+                me => format!("/members/{me}"),
+            };
+            crate::a2a::calls::served(root, format!("{}{under}", base_at(addr)));
+        }
     }
     // With no address, it is spoken to by the one who started it.
     let heard = is_default && !addr.is_empty();
@@ -9697,10 +9709,23 @@ fn cancel_exposed(
 }
 
 /// The address this server is told it is reached at, `LEASH_PUBLIC_URL`.
-fn public_url() -> Option<String> {
+pub(crate) fn public_url() -> Option<String> {
     let url = std::env::var("LEASH_PUBLIC_URL").ok()?;
     let url = url.trim().trim_end_matches('/');
     (url.starts_with("https://") || url.starts_with("http://")).then(|| url.to_string())
+}
+
+/// The same for one that was told none: where it listens, as a browser of
+/// this machine reaches it.
+fn base_at(addr: &str) -> String {
+    public_url().unwrap_or_else(|| {
+        // Every address of this machine is none that anybody goes to.
+        let addr = match addr.rsplit_once(':') {
+            Some(("0.0.0.0" | "[::]", port)) => format!("localhost:{port}"),
+            _ => addr.to_string(),
+        };
+        format!("{}://{addr}", crate::serve_tls::scheme())
+    })
 }
 
 /// The address this server is reached at, as its caller wrote it:

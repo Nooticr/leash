@@ -2822,6 +2822,7 @@ fn cmd_webhook(path: &str, at: &str, flags: &HashMap<String, String>) -> Result<
         .ok_or("--body FILE is required: the call, as the service sends it")?;
     let body = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     let event = flags.get("event").map(String::as_str).unwrap_or("");
+    let body = webhook::as_sent(hook, event, body);
     if event.is_empty() {
         if let Some(h) = webhook::event_header(hook) {
             return Err(format!(
@@ -3400,6 +3401,9 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             (false, true) => "MISSING",
             (false, false) if n.what.starts_with("endpoint ") => {
                 "not set (`leash serve` needs it: its callers present it)"
+            }
+            (false, false) if n.what.starts_with("webhook ") => {
+                "not set (`leash serve` needs it: its calls are checked with it)"
             }
             (false, false) if n.what.starts_with("env in ") => {
                 "not set: what the program puts in its place"

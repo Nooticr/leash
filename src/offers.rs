@@ -155,7 +155,7 @@ const AGENT: [&str; 41] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 27] = [
+const TASK: [&str; 28] = [
     "label",
     "by",
     "system",
@@ -165,6 +165,7 @@ const TASK: [&str; 27] = [
     "tools",
     "requires",
     "questions",
+    "conversation",
     "handoffs",
     "speakers",
     "reads",
@@ -1356,8 +1357,24 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             (_, "api" | "handlers") => {
                 out.words(&[
-                    "url", "hosts", "openapi", "proto", "key", "oauth", "basic", "digest", "tool",
-                    "header", "query", "headers", "timeout", "quiet", "tries", "rest",
+                    "url",
+                    "hosts",
+                    "openapi",
+                    "proto",
+                    "a2a",
+                    "call_back",
+                    "key",
+                    "oauth",
+                    "basic",
+                    "digest",
+                    "tool",
+                    "header",
+                    "query",
+                    "headers",
+                    "timeout",
+                    "quiet",
+                    "tries",
+                    "rest",
                 ]);
                 return out.0;
             }

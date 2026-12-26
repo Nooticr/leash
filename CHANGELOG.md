@@ -466,6 +466,16 @@ Tried on the examples that the makers of AsyncAPI publish.
 
 **A message can be its value alone: `form: plain`**, for those who read no CloudEvents, with headers of its own, `send order_placed o to "orders" headers { "x-order": o.id }`. And `to "/orders/{o.city}"` is a path where the block's address is a web one. Tried with RabbitMQ, NATS and Kafka.
 
+**An agent of another company, from its first word to the last: every call of [Agent2Agent](https://a2a-protocol.org).** A task could be given to such an agent, and its answer waited for. Now:
+- `api desk { url: DESK_URL  a2a: yes  tool look(task: Text) -> RemoteTask rpc "GetTask" "…" }` makes the calls of the protocol tools of the program: begin a task and go on, look at it, say more, list the tasks, stop one
+  ([An agent that is a service](docs/src/ch08-01-declaring.md#an-agent-that-is-a-service)). The compiler holds each tool to its call, in versions 1.0 and 0.3.
+- **The agent calls back.** `call_back: "/desk"` and `webhook "/desk" from a2a key DESK_TOLD_KEY as desk { on "completed" t: RemoteTask emit desk_told(t) }`: a run sleeps until the agent says that it is done, for a week if need be.
+- **Its answer is read as it comes** by a loop `as it comes`, a page or a route that streams, and `--stream yes`. A connection that breaks loses nothing.
+- **A later task goes on in the same conversation**: `conversation: work(quote).conversation` ([The same conversation](docs/src/ch05-02-providers.md#the-same-conversation-and-an-answer-as-it-comes)).
+- Tried against the protocol's own Python library in both versions, and against no agent in service.
+- An error in a record is underlined to its closing brace, and one about a name is never underlined in a text or a remark when the name stands in the code. `leash doctor` says of a `webhook`'s missing
+  key that `leash serve` needs it.
+
 **People sign in to a service themselves, and agents act there on their account.** ([On a person's own account](docs/src/ch08-06-accounts.md)) `oauth { account: per person  issuer: "…"  client: CALENDAR_ID }` in an `api` or
 a `tools` block, and the step `connect calendar for user "To find an hour for you" timeout 2d`: the run waits until they have, and goes on by itself. Only one account could be used before, the program's, or that of somebody whose token
 you had by other means.

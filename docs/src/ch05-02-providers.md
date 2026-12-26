@@ -685,6 +685,63 @@ test "the address is asked of a person" {
 - One attempt answers 12 questions at most. If there is no answer, the task over
   there is told to stop, and the attempt fails with the reason.
 
+#### The same conversation, and an answer as it comes
+
+An agent of this kind gives each conversation a name. `work(quote).conversation` is the one the
+task `quote` was done in, and `conversation:` gives it to a later task, which then goes on where
+the first one ended:
+
+*Listing 5-22c: a price, then a word about it in the same conversation (desk/main.leash)*
+
+```leash
+use roles { buyer }
+
+type Price { item: Text, amount: Money }
+
+agent pricing {
+  provider: remote
+  url:      "https://agents.example.com"
+  key:      PRICING_KEY
+  on fail { notify buyer "No price"  abort }
+}
+
+main(item: Text = "Oak table") {
+  price: Price = task quote {
+    by:   pricing
+    goal: "Give the price of 40 pieces of {item}."
+    ensure price.amount > 0 EUR
+  }
+  reason: Text = task explain {
+    by:           pricing
+    goal:         "Why is it that much?"
+    conversation: work(quote).conversation
+    ensure reason != ""
+  }
+  for line in reason.sentences as it comes { say line }
+  return "{price.amount}: {reason}"
+}
+
+test "a price and its reason" {
+  task quote returns Price { item: "Oak table", amount: 3600 EUR }
+  task explain returns "Oak is dear this year. The price holds for a week."
+  run main() as buyer
+  expect result == "3600.00 EUR: Oak is dear this year. The price holds for a week."
+}
+```
+
+- The name is a `Text?`: none where the agent gave none, and `conversation: none` begins a new
+  one. Kept in a [memory](ch12-01-memory.md), it takes the conversation up again another day.
+  How long an agent remembers is its own to say.
+- An agent whose card says it streams is read as it writes: by a loop `as it comes`, as here, by a
+  page or a route that streams, or by `leash run --stream yes`. A connection that breaks loses
+  nothing: the engine looks at the task there until it is done.
+- An agent of your own program remembers with a [session](ch12-01-memory.md#sessions-what-was-said-in-a-conversation) or with `history:`. A workflow that another
+  Leash program exposes keeps no conversation.
+
+A `task` waits for what the agent hands over. To begin a task there and go on with something else, to
+look at it later or to be called back, call the agent
+[as a service](ch08-01-declaring.md#an-agent-that-is-a-service).
+
 The other way round, `a2a: yes` in an `expose` makes a workflow an agent that
 others can call: see [Serving](ch15-02-serving.md#an-agent-to-others-a2a).
 

@@ -18,12 +18,21 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// The services whose way of signing is known by name.
-pub const SENDERS: [&str; 9] = [
+pub const SENDERS: [&str; 10] = [
     "github", "stripe", "slack", "shopify", "linear", "gitlab", "telegram", "standard", EVENTS,
+    AGENTS,
 ];
 
 /// Whoever sends CloudEvents, and shows the key as a token.
 pub const EVENTS: &str = "cloudevents";
+
+/// An agent that speaks Agent2Agent, which says how a task it was given goes
+/// on, and shows the key it was told with the task.
+pub const AGENTS: &str = "a2a";
+
+/// The header the key of a task comes back in. (Or `Authorization: Bearer`:
+/// agents are told both, and do either.)
+const TOLD: &str = "X-A2A-Notification-Token";
 
 /// What an `events` block hears at a message broker: no address, no key.
 pub const BROKER: &str = "broker";
@@ -253,7 +262,14 @@ pub fn verify(
     body: &[u8],
     now: i64,
 ) -> Result<(), String> {
-    if hook.from == EVENTS {
+    if matches!(hook.from.as_str(), EVENTS | AGENTS) {
+        let its = keys.iter().map(|k| k.trim()).filter(|k| !k.is_empty());
+        if let Some(t) = header(headers, TOLD).filter(|_| hook.from == AGENTS) {
+            return match its.into_iter().any(|k| crate::access::same(t, k)) {
+                true => Ok(()),
+                false => Err(format!("`{TOLD}` does not hold the key")),
+            };
+        }
         let said = header(headers, "authorization");
         let token = said.and_then(|s| {
             let (word, token) = s.split_once(' ')?;
@@ -263,6 +279,7 @@ pub fn verify(
         return match token {
             Some(t) if keys.any(|k| crate::access::same(t, k)) => Ok(()),
             Some(_) => Err("`Authorization` does not hold the key".into()),
+            None if hook.from == AGENTS => Err(format!("the call does not say the key: it has no `{TOLD}`, and no `Authorization: Bearer ...`")),
             None => Err("the call does not say the key: it has no `Authorization: Bearer ...`, and its address no `access_token`".into()),
         };
     }
@@ -349,6 +366,7 @@ pub fn sign(
             h("Linear-Signature", as_hex(over(String::new()))),
         ],
         "telegram" => vec![h("X-Telegram-Bot-Api-Secret-Token", key.trim().into())],
+        AGENTS => vec![h(TOLD, key.trim().into())],
         EVENTS => {
             let mut out = vec![h("Authorization", format!("Bearer {}", key.trim()))];
             // One that is written whole says these itself.
@@ -421,6 +439,22 @@ fn form(body: &[u8]) -> Map<String, Value> {
 /// The events of a call whose signature holds: one, but of a service that may
 /// send several together.
 pub fn events(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Vec<Event>, String> {
+    if hook.from == AGENTS {
+        let v: Value =
+            serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+        let (name, task) = crate::a2a::calls::news(&v)?;
+        return Ok(vec![Event {
+            // The same news sent again is the same call.
+            id: Some(crate::seen::sha256(body)),
+            about: About {
+                kind: Some(name.clone()),
+                subject: task["id"].as_str().map(str::to_string),
+                ..About::default()
+            },
+            name,
+            body: task,
+        }]);
+    }
     if hook.from != EVENTS {
         return Ok(vec![read(hook, headers, body)?]);
     }
@@ -754,6 +788,17 @@ pub fn kind_of(body: &[u8]) -> &'static str {
     }
 }
 
+/// The call as the service sends it. What an agent told may be written as a
+/// `RemoteTask`, its state the event's.
+pub fn as_sent(hook: &Webhook, event: &str, body: Vec<u8>) -> Vec<u8> {
+    match serde_json::from_slice::<Value>(&body) {
+        Ok(v) if hook.from == AGENTS => crate::a2a::calls::as_news(event, v)
+            .to_string()
+            .into_bytes(),
+        _ => body,
+    }
+}
+
 /// What a call written in a test says: the signal, its value and the role it is
 /// said as; nothing, when no line's `where` holds for it. (Of several events
 /// in one call, each of those that say one.)
@@ -774,9 +819,10 @@ pub(crate) fn played(
                 _ => v.to_string().into_bytes(),
             }
         }
-        HookBody::Said(e) => crate::testing::eval_in(file, e, &Value::Null)?
-            .to_string()
-            .into_bytes(),
+        HookBody::Said(e) => {
+            let v = crate::testing::eval_in(file, e, &Value::Null)?;
+            as_sent(hook, &call.event, v.to_string().into_bytes())
+        }
         HookBody::File(at) => {
             std::fs::read(beside(file, at)?).map_err(|e| format!("\"{at}\": {e}"))?
         }
@@ -1250,7 +1296,7 @@ mod tests {
             assert!(ok(&[""], body, &h).is_err(), "{from}: an empty key");
             // A key in a header says who sends, and nothing of what is sent.
             assert!(
-                ok(&[key], b"{}", &h).is_err() || *from == EVENTS,
+                ok(&[key], b"{}", &h).is_err() || [EVENTS, AGENTS].contains(from),
                 "{from}: another body"
             );
             assert!(
@@ -1258,8 +1304,9 @@ mod tests {
                 "{from}: unsigned"
             );
             // A request may hold several events: each is read by itself
-            // (`cloudevents.rs`), and the request has no name.
-            if *from == EVENTS {
+            // (`cloudevents.rs`), and the request has no name. Nor has what
+            // an agent says: it is what its task has come to (`a2a`).
+            if [EVENTS, AGENTS].contains(from) {
                 continue;
             }
             let e = read(&w, &h, body).unwrap();

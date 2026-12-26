@@ -253,11 +253,15 @@ fn place(all: &str, line: usize, message: &str) -> (usize, usize, usize) {
     }
     // Each name the message quotes in turn, the first one first: the name
     // at fault comes before a suggestion (`did you mean ...`).
+    // A text that happens to hold it is not where it is named, unless
+    // nothing else is.
     for q in message.split('`').skip(1).step_by(2) {
         let one = alone(q, message);
-        for (i, l) in lines.iter().enumerate().take(end).skip(line) {
-            if let Some((c, e)) = quoted(l, &one) {
-                return (i + 1, c, e);
+        for in_texts in [false, true] {
+            for (i, l) in lines.iter().enumerate().take(end).skip(line) {
+                if let Some((c, e)) = quoted_where(l, &one, 0..l.len(), in_texts) {
+                    return (i + 1, c, e);
+                }
             }
         }
     }
@@ -331,6 +335,60 @@ fn quoted_within(
     message: &str,
     within: std::ops::Range<usize>,
 ) -> Option<(usize, usize)> {
+    let mut tries = [false, true].into_iter();
+    tries.find_map(|in_texts| quoted_where(text, message, within.clone(), in_texts))
+}
+
+/// What of a line is the words of a text, or of a remark: not the values
+/// that stand in a text (`"{name}"`).
+fn words_of(line: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = vec![];
+    let (mut from, mut depth, mut prev) = (None, 0, ' ');
+    for (i, c) in line.char_indices() {
+        match (from, c) {
+            (_, _) if prev == '\\' => {
+                prev = ' ';
+                continue;
+            }
+            (None, '"') if depth > 0 => {}
+            (None, '"') => from = Some(i),
+            (None, '/') if prev == '/' && depth == 0 => {
+                out.push(i..line.len());
+                return out;
+            }
+            (None, '}') if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    from = Some(i);
+                }
+            }
+            (None, '{') if depth > 0 => depth += 1,
+            (Some(at), '{') => {
+                out.push(at..i);
+                (from, depth) = (None, 1);
+            }
+            (Some(at), '"') => {
+                out.push(at..i);
+                from = None;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.extend(from.map(|at| at..line.len()));
+    out
+}
+
+fn quoted_where(
+    text: &str,
+    message: &str,
+    within: std::ops::Range<usize>,
+    in_texts: bool,
+) -> Option<(usize, usize)> {
+    let texts = match in_texts {
+        true => vec![],
+        false => words_of(text),
+    };
     let word = |c: char| c.is_alphanumeric() || c == '_';
     // `Cell { x: x }`: the name that nobody declared is the second.
     let read = message.contains(UNKNOWN);
@@ -347,6 +405,7 @@ fn quoted_within(
                 let whole = !(read && field)
                     && within.start <= at
                     && at + t.len() <= within.end
+                    && !texts.iter().any(|r| r.contains(&at))
                     && !(t.starts_with(word) && before.is_some_and(word))
                     && !(t.ends_with(word) && after.is_some_and(word));
                 whole.then(|| {

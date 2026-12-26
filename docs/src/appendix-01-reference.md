@@ -2110,6 +2110,8 @@ agent <name>[(<input>: <type>)] {
   headers   { "<header name>": "<text>" | <VARIABLE> ... }
   timeout:  <duration>
 }
+
+task <name> { by: <agent>  goal: "..."  [questions: <workflow>[(...)]]  [conversation: <Text?>] ... }
 ```
 
 **Meaning.** The task is handed whole to a workflow another Leash server
@@ -2127,6 +2129,9 @@ that answers what the agent asks: the question goes in its first `Text` that is
 not given, the words it may be answered with in `choices: List<Text>` if it has
 one, and the `Text` it returns is sent back to the same task. At most 12
 questions an attempt. Without it, a question fails the attempt.
+`conversation: work(<task>).conversation` goes on in the conversation of an earlier task, with an agent of
+Agent2Agent; none begins a new one. The answer of an agent that streams is read as it comes. The calls of the
+protocol one by one are the tools of an `api` ([a2a and rpc](#a2a-and-rpc)).
 
 **Example.**
 
@@ -2546,6 +2551,7 @@ An input that is a file (`Image`, `File`…) is sent itself: alone with `body ph
 
 With `openapi: "<file>"` its tools can name the operations of that document ([openapi and operation](#openapi-and-operation)).
 With `proto: "<file>.proto"` the service speaks gRPC, and its tools are its calls ([proto and rpc](#proto-and-rpc)).
+With `a2a: yes` it is an agent, and its tools are the calls of Agent2Agent ([a2a and rpc](#a2a-and-rpc)).
 
 An `api` with no `url` holds tools whose address comes with the call: `tool tell(to:
 Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
@@ -2607,7 +2613,8 @@ gives the method, the path, the place of each input and, without a `url`, the ad
 | a body with several fields | an input each, or one record with `body <input>` |
 
 **Refused:** an operation the document has not, an input it does not take, one it needs and the tool has not, a type that is another there, a
-word of a choice that the other side does not know, a document at an address.
+word of a choice that the other side does not know. A document at a web address is read by `leash fetch`
+([Documents kept at an address](ch13-04-documents.md)).
 
 **Example.**
 
@@ -2724,6 +2731,63 @@ main(id: Text = "A-1") {
 ```
 
 [SPEC §3, A service that speaks gRPC](https://github.com/nooticr/leash/blob/main/SPEC.md#a-service-that-speaks-grpc-proto)
+
+### a2a and rpc
+
+```leash,fragment
+api <name> {
+  url: "https://<host>/<path>" | <VARIABLE>
+  a2a: <yes | 1.0 | 0.3>
+  [call_back: "<path of a webhook from a2a>"]
+  tool <name>(<input>: <type> [as "<place>"] [= <default>], ...) [-> <type>] [once [by <input>]] rpc "<call>" "<description>"
+}
+```
+
+**Meaning.** The service is an agent that speaks [Agent2Agent](https://a2a-protocol.org) over JSON-RPC, and each tool is one call of it. Its card is read
+where a [remote agent](#remote-agents)'s is. `yes` takes the version the card says; a number holds to one. The names of either version are understood. Everything else an `api` has
+goes with it: `key`, `oauth`, `timeout`, `tries`, limits, approvals.
+
+| `rpc` | Inputs | Type |
+|---|---|---|
+| `"SendMessage"` | `text: Text`; `task`, `context: Text`; `history: Int`; `accepts: List<Text>`; `metadata`; any other goes beside the text as data, a file as a file | `RemoteTask`: as it stands at once. Any other type: what the agent hands over, waited for |
+| `"SendStreamingMessage"` | the same | `RemoteTask`: once the task is over or asks something |
+| `"GetTask"` | `task`, `history` | `RemoteTask` |
+| `"SubscribeToTask"` | `task` | `RemoteTask`: once it is over or asks something |
+| `"ListTasks"` | `context`, `state: RemoteState`, `since: Text`, `most: Int`, `history` (not in 0.3) | `List<RemoteTask>`, the latest first |
+| `"CancelTask"` | `task`, `metadata` | `RemoteTask`, or none |
+| `"CreateTaskPushNotificationConfig"` | `task`, `url`, `token`, `id` | a record of `id`, `task`, `url` |
+| `"GetTaskPushNotificationConfig"`, `"ListTaskPushNotificationConfigs"`, `"DeleteTaskPushNotificationConfig"` | `task`; `id` | the same record, a list of them, none |
+| `"GetExtendedAgentCard"` | none | `Json`, or a record of the fields read |
+
+`Json` as the type of a call gives what was answered, whole.
+
+**`RemoteTask`**, a type of the engine: `id: Text` (empty of an answer that began no task), `context: Text?`, `state: RemoteState`, `text: Text`, `data: List<Json>`, `files: List<File>`.
+**`RemoteState`**: `"submitted"`, `"working"`, `"completed"`, `"failed"`, `"canceled"`, `"input-required"`, `"rejected"`, `"auth-required"`, `"unknown"`.
+
+- A tool that waits does so for the `timeout` of the `api` (60 seconds if it says none). One that gives a `RemoteTask` then gives it as it stands; one that gives a value fails, and the task it
+  had begun is told to stop.
+- The calls that look are asked again after a failure of the network. A message is sent once, unless the `api` says `tries`.
+- An error of the protocol has a `failure_status` as one of HTTP has: 404 for a task that is not there, 409 for one that cannot be stopped any more, 501 for a call the agent does not have.
+- `call_back` sends the address and the key of that [webhook](#webhook) with each message. The address is `LEASH_PUBLIC_URL`, or that of the server on this machine.
+
+**Example.**
+
+```leash
+api desk {
+  url: DESK_URL
+  a2a: yes
+  tool ask_desk(text: Text, context: Text? = none) -> RemoteTask rpc "SendMessage" "Gives the desk a task."
+  tool look(task: Text) -> RemoteTask rpc "GetTask" "How a task stands."
+}
+
+main(text: Text = "A price for 40 cups") {
+  call ask_desk(text: text) -> begun: RemoteTask
+  call look(task: begun.id) -> now: RemoteTask
+  return "{now.state}: {now.text}"
+}
+```
+
+[SPEC §3, An agent as a service](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-as-a-service-a2a)
 
 ### require
 
@@ -3837,6 +3901,7 @@ test "no wish, no model" {
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `questions: reply(order: o)` | the workflow that answers what a `remote` agent asks while it is at the task ([When the other agent asks back](ch05-02-providers.md#when-the-other-agent-asks-back)) |
+| `conversation: work(quote).conversation` | the conversation with a `remote` agent the task goes on in; none begins one ([The same conversation](ch05-02-providers.md#the-same-conversation-and-an-answer-as-it-comes)) |
 | `delegates: [writer]` | the agents a task its agent makes (`new_task`, `new_workflow`) may be given to, besides its own |
 | `makes: 4` | how many tasks and workflows its agent may make, over all its attempts (10 when not said) |
 | `handoffs: [billing, tech] up to 4` | whoever has the task may give it to one of these, who goes on in the same conversation; 8 times at most when it is not said ([Handing a task over](ch08-05-together.md#handing-a-task-over-handoffs)) |
@@ -5005,6 +5070,7 @@ work(<task>).turns
 work(<task>).tokens_in
 work(<task>).tokens_out
 work(<task>).by
+work(<task>).conversation
 work(<answer of an ask>).who | .role | .at | .reason | .asked
 ```
 
@@ -5018,6 +5084,7 @@ failed. `failed` (a `Text?`) is why it gave nothing, none when it gave its resul
 many times its model answered, over all its attempts, `tokens_in` and `tokens_out` how many tokens it was sent and
 wrote over all of them, as its provider counts them (0 in a test). `by` (an `Agent?`) is the agent that did it, the last it was
 handed up to if it was; none where a person gave the result, and of a `call`: `let same = work(sort).by ?? junior`.
+`conversation` (a `Text?`) is the name a `remote` agent gave the conversation, for the `conversation:` of a later task.
 
 - Of a question, by the name its answer has: `who` answered (their name, or the role where they gave none), as which
   `role`, `at` what moment, the `reason` given with it (a `Text?`), and how often it was `asked`.
@@ -8568,7 +8635,7 @@ test "one nobody placed" {
 ### webhook
 
 ```leash,fragment
-webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | telegram | standard | cloudevents | header "<name>" | token "<name>"> key <VARIABLE> as <role> {
+webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | telegram | standard | cloudevents | a2a | header "<name>" | token "<name>"> key <VARIABLE> as <role> {
   [event: "<header>"]
   [id: "<header>"]
   [verify: <VARIABLE>]
@@ -8584,7 +8651,7 @@ the type of the first line whose event and `where` fit, and that line says the
 signal, as the role. The delivery's id is the signal's: one sent twice is taken
 once. `event:` and `id:` are for `from header` and `from token`, and name the headers that hold
 them. `from header` is for a service that signs its body; `from token` for one that sends the key itself in that header, as GitLab (with a secret token) and
-Telegram do. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
+Telegram do. `from a2a` is for an agent that was given a task (`call_back`, [a2a and rpc](#a2a-and-rpc)): the events are the states of the task, `"artifact"` and `"message"`, and the value a `RemoteTask`. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
 `leash webhook` tries one without the service.
 
 **Example.**
@@ -9555,8 +9622,9 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:6:46: tool `search` is not declared (`tools name { use: [search] }`)
-       5 |   task draft -> note: Text {
+main.leash:7:13: tool `search` is not declared (`tools name { use: [search] }`)
+       7 |     tools: [search]
+         |             ^^^^^^
 ```
 
 Fix: declare it, for example `tools web { url: "https://…/mcp"  use: [search] }`.

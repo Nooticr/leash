@@ -2845,6 +2845,10 @@ impl<'f> Taint<'f> {
             let v = self.ev(e, &mut vec![]);
             read.join(&self.whole(&v));
         }
+        if let Some((e, _)) = &t.conversation {
+            let v = self.ev(e, &mut vec![]);
+            read.join(&self.whole(&v));
+        }
         if let Some(s) = &t.system {
             self.reads(s, &mut read);
         }
@@ -2858,6 +2862,9 @@ impl<'f> Taint<'f> {
             let mut bound = vec![];
             crate::expr::parts_read(&t.goal, &mut bound, &mut handed);
             if let Some((e, _)) = &t.history {
+                crate::expr::reads(e, &mut bound, &mut handed);
+            }
+            if let Some((e, _)) = &t.conversation {
                 crate::expr::reads(e, &mut bound, &mut handed);
             }
             if let Some(s) = &t.system {

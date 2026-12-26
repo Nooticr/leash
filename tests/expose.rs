@@ -926,6 +926,7 @@ fn a_turn_asked_twice_begins_one_run() {
     let mut turn = |key: &str| {
         (&mut host as &mut dyn Host)
             .turn(&TurnRequest {
+                conversation: None,
                 agent: &agent,
                 path: "main/ask_desk",
                 task: "ask_desk",

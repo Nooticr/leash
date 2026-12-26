@@ -516,6 +516,7 @@ untrusted`, the number is taken for GitHub's own.
 | `telegram` | a bot's updates, with the `secret_token` you gave to `setWebhook`. The event is what the update holds: `"message"`, `"callback_query"` |
 | `standard` | the many that follow [Standard Webhooks](https://www.standardwebhooks.com/) (a key that begins with `whsec_`) |
 | `cloudevents` | any program that sends [CloudEvents](#events-between-programs-cloudevents), with the key itself in `Authorization: Bearer` or in the address |
+| `a2a` | an agent you gave a task to, that says how it goes on ([An agent that is a service](ch08-01-declaring.md#an-agent-that-is-a-service)). The event is the state of the task: `"completed"`, `"failed"`, `"input-required"`; the value is a `RemoteTask`. These names are known, and one that is none of them is an error |
 | `from header "X-Acme-Signature"` | one that signs the body with HMAC-SHA256 in a header of its own; `event: "X-Acme-Event"` and `id: "X-Acme-Delivery"`, inside the braces, name its other two |
 | `from token "X-Acme-Token"` | one that signs nothing and sends the key itself in a header. Whoever reads one such call can make another: take a signature where there is one |
 

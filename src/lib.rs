@@ -331,6 +331,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     errs.extend(endpoint::derive_types(file));
     errs.extend(others::derive_types(file));
     errs.extend(reply::derive_types(file));
+    errs.extend(a2a::calls::derive_types(file));
     errs.extend(marks::derive_types(file));
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.

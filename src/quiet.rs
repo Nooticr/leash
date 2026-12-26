@@ -15,6 +15,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// In every one of the sentences below.
+pub(crate) const NO_LONGER: &str = "not waited for";
+
 /// Said of a model or a tool whose answer nobody waits for any more.
 pub(crate) const LOST: &str =
     "it was over without it (another way of a `race` came in first, or a step beside it failed): its answer was not waited for";
@@ -118,6 +121,28 @@ impl Drop for Racing {
             let mut w = w.borrow_mut();
             (w.race, w.stop) = (None, None);
         });
+    }
+}
+
+/// While it stands, what is waited for is left as well when the run is told
+/// to stop, by whoever then tells the other side.
+pub(crate) struct Told(Option<Stop>);
+
+impl Told {
+    pub(crate) fn of(halt: &Halt) -> Told {
+        let stop = halt.may_be_asked().then(|| Stop {
+            halt: halt.clone(),
+            last: Arc::default(),
+            from: Instant::now(),
+        });
+        Told(WATCH.with(|w| std::mem::replace(&mut w.borrow_mut().stop, stop)))
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        WATCH.with(|w| w.borrow_mut().stop = before);
     }
 }
 

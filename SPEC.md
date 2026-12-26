@@ -1272,6 +1272,29 @@ agent pricing(item: Text) {
   `messageId`; whether an agent knows a message it was already sent is its
   own to say. An engine that died while it waited sends the message again when
   it resumes, and an agent that does not know it does the work twice.
+- **Its answer is read as it comes** where somebody reads it so (a loop `as it comes`, a
+  route or an endpoint that streams, `--stream yes`) and its card says it streams (`capabilities.streaming`): the
+  words of a result that is a text go where a model's would, and what it says while it works
+  is shown as a model's thinking is. A connection that breaks is no end of the task: it is looked at
+  until it is done. An agent that does not stream is looked at from the start, and its answer comes whole.
+- **The next task goes on in the same conversation** with `conversation:`. An agent
+  gives each conversation a name (`contextId`); `work(quote).conversation` is the one of the task
+  `quote`, a `Text?`, none where the agent gave none.
+
+```
+price: Price = task quote   { by: pricing(item)  goal: "What do 40 cups cost?"  ensure price.amount > 0 EUR }
+final: Price = task haggle  {
+  by:           pricing(item)
+  goal:         "Can you do 10% less?"
+  conversation: work(quote).conversation
+  ensure final.amount <= price.amount
+}
+```
+
+  Its value is a `Text` or none, and none begins a new one: a program that remembers the name
+  (§7) takes the conversation up again in another run. How long an agent remembers is its own to say. In a task done by
+  an agent of this program it is refused, since a `session` or `history:` holds what was said before; a workflow that
+  another Leash program exposes keeps no conversation, and the attempt fails with that reason.
 
 ### Local and small models
 
@@ -1960,8 +1983,8 @@ api orders {
 the request it describes under that name: `operation "GET /orders/{orderId}"` for one that has no `operationId`, or shares it. All that a tool of an `api` has goes with it, and an `api`
 may have tools of both kinds.
 
-- **The document is a file of the program**, in its own folder, read each time the program is and part of its plan. A version of a program that is kept for a run keeps it. An address is refused, with the
-  `curl` that makes a file of it.
+- **The document is a file of the program**, in its own folder, read each time the program is and part of its plan. A version of a program that is kept for a run keeps it. One that stays at its web address
+  is read once, by `leash fetch` ([below](#documents-kept-at-an-address)).
 - **What the document says** is not said again: the method and the path; which input goes in the path, the query, a header or the body; whether the body is JSON, a form or a form in parts; and where
   the service is (`servers`, the first), unless the `api` has a `url`.
 - **An input is the operation's** under the name the service gives it, or that name as this language writes it (`order_id` for `orderId`, `per_page` for `per-page`), or the one that `as "…"` says; `as header` and `as query` tell two of one
@@ -1994,7 +2017,8 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
 
 - **The file is the program's.** It is read each time the program is, with those it imports, from the program's own folder: an `import` is looked
   for beside the file that `proto:` names, then in each folder above it, up to the program's own. Those of `google/protobuf` are the engine's. They are part of the plan, as a schema
-  is ([§6](#a-type-kept-in-a-schema-type-order-from-schemasorderjson)). proto2, proto3 and the editions up to 2023 are read. An address is refused.
+  is ([§6](#a-type-kept-in-a-schema-type-order-from-schemasorderjson)). proto2, proto3 and the editions up to 2023 are read. One at a web address is read by
+  `leash fetch` ([below](#documents-kept-at-an-address)).
 - **A tool is held to its call** by `leash check`: each input is a field of the message the call is given, under the name the file gives it (or the one `as` says),
   and of its type; what the tool answers has fields of the message that comes back, not all of them if it needs fewer. `type Order from "protos/shop/v1/orders.proto#Order"` reads a type out of the file, and
   `leash tools add . protos/shop/v1/orders.proto` writes the whole `api` with its types.
@@ -2015,6 +2039,81 @@ the place of `get "/path"`, and all that a tool of an `api` has goes with it: `k
   service's own name for what happened where it gives one (`google.rpc.ErrorInfo`), else the status's; `fails "OUT_OF_STOCK" as ok` reads either, and the message. It is asked again after `UNAVAILABLE` and `RESOURCE_EXHAUSTED`, after as long as it says (`google.rpc.RetryInfo`), and once
   the connection was lost, as any tool is.
 - **What is not there**: a program is no gRPC server (its workflows are asked over HTTP, MCP and A2A); a client's own certificate; the service's own list of its calls (`grpc.reflection`) in place of the file; an answer read as it comes.
+
+### An agent as a service: `a2a`
+
+A task given to a `remote` agent waits for what it hands over. Where the program itself holds the thread (begins
+a task there and goes on with other work, looks at how it stands, says more, stops it, is called back when it is
+over) the agent is an `api`, and each tool is one call of Agent2Agent:
+
+```
+api desk {
+  url:       "https://agents.example.com/desk"
+  key:       DESK_KEY
+  a2a:       yes
+  call_back: "/desk"
+  tool ask_desk(text: Text, context: Text? = none, task: Text? = none, item: Text) -> RemoteTask  rpc "SendMessage"  "Gives the desk a task, or says more of one."
+  tool look(task: Text) -> RemoteTask                  rpc "GetTask"     "How a task stands."
+  tool open_tasks(context: Text) -> List<RemoteTask>   rpc "ListTasks"   "The tasks of a conversation."
+  tool stop(task: Text) -> RemoteTask                  rpc "CancelTask"  "Stops one."
+}
+```
+
+`a2a: yes` says so; `a2a: 1.0` or `a2a: 0.3` holds to one version, for an agent with no card or with both. The card is looked for
+as for a `remote` agent (above), and where there is none the calls go to the `url`. All that a tool of an `api` has goes with it, as for [gRPC](#a-service-that-speaks-grpc-proto).
+
+| `rpc` | In 0.3 | Takes | Gives |
+|---|---|---|---|
+| `"SendMessage"` | `message/send` | `text`, and `task`, `context`, `history`, `accepts`, `metadata`; every other input is sent by its name | a `RemoteTask`, as it stands at once; or any other type: what the agent hands over, waited for |
+| `"SendStreamingMessage"` | `message/stream` | the same | a `RemoteTask`, once the task is over or asks something |
+| `"GetTask"` | `tasks/get` | `task`, `history` | a `RemoteTask` |
+| `"SubscribeToTask"` | `tasks/resubscribe` | `task` | a `RemoteTask`, once it is over or asks something |
+| `"ListTasks"` | `tasks/list` | `context`, `state`, `since`, `most`, `history` | a `List<RemoteTask>`, the latest first |
+| `"CancelTask"` | `tasks/cancel` | `task`, `metadata` | a `RemoteTask`, or nothing |
+| `"CreateTaskPushNotificationConfig"` | `tasks/pushNotificationConfig/set` | `task`, `url`, `token`, `id` | its `id`, `task` and `url`: a type with those |
+| `"GetTaskPushNotificationConfig"`, `"ListTaskPushNotificationConfigs"`, `"DeleteTaskPushNotificationConfig"` | `…/get`, `…/list`, `…/delete` | `task`, and `id` | the same, a list of them, nothing |
+| `"GetExtendedAgentCard"` | `agent/getAuthenticatedExtendedCard` | nothing | its card: `Json`, or a type with the fields read |
+
+- Either name of a call is understood, and it is sent as the agent speaks. A wrong name, an input the call has no place for, one that is
+  missing or of another type are errors of `leash check`. `text as text`, `id as task`: an input may have a name of its own.
+- **`RemoteTask`** is a type the program has when it names it: `id: Text` (empty where the agent answered at once and began no task), `context: Text?`, `state: RemoteState`,
+  `text: Text` and `data: List<Json>`, what it hands over or, of a task that asks or failed, what it says; and `files: List<File>`,
+  kept here. `RemoteState` is one of `"submitted"`, `"working"`, `"completed"`, `"failed"`, `"canceled"`, `"input-required"`, `"rejected"`,
+  `"auth-required"`, `"unknown"`, the words of 0.3, in either version. `-> Json` gives what was answered, whole, in the words of 1.0.
+- **Waiting.** A tool that waits does so for as long as the `timeout` of the `api`, 60 seconds if it says none. `SendStreamingMessage` and `SubscribeToTask` then give the task
+  as it stands: it goes on there. A `SendMessage` that gives a value instead (`-> Text`, `-> Quote`) fails, as it does when the agent asks something,
+  says no or fails; and the task it had begun is told to stop. An agent that does not stream, or whose stream breaks, is looked at in its place.
+- **What acts is sent once**: the two calls that send a message, unless the `api` says `tries`. `GetTask`, `ListTasks`, `SubscribeToTask` and those that read an address or a card are `reads` without
+  a word, and are asked again as any that reads. The others act.
+- **An error of the protocol** is read as the status that says the same: no such task 404 (none, for a tool that may give none), one that cannot be stopped any more 409, a
+  call the agent does not have 501, wrong parameters 400, the others 500. `failure_code` is the protocol's number (`"-32001"`).
+- **What it answers is text from outside** as that of any service is: `untrusted` says so (§8).
+- `proto`, `openapi`, `query:`, `digest` and an address with a part that differs from call to call have no place beside `a2a`.
+
+**Called back.** A task may take hours, and a program that asks every minute wakes for nothing. `call_back: "/desk"` names a `webhook`
+of this program, `from a2a` (§10): its address and its key go with every message that is sent, and the agent says there how the task goes on.
+
+```
+signal desk_told: RemoteTask
+
+webhook "/desk" from a2a key DESK_TOLD_KEY as desk_robot {
+  on "completed", "failed", "canceled", "rejected", "input-required" t: RemoteTask  emit desk_told(t)
+}
+
+workflow order(item: Text) -> Text {
+  access { run: [buyer] }
+  call ask_desk(text: "Quote this", item: item) -> begun: RemoteTask
+  wait for signal desk_told where t.id == begun.id timeout 2d -> t
+  call look(task: begun.id) -> done: RemoteTask
+  return done.text
+}
+```
+
+- The address is that of the server the run is on: `LEASH_PUBLIC_URL`, or `http://localhost:<port>` where that is not set, with `/members/<name>` or `/tenants/<id>` before the
+  path where the program is a member's or the run a tenant's. A run that no server plays fails there, unless `LEASH_PUBLIC_URL` is set.
+- An agent whose card says it calls nobody back (`pushNotifications: false`) fails the call that would have told it to.
+- What is called is news, not the whole: in 1.0 a `completed` often comes without what was handed over, so look at the task then. News that comes before the run waits for
+  it is kept for it, as any signal is.
 
 ### Proof that the buyer agreed: `mandate`
 
@@ -7229,6 +7328,7 @@ It is a `TaskWork`, a type the compiler makes as it makes a session's turn:
 | `failure: Failure?` | the same with its kind, its status, its code and where it was (*What failed, as a value*) |
 | `attempts: Int` | how often it was tried |
 | `turns: Int` | how many times its model answered, over all its attempts; 0 of a `call` |
+| `conversation: Text?` | the name a `remote` agent gave the conversation the task was done in, for a later task's `conversation:` (§2); none where it gave none, and of an agent of this program |
 | `tokens_in: Int`, `tokens_out: Int` | what its model was sent, the part its server had kept included, and what it wrote, over all its turns, as the provider counts them; 0 in `leash test` |
 | `by: Agent?` | the agent that did it, with what it was given, or the last to try: the one it was handed up to, if it was. None where a person gave the result in its place, and of a `call`. A task may be given to it: `let same = work(sort).by ?? junior`, `by: same` |
 | `log: Text` | what the agent said, what it called and what was answered, in order, as a text for the next agent, with all each call was made with; an answer longer than 4,000 characters is cut there with `…`, and `calls` has more of it |
@@ -14262,6 +14362,7 @@ outside. No server of yours stands between.
 | `gitlab` | the Standard Webhooks headers for a signing token (`whsec_…`); else the secret token itself, in `X-Gitlab-Token` | `X-Gitlab-Event` (`"Push Hook"`) | `webhook-id`, or `Idempotency-Key` |
 | `telegram` | the `secret_token` itself, in `X-Telegram-Bot-Api-Secret-Token` | what the update holds: `"message"`, `"callback_query"` | the update's `update_id` |
 | `cloudevents` | nothing: the key itself, in `Authorization: Bearer` or as `?access_token=` in the address | the event's `type` | its `source` and `id` together |
+| `a2a` | nothing: the key itself, in `X-A2A-Notification-Token` or `Authorization: Bearer` | the state of the task (`"completed"`, `"failed"`, `"input-required"`…), `"artifact"` for something it hands over, `"message"` for an answer with no task | the body itself |
 | `from header "X-…"` | that header: HMAC-SHA256 of the body, in hexadecimal or base 64, with or without `sha256=` before it | the header `event:` names | the header `id:` names |
 | `from token "X-…"` | nothing: that header holds the key itself | the header `event:` names | the header `id:` names |
 
@@ -14306,6 +14407,9 @@ outside. No server of yours stands between.
   `received(o)` says of the signal, `expirytime` is its `expires`, and a `where` may read them. One event is one `source` and one `id`. The `OPTIONS` request by which a sender
   asks whether it may send here is answered with its origin allowed. In a test, `run ship from webhook "/events" "com.shop.order" { … }` gives the data alone, and with
   no type after the address, the whole event.
+- *Agent2Agent.* `from a2a` hears what an agent says of a task it was given (`call_back`, [§3](#an-agent-as-a-service-a2a)), in either version. The value a line reads is a
+  `RemoteTask`; `on "complete"` is an error of `leash check`, since the words there are, are known. A file it hands over is there by its address; one that is sent whole is read
+  with the task (`GetTask`). In a test, `webhook "/desk" "completed" { id: "t1", text: "Eleven" }` is enough.
 - *What the signal says of itself.* A line may add to it, as an `emit` does: `emit order_placed(o) { subject: o.id  expires: 1h }`.
 - *Without the service.* `leash webhook <program> /github --event issues --body
   issue.json` says which line hears a call and what it says, and begins nothing;
@@ -16042,8 +16146,8 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. Files go over and
-  come back (11 MB at most). Nobody is called back, a card's signature is not checked, and
-  what an agent says while it works is not kept: its result is.
+  come back (11 MB at most). A program is called back by the agents it calls, and calls nobody back that called it. A card's signature is not
+  checked, and what an agent says while it works is shown and not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the
   program's back (a tool that answers its own input back is a tool that

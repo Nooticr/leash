@@ -282,6 +282,8 @@ anywhere else: a value may be called `note` or `limit`.
 | `one of` | in a `hold`: the lock of any one of a list, and `-> who` it was | [Who does the work](ch12-05-who.md) |
 | `handoffs` | in a task: the agents it may be given to while it is worked on | [Agents that work together](ch08-05-together.md#handing-a-task-over-handoffs) |
 | `questions` | in a task given to a `remote` agent: the workflow that answers what it asks | [When the other agent asks back](ch05-02-providers.md#when-the-other-agent-asks-back) |
+| `conversation` | in a task given to a `remote` agent: the conversation it goes on in | [The same conversation](ch05-02-providers.md#the-same-conversation-and-an-answer-as-it-comes) |
+| `a2a`, `call_back` | in an `api`: its tools are calls of Agent2Agent; the webhook the agent calls when a task goes on. `a2a: yes` in an `expose`: other agents may call the workflow | [An agent that is a service](ch08-01-declaring.md#an-agent-that-is-a-service) |
 | `speakers` | in a task: the agents that talk, led by the task's own | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |
 | `rest` | in an agent: how long it is left alone once its service has failed so often | [A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |

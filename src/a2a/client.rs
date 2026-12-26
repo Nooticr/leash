@@ -7,6 +7,7 @@
 //! once and is then looked at until it is done, so that this side can stop
 //! waiting, and say so, whenever its own run is told to.
 
+use super::calls::{Does, Gathered, No};
 use super::{is_over, message_down, task_with, Version, CARD};
 use crate::ast::{File, Type};
 use crate::host::{ToolCall, Turn, TurnRequest};
@@ -19,10 +20,21 @@ use std::time::{Duration, Instant};
 pub struct Interface {
     pub url: String,
     pub version: Version,
-    tenant: Option<String>,
+    pub tenant: Option<String>,
 }
 
-fn is_card(v: &Value) -> bool {
+impl Interface {
+    /// One that the program names itself, with no card.
+    pub fn at(url: String, version: Version) -> Interface {
+        Interface {
+            url,
+            version,
+            tenant: None,
+        }
+    }
+}
+
+pub(crate) fn is_card(v: &Value) -> bool {
     v["supportedInterfaces"].is_array() || (v["skills"].is_array() && v["url"].is_string())
 }
 
@@ -178,7 +190,7 @@ pub fn interface(card: &Value, url: &str) -> Result<Interface, String> {
 
 /// The header a key goes in: `Authorization: Bearer`, unless the card says
 /// one of its own.
-fn key_header(card: &Value) -> Option<String> {
+pub(crate) fn key_header(card: &Value) -> Option<String> {
     let schemes = card["securitySchemes"].as_object()?;
     let bearer = schemes.values().any(|s| {
         matches!(
@@ -206,7 +218,7 @@ fn key_header(card: &Value) -> Option<String> {
     })
 }
 
-fn text_of(parts: &Value) -> String {
+pub(crate) fn text_of(parts: &Value) -> String {
     parts
         .as_array()
         .into_iter()
@@ -231,21 +243,29 @@ fn json_in(text: &str) -> Option<Value> {
         .and_then(|(i, j)| serde_json::from_str(&t[i..=j]).ok())
 }
 
+/// A file among what an agent handed over: its path, once it is kept here, or
+/// the address it is at. `None` of a part that is none.
+pub(crate) fn kept(p: &Value, root: Option<&std::path::Path>) -> Option<Result<Value, String>> {
+    if let Some(url) = p["url"].as_str() {
+        return Some(Ok(json!(url)));
+    }
+    let name = p["filename"].as_str().unwrap_or("file");
+    let mime = p["mediaType"].as_str().unwrap_or("");
+    Some(
+        crate::media::decode64(p["raw"].as_str()?)
+            .and_then(|b| crate::seen::keep(root, name, &b, mime))
+            .map(Value::String),
+    )
+}
+
 /// What an agent handed over where a file is wanted: the files themselves,
 /// kept here. `None` when it handed over none, or no file is wanted.
-fn files_of(parts: &[Value], wants: &Type, file: &File) -> Result<Option<Value>, String> {
-    let kept = |p: &Value| -> Option<Result<Value, String>> {
-        if let Some(url) = p["url"].as_str() {
-            return Some(Ok(json!(url)));
-        }
-        let name = p["filename"].as_str().unwrap_or("file");
-        let mime = p["mediaType"].as_str().unwrap_or("");
-        Some(
-            crate::media::decode64(p["raw"].as_str()?)
-                .and_then(|b| crate::seen::keep(file.root.as_deref(), name, &b, mime))
-                .map(Value::String),
-        )
-    };
+pub(crate) fn files_of(
+    parts: &[Value],
+    wants: &Type,
+    file: &File,
+) -> Result<Option<Value>, String> {
+    let kept = |p: &Value| kept(p, file.root.as_deref());
     let all = |parts: &[Value]| parts.iter().filter_map(kept).collect::<Result<Vec<_>, _>>();
     Ok(match wants.solid() {
         t if crate::sent::is_file(t) => all(parts)?.into_iter().next(),
@@ -276,7 +296,7 @@ fn files_of(parts: &[Value], wants: &Type, file: &File) -> Result<Option<Value>,
 
 /// What an agent handed over, as a value of the task's type, as near as it
 /// can be read: the type itself is held to where every result is.
-fn result_of(parts: &[Value], schema: &Value) -> Result<Value, String> {
+pub(crate) fn result_of(parts: &[Value], schema: &Value) -> Result<Value, String> {
     let all = Value::Array(parts.to_vec());
     let text = text_of(&all);
     let data: Vec<Value> = parts
@@ -323,7 +343,7 @@ fn result_of(parts: &[Value], schema: &Value) -> Result<Value, String> {
 
 /// The parts of everything a task handed over; with no artifact, what it
 /// said last.
-fn handed(task: &Value) -> Vec<Value> {
+pub(crate) fn handed(task: &Value) -> Vec<Value> {
     let of = |v: &Value| v["parts"].as_array().cloned().unwrap_or_default();
     let made: Vec<Value> = task["artifacts"]
         .as_array()
@@ -344,6 +364,36 @@ fn handed(task: &Value) -> Vec<Value> {
         .rfind(|m| m["role"] == "ROLE_AGENT")
         .map(of)
         .unwrap_or_default()
+}
+
+/// Whether an agent takes values, and not words alone, as its card says.
+pub(crate) fn takes_data(card: &Value) -> bool {
+    card["defaultInputModes"].as_array().is_none_or(|m| {
+        m.is_empty()
+            || m.iter()
+                .filter_map(|x| x.as_str())
+                .any(|x| x == "application/json" || x == "*/*" || x == "application/*")
+    })
+}
+
+/// A value to be sent, each file in it by its name; the files themselves go
+/// beside it, as parts of the message.
+pub(crate) fn with_files(
+    v: &Value,
+    ty: &Type,
+    file: &File,
+    sent: &mut Vec<Value>,
+) -> Result<Value, String> {
+    crate::sent::each_file(v, ty, file, &mut |v, t| {
+        let whole = crate::sent::to_send(v, t, file)?;
+        let Some(name) = whole["name"].as_str() else {
+            sent.push(json!({ "url": v }));
+            return Ok(v.clone());
+        };
+        let (_, mime) = crate::seen::what(name, &[]);
+        sent.push(json!({"raw": whole["data"], "filename": name, "mediaType": mime}));
+        Ok(json!(name))
+    })
 }
 
 /// What an agent answered, in the words of 1.0: `{"task"}` or `{"message"}`.
@@ -404,6 +454,93 @@ impl Line<'_> {
         Ok(v["result"].clone())
     }
 
+    /// The message, answered as the agent goes on: what it says while it
+    /// works, and the words of a result that is a text (`text`, the name of
+    /// it), as they come. How the task stands at the end; or nothing, where
+    /// the agent does not stream after all and did nothing.
+    fn hear(
+        &self,
+        req: &TurnRequest,
+        mut params: Value,
+        left: Duration,
+        waited: &str,
+        text: Option<&str>,
+    ) -> Result<Option<Value>, String> {
+        if let Some(t) = &self.to.tenant {
+            params["tenant"] = json!(t);
+        }
+        let method = Does::Stream.name(self.to.version);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let mut headers = self.headers.clone();
+        headers.push(("accept", "text/event-stream".into()));
+        let host = self.host;
+        // What has been handed on: of the result, and of what it says.
+        let (mut all, mut words, mut said) = (Gathered::default(), String::new(), String::new());
+        let came = {
+            let _once = crate::quiet::Tries::of(Some(1));
+            let _told = crate::quiet::Told::of(req.halt);
+            let _whole = crate::quiet::Answer::of(Some(&format!("{}ms", left.as_millis())));
+            host.a2a_events(&self.to.url, &headers, &body, &mut |one| {
+                all.add(one);
+                let (now, works) = all.said();
+                if works != said {
+                    host.piece(req, "thinking", &works);
+                    said = works;
+                }
+                // The words of a text are told once: where an agent writes
+                // another in its place, the whole is told at the end alone.
+                let (Some(out), Some(more)) = (text, now.strip_prefix(&words)) else {
+                    return;
+                };
+                if !more.is_empty() {
+                    host.piece(req, "text", more);
+                    words = now;
+                    host.begun(req, |p| {
+                        let whole = json!({out: words}).to_string();
+                        p.submitted = whole.strip_suffix("\"}").unwrap_or(&whole).into();
+                    });
+                }
+            })
+        };
+        let id = all.id().map(String::from);
+        let why = match came {
+            Ok(()) => return self.whole(all),
+            Err(No::Said { code, .. }) if id.is_none() && No::unknown(code) => return Ok(None),
+            Err(No::Said { body, .. }) if id.is_none() => {
+                return Err(format!("{} refused it: {body}", self.shown))
+            }
+            Err(No::Said { body, .. }) => body.to_string(),
+            Err(No::Broke(why)) => why,
+        };
+        let Some(id) = id else {
+            return Err(why);
+        };
+        let task = format!("the task it began at {} ({id})", self.shown);
+        if req.halt.asked().is_some() {
+            self.let_go(&id);
+            return Err(format!("{task} was told to stop, as this run was"));
+        }
+        if left.is_zero()
+            || crate::quiet::ended().is_some()
+            || why.contains(crate::quiet::NO_LONGER)
+        {
+            self.let_go(&id);
+            return Err(match why.contains("(`timeout`)") {
+                true => format!("{task} was still under way after {waited}: it was told to stop"),
+                false => format!("{task}: {why}. It was told to stop"),
+            });
+        }
+        // The connection broke, and the task did not: it is looked after.
+        self.whole(all)
+    }
+
+    fn whole(&self, all: Gathered) -> Result<Option<Value>, String> {
+        let heard = all.whole();
+        let heard =
+            heard.ok_or_else(|| format!("{} began no task and said nothing", self.shown))?;
+        Ok(Some(heard))
+    }
+
     /// The task is let go of when this side stops waiting for it.
     fn let_go(&self, id: &str) {
         let _ = self.ask(
@@ -447,28 +584,14 @@ pub(crate) fn hand_over(
         .map(|t| t.schema["properties"][out].clone())
         .unwrap_or(Value::Null);
     let of_text = schema["type"] == "string";
-    let takes_data = card["defaultInputModes"].as_array().is_none_or(|m| {
-        m.is_empty()
-            || m.iter()
-                .filter_map(|x| x.as_str())
-                .any(|x| x == "application/json" || x == "*/*" || x == "application/*")
-    });
+    let takes_data = takes_data(card);
     // A file goes whole, beside the values, which say its name.
     let (mut given, mut sent) = (req.given.clone(), vec![]);
     for (name, v) in req.given.as_object().into_iter().flatten() {
         let Some(p) = req.agent.params.iter().find(|p| p.name == *name) else {
             continue;
         };
-        let named = crate::sent::each_file(v, &p.ty, host.program(), &mut |v, t| {
-            let whole = crate::sent::to_send(v, t, host.program())?;
-            let Some(name) = whole["name"].as_str() else {
-                sent.push(json!({"url": v}));
-                return Ok(v.clone());
-            };
-            let (_, mime) = crate::seen::what(name, &[]);
-            sent.push(json!({"raw": whole["data"], "filename": name, "mediaType": mime}));
-            Ok(json!(name))
-        });
+        let named = with_files(v, &p.ty, host.program(), &mut sent);
         given[name] = named.map_err(|m| format!("`{name}`: {m}"))?;
     }
     let given = given.as_object().filter(|m| !m.is_empty());
@@ -486,7 +609,10 @@ pub(crate) fn hand_over(
         parts.push(json!({"data": given}));
     }
     parts.extend(sent);
-    let message = json!({"messageId": name, "role": "ROLE_USER", "parts": parts});
+    let mut message = json!({"messageId": name, "role": "ROLE_USER", "parts": parts});
+    if let Some(c) = req.conversation {
+        message["contextId"] = json!(c);
+    }
     let modes = if of_text {
         json!(["text/plain"])
     } else {
@@ -520,9 +646,16 @@ pub(crate) fn hand_over(
         line.ask(how, json!({"id": id}), Duration::from_secs(30), 4)
             .map(|v| read(&v))
     };
+    let streams = card["capabilities"]["streaming"] == true && host.in_pieces(req);
     // Sent once: whether an agent knows a message it was already sent is its
     // own to say, and most do not.
     let send = |p: Value| {
+        if streams {
+            let left = limit.saturating_sub(began.elapsed());
+            if let Some(at) = line.hear(req, p.clone(), left, waited, of_text.then_some(out))? {
+                return Ok(at);
+            }
+        }
         line.ask(("SendMessage", "message/send"), p, limit, 1)
             .map(|v| read(&v))
     };
@@ -560,7 +693,8 @@ pub(crate) fn hand_over(
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            return done(result(&parts)?, out, url, "", version);
+            let its = (&at["message"]["contextId"], "");
+            return done(result(&parts)?, out, url, its, version);
         }
         let task = &at["task"];
         let id = task["id"]
@@ -576,7 +710,10 @@ pub(crate) fn hand_over(
             format!(": \"{}\"", said.trim())
         };
         match state.as_str() {
-            "TASK_STATE_COMPLETED" => return done(result(&handed(task))?, out, url, &id, version),
+            "TASK_STATE_COMPLETED" => {
+                let its = (&task["contextId"], id.as_str());
+                return done(result(&handed(task))?, out, url, its, version);
+            }
             _ if is_over(&state) => {
                 let how = match state.as_str() {
                     "TASK_STATE_CANCELED" => "was stopped there",
@@ -676,14 +813,21 @@ fn asks(task: &Value) -> Option<Value> {
     )
 }
 
-fn done(value: Value, out: &str, url: &str, id: &str, version: Version) -> Result<Turn, String> {
+/// `its`: the names it has there, of the conversation and of the task.
+fn done(
+    value: Value,
+    out: &str,
+    url: &str,
+    (context, id): (&Value, &str),
+    version: Version,
+) -> Result<Turn, String> {
     Ok(Turn {
         calls: vec![ToolCall {
             id: if id.is_empty() { "a2a" } else { id }.to_string(),
             name: "submit".into(),
             args: json!({out: value}),
         }],
-        raw: json!({"agent": url, "task": id, "a2a": version.name()}),
+        raw: json!({"agent": url, "task": id, "context": context, "a2a": version.name()}),
         ..Default::default()
     })
 }

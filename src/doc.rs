@@ -484,6 +484,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             ));
         } else if kind == "tools" {
             it.facts.push(("served by".into(), "an MCP server".into()));
+        } else if e.a2a.is_some() {
+            let what = "an agent that speaks Agent2Agent";
+            it.facts.push(("served by".into(), what.into()));
         } else if let Some(p) = &e.proto {
             it.facts.push((
                 "served by".into(),

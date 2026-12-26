@@ -31,17 +31,7 @@ pub(super) fn known(server: &Server, addr: &str) {
     if !has(&server.program.file) {
         return;
     }
-    let base = match public_url() {
-        Some(url) => url,
-        // Every address of this machine is none that a browser goes to.
-        None => {
-            let addr = match addr.rsplit_once(':') {
-                Some(("0.0.0.0" | "[::]", port)) => format!("localhost:{port}"),
-                _ => addr.to_string(),
-            };
-            format!("{}://{addr}", crate::serve_tls::scheme())
-        }
-    };
+    let base = base_at(addr);
     let runs = std::path::Path::new(&server.runs);
     accounts::served(runs, &server.me, &server.tenant, &base, server.secret.get());
     if server.tenant == "default" {

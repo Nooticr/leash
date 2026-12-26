@@ -124,7 +124,32 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
             return Some(*at);
         }
     }
-    found(all, &read, &words).or_else(|| {
+    // It ends where what it opened is closed.
+    let closed = |(a, b): (usize, usize)| {
+        let of = |t: &crate::lexer::Token| match &t.tok {
+            Tok::Sym("{" | "[" | "(") => 1,
+            Tok::Sym("}" | "]" | ")") => -1,
+            _ => 0,
+        };
+        let within = toks.iter().filter(|t| from + t.start >= a);
+        let mut open = 0i64;
+        let mut end = b;
+        for t in within {
+            let by = of(t);
+            if from + t.start >= b {
+                let closes = open > 0 && (by < 0 || t.tok == Tok::Sym(","));
+                if !closes {
+                    break;
+                }
+                if by < 0 {
+                    end = from + t.end;
+                }
+            }
+            open += by;
+        }
+        (a, end)
+    };
+    found(all, &read, &words).map(closed).or_else(|| {
         let within = |(a, b): (usize, usize)| held_in(&all[a..b]).map(move |(i, j)| (a + i, a + j));
         texts.into_iter().flat_map(within).find_map(|(a, b)| {
             let toks = crate::lexer::lex(&all[a..b]).ok()?;
@@ -294,7 +319,9 @@ fn lambda(name: &str, e: &Expr, out: &mut Vec<Word>) -> Option<()> {
 mod tests {
     /// The program's one error, shown: its line, and what is marked there.
     fn marked(src: &str) -> (usize, String) {
-        let dir = std::env::temp_dir().join(format!("leash-about-{}", std::process::id()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("leash-about-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.leash");
         std::fs::write(&path, src).unwrap();
@@ -315,5 +342,14 @@ mod tests {
         assert_eq!(marked(one).0, 2);
         let split = "main(a: Text = \"x\", b: Text? = none) -> Bool {\n  return a == \"x\"\n    && b == \"y\"\n}\n";
         assert_eq!(marked(split), (3, "==".to_string()));
+    }
+
+    #[test]
+    fn a_record_is_marked_to_its_end_and_a_name_where_it_is_one() {
+        let short =
+            "type T { a: Text, b: Int }\nmain() {\n  let t = T { a: \"x\" }\n  return t.a\n}\n";
+        assert_eq!(marked(short), (3, "T { a: \"x\" }".to_string()));
+        let tool = "agent w { provider: anthropic  model: \"claude-haiku-5-5\" }\nmain() {\n  agent: w\n  task draft -> n: Text {\n    // search is for later\n    goal: \"Use search\"\n    tools: [search]\n    ensure n != \"\"\n  }\n  return n\n}\n";
+        assert_eq!(marked(tool), (7, "search".to_string()));
     }
 }

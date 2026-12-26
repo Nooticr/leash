@@ -7868,6 +7868,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 reads: &reads,
                 wants: &Type::Text,
                 asked: None,
+                conversation: None,
                 messages: &[Msg::User("Write down what the recording says.".into())],
                 tools: &tools,
                 inputs: &inputs,
@@ -9576,6 +9577,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 crate::history::messages(&v)
             }
         };
+        let conversation = match &t.conversation {
+            None => None,
+            Some((e, _)) => {
+                let said = |m| format!("the `conversation` of task `{}`: {m}", t.name);
+                let v = self.eval(e).map_err(|m| Fault::Attempt(said(m), 0))?;
+                v.as_str().filter(|c| !c.is_empty()).map(String::from)
+            }
+        };
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
         for told in self.system.clone() {
             system.push(told.map_err(|m| Fault::Attempt(m, 0))?);
@@ -11128,6 +11137,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         reads: &t.reads,
                         wants: &t.out_type,
                         asked: asks_us.as_ref(),
+                        conversation: conversation.as_deref(),
                         messages: messages_s,
                         tools: &offered,
                         stuck,

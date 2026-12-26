@@ -322,8 +322,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **Agent2Agent** is spoken over JSON-RPC, not gRPC or plain HTTP, in versions
   1.0 and 0.3. It was tried both ways against the protocol's own Python
   library in both versions, and against no agent in service. Files go over and
-  come back (11 MB at most). Nobody is called back, a card's signature is not checked, and
-  what an agent says while it works is not kept: its result is.
+  come back (11 MB at most). A program is called back by the agents it calls, and calls nobody back that called it. A card's signature is not
+  checked, and what an agent says while it works is shown and not kept: its result is.
 - **Untrusted text** is followed by what is written: names, fields, types,
   `fn`s. It is not followed through what a tool does with it behind the
   program's back (a tool that answers its own input back is a tool that

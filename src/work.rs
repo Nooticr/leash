@@ -208,6 +208,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 field("tokens_in", Type::Int),
                 field("tokens_out", Type::Int),
                 field("by", Type::Optional(Box::new(Type::Agent))),
+                field("conversation", Type::Optional(Box::new(Type::Text))),
             ],
             vec![
                 doc(
@@ -232,6 +233,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
                 doc("tokens_in", "how many tokens its model was sent, over all its turns, those it had kept included"),
                 doc("tokens_out", "how many tokens its model wrote, over all its turns"),
                 doc("by", "the agent that did it, or was the last to try: the one it was handed up to, if it was; none where a person gave the result, and for a call"),
+                doc("conversation", "the conversation a remote agent did it in, by the name that agent gave it: `conversation:` of another task goes on there; none of an agent of this program"),
             ],
         ),
         (
@@ -495,6 +497,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     // The same in its parts.
     let mut failure = Value::Null;
     let mut by = Value::Null;
+    let mut conversation = Value::Null;
     let words = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -515,6 +518,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     }
                     passed_on = false;
                     so_far.clear();
+                    conversation = Value::Null;
                     attempt = n;
                 }
             }
@@ -523,6 +527,10 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 let of = |k: &str| d[k].as_u64().unwrap_or(0);
                 tokens_in += of("input_tokens") + of("cache_read") + of("cache_write");
                 tokens_out += of("output_tokens");
+                let raw = &d["reply"]["raw"];
+                if raw["a2a"].is_string() {
+                    conversation = raw["context"].clone();
+                }
                 let said = d["reply"]["text"].as_str().or(d["text"].as_str());
                 let said = said.unwrap_or("").trim();
                 if !said.is_empty() {
@@ -646,7 +654,8 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     let called = called_as_kept(&calls);
     json!({"so_far": so_far, "calls": calls, "called": called, "log": log.join("\n"),
         "failed": failed, "failure": failure, "attempts": tried.saturating_sub(handed_on), "turns": turns,
-        "tokens_in": tokens_in, "tokens_out": tokens_out, "by": by})
+        "tokens_in": tokens_in, "tokens_out": tokens_out, "by": by,
+        "conversation": conversation})
 }
 
 /// The same of a piece of work of several steps (a `run`, a `try`) that was

@@ -1758,6 +1758,81 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What an `api` that is an agent (`a2a`) says of it.
+    fn agent_api(&mut self, e: &'a Endpoint) {
+        let Some(a) = &e.a2a else { return };
+        let f = self.f;
+        let mut no = |why: &str| self.err(a.line, format!("api `{}`: {why}", e.name));
+        if !a.said {
+            no("`call_back` is told how a task of an agent goes on: the api says that it is one, `a2a: yes`");
+            return;
+        }
+        if e.proto.is_some() || e.document.is_some() {
+            no("`a2a` says that each tool is a call of Agent2Agent, and `proto` and `openapi` that it is one of another service: an api is of one kind");
+        }
+        if e.query.is_some() {
+            no("an agent is told the key in a header, `Authorization: Bearer` or the one its card names (`header` says another), and never in its address");
+        }
+        if e.login.as_ref().is_some_and(|l| l.digest) {
+            no("an agent does not ask for a `digest`: `key`, `basic { ... }` or `oauth { ... }` say who calls");
+        }
+        if !e.hosts.is_empty() || e.url.as_deref().is_some_and(|u| u.contains('{')) {
+            no("an agent is at one address, its `url`: another agent is an api of its own");
+        }
+        let Some(path) = &a.call_back else { return };
+        match crate::webhook::find(f, path) {
+            None => {
+                let all = f.webhooks.iter().map(|h| h.path.as_str());
+                let hint = near(path, all.filter(|p| !p.is_empty()));
+                no(&format!(
+                    "`call_back: {path:?}`: there is no webhook of that path{hint}. It hears how a task goes on: `webhook {path:?} from a2a key CALL_BACK_KEY as <a role> {{ on \"completed\", \"failed\" t: RemoteTask emit <a signal>(t) }}`"
+                ));
+            }
+            Some(h) if h.from != crate::webhook::AGENTS => no(&format!(
+                "`call_back: {path:?}`: the webhook there is of `{}`: one that an agent calls is `from a2a`",
+                h.from
+            )),
+            Some(_) => {}
+        }
+        let begins = |t: &ApiTool| {
+            use crate::a2a::calls::Does;
+            matches!(Does::named(&t.path), Some(Does::Send | Does::SetCall))
+        };
+        if !e.apis.iter().any(begins) {
+            no("`call_back` goes with a task as it is begun (\"SendMessage\"), or is set for one under way (\"CreateTaskPushNotificationConfig\"), and no tool does either");
+        }
+    }
+
+    /// A tool of an agent: a call of the protocol, with what it takes and
+    /// gives.
+    fn agent_call(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        let mut seen = HashSet::new();
+        for (name, ty) in &t.inputs {
+            if !seen.insert(name) {
+                self.err(
+                    t.line,
+                    format!("tool `{}` has two inputs named `{name}`", t.name),
+                );
+            }
+            self.ty(ty, t.line);
+        }
+        if t.method != "rpc" {
+            let said = match t.method.as_str() {
+                "" => "it says no call".to_string(),
+                m => format!("not `{m}`"),
+            };
+            self.err(
+                t.line,
+                format!("tool `{}`: api `{}` is an agent (`a2a`), and so each of its tools is a call of Agent2Agent, `rpc \"SendMessage\"`: {said}", t.name, e.name),
+            );
+            return;
+        }
+        for why in crate::a2a::calls::misfits(self.f, e, t) {
+            self.err(t.line, format!("tool `{}`: {why}", t.name));
+        }
+        self.sent_as(e, t);
+    }
+
     /// A tool that is one call of a gRPC service: there is such a call, and
     /// what the tool takes and answers is what the call does.
     fn rpc(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
@@ -1823,7 +1898,8 @@ impl<'a> Checker<'a> {
     /// An `api` says, for each of its tools, a request that can be made.
     fn apis(&mut self) {
         for e in self.f.tools.iter().filter(|e| {
-            let said = e.header.is_some() || e.proto.is_some() || e.document.is_some();
+            let said =
+                e.header.is_some() || e.proto.is_some() || e.document.is_some() || e.a2a.is_some();
             (!e.apis.is_empty() || said) && !e.db
         }) {
             let given = e.apis.iter().any(|t| t.addressed_by().is_some());
@@ -1893,6 +1969,9 @@ impl<'a> Checker<'a> {
             if e.proto.is_some() {
                 self.grpc(e);
             }
+            if e.a2a.is_some() {
+                self.agent_api(e);
+            }
             let mut names = HashSet::new();
             for t in &e.apis {
                 if !names.insert(&t.name) {
@@ -1900,6 +1979,10 @@ impl<'a> Checker<'a> {
                         t.line,
                         format!("api `{}` has two tools named `{}`", e.name, t.name),
                     );
+                }
+                if e.a2a.is_some() {
+                    self.agent_call(e, t);
+                    continue;
                 }
                 if e.proto.is_some() || t.method == "rpc" {
                     self.rpc(e, t);
@@ -3015,6 +3098,17 @@ impl<'a> Checker<'a> {
                     self.err(
                         l.line,
                         format!("{what}: \"{e}\" names no event: `on any` hears whatever comes"),
+                    );
+                }
+                let there = match h.from == crate::webhook::AGENTS {
+                    true => crate::a2a::calls::all_news(),
+                    false => vec![],
+                };
+                for e in (l.events.iter()).filter(|e| !there.is_empty() && !there.contains(e)) {
+                    let hint = near(e, there.iter().map(String::as_str));
+                    self.err(
+                        l.line,
+                        format!("{what}: \"{e}\" is nothing an agent calls back about{hint}. It says how far its task is, \"artifact\" for something it hands over and \"message\" for an answer with no task: \"{}\"", there.join("\", \"")),
                     );
                 }
                 if l.cond.is_none() {
@@ -9526,6 +9620,20 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        if let (Some((_, src)), Some(here)) = (
+            &t.conversation,
+            performer
+                .and_then(|n| self.f.agent(n))
+                .filter(|a| a.provider != "remote"),
+        ) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}`: `conversation: {src}` names a conversation that a `remote` agent keeps, and `{}` is an agent of this program: what was said before is kept in a `session`, or given with `history:`",
+                    t.name, here.name
+                ),
+            );
+        }
         // A model that cannot call tools is given none: the task is refused
         // here, and not found out on the first turn of a run.
         if let Some(blind) = performer
@@ -9690,6 +9798,15 @@ impl<'a> Checker<'a> {
                 );
             }
             self.names(said, scopes, &mut vec![], t.line);
+        }
+        if let Some((which, src)) = &t.conversation {
+            if crate::expr::has_check(which) {
+                self.err(
+                    t.line,
+                    format!("`conversation: {src}` calls a tool: call it before the task, and give what it said"),
+                );
+            }
+            self.names(which, scopes, &mut vec![], t.line);
         }
         if let Some(s) = &t.system {
             self.parts(s, scopes, t.line);

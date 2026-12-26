@@ -368,20 +368,8 @@ api orders {
 main.leash:6:8: tool `orders_of`: `limit`: `shop.v1.ListOrdersRequest` has no field `limit`. It has customer, most
        6 |   tool orders_of(customer: Text, limit: Int = 50) -> List<Order>
          |        ^^^^^^^^^
-two.leash:3:1: type `OrderState` is declared twice
-       3 | type Order from "orders.proto#Order"
-         | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-two.leash:3:6: type `Order` is declared twice
-       3 | type Order from "orders.proto#Order"
-         |      ^^^^^
-two.leash:11:8: tool `orders_of` is declared twice: a tool's name is the whole program's, whichever file or set holds it, so give one of them another name (`use: [orders_of as orders_orders_of]` keeps the name its server knows it by)
-      11 |   tool orders_of(customer: Text, most: Int = 50) -> List<Order>
-         |        ^^^^^^^^^
-two.leash:24:10: "OPEN" is not an OrderState: it is one of "STATE_UNSPECIFIED", "STATE_OPEN", "STATE_SENT", "STATE_CANCELLED"
-      24 |       if o.state != "OPEN" { return "Order {id} has left." }
-         |          ^^^^^^^^^^^^^^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes
-5 error(s): nothing was run
+1 error(s): nothing was run
 ```
 
 `limit` is what the program would call it; `most` is what the service does. Either name the
@@ -404,6 +392,78 @@ Read it, keep the tools the program needs, and `call` them or offer them to a ta
 A call acts unless its tool says `reads`: read what was written, for a `.proto` seldom says
 which of its calls change nothing. How each type of a `.proto` is written, and what each
 status of gRPC becomes, is in the [Reference](appendix-01-reference.md#proto-and-rpc).
+
+### An agent that is a service
+
+An agent built with something else, that speaks [Agent2Agent](ch05-02-providers.md#an-agent-built-with-something-else),
+can be given a `task`, and the program waits for its result. When the work over there takes hours, you may want
+the calls themselves: begin the task, go on, look at how it stands, stop it. With `a2a: yes` the agent is an
+`api`, and each tool is one call of the protocol:
+
+*Listing 8-26i: a translation that takes a night (main.leash)*
+
+```leash
+use roles { editor, bureau }
+
+signal bureau_told: RemoteTask
+
+webhook "/bureau" from a2a key BUREAU_TOLD_KEY as bureau {
+  on "completed", "failed", "rejected", "input-required" t: RemoteTask emit bureau_told(t)
+}
+
+api bureau_desk {
+  url:       "https://agents.example.com/translate"
+  key:       BUREAU_KEY
+  a2a:       yes
+  call_back: "/bureau"
+  tool translate(text: Text, into: Text) -> RemoteTask rpc "SendMessage" "Begins a translation."
+  tool look(task: Text) -> RemoteTask rpc "GetTask" "How a translation stands."
+  tool give_up(task: Text) rpc "CancelTask" "Stops one."
+}
+
+workflow publish(text: Text) -> Text {
+  access { run: [editor] }
+  call translate(text: text, into: "fr") -> begun: RemoteTask
+  wait for signal bureau_told where t.id == begun.id timeout 1d -> t
+  if !t.exists {
+    call give_up(task: begun.id)
+    return "The bureau did not answer in a day."
+  }
+  call look(task: begun.id) -> done: RemoteTask
+  if done.state != "completed" { return "The bureau says: {done.text}" }
+  return done.text
+}
+
+test "the translation comes in the night" {
+  tool translate returns RemoteTask { id: "t1", state: "submitted", text: "", data: [], files: [] }
+  webhook "/bureau" "completed" { id: "t1" }
+  tool look returns RemoteTask { id: "t1", state: "completed", text: "Bonjour", data: [], files: [] }
+  run publish(text: "Good morning") as editor
+  expect result == "Bonjour"
+}
+
+test "nothing comes, and it is stopped" {
+  tool translate returns RemoteTask { id: "t1", state: "submitted", text: "", data: [], files: [] }
+  tool give_up returns {}
+  later 2d
+  run publish(text: "Good morning") as editor
+  expect result == "The bureau did not answer in a day."
+  expect called give_up 1 times
+}
+```
+
+- **`rpc`** names the call: `SendMessage`, `SendStreamingMessage`, `GetTask`, `SubscribeToTask`, `ListTasks`, `CancelTask`
+  and a few more ([all of them](appendix-01-reference.md#a2a-and-rpc)). The program writes one name, and the engine says it as the
+  agent's version of the protocol does.
+- **What is sent** is the input `text`; `task` and `context` say which task or conversation it belongs to. Any other input, `into` here,
+  goes beside it as data, under its name.
+- **`RemoteTask`** says how the task stands: its `id`, its `state`, the `text`, `data` and `files` handed over so far. The program does not declare
+  it. `SendMessage` gives it at once. Give the tool another type, `-> Text` or a record, and the call waits for the result instead, for as
+  long as the `timeout` of the `api`.
+- **`call_back`** names a webhook of the program. Its address and its key go with each message, and the agent calls there when the task goes on. The run
+  sleeps meanwhile, for a night or a week. `LEASH_PUBLIC_URL` tells the server the address it has for others.
+- **News is short.** An agent may say `completed` and nothing more, so the program looks at the task before it uses what came.
+- A message is sent once, for an agent may not know one it was sent before. The calls that only look are asked again when the network fails.
 
 ### Held to an OpenAPI document
 

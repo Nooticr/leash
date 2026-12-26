@@ -3,6 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
+mod a2a;
 pub mod accounts;
 mod rpc;
 
@@ -602,6 +603,9 @@ impl LiveHost {
         key: &str,
         purse: Option<&crate::x402::Purse>,
     ) -> Result<Value, String> {
+        if ep.a2a.is_some() {
+            return self.by_a2a(ep, tool, args, key, purse);
+        }
         if tool.method == "rpc" {
             return self.by_grpc(ep, tool, args, key);
         }
@@ -1386,18 +1390,18 @@ impl LiveHost {
     /// Whether an answer is asked for in pieces: somebody watches it come, a
     /// silence is to be told from a long answer, or the program reads what
     /// had been written when the agent is stopped.
-    fn in_pieces(&self, req: &TurnRequest) -> bool {
+    pub(crate) fn in_pieces(&self, req: &TurnRequest) -> bool {
         self.stream.is_some() || req.begun.is_some() || crate::quiet::limit().is_some()
     }
 
     /// What has come so far, kept for a program that reads it.
-    fn begun(&self, req: &TurnRequest, with: impl FnOnce(&mut crate::work::Partial)) {
+    pub(crate) fn begun(&self, req: &TurnRequest, with: impl FnOnce(&mut crate::work::Partial)) {
         if let Some(mut p) = req.begun.and_then(|b| b.lock().ok()) {
             with(&mut p);
         }
     }
 
-    fn piece(&self, req: &TurnRequest, kind: &'static str, text: &str) {
+    pub(crate) fn piece(&self, req: &TurnRequest, kind: &'static str, text: &str) {
         if let (Some(sink), false) = (&self.stream, text.is_empty()) {
             sink(&crate::host::Piece {
                 path: req.path.to_string(),
@@ -3008,6 +3012,11 @@ impl LiveHost {
                 &out,
                 &key,
             );
+        }
+        if req.conversation.is_some() {
+            return Err(format!(
+                "{url} is a workflow of another Leash program, and each task begins a run of its own there: it goes on in no conversation (`conversation:`). What was said before is given to it as one of its inputs"
+            ));
         }
         let takes: Vec<&String> = card["input"]["properties"]
             .as_object()
@@ -4624,6 +4633,7 @@ impl LiveHost {
                     reads: req.reads,
                     wants: req.wants,
                     asked: None,
+                    conversation: None,
                     messages: req.messages,
                     tools: req.tools,
                     inputs: req.inputs,
@@ -5108,6 +5118,7 @@ impl Host for LiveHost {
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
                 asked: None,
+                conversation: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,
@@ -5182,6 +5193,7 @@ impl Host for LiveHost {
                 reads: &[],
                 wants: &crate::ast::Type::Bool,
                 asked: None,
+                conversation: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &kit.inputs,
@@ -5249,6 +5261,7 @@ impl Host for LiveHost {
                 reads: &[],
                 wants: &crate::ast::Type::Int,
                 asked: None,
+                conversation: None,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,
@@ -5923,6 +5936,7 @@ main() {{ return "x" }}"#
                             reads: &[],
                             wants: &crate::ast::Type::Text,
                             asked: None,
+                            conversation: None,
                             messages: &[Msg::User(format!("{opening}Letter {i}"))],
                             tools,
                             inputs: &Value::Null,

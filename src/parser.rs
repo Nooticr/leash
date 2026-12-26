@@ -4417,6 +4417,18 @@ impl<'s> Parser<'s> {
                     line,
                     ..Default::default()
                 });
+            } else if self.setting("a2a")? {
+                if e.a2a.as_ref().is_some_and(|a| a.said) {
+                    return Err(format!("line {line}: api `{}` has two `a2a`", e.name));
+                }
+                self.speaks_a2a(&mut e, line)?;
+            } else if self.setting("call_back")? {
+                let its = e.a2a.get_or_insert_with(Default::default);
+                if its.call_back.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `call_back`", e.name));
+                }
+                its.call_back = Some(self.string()?);
+                its.line = line;
             } else if self.setting("openapi")? {
                 if e.document.is_some() {
                     return Err(format!("line {line}: api `{}` has two `openapi`", e.name));
@@ -4460,18 +4472,50 @@ impl<'s> Parser<'s> {
                 let of_tool = match word {
                     "fails" => "what `fails` says of an answer goes in the braces of its tool, where it has any (`tool find { get \"/find\"  describe: \"...\"  fails 409 as ok }`), and right after one that is written on a line: ",
                     "grpc" if matches!(self.peek_n(1), Tok::Str(_)) => habits::RPC,
+                    "agent" | "card" | "agent_card" => "an api that is an agent of another kind says `a2a: yes`, and its card is found from its `url`: ",
+                    "callback" | "webhook" | "push" | "notify" => "what is told how a task there goes on is a `webhook` of this program, and the api names its path: `call_back: \"/told\"`: ",
                     "document" | "swagger" | "spec" | "schema" => "the document that describes a service is its `openapi: \"service.yaml\"`, a file beside the program: ",
                     "grpc" | "protobuf" | "protos" => "the file that says which calls a gRPC service has is its `proto: \"orders.proto\"`: ",
                     _ => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
+                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `a2a` and `call_back` (for an agent), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        if e.a2a.is_some() {
+            for t in &mut e.apis {
+                let reads = crate::a2a::calls::Does::named(&t.path).is_some_and(|d| d.reads());
+                t.reads |= reads && t.method == "rpc" && !t.acts && !t.once;
+            }
+        }
         Ok(e)
+    }
+
+    /// `a2a: yes`, `a2a: "0.3"`: the api is an agent, and each of its tools a
+    /// call of Agent2Agent.
+    fn speaks_a2a(&mut self, e: &mut Endpoint, line: usize) -> PResult<()> {
+        use crate::a2a::Version;
+        let what = "`a2a` is `yes` (the agent's card, found from its `url`, says how it speaks), or the version it speaks where it has no card, `\"1.0\"` or `\"0.3\"`";
+        let version = match self.peek().clone() {
+            Tok::Ident(w) if w == "yes" => None,
+            Tok::Str(_) => {
+                let said = self.string()?;
+                let known = Version::of(&said);
+                Some(known.ok_or_else(|| {
+                    format!("line {line}: api `{}`: {what}, not \"{said}\"", e.name)
+                })?)
+            }
+            _ => return Err(format!("line {line}: api `{}`: {what}", e.name)),
+        };
+        if version.is_none() {
+            self.bump();
+        }
+        let its = e.a2a.get_or_insert_with(Default::default);
+        (its.version, its.said, its.line) = (version, true, line);
+        Ok(())
     }
 
     /// `per tenant`, after the name of a key: each tenant has its own.
@@ -9316,7 +9360,9 @@ impl<'s> Parser<'s> {
             | crate::work::ANSWER
             | crate::failure::FAILURE
             | crate::failure::KIND
-            | crate::reply::REPLY => {
+            | crate::reply::REPLY
+            | crate::a2a::calls::TASK
+            | crate::a2a::calls::STATE => {
                 self.asked.borrow_mut().insert(name.clone());
                 Type::Named(name)
             }
@@ -16627,6 +16673,7 @@ impl<'s> Parser<'s> {
             unless: vec![],
             answer_from: vec![],
             questions: None,
+            conversation: None,
             delegates: vec![],
             makes: None,
             autonomy: t.autonomy,
@@ -16757,6 +16804,7 @@ impl<'s> Parser<'s> {
             unless: vec![],
             answer_from: vec![],
             questions: None,
+            conversation: None,
             delegates: vec![],
             makes: None,
             autonomy: None,
@@ -16881,6 +16929,11 @@ impl<'s> Parser<'s> {
                 t.tools_when = sometimes;
             } else if self.setting("questions")? {
                 self.questions(&mut t)?;
+            } else if self.setting("conversation")? {
+                if t.conversation.is_some() {
+                    return self.err("a task says `conversation:` once");
+                }
+                t.conversation = Some(self.expr_src()?);
             } else if self.is_kw("handoffs") || self.is_kw("speakers") {
                 if t.hands.is_some() {
                     return self.err("a task says whom it may go to once: `handoffs: [billing, tech] up to 4`, or `speakers: [critic, writer] up to 10`");
@@ -16997,6 +17050,7 @@ impl<'s> Parser<'s> {
                             "without",
                             "requires",
                             "questions",
+                            "conversation",
                             "handoffs",
                             "speakers",
                             "delegates",
@@ -17056,7 +17110,7 @@ impl<'s> Parser<'s> {
                     return self.stop(&why);
                 }
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `questions`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal` (or `prompt`), `history`, `answer`, `tools`, `without`, `requires`, `questions`, `conversation`, `handoffs`, `speakers`, `delegates`, `makes`, `reads`, `remembers`, `knows`, `learns`, `require`, `autonomy`, `explore`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `reuse`, `within`, `quiet`, `trace`, `best of`, `ensure`, `should` and `on fail`{}",
                     hint
                 ));
             }

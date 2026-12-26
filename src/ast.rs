@@ -929,6 +929,7 @@ impl Step {
                 parts_mut(&mut t.goal, &mut out);
                 out.extend(t.unless.iter_mut().map(|u| &mut u.on));
                 out.extend(t.history.iter_mut().map(|(e, _)| e));
+                out.extend(t.conversation.iter_mut().map(|(e, _)| e));
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
                 let limits = t.within.iter_mut().chain(&mut t.quiet);
                 out.extend(limits.filter_map(|w| w.how.value_mut()));
@@ -3837,6 +3838,9 @@ pub struct Task {
     /// `history: chat`: what was said before, sent as the messages they
     /// were, and the value as written (`crate::history`).
     pub history: Option<(Expr, String)>,
+    /// `conversation: chat.id`: the conversation a `remote` agent goes on in,
+    /// by the name that agent gave it, and the value as written.
+    pub conversation: Option<(Expr, String)>,
     /// `tools: [refund when verified]`: the tools of the task that are
     /// offered under a condition.
     pub tools_when: Vec<Sometimes>,
@@ -6475,6 +6479,9 @@ pub struct Endpoint {
     /// `openapi: "pets.yaml"`: the document that says what its tools that name
     /// an `operation` ask for.
     pub document: Option<Document>,
+    /// `a2a: yes`: it is an agent that speaks Agent2Agent, and each of its
+    /// tools is a call of that protocol.
+    pub a2a: Option<crate::a2a::calls::Speaks>,
     /// `proto: "protos/orders.proto"`: it speaks gRPC, and that file says
     /// which calls it has. Each of its tools is one of them.
     pub proto: Option<Proto>,
