@@ -28,7 +28,7 @@ as they are: tried with a server of 2.8.0 that was stopped and one of this versi
 What stopped the others, and what else a program may meet:
 
 - *In a program.* `?.` and `??` on what an earlier line shows is there are refused, as they were on what is never `none`: take them out. Names in `use roles { … }` stand
-  apart by a comma. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
+  apart by a comma. A record written with no type, `run answer({ … })`, has the fields of the type it is given for and no other: one more was carried along, unread. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
   The condition of a listener (`on signal order as clerk skip o when …`) is held to the types like any other: ask what may be none before you compare it. A set of the machine's programs (`allow: [...]`) that is given untrusted text
   names those that only read, `reads: [...]`. `+` joins a text to a text and nothing else: `"n=" + 3` is `"n={3}"`.
 - *Words that are the language's now.* `together` where a `{` follows; `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =`, unless the program has an `fn` of that name; a line `require …` in a type, unless a `:` follows; a type
@@ -2115,6 +2115,11 @@ before: no check, value or instruction is left out.
 - *A key given to a run* (an input of type `Secret`) is there for a run that writes no journal, under `leash run` alone.
 - *A `null` in a list from outside* is a value of the list like the others: its `.kind` is `"none"` and `.text`, `.int` and the like give none. It passed the check and failed the run.
 - *In a test*, `try within 5s` round a call that `takes 10m` is over at `later 5s`, and not a moment after.
+- *A record written with no type*, `run answer({ id: "T-1" })`, is held at `leash check` to the type it is given for*: a field that is missing, one of another type, one the type does not have, a text that is none of a few choices. It was
+  held to it as the program ran.
+- *A slip in a JSON Schema* is said. A type there is not (`"type": "objekt"`) is refused at `leash check`, and `leash analyze` tells of what holds nothing: `"minimum": "3"`, draft 3's `"required": true`, a `$schema` that is not known. `{"const": null}` takes
+  `null`.
+- *A person who is the only other one in a talk* (`speakers: [customer] up to 10 timeout 1d`) can be given the floor: `hand_over` was offered only where an agent was among the `speakers`. A leader that names two in one turn is told who of them was not asked.
 - *Messages.* `return try { … }`, `return ask owner …`, `yield call look(…)` and their like are answered with the form to write: what a step gives has a name first.
 
 ## 2.8.0 (2026-12-22)

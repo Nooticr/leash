@@ -8838,7 +8838,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 back = true;
                 let to = first.agent.name.clone();
                 let why = expr::text(said);
-                done = Err(Fault::Handed(desk::Over { to, why }, *turns));
+                done = Err(Fault::Handed(
+                    desk::Over {
+                        to,
+                        why,
+                        waits: vec![],
+                    },
+                    *turns,
+                ));
             }
             // In a run played again from its record, it is as it was there.
             if let (true, Err(Fault::Kinded(f, _))) = (self.no_sleep, &mut done) {
@@ -8889,6 +8896,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let said = desk.map(|d| d.said).unwrap_or_default();
                     if !said.is_empty() {
                         data["said"] = json!(said);
+                    }
+                    if !over.waits.is_empty() {
+                        let each = over.waits.iter();
+                        let each = each.map(|(to, why)| json!({"to": to, "why": why}));
+                        data["waits"] = each.collect();
                     }
                     self.emit(&a, &p, "task.handed", attempt, data);
                 }
@@ -11742,8 +11754,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .as_ref()
                     .filter(|_| may_hand && call.name == crate::desks::TOOL)
                 {
-                    let said = match (d.asked(&call.args), &over) {
-                        (Ok(_), Some(_)) => Err("one at a time: the first stands".to_string()),
+                    let said = match (d.asked(&call.args), &mut over) {
+                        (Ok(o), Some(first)) => {
+                            first.waits.push((o.to, o.why));
+                            Err("one at a time: the first stands".to_string())
+                        }
                         (Ok(o), None) => {
                             let said = format!("{} has it after this turn.", o.to);
                             over = Some(o);

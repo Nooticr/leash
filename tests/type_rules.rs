@@ -719,6 +719,53 @@ fn a_schema_may_stand_in_the_program() {
     );
 }
 
+/// What a schema says in no way that JSON Schema knows holds a value to
+/// nothing: a type there is not is refused, the rest is told.
+#[test]
+fn a_slip_in_a_schema_is_said() {
+    let refused_as = |schema: &str, why: &str| {
+        let main = format!(
+            "type T from r\"\"\"{schema}\"\"\"\nmain(t: T) -> Text {{ return \"{{t}}\" }}\n"
+        );
+        let d = tree("slip", &[("main.leash", &main)]);
+        refused(&d, "main.leash", &[why]);
+    };
+    refused_as(
+        r#"{"type": "objekt"}"#,
+        r#"the type is "objekt", and there is no such type (did you mean `object`?)"#,
+    );
+    refused_as(
+        r#"{"type": "object", "properties": {"n": {"type": "int"}}}"#,
+        r#"the type of `n` is "int", and there is no such type (write "integer")"#,
+    );
+    refused_as(
+        r##"{"type": "object", "properties": {"n": {"$ref": "#/$defs/k"}}, "$defs": {"k": {"type": ["string", "nul"]}}}"##,
+        r#"the type of `k` is "nul""#,
+    );
+    refused_as(
+        r#"{"type": "array", "items": {"type": 3}}"#,
+        "the type is 3, and there is no such type",
+    );
+    let schema = r#"{"$schema": "https://acme.example/own", "type": "object", "x-shown": {"type": "slider"}, "properties": {
+  "m": {"type": "integer", "minimum": "3"}, "r": {"type": "string", "required": true}, "a": {"type": "any"},
+  "w": {"type": "string", "minLength": -1}, "p": {"const": null}}, "required": ["p"]}"#;
+    let main = format!("type T from r\"\"\"{schema}\"\"\"\nmain(t: T) -> Text {{ return \"{{t}}\" }}\ntest \"null\" {{ run main(t: {{ p: none }})  expect done }}\ntest \"no null\" {{ run main(t: {{ p: 3 }})  expect refused \"must be none\" }}\n");
+    let d = tree("slips", &[("main.leash", &main)]);
+    passes(&d, "main.leash", 2);
+    let (_, said) = leash(&d, &["analyze", "main.leash"]);
+    for why in [
+        "`minimum` of `m` is the text \"3\", which holds nothing: it takes a number",
+        "`required` of `r` is true, which holds nothing",
+        "the type of `a` is \"any\", which JSON Schema does not have: any value is taken there",
+        "`minLength` of `w` is -1, which holds nothing",
+        "its `$schema` is \"https://acme.example/own\", whose rules are not known here",
+    ] {
+        assert!(said.contains(why), "no `{why}` in: {said}");
+    }
+    // (Not of what stands under a key that is no keyword.)
+    assert_eq!(said.matches("is looser than").count(), 5, "{said}");
+}
+
 #[test]
 fn a_type_may_say_that_there_is_no_other_field() {
     let src = r##"

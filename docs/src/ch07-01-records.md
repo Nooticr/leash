@@ -73,6 +73,10 @@ main.leash:4:11: this Ticket is missing: urgent
 1 error(s): nothing was run
 ```
 
+Where the type is known, its name may be left out: a workflow `answer(t: Ticket)`
+is begun with `run answer({ id: "T-1", subject: "Charged twice", urgent: true })`.
+What stands between the braces is held to the type all the same.
+
 Reading a field the type does not have is refused too, and the compiler
 lists the fields the type does have, which catches a misspelling before the
 program runs:

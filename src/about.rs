@@ -19,6 +19,11 @@ struct Said {
     line: usize,
     message: String,
     words: Vec<Word>,
+    /// It is a record written with no type: `{ name: "x" }`.
+    braces: bool,
+    /// Its first word is that of the field it is given to, which is no part
+    /// of it: `age` of `{ age: "9" }`.
+    of_field: bool,
     /// A program of another language in a text, and the bytes of it that the
     /// error is about.
     within: Option<(String, usize, usize)>,
@@ -35,6 +40,11 @@ pub(crate) fn begin() {
 
 /// The error `line N: message` came up in `e`: the innermost says so first.
 pub(crate) fn note(error: &str, e: &Expr) {
+    note_given(error, e, None);
+}
+
+/// The same, of what a field of a record is given.
+pub(crate) fn note_given(error: &str, e: &Expr, field: Option<&str>) {
     let Some((line, message)) = parts(error) else {
         return;
     };
@@ -43,14 +53,17 @@ pub(crate) fn note(error: &str, e: &Expr) {
         if s.iter().any(|x| x.line == line && x.message == message) {
             return;
         }
-        let mut words = vec![];
-        if put(e, &mut words).is_none() {
+        let mut words: Vec<Word> = field.map(last).into_iter().collect();
+        let known = put(e, &mut words).is_some() && words.len() > field.iter().len();
+        if !known {
             words.clear();
         }
         s.push(Said {
             line,
             message: message.to_string(),
             words,
+            braces: field.is_none() && matches!(e, Expr::Struct(name, _) if name.is_empty()),
+            of_field: field.is_some() && known,
             within: None,
         });
     });
@@ -71,6 +84,8 @@ pub(crate) fn note_in(error: &str, program: &str, place: usize) {
             line,
             message: message.to_string(),
             words: vec![],
+            braces: false,
+            of_field: false,
             within: Some((program.to_string(), place, place + word.max(one))),
         });
     });
@@ -83,10 +98,15 @@ fn parts(error: &str) -> Option<(usize, &str)> {
 
 /// The bytes of `all` the error is about, said of `line` of it.
 pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, usize)> {
-    let (words, within) = SAID.with(|s| {
+    let (words, braces, of_field, within) = SAID.with(|s| {
         let s = s.borrow();
         let one = s.iter().find(|x| x.line == line && x.message == message)?;
-        Some((one.words.clone(), one.within.clone()))
+        Some((
+            one.words.clone(),
+            one.braces,
+            one.of_field,
+            one.within.clone(),
+        ))
     })?;
     let begins = |line: usize| match line {
         0 | 1 => Some(0),
@@ -180,6 +200,36 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
         }
         (a, end)
     };
+    if braces {
+        // It goes from brace to brace, and holds these words and no other.
+        let depth = |open: &mut i64, t: &Tok| {
+            match t {
+                Tok::Sym("{") => *open += 1,
+                Tok::Sym("}") => *open -= 1,
+                _ => {}
+            }
+            *open == 0
+        };
+        let opens = toks.iter().enumerate();
+        return opens
+            .filter(|(_, t)| t.tok == Tok::Sym("{"))
+            .find_map(|(i, t)| {
+                let mut open = 0;
+                let end = toks[i..].iter().find(|t| depth(&mut open, &t.tok))?;
+                let (a, b) = (from + t.start, from + end.end);
+                let mut held = read.iter().filter(|(_, x, y)| *x >= a && *y <= b);
+                let same = words
+                    .iter()
+                    .all(|w| held.next().is_some_and(|(h, ..)| h == w));
+                (same && held.next().is_none()).then_some((a, b))
+            });
+    }
+    if of_field {
+        let same = |w: &&[(Word, usize, usize)]| w.iter().zip(&words).all(|((a, ..), b)| a == b);
+        let mut here = read.windows(words.len()).filter(same);
+        let at = here.find(|w| all[w[0].2..].trim_start().starts_with(':'))?;
+        return Some(closed((at[1].1, at[words.len() - 1].2)));
+    }
     found(all, &read, &words).map(closed).or_else(|| {
         let within = |(a, b): (usize, usize)| held_in(&all[a..b]).map(move |(i, j)| (a + i, a + j));
         texts.into_iter().flat_map(within).find_map(|(a, b)| {

@@ -37,6 +37,8 @@ pub(super) struct Asked<'a> {
 pub(super) struct Over {
     pub to: String,
     pub why: String,
+    /// Those it named beside, in the same turn, who have not been asked.
+    pub waits: Vec<(String, String)>,
 }
 
 /// The conversation of an attempt, from where its own turns begin.
@@ -71,7 +73,11 @@ impl<'a> Desk<'a> {
                 "`why` is what `{to}` reads of you: say it in a sentence or two"
             ));
         }
-        Ok(Over { to, why })
+        Ok(Over {
+            to,
+            why,
+            waits: vec![],
+        })
     }
 
     /// Those who had the task before, and the tools that answered them.
@@ -148,18 +154,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             _ => None,
         };
         let leads = person.is_some_and(|w| w.leads);
+        let goes_on = left > 0 && !speaks && h.leader.is_none();
         let mut to = vec![];
         if leads {
             // The task's own agent speaks where it is named among them.
             let named = |b: &&Arc<Bound>| h.to.iter().any(|r| r.name == b.agent.name);
             let all = std::iter::once(first).filter(named).chain(&others);
             to.extend(all.map(|b| b.agent.name.clone()));
-        } else if left > 0 && !speaks && h.leader.is_none() {
+        } else if goes_on {
             let all = std::iter::once(first).chain(&others);
             to.extend(all.map(|b| b.agent.name.clone()));
             to.retain(|n| *n != up.agent.name);
         }
-        if !to.is_empty() || leads {
+        // (Where a person is the only other one there is, too.)
+        if goes_on || leads {
             to.extend(h.people.iter().map(|(role, _)| role.clone()));
         }
         let desk = Desk {

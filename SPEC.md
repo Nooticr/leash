@@ -4886,6 +4886,10 @@ so, which holds it to the type when the run gets there:
 let kind: Kind = row.category      // fails the run there if it is not one
 ```
 
+A record's type may be left out where the program says which it is: `run sort({ id: "T-1", kind: "bug", urgent: true })` for an
+input that is a `Ticket`, a field of a record, an item of a list, a tool's input. `leash check` holds it to that type: every
+field there, none that the type does not have, each of its type.
+
 **The result first.** A task can say what it makes before its name, as any
 value is named, and lists tools only when it has some:
 
@@ -5159,7 +5163,7 @@ task may still change hands. What else that turn called is done first. The other
 none of the first one's. It reads the task, the words each agent wrote, under its name, and what each called, with the answers. Whoever has the task at the end hands in the result, held to every `ensure`.
 
 **`speakers`.** The task's agent leads. It gives the floor to one of those named, with what it wants of them; that one reads the goal, what the task `reads:` and all that was said, may use the tools it brings itself,
-and answers in words, which are held to nothing. Then it is the leader's turn again. Only the leader hands in, and only it has the task's own tools.
+and answers in words, which are held to nothing. Then it is the leader's turn again. Only the leader hands in, and only it has the task's own tools. One has the floor at a time: a leader that names two in one turn gives it to the first, and reads who was not asked as its turn comes again.
 
 **People in a talk.** A name among the `speakers` that is a role, and no agent of the program, is a person: `resident`, or those of its people that are named, as in an `ask`: `resident(case.for)`, `clerk(not starter)`.
 They are asked as by an `ask` for a `Text`: the question shows the goal and all that was said, `provide` gives their words, and `reject` lets it pass. Every agent that has the floor after them reads their words.
@@ -6494,11 +6498,13 @@ other, as if it had been written out:
   none, as `leash analyze` says.
 - **A field whose name is no name here** has it in quotes, `order."line-items"`.
 - **What is not held to** is no secret: a `format` that JSON Schema does not
-  define, and a pattern that cannot be read. `leash analyze` says of each that
+  define, a pattern that cannot be read, and what is written in a way that says nothing (`"minimum": "3"`, a text; draft 3's
+  `"required": true` on a field; a `$schema` that is not known). `leash analyze` says of each that
   the type is looser than the schema. (Every other `format` is held to, in each
   draft.)
 - **What cannot be a type is refused by `leash check`**, with what to write
-  instead: a `$ref` to where there is nothing, a schema that is `false`, which nothing meets.
+  instead: a `$ref` to where there is nothing, a schema that is `false`, which nothing meets, a type there is not (`"type": "objekt"`).
+- **A whole number is an `Int`**, which has 64 bits: one that is longer is refused, whatever the schema says. A number that long is a name, and a text.
 
 **From a `.proto`**, `type Order from "protos/orders.proto#shop.v1.Order"` reads a message of a [gRPC service](#a-service-that-speaks-grpc-proto), by its whole name or as much of its end as tells
 it apart (`#Order`, `#Order.Line`).

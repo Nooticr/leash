@@ -268,6 +268,10 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
             ));
         }
         made.map_err(|why| said(a, why))?;
+        let mut slips = crate::schema::slips::of(&doc, r);
+        if let Some(why) = slips.wrong.drain(..).next() {
+            return Err(said(a, why));
+        }
         if let Some(to) = to_nowhere(&doc, &json!({ "$ref": r }), &mut met) {
             return Err(said(a, format!("`$ref: {to}`: there is nothing there")));
         }
@@ -291,6 +295,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
             let whole = Schema::new(Arc::clone(&doc), r);
             looser.retain(|l| l.starts_with("that a value may be null"));
             looser.extend(whole.unread.iter().cloned());
+            looser.extend(slips.empty);
             out.schemas.push((a.name.clone(), Arc::new(whole)));
         }
         out.musts.append(&mut w.musts);

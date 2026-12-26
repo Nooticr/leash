@@ -748,6 +748,7 @@ impl<'a> Writer<'a> {
                 return (self.choice(&texts, near), null);
             }
         }
+        null |= shape.get("const").is_some_and(Value::is_null);
         if let Some(only) = shape["const"].as_str() {
             return (self.choice(&[only], near), null);
         }

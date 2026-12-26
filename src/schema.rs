@@ -5,6 +5,8 @@
 //! read. A schema may say more than those do. Here it is asked itself, of the
 //! value as JSON, by the rules of its drafts 4 to 2020-12 and of OpenAPI.
 
+pub mod slips;
+
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};

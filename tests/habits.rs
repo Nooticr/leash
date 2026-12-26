@@ -376,6 +376,140 @@ fn a_habit_of_another_language_is_answered_with_the_form_of_this_one() {
     }
 }
 
+/// A record written with no type is held to the one it is given for, as one
+/// that says its type is.
+/// `{}` in place of a record that is not there is no such record: what may
+/// hold anything, which gives no field by its name.
+#[test]
+fn an_empty_record_stands_in_for_one_as_json() {
+    let main = "use roles { owner }\ntype Pet { id: Int, name: Text }\ntype Few { a: Text? }\nfn look(p: Pet?) -> Json { (p ?? {}).jq(r\".name\") ?? \"-\" }\nfn few(p: Few?) -> Text { (p ?? {}).a ?? \"none\" }\n\
+        main() -> Text { return \"{look(none)} {look(Pet { id: 1, name: \\\"Rex\\\" })} {few(none)}\" }\ntest \"it\" { run main() as owner  expect result == \"- Rex none\" }\n";
+    let p = leash::Program::parse(main).unwrap_or_else(|e| panic!("{e:?}"));
+    let failed: Vec<_> = p.test().into_iter().flat_map(|r| r.failures).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let bad = main.replace(".jq(r\".name\") ?? \"-\"", ".name");
+    let why = leash::Program::parse(&bad)
+        .err()
+        .unwrap_or_default()
+        .join("\n");
+    assert!(why.contains("name"), "{why}");
+}
+
+#[test]
+fn a_record_of_no_type_is_held_to_the_one_it_is_given_for() {
+    const HEAD: &str = r##"use roles { owner }
+type Kind = "a" | "b"
+type Guest { name: Text, age: Int, kind: Kind?, note: Text? }
+type Party { host: Guest, others: List<Guest> }
+type Box<T> { value: T }
+type Loose from r"""{"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}"""
+signal came: Guest
+queue door: Guest by name
+api desk { url: "https://desk.invalid"  tool put(g: Guest) -> Text post "/g" "Puts." }
+fn greet(g: Guest) -> Text { g.name }
+fn opened(b: Box<Guest>) -> Int { b.value.age }
+workflow one(g: Guest) -> Text { return g.name }
+workflow all(gs: List<Guest>) -> Int { return gs.len }
+workflow by_name(gs: Map<Text, Guest>) -> Int { return gs.len }
+workflow party(p: Party) -> Int { return p.others.len }
+workflow open(l: Loose) -> Int { return l.n }
+"##;
+    let missing = "this Guest is missing: age";
+    for (name, step, why) in [
+        ("run", r#"run one(§{ name: "x" }§) -> a"#, missing),
+        (
+            "two",
+            r#"run one(§{ kind: "a" }§) -> a"#,
+            "this Guest is missing: name, age",
+        ),
+        (
+            "list",
+            r#"run all([{ name: "y", age: 1 }, §{ name: "x" }§]) -> a"#,
+            missing,
+        ),
+        (
+            "map",
+            r#"run by_name({ "first": §{ name: "x" }§ }) -> a"#,
+            missing,
+        ),
+        (
+            "nested",
+            r#"run party({ host: { name: "y", age: 1 }, others: [§{ name: "x" }§] }) -> a"#,
+            missing,
+        ),
+        (
+            "generic",
+            r#"let a = opened({ value: §{ name: "x" }§ })"#,
+            missing,
+        ),
+        ("emit", r#"emit came(§{ name: "x" }§)"#, missing),
+        (
+            "call",
+            r#"call put(g: §{ name: "x" }§) -> t: Text"#,
+            missing,
+        ),
+        ("fn", r#"let a = greet(§{ name: "x" }§)"#, missing),
+        ("queue", r#"add door §{ name: "x" }§"#, missing),
+        ("let", r#"let a: Guest = §{ name: "x" }§"#, missing),
+        ("let-maybe", r#"let a: Guest? = §{ name: "x" }§"#, missing),
+        (
+            "in-another",
+            r#"let a = Party { host: §{ name: "x" }§, others: [] }"#,
+            missing,
+        ),
+        (
+            "type",
+            r#"run one({ name: "x", age: §"9"§ }) -> a"#,
+            "`age` of Guest is a Text, where an Int is expected",
+        ),
+        (
+            "extra",
+            r#"run one({ name: "x", age: 9, nte: §"y"§ }) -> a"#,
+            "Guest has no field `nte` (it has: name, age, kind, note)",
+        ),
+        (
+            "choice",
+            r#"run one({ name: "x", age: 9, kind: §"c"§ }) -> a"#,
+            "\"c\" is not a Kind",
+        ),
+        (
+            "schema",
+            r#"run open(§{ m: 1 }§) -> a"#,
+            "this Loose is missing: n",
+        ),
+    ] {
+        let marked = format!("{HEAD}main() -> Text {{\n  {step}\n  return \"ok\"\n}}\n");
+        points(name, &marked, why);
+    }
+    // One that a name stands for, too.
+    let bound = "main() -> Text {\n  let g = { name: \"x\" }\n  run one(g) -> a\n  return a\n}\n";
+    assert!(first("bound", &format!("{HEAD}{bound}"))
+        .3
+        .contains(missing));
+    // What is right stays right: one more field behind a name, a text that
+    // the run holds to a few, what a schema says nothing of.
+    let main = r#"main(k: Text = "a") -> Text {
+  let g = { name: "x", age: 1, more: 2 }
+  run one(g) -> a
+  let h: Guest = { name: "x", age: 1, kind: k }
+  run one({ ...g, age: 3 }) -> b
+  run open({ n: 1, m: 2 }) -> c
+  let nobody: Guest? = none
+  run all([]) -> d
+  run by_name({}) -> e
+  return "{a} {h.name} {b} {c} {d} {e} {nobody?.name ?? "-"}"
+}
+test "plays" { run main() as owner  expect result == "x x x 1 0 0 -" }
+"#;
+    let dir = scratch("right");
+    std::fs::write(dir.join("main.leash"), format!("{HEAD}{main}")).unwrap();
+    let p = leash::Program::load(&dir.join("main.leash").to_string_lossy())
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
+    }
+}
+
 /// `return` and `yield` take a value, and what a step gives has a name first.
 #[test]
 fn what_a_step_gives_has_a_name_before_it_is_returned() {

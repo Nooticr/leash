@@ -61,6 +61,12 @@ struct Typer<'a> {
     /// lists that may be so: those written where a `Json` is expected.
     kinds: HashMap<usize, String>,
     free: std::collections::HashSet<usize>,
+    /// What each field of a record written with no type was given (by the
+    /// address of its value): its type, and the texts it can be.
+    put: HashMap<usize, Put>,
+    /// Whether a text there is held to a few of them as the run gets there:
+    /// `let g: Guest = { kind: word }`.
+    as_it_runs: bool,
     /// What `one_type` just saw of two kinds of choice, for the `if` or the
     /// `match` it was asked by.
     one_mix: Option<String>,
@@ -266,6 +272,8 @@ thread_local! {
 }
 
 /// Whether a type is that of a record written with no type.
+type Put = (Ty, Option<Vec<String>>, Option<(Type, Vec<String>)>);
+
 fn loose(t: &Type) -> bool {
     matches!(t, Type::Named(n) if n.starts_with('{'))
 }
@@ -508,6 +516,8 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         mixed: HashMap::new(),
         kinds: HashMap::new(),
         free: Default::default(),
+        put: HashMap::new(),
+        as_it_runs: false,
         one_mix: None,
         asked: Default::default(),
         bounds: vec![],
@@ -1179,6 +1189,14 @@ fn plain(t: &Type) -> &Type {
         &Type::Text
     } else {
         t
+    }
+}
+
+/// What a type is of, below its lists and its `?`.
+fn base(t: &Type) -> &Type {
+    match t {
+        Type::List(i) | Type::Optional(i) => base(i),
+        t => t,
     }
 }
 
@@ -2151,6 +2169,14 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// The same, of one expression: that is where it is shown. `field`: the
+    /// one of a record that it is given to.
+    fn err_of(&mut self, e: &Expr, field: Option<&str>, line: usize, msg: String) {
+        let msg = crate::attributes::in_words(msg);
+        crate::about::note_given(&format!("line {line}: {msg}"), e, field);
+        self.err(line, msg);
+    }
+
     /// An item given to a step of a queue: of its type, or taken from a
     /// queue of the same type.
     fn item_fits(
@@ -2435,6 +2461,7 @@ impl<'a> Typer<'a> {
                 }
                 return;
             }
+            self.unnamed(g, want, line);
             // In a test it is written as any text.
             if self.tests && (g, plain(want)) == (&Type::Text, &Type::Secret) {
                 return;
@@ -2478,6 +2505,120 @@ impl<'a> Typer<'a> {
                         article(want)
                     ),
                 );
+            }
+        }
+    }
+
+    /// A record written with no type (`{ name: "x" }`), or a list of them,
+    /// where one that is declared is wanted: no field may be missing, and each
+    /// is of its type. What is one of a few texts is seen to where it is
+    /// written (`fields_of`), or by the run.
+    fn unnamed(&mut self, got: &Type, want: &Type, line: usize) {
+        match (got, want) {
+            (Type::List(a), Type::List(b)) | (Type::Map(a), Type::Map(b)) => {
+                self.unnamed(a, b, line)
+            }
+            (Type::Optional(a), Type::Optional(b)) => self.unnamed(a, b, line),
+            (a, Type::Optional(b)) => self.unnamed(a, b, line),
+            // `{ "a": { name: "x" } }`, where a map is wanted.
+            (Type::Named(n), Type::Map(w)) if loose(got) && !self.tests => {
+                let its = LOOSE.with(|l| l.borrow().get(n).cloned());
+                for (f, t) in its.unwrap_or_default() {
+                    if choices_of(base(w)).is_none() {
+                        self.fits(&Some(t), w, line, &format!("{f:?} of the map"));
+                    }
+                }
+            }
+            // A test may write one to see it refused.
+            (Type::Named(n), Type::Named(w)) if loose(got) && !loose(want) && !self.tests => {
+                let its = LOOSE.with(|l| l.borrow().get(n).cloned());
+                let (Some(its), Some(d)) = (its, self.record(w)) else {
+                    return;
+                };
+                let mut missing = vec![];
+                for (f, want) in &d.fields {
+                    match its.iter().find(|(g, _)| g == f) {
+                        Some((_, t)) if choices_of(base(want)).is_none() => {
+                            self.fits(&Some(t.clone()), want, line, &format!("`{f}` of {w}"))
+                        }
+                        None if !matches!(want, Type::Optional(_)) => missing.push(f.as_str()),
+                        _ => {}
+                    }
+                }
+                if !missing.is_empty() {
+                    let missing = missing.join(", ");
+                    self.err(line, format!("this {w} is missing: {missing}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A declared record, whose fields are what a value of it has.
+    fn record(&self, name: &str) -> Option<std::borrow::Cow<'a, TypeDecl>> {
+        let d = self.decl(name)?;
+        (d.variants.is_empty() && d.choices.is_empty() && d.held.is.is_none()).then_some(d)
+    }
+
+    /// Whether this is `{}`, where a record is wanted that has to have
+    /// something in it.
+    fn nothing_for(&self, e: &Expr, want: &Type) -> bool {
+        let (Expr::Struct(n, items), Type::Named(w)) = (e, want) else {
+            return false;
+        };
+        let must = |d: &TypeDecl| {
+            let mut all = d.fields.iter();
+            all.any(|(_, t)| !matches!(t, Type::Optional(_)))
+        };
+        n.is_empty() && items.is_empty() && self.record(w).is_some_and(|d| must(&d))
+    }
+
+    /// The fields of a record written with no type, where this one is wanted:
+    /// each is one that it has, and what is one of a few texts is one of them.
+    fn fields_of(&mut self, e: &Expr, items: &[StructItem], want: &str, line: usize) {
+        let Some(d) = self.record(want).filter(|_| !self.tests) else {
+            return;
+        };
+        let has = |f: &str| {
+            let is = |i: &StructItem| match i {
+                StructItem::Field(g, _) => g == f,
+                StructItem::Spread(_) => true,
+            };
+            items.iter().any(is)
+        };
+        let must = d.fields.iter();
+        let must = must.filter(|(f, t)| !matches!(t, Type::Optional(_)) && !has(f));
+        let missing: Vec<&str> = must.map(|(f, _)| f.as_str()).collect();
+        if !missing.is_empty() {
+            let missing = missing.join(", ");
+            self.err_of(e, None, line, format!("this {want} is missing: {missing}"));
+        }
+        for it in items {
+            let StructItem::Field(f, x) = it else {
+                continue;
+            };
+            let Some((_, want_f)) = d.fields.iter().find(|(g, _)| g == f) else {
+                // What a schema says nothing of may be there all the same.
+                if d.held.whole.is_none() {
+                    let known =
+                        crate::names::all_as_written(d.fields.iter().map(|(f, _)| f.as_str()));
+                    let why = format!("{want} has no field `{f}` (it has: {known})");
+                    self.err_of(x, Some(f), line, why);
+                }
+                continue;
+            };
+            let said = self.errs.len();
+            self.member(x, &Some(want_f.clone()), line);
+            let put = self.put.get(&(x as *const Expr as usize)).cloned();
+            let few_texts = choices_of(base(want_f)).is_some();
+            if let Some((t, lit, few)) = put {
+                if self.errs.len() == said && !(few_texts && self.as_it_runs) {
+                    (self.lit, self.few) = (lit, few);
+                    self.fits(&t, want_f, line, &format!("`{f}` of {want}"));
+                }
+            }
+            for e in self.errs.iter().skip(said) {
+                crate::about::note_given(e, x, Some(f));
             }
         }
     }
@@ -2710,6 +2851,18 @@ impl<'a> Typer<'a> {
         match (e, want.solid()) {
             (Expr::List(items), Type::List(t)) => {
                 items.iter().for_each(|x| self.fields_for(x, t, line))
+            }
+            (Expr::Struct(name, items), Type::Map(t)) if name.is_empty() => {
+                for it in items {
+                    if let StructItem::Field(_, x) = it {
+                        self.member(x, &Some((**t).clone()), line);
+                    }
+                }
+            }
+            (Expr::Struct(name, items), Type::Named(n))
+                if name.is_empty() && self.record(n).is_some() =>
+            {
+                self.fields_of(e, items, n, line)
             }
             (Expr::Struct(name, _), t) if name.is_empty() => {
                 let text = *t == Type::Text;
@@ -5068,6 +5221,10 @@ impl<'a> Typer<'a> {
                 },
                 StructItem::Field(fname, x) => {
                     let got = self.expr(x, scopes, locals, line);
+                    if name.is_empty() {
+                        let put = (got.clone(), self.lit.clone(), self.few.clone());
+                        self.put.insert(x as *const Expr as usize, put);
+                    }
                     given.push(fname.clone());
                     typed.retain(|(g, _)| g != fname);
                     typed.push((fname.clone(), got.clone()));
@@ -5199,6 +5356,9 @@ impl<'a> Typer<'a> {
         match if *op == "++" { "+" } else { *op } {
             "??" => match &a {
                 Some(t) if t.is_nothing() => b,
+                // `(pet ?? {}).jq(...)`: the pet, or a record with nothing in
+                // it, which is no `Pet`. It is read as what may hold anything.
+                Some(Type::Optional(inner)) if self.nothing_for(r, inner) => Some(Type::Json),
                 Some(Type::Optional(inner)) => {
                     self.member(r, &Some((**inner).clone()), line);
                     match &b {
@@ -8041,7 +8201,9 @@ impl<'a> Typer<'a> {
                     // in it is held now, whatever stands beside it.
                     self.written_in(e, t, scopes, &[], *line);
                     self.mix_for(e, t);
+                    self.as_it_runs = true;
                     self.fields_for(e, t, *line);
+                    self.as_it_runs = false;
                 }
                 let (two, texts) = if ty.is_none() {
                     let texts = self.texts_mark(e, scopes, &[]);
@@ -8093,15 +8255,18 @@ impl<'a> Typer<'a> {
                             let hidden = *plain(it) == Type::Json && holds_secret(ig, self.f);
                             if hidden || (ends(Type::Secret) && !compatible(g, t)) {
                                 self.fits(&got, t, *line, &format!("`{name}`"));
-                            } else if !via_text && !compatible(g, t) {
-                                self.err(
-                                    *line,
-                                    format!(
-                                        "`{name}` is said to be {}, and is given {}",
-                                        article(t),
-                                        article(g)
-                                    ),
-                                );
+                            } else {
+                                self.unnamed(g, t, *line);
+                                if !via_text && !compatible(g, t) {
+                                    self.err(
+                                        *line,
+                                        format!(
+                                            "`{name}` is said to be {}, and is given {}",
+                                            article(t),
+                                            article(g)
+                                        ),
+                                    );
+                                }
                             }
                         }
                         Some(t.clone())

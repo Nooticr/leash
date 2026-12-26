@@ -862,6 +862,7 @@ impl Writer<'_> {
             any_value(own)
                 || own["nullable"] == json!(true)
                 || own["type"] == json!("null")
+                || own.get("const").is_some_and(Value::is_null)
                 || all("type").any(|t| *t == json!("null"))
                 || all("enum").any(Value::is_null)
                 || (all("anyOf").chain(all("oneOf"))).any(|p| p["type"] == json!("null")),

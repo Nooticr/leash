@@ -804,6 +804,16 @@ workflow debate(q: Text, case: Case) -> Text {
   say "after {work(talk).attempts}"
   return verdict
 }
+workflow alone(q: Text) -> Text {
+  task alone -> verdict: Text {
+    by: chair
+    goal: "Settle this: {q}"
+    speakers: [employee] up to 5 timeout 1d
+    ensure verdict.words > 2 else "say it in a sentence"
+  }
+  say work(alone).log
+  return verdict
+}
 workflow led(q: Text) -> Text {
   task panel -> verdict: Text {
     by: chair
@@ -847,6 +857,14 @@ test "never answers, twice" {
   run debate(q: "side?", case: { lead: "ana" }) as owner
   expect said "(employee) (no answer within 1d)"
   expect result == "East it is."
+}
+test "is the only other one there is" {
+  task alone hands over to employee "easier to mow?" then hands over to employee "and the reeds?" then returns "East it is."
+  answer alone with provide "The east side." as employee
+  answer alone with provide "Keep them." as employee
+  run alone(q: "side?") as owner
+  expect result == "East it is."
+  expect said "(employee) Keep them."
 }
 test "is one of those named" {
   task talk hands over to employee "easier to mow?" then returns "East it is."
@@ -977,6 +995,47 @@ fn still_open(d: &Path) -> Option<Value> {
     let j = d.join("r.jsonl");
     let all = leash::pending(j.to_str().unwrap()).unwrap();
     all.first().map(|q| q["data"].clone())
+}
+
+/// One has the floor at a time: whoever leads and names two in one turn is
+/// told, as the floor comes back, who was not asked.
+#[test]
+fn a_leader_hears_who_was_not_asked() {
+    let s = service(json!([
+        {"calls": [
+            ["hand_over", {"to": "ecology", "why": "Is it safe?"}],
+            ["hand_over", {"to": "critic", "why": "Is it dear?"}]
+        ]},
+        {"text": "Yes, but for the reeds."},
+        {"calls": [["hand_over", {"to": "critic", "why": "Is it dear?"}]]},
+        {"text": "Not very."},
+        {"calls": [["submit", {"verdict": "East side it is."}]]},
+    ]));
+    let src = r#"
+use roles { owner }
+agent chair { provider: PROVIDER  model: "m" }
+agent ecology { provider: PROVIDER  model: "m"  can: ["rivers"] }
+agent critic { provider: PROVIDER  model: "m"  can: ["money"] }
+workflow debate(q: Text) -> Text {
+  task talk -> verdict: Text {
+    by: chair
+    goal: "Settle this: {q}"
+    speakers: [ecology, critic] up to 5
+    ensure verdict.words > 2 else "say it in a sentence"
+  }
+  return verdict
+}
+"#;
+    let d = folder("two-at-once", &at(src, &s, "anthropic"));
+    let out = leash(&d, &["run", ".", "debate", "q=side", "--as", "owner"]);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{said}");
+    let asked = s.asked.lock().unwrap().clone();
+    let told = |n: usize| read(&asked[n]).last().unwrap().1.clone();
+    let why = "you named others in the same turn who have not been asked: critic (Is it dear?).";
+    assert!(told(2).contains(why), "{}", told(2));
+    assert!(!told(1).contains("not been asked"), "{}", told(1));
+    assert!(!told(4).contains("not been asked"), "{}", told(4));
 }
 
 #[test]

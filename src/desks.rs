@@ -440,6 +440,9 @@ pub struct Leg {
     /// The same, as the log of the task has it: `(editor, to critic) well?`.
     pub line: String,
     pub said: Vec<Said>,
+    /// Whom it named beside, in the same turn, and why: one has the floor at a
+    /// time, and these were not asked.
+    pub waits: Vec<(String, String)>,
 }
 
 /// One turn of it, or what a person told it meanwhile.
@@ -525,6 +528,9 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>, keeps: bool) -> Vec
                         .flatten()
                         .map(said)
                         .collect(),
+                    waits: (d["waits"].as_array().into_iter().flatten())
+                        .map(|w| (of(w, "to"), of(w, "why")))
+                        .collect(),
                 });
             }
             _ => {}
@@ -595,6 +601,23 @@ pub enum As {
     Next { last: bool },
 }
 
+/// Whom the leader named in its last turn beside the one who was given the
+/// floor: nobody else would tell it that they were never asked.
+fn not_asked(legs: &[Leg], me: &str) -> String {
+    let last = legs.iter().rev().find(|l| l.by == me && !l.back);
+    let waits = last.map_or(&[][..], |l| &l.waits);
+    let each: Vec<String> = (waits.iter())
+        .map(|(to, why)| format!("{to} ({why})"))
+        .collect();
+    match each.is_empty() {
+        true => String::new(),
+        false => format!(
+            "One has the floor at a time, and you named others in the same turn who have not been asked: {}. ",
+            each.join("; ")
+        ),
+    }
+}
+
 /// Puts what was said before `me` has the task after its own message, and
 /// the words that put it in its hands.
 ///
@@ -644,7 +667,8 @@ pub fn before(out: &mut Vec<Msg>, legs: &[Leg], me: &str, now: As) {
     let mut now = match now {
         As::Speaker => format!("You are {me}, and {} gives you the floor. What stands above was said before. Answer in words, as {me}: what you write is what the others read.", end.by),
         As::Leader { last } => format!(
-            "You are {me}, and it is your turn again. {}",
+            "You are {me}, and it is your turn again. {}{}",
+            not_asked(legs, me),
             match last {
                 false => "Give the floor to somebody, or finish the task.",
                 true => "Nobody has the floor after this: finish the task.",
