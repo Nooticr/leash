@@ -740,6 +740,8 @@ pub struct Declares {
     pub queues: std::collections::HashSet<String>,
     pub rules: std::collections::HashSet<String>,
     pub memories: std::collections::HashSet<String>,
+    /// `use roles { owner, clerk }`.
+    pub roles: std::collections::HashSet<String>,
     /// `failures patient { ... }`, and what each says once its file is read.
     pub failures: std::collections::HashMap<String, Option<Vec<Action>>>,
 }
@@ -748,7 +750,9 @@ impl Declares {
     /// Those a file declares, as it writes them.
     pub fn of(src: &str) -> Declares {
         let mut out = Declares::default();
-        for w in lex(src).unwrap_or_default().windows(3) {
+        let toks = lex(src).unwrap_or_default();
+        out.roles = roles_of(&toks);
+        for w in toks.windows(3) {
             if let (Tok::Ident(k), Tok::Ident(n), Tok::Sym(s)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 let of = match (k.as_str(), *s) {
                     ("failures", "{") => {
@@ -768,6 +772,7 @@ impl Declares {
 
     /// And those of a file of `module`, by the names it gives them too.
     pub fn add(&mut self, more: Declares, module: &str) {
+        self.roles.extend(more.roles);
         for n in more.failures.into_keys() {
             if !module.is_empty() {
                 self.failures.insert(format!("{module}::{n}"), None);
@@ -809,6 +814,22 @@ pub fn failures_known(all: Vec<NamedFailures>) {
             e.failures.insert(n.name, Some(n.acts));
         }
     });
+}
+
+/// The roles these tokens declare: `use roles { owner, clerk }`.
+fn roles_of(toks: &[Token]) -> std::collections::HashSet<String> {
+    let word = |t: &Token, w: &str| matches!(&t.tok, Tok::Ident(k) if k == w);
+    let mut out = std::collections::HashSet::new();
+    for (i, w) in toks.windows(3).enumerate() {
+        if word(&w[0], "use") && word(&w[1], "roles") && w[2].tok == Tok::Sym("{") {
+            let all = toks[i + 3..].iter().take_while(|t| t.tok != Tok::Sym("}"));
+            out.extend(all.filter_map(|t| match &t.tok {
+                Tok::Ident(n) => Some(n.clone()),
+                _ => None,
+            }));
+        }
+    }
+    out
 }
 
 /// The names that stand after `word` and before a `{`.
@@ -7376,6 +7397,11 @@ impl<'s> Parser<'s> {
                         }
                     )),
                     "reject" | "pass" | "note" | "share" if words => Some(self.expr()?),
+                    // `with critic "Too long?"`: the one who speaks next, where
+                    // a person leads the talk, and what is wanted of them.
+                    c if words && !["approve", "retry", "abort"].contains(&c) => {
+                        Some(self.expr()?)
+                    }
                     _ => None,
                 };
                 let by = self.by_whom(&choice)?;
@@ -8058,8 +8084,18 @@ impl<'s> Parser<'s> {
         }
     }
 
-    /// `handoffs: [billing, tech] up to 4`, `speakers: [critic, writer] up
-    /// to 10`: whom a task may go to while it is done.
+    /// Whether a role of the program is named here, and no agent.
+    fn is_role(&self) -> bool {
+        let Tok::Ident(n) = self.peek() else {
+            return false;
+        };
+        let all = self.all_tokens();
+        let role = ELSEWHERE.with(|e| e.borrow().roles.contains(n)) || roles_of(all).contains(n);
+        role && !toks_named(all, "agent").contains(n)
+    }
+
+    /// `handoffs: [billing, tech] up to 4`, `speakers: [critic, manager] up
+    /// to 10 led by owner timeout 1d`: whom a task may go to while it is done.
     fn hands(&mut self) -> PResult<Hands> {
         let line = self.line();
         let word = self.ident()?;
@@ -8070,9 +8106,16 @@ impl<'s> Parser<'s> {
             ));
         }
         self.expect_sym("[")?;
-        let mut to = vec![];
+        let led = word == "speakers";
+        let (mut to, mut people) = (vec![], vec![]);
         while !self.is_sym("]") {
-            to.push(self.agent_ref()?);
+            match self.is_role() {
+                true if !led => return self.stop(
+                    "`handoffs` goes from agent to agent, and this is a role: a person says their words in a task with `speakers: [...]`, and is given the whole of the work by a step of its own, `ask`",
+                ),
+                true => people.push(self.asked_role()?),
+                false => to.push(self.agent_ref()?),
+            }
             self.eat_sym(",");
         }
         self.expect_sym("]")?;
@@ -8093,10 +8136,38 @@ impl<'s> Parser<'s> {
                 }
             };
         }
+        let (mut leader, mut timeout) = (None, None);
+        loop {
+            if leader.is_none() && self.is_kw("led") {
+                self.bump();
+                self.expect_kw("by")?;
+                if !led {
+                    return self.err("nobody leads a task that goes from hand to hand (`handoffs`): `led by` is said of a talk, `speakers: [critic, writer] up to 10 led by manager`");
+                }
+                if !self.is_role() {
+                    return self.stop("`led by` names a role of the program (`use roles { manager }`), whose people say who speaks next. An agent leads as the one that does the task: `by: editor`");
+                }
+                leader = Some(self.asked_role()?);
+            } else if timeout.is_none()
+                && self.is_kw("timeout")
+                && matches!(self.peek_n(1), Tok::Dur(_))
+            {
+                self.bump();
+                timeout = Some(self.duration("timeout")?);
+                if self.is_kw("then") {
+                    return self.stop("nothing is said after the `timeout` of a talk: where a person has not answered by then, it goes on without them");
+                }
+            } else {
+                break;
+            }
+        }
         Ok(Hands {
             to,
+            people,
+            leader,
+            timeout,
             most,
-            led: word == "speakers",
+            led,
             line,
             floor: Default::default(),
         })

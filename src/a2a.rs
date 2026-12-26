@@ -791,7 +791,12 @@ pub fn answered(asks: &[Value], message: &Value) -> Result<Value, Fault> {
         return Ok(json!({"ask": ask["ask"], "answer": "provide", "value": value, "n": ask["n"]}));
     }
     // A yes is one of the words offered, alone: nothing is read into a text.
-    let word = text.trim_end_matches(['.', '!']).to_ascii_lowercase();
+    // Where what is said goes with it, that stands after a colon.
+    let (word, words) = match text.split_once(':') {
+        Some((word, words)) if crate::mcp::with_words(ask) => (word.trim(), json!(words.trim())),
+        _ => (text, Value::Null),
+    };
+    let word = word.trim_end_matches(['.', '!']).to_ascii_lowercase();
     let offered = ask["choices"]
         .as_array()
         .into_iter()
@@ -799,7 +804,7 @@ pub fn answered(asks: &[Value], message: &Value) -> Result<Value, Fault> {
         .filter_map(|c| c.as_str())
         .find(|c| c.eq_ignore_ascii_case(&word));
     match offered {
-        Some(c) => Ok(json!({"ask": ask["ask"], "answer": c, "value": Value::Null, "n": ask["n"]})),
+        Some(c) => Ok(json!({"ask": ask["ask"], "answer": c, "value": words, "n": ask["n"]})),
         None => Err(Fault::params(format!(
             "this is answered with one of {}, alone",
             listed(&ask["choices"])
@@ -832,8 +837,12 @@ pub(crate) fn question(ask: &Value) -> Value {
             _ => String::new(),
         }
     } else {
+        let words = match crate::mcp::with_words(ask) {
+            true => ", and after a colon what you have to say",
+            false => "",
+        };
         format!(
-            " (answer {})",
+            " (answer {}{words})",
             listed(&ask["choices"]).replace(", ", " or ")
         )
     };
@@ -1155,6 +1164,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!((&got["value"], &got["n"]), (&json!(12), &json!(1)));
+        let talk = [
+            json!({"ask": "1.1#floor1", "n": 0, "message": "Who speaks next?", "choices": ["ecology", "finish"], "context": {"says": true}}),
+        ];
+        let say = |t: &str| {
+            let got = answered(&talk, &json!({"parts": [{"text": t}]})).unwrap();
+            (got["answer"].clone(), got["value"].clone())
+        };
+        assert_eq!(
+            say("Ecology: what of it: safe?"),
+            (json!("ecology"), json!("what of it: safe?"))
+        );
+        assert_eq!(say("finish"), (json!("finish"), Value::Null));
         let got = answered(&asks, &json!({"parts": [{"text": "12"}]})).unwrap();
         assert_eq!(got["value"], json!(12));
         assert_eq!(got["n"], 1);

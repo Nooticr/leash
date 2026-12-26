@@ -85,8 +85,11 @@ fn claimed(ty: &Type, f: &File) -> bool {
 fn asks_in(steps: &[Step]) -> Vec<String> {
     let mut out = vec![];
     for s in steps {
-        if let Step::Ask(a) = s {
-            out.push(a.out_name.clone());
+        match s {
+            Step::Ask(a) => out.push(a.out_name.clone()),
+            // A person who has the floor in it, or gives it, is asked.
+            Step::Task(t) if t.people().is_some() => out.push(t.name.clone()),
+            _ => {}
         }
         out.extend(s.blocks().into_iter().flat_map(asks_in));
     }
@@ -4714,12 +4717,22 @@ impl<'a> Checker<'a> {
                 let m = of(format!("task `{n}` never goes to another agent: one that may says to whom (`handoffs: [{to}]`)"));
                 return self.err(t.line, m);
             }
+            if let Some(role) = may.iter().find_map(|(_, h)| Some(&h.leader.as_ref()?.0)) {
+                let m = of(format!("task `{n}` hands nothing over: a `{role}` says who speaks next, `answer {n} with {to} \"...\" as {role}`"));
+                return self.err(t.line, m);
+            }
             let known: Vec<&AgentRef> = (may.iter())
                 .flat_map(|(t, h)| t.by.iter().chain(&h.to))
                 .collect();
+            let people: Vec<&str> = (may.iter())
+                .flat_map(|(_, h)| h.people.iter().map(|(role, _)| role.as_str()))
+                .collect();
             let sure = !known.iter().any(|r| r.handed) && may.iter().all(|(t, _)| t.by.is_some());
-            if self.f.agent(to).is_none() || sure && !known.iter().any(|r| r.name == *to) {
-                let names = known.iter().map(|r| r.name.as_str());
+            let a_person = people.contains(&to.as_str());
+            if !a_person
+                && (self.f.agent(to).is_none() || sure && !known.iter().any(|r| r.name == *to))
+            {
+                let names = known.iter().map(|r| r.name.as_str()).chain(people);
                 let hint = near(to, names.clone());
                 let list: Vec<String> = names.map(|n| format!("`{n}`")).collect();
                 let m = of(format!(
@@ -6888,12 +6901,20 @@ impl<'a> Checker<'a> {
                 Step::Call(c) if once(&c.tool) => {
                     Some((c.line, format!("`{}` is done `once`", c.tool)))
                 }
-                Step::Task(t) => t.tools.iter().find(|n| once(n)).map(|n| {
-                    (
-                        t.line,
-                        format!("`{}` may call `{n}`, that is done `once`", t.name),
-                    )
-                }),
+                Step::Task(t) => t
+                    .tools
+                    .iter()
+                    .find(|n| once(n))
+                    .map(|n| {
+                        (
+                            t.line,
+                            format!("`{}` may call `{n}`, that is done `once`", t.name),
+                        )
+                    })
+                    .or_else(|| {
+                        let asks = t.people().is_some();
+                        asks.then(|| (t.line, format!("a person takes part in `{}`", t.name)))
+                    }),
                 Step::Ask(a) => Some((a.line, "a person is asked here".to_string())),
                 Step::WaitSignal(w) => Some((w.line, format!("`{}` is waited for here", w.signal))),
                 Step::Run(r) if seen.insert(&r.target) => self
@@ -8206,6 +8227,9 @@ impl<'a> Checker<'a> {
             for s in steps {
                 match s {
                     Step::Ask(_) => out.push((s, "`ask` waits for a person")),
+                    Step::Task(t) if t.people().is_some() => {
+                        out.push((s, "a talk that a person takes part in waits for them"))
+                    }
                     Step::WaitSignal(_) => out.push((s, "`wait for signal` waits for somebody")),
                     Step::WaitHeld(_) => {
                         out.push((s, "`wait until ... timeout` waits for something to happen"))
@@ -10057,6 +10081,14 @@ impl<'a> Checker<'a> {
         }
         for r in t.hands.iter().flat_map(|h| &h.to) {
             self.agent_use(r, scopes, inh);
+        }
+        if let Some(h) = &t.hands {
+            for (role, _) in h.asked() {
+                self.role(role, h.line);
+            }
+            for e in h.named().filter_map(|(_, p)| p.who.as_ref()) {
+                self.names(e, scopes, &mut vec![], h.line);
+            }
         }
         for m in crate::desks::wrong(self.f, t) {
             self.err(t.line, format!("task `{}`: {m}", t.name));

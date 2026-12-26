@@ -74,7 +74,19 @@ fn roles_written(file: &File) -> Vec<String> {
             named(role, people, a.line);
         }
     }
+    for (role, people, line) in in_talks(file) {
+        named(role, people, line);
+    }
     errs
+}
+
+/// The people who take part in the talks of the program's agents: as which
+/// role, who of it, and where.
+fn in_talks(file: &File) -> Vec<(&str, &[AskedOf], usize)> {
+    let all = crate::memory::tasks(file).into_iter();
+    all.filter_map(|t| Some((t.hands.as_ref()?, t.line)))
+        .flat_map(|(h, line)| h.asked().map(move |(role, people)| (role, people, line)))
+        .collect()
 }
 
 type Named = Vec<(String, Vec<String>)>;
@@ -452,6 +464,11 @@ pub fn of_the_case(file: &mut File) {
                     let open = a.asked().filter(|(_, people)| people.is_empty());
                     out.extend(open.map(|(role, _)| role.to_string()));
                 }
+                Step::Task(t) => {
+                    let asked = t.hands.iter().flat_map(|h| h.asked());
+                    let open = asked.filter(|(_, people)| people.is_empty());
+                    out.extend(open.map(|(role, _)| role.to_string()));
+                }
                 Step::Run(r) if !r.background => {
                     let of = known.get(&r.target).into_iter().flatten();
                     let said = |role: &str| r.whom.iter().any(|(r, _)| r == role);
@@ -544,6 +561,14 @@ fn written(file: &File) -> Vec<String> {
     for a in crate::memory::asks(file) {
         for (role, people) in a.groups() {
             named(role, people, a.line);
+        }
+    }
+    for (role, people, line) in in_talks(file) {
+        named(role, people, line);
+    }
+    for (role, _, line) in in_talks(file) {
+        if let Err(m) = somebody(file, &[role], &Value::Null) {
+            errs.push(format!("line {line}: `{role}` takes part in a talk: {m}"));
         }
     }
     for a in crate::memory::asks(file) {

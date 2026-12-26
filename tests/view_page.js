@@ -83,6 +83,17 @@ workflow storm(cents: List<Int>) -> Int {
   return given.len
 }
 
+workflow panel() -> Text {
+  access { run: [owner, clerk]  watch: [owner]  decide: [owner, finance] }
+  task settle -> letter: Text {
+    by: writer
+    goal: "Which side of the bank?"
+    speakers: [writer, finance] up to 6 led by owner
+    ensure letter.contains("Dear") else "it begins as a letter does"
+  }
+  return letter
+}
+
 workflow helped() -> Text {
   access { run: [owner, clerk]  watch: [owner]  decide: [owner] }
   task write -> letter: Text {
@@ -103,6 +114,7 @@ const standIn = http.createServer((q, r) => {
     const say = (status, v) => { r.writeHead(status, { "content-type": "application/json" }); r.end(JSON.stringify(v)); };
     if (q.url.startsWith("/shop/tell")) { told.push(JSON.parse(body)); return say(200, "told"); }
     if (q.method === "GET") return q.url.endsWith("/none") ? say(404, { error: "no such order" }) : say(200, "one lamp, sent on Monday");
+    if (body.includes("gives you the floor")) return say(200, { choices: [{ message: { role: "assistant", content: "They grow on the west." }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 20 } });
     const letter = body.includes("never right") && !body.includes("Begin it with Dear.") ? "No." : LETTER;
     say(200, { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "submit", arguments: JSON.stringify({ letter }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 100, completion_tokens: 20 } });
   });
@@ -244,6 +256,33 @@ async function main() {
     await page.getByRole("button", { name: "Send" }).click();
     await page.getByRole("heading", { name: "Result" }).waitFor();
     assert.equal(await page.locator(".result").innerText(), "ask again in 3");
+
+    // Who leads a talk picks whoever speaks next, with words of their own; one
+    // who has the floor writes theirs, or lets it pass.
+    await run("panel", {});
+    await page.getByRole("link", { name: "All runs" }).click();
+    await page.getByRole("button", { name: "Waiting" }).click();
+    await page.getByRole("link", { name: "panel" }).click();
+    const words = page.getByRole("textbox", { name: "What you say to them" });
+    await words.fill("What of the reeds?");
+    await shot(page, "leads");
+    await page.getByRole("button", { name: "Writer", exact: true }).click();
+    await page.getByText("(writer) They grow on the west.").first().waitFor();
+    await page.getByRole("button", { name: "Finance", exact: true }).click();
+    await page.getByRole("button", { name: "Act as finance" }).click();
+    await page.getByText("(writer) They grow on the west.").first().waitFor();
+    await page.getByRole("textbox", { name: "owner gives you the floor" }).fill("The east costs less.");
+    await shot(page, "has-the-floor");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Act as owner" }).click();
+    await page.getByText("(Maya Ortiz, finance) The east costs less.").first().waitFor();
+    await page.getByRole("button", { name: "Finish", exact: true }).click();
+    await page.getByRole("heading", { name: "Result" }).waitFor();
+    assert.equal(await page.locator(".result").innerText(), LETTER);
+    await step(page, "settle").locator("summary").first().click();
+    await step(page, "settle").getByText("What of the reeds?").first().waitFor();
+    assert.equal(await step(page, "settle").getByText("none", { exact: true }).count(), 0);
+    await shot(page, "talked");
 
     // A run is begun from the page, what it is given held to its type.
     await page.getByRole("link", { name: "All runs" }).click();

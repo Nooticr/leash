@@ -576,6 +576,7 @@ impl View {
                 st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
             "task.attempt_interrupted" => {}
+            "task.handed" if d["person"] == true => {}
             "task.handed" => self.steps.entry(addr).or_default().handed += 1,
             "task.attempt_resumed" => {
                 let st = self.steps.entry(addr).or_default();

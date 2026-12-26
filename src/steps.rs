@@ -240,7 +240,8 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
     step.runs.insert(run.to_string());
     step.executions += 1;
     // A task that goes from hand to hand is not tried again by it.
-    let handed = ex.events.iter().filter(|e| e["kind"] == "task.handed");
+    let of_agent = |e: &Value| e["kind"] == "task.handed" && !crate::desks::by_person(e);
+    let handed = ex.events.iter().filter(|e| of_agent(e));
     let attempts = (started.len() - handed.count().min(started.len() - 1)) as u64;
     step.attempts.push(attempts);
     let first = started[0]["data"]["agent"]

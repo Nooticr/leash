@@ -819,8 +819,16 @@ fn evaluate(session: &Session, text: &str) -> Result<Value, String> {
             .map(|c| c.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let value_of = |v: &str| serde_json::from_str(v).unwrap_or_else(|_| json!(v));
+        // `answer ecology What of the reeds?`, where words go with a choice.
+        let with_words = || {
+            let (word, words) = rest.split_once(' ')?;
+            let may = d["context"]["says"] == true && choices.contains(&word);
+            may.then(|| (word.to_string(), Some(json!(words.trim()))))
+        };
         let (choice, value) = if choices.contains(&rest) {
             (rest.to_string(), None)
+        } else if let Some(said) = with_words() {
+            said
         } else if let Some(v) = rest.strip_prefix("provide ") {
             ("provide".to_string(), Some(value_of(v.trim())))
         } else if choices.contains(&"provide") {

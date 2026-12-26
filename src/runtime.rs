@@ -8763,6 +8763,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Err(why) => return self.task_failed(&a, &p, &why),
                 },
             };
+            // A person has the floor, or gives it: no agent is asked.
+            if let Some((d, who)) = desk.as_ref().and_then(|d| Some((d, d.person?))) {
+                self.a_person_speaks(whole, (d, who), &first.agent.name, (&a, &p))?;
+                continue;
+            }
             let agent: &AgentDecl = &up.agent;
             let t: &'a Task = match &desk {
                 Some(d) if d.speaks => {
@@ -10884,9 +10889,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Those that stand in what was said before it had the task: read
         // there, at their place, they are not new.
         let stands = match &desk {
-            Some(d) => {
-                (self.journal).with(|j| crate::desks::stands(j.at(a), &agent.name, d.hands.led))
-            }
+            Some(d) => (self.journal).with(|j| crate::desks::stands(j.at(a), &agent.name, d.hands)),
             None => vec![],
         };
         // The turn before which it was asked for its result, in words that
@@ -16882,6 +16885,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.ask(a, a, p, n, &of, label, choices, context, after)
     }
 
+    /// Who may do what with the question of this name: its own workflow says
+    /// so, or the one that plays that one.
+    fn rights_on(&self, question: &str, context: &mut Value) {
+        let all = self.accesses.iter().rev();
+        let who = |right: &str| all.clone().find_map(|a| a.of_question(right, question));
+        if let Some(who) = who("pass") {
+            context["pass"] = json!(who);
+        }
+        for right in ["answer", "release", "suspend", "offered", "taken"] {
+            if let Some(who) = who(right) {
+                context["rights"][right] = json!(who);
+            }
+        }
+    }
+
     /// What goes with a question: what it shows, whom it is for, what time
     /// does to it, and what an answer may be.
     fn question(&mut self, s: &'a AskStep, a: &str, p: &str) -> R<Value> {
@@ -16897,18 +16915,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if s.at_once {
             context["at_once"] = json!(true);
         }
-        // Its own workflow says who may do what with it, or the one that
-        // plays that one.
-        let all = self.accesses.iter().rev();
-        let who = |right: &str| all.clone().find_map(|a| a.of_question(right, &s.out_name));
-        if let Some(who) = who("pass") {
-            context["pass"] = json!(who);
-        }
-        for right in ["answer", "release", "suspend", "offered", "taken"] {
-            if let Some(who) = who(right) {
-                context["rights"][right] = json!(who);
-            }
-        }
+        self.rights_on(&s.out_name, &mut context);
         if let Some((to, after)) = &s.backup {
             context["backup"] = json!({"to": to, "after": after});
         }

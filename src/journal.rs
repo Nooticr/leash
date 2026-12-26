@@ -943,6 +943,7 @@ impl Journal {
                 self.done.insert(addr, d["output"].clone());
             }
             "task.started" => *self.started.entry(addr).or_default() += 1,
+            "task.handed" if d["person"] == true => {}
             "task.handed" => {
                 *self.handed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr).or_default() += d["cost"].as_i64().unwrap_or(0);
@@ -1914,7 +1915,8 @@ impl Journal {
     /// the workflow, or the item, that failed of it.
     fn ran_out(&self, ask: &Value) -> bool {
         let at = ask["addr"].as_str().unwrap_or("");
-        let out = self.recorded(at, "ask.timeout", key_of(&[at]));
+        let id = ask["data"]["id"].as_str().unwrap_or(at);
+        let out = self.recorded(at, "ask.timeout", key_of(&[id]));
         out.is_some_and(|e| e["data"]["over"] == true)
     }
 
@@ -2692,6 +2694,7 @@ pub fn fmt_event(ev: &Value) -> String {
             d["failures"],
             s(&d["reason"])
         ),
+        "task.handed" if d["person"] == true => short(&json!(crate::desks::line(d)), 100),
         "task.handed" if d["back"] == true => {
             format!("{}: {}", s(&d["from"]), short(&d["why"], 80))
         }

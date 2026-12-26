@@ -787,3 +787,371 @@ fn the_steps_count_no_handover_as_a_try() {
     let none = step["spend"].as_array().unwrap();
     assert!(none.iter().all(|s| s["role"] == "producer"), "{step}");
 }
+
+const TALK: &str = r#"
+use roles { owner, employee, moderator }
+type Case { lead: Text }
+agent chair { provider: PROVIDER  model: "m" }
+agent ecology { provider: PROVIDER  model: "m"  can: ["rivers"] }
+workflow debate(q: Text, case: Case) -> Text {
+  task talk -> verdict: Text {
+    by: chair
+    goal: "Settle this: {q}"
+    speakers: [ecology, employee(case.lead)] up to 5 timeout 1d
+    ensure verdict.words > 2 else "say it in a sentence"
+  }
+  say work(talk).log
+  say "after {work(talk).attempts}"
+  return verdict
+}
+workflow led(q: Text) -> Text {
+  task panel -> verdict: Text {
+    by: chair
+    goal: "Settle this: {q}"
+    speakers: [chair, ecology, employee] up to 3 led by moderator timeout 2h
+    ensure verdict.words > 2 else "say it in a sentence"
+  }
+  say work(panel).log
+  return verdict
+}
+"#;
+
+fn talk(rest: &str) -> String {
+    format!("{TALK}{rest}").replace("PROVIDER", "anthropic")
+}
+
+#[test]
+fn a_person_has_the_floor() {
+    all_pass(&talk(
+        r#"
+test "says their words" {
+  task talk hands over to ecology "is the bank safe?" then says "Yes, but for the reeds." then hands over to employee "easier to mow?" then returns "East it is."
+  answer talk with provide "The east side." as employee who ana
+  run debate(q: "side?", case: { lead: "ana" }) as owner
+  expect result == "East it is."
+  expect said "(chair, to employee) easier to mow?"
+  expect said "(ana, employee) The east side."
+  expect said "after 1"
+}
+test "lets it pass" {
+  task talk hands over to employee "easier to mow?" then returns "East it is."
+  answer talk with reject "not my field" as employee who ana
+  run debate(q: "side?", case: { lead: "ana" }) as owner
+  expect said "(ana, employee passes) not my field"
+  expect result == "East it is."
+}
+test "never answers, twice" {
+  task talk hands over to employee "easier to mow?" then hands over to employee "still there?" then returns "East it is."
+  later 1d
+  later 1d
+  run debate(q: "side?", case: { lead: "ana" }) as owner
+  expect said "(employee) (no answer within 1d)"
+  expect result == "East it is."
+}
+test "is one of those named" {
+  task talk hands over to employee "easier to mow?" then returns "East it is."
+  answer talk with provide "The west side." as employee who bo refused "ana"
+  answer talk with provide "The east side." as employee who ana
+  run debate(q: "side?", case: { lead: "ana" }) as owner
+  expect said "(ana, employee) The east side."
+}
+"#,
+    ));
+}
+
+#[test]
+fn a_person_leads() {
+    all_pass(&talk(
+        r#"
+test "to the end" {
+  answer panel with ecology "What of the reeds?" as moderator
+  task panel says "They grow on the west." then returns "East side it is."
+  answer panel with employee as moderator
+  answer panel with provide "East, for the mower." as employee
+  answer panel with finish "East it is." as moderator
+  run led(q: "side?") as owner
+  expect result == "East side it is."
+  expect said "(moderator, to ecology) What of the reeds?"
+  expect said "(ecology) They grow on the west."
+  expect said "(employee) East, for the mower."
+  expect said "(moderator ends the talk) East it is."
+}
+test "the one who hands in speaks too" {
+  answer panel with chair "What do you say?" as moderator
+  answer panel with finish as moderator
+  task panel says "I say east." then returns "East side it is."
+  run led(q: "side?") as owner
+  expect said "(moderator, to chair) What do you say?\n(chair) I say east.\n(moderator ends the talk)"
+  expect result == "East side it is."
+}
+test "gone away" {
+  task panel returns "East side it is."
+  later 2h
+  run led(q: "side?") as owner
+  expect said "(moderator) (has not said within 2h who goes on: the talk ends here)"
+  expect result == "East side it is."
+}
+test "as often as it says, and what is refused is tried again" {
+  answer panel with employee "a" as moderator
+  answer panel with provide "one" as employee
+  answer panel with employee "b" as moderator
+  answer panel with provide "two" as employee
+  answer panel with employee "c" as moderator
+  answer panel with provide "three" as employee
+  task panel returns "no." then returns "East side it is."
+  run led(q: "side?") as owner
+  expect result == "East side it is."
+}
+"#,
+    ));
+}
+
+#[test]
+fn what_a_talk_with_people_is_refused_for() {
+    let with = |a: &str, b: &str| talk("").replace(a, b);
+    let led = "speakers: [chair, ecology, employee] up to 3 led by moderator timeout 2h";
+    refused(
+        &with(led, "handoffs: [ecology, employee]"),
+        "`handoffs` goes from agent to agent, and this is a role",
+    );
+    refused(
+        &with(led, "speakers: [ecology] led by ecology"),
+        "An agent leads as the one that does the task: `by: editor`",
+    );
+    refused(
+        &with(
+            led,
+            "speakers: [ecology, moderator] up to 3 led by moderator",
+        ),
+        "`moderator` leads the talk, and is not one of its `speakers`",
+    );
+    refused(
+        &with(led, "speakers: [ecology, employee, employee(\"ana\")]"),
+        "`speakers` names `employee` twice",
+    );
+    refused(
+        &with(led, "speakers: [ecology] timeout 1d"),
+        "is how long a person is waited for, and nobody but agents takes part",
+    );
+    refused(
+        &with(led, "speakers: [ecology, employee] timeout 1d then abort"),
+        "nothing is said after the `timeout` of a talk",
+    );
+    refused(
+        &with(led, "speakers: [ecology, employee(q.len)]"),
+        "who is asked is a name, or a list of names",
+    );
+    refused(
+        &with(led, "speakers: [ecology, employee(whoever)]"),
+        "whoever",
+    );
+    refused(
+        &talk("test \"x\" { task panel hands over to ecology \"x\" then returns \"a b c\" run led(q: \"s\") as owner expect done }"),
+        "a `moderator` says who speaks next, `answer panel with ecology \"...\" as moderator`",
+    );
+    refused(
+        &talk("").replace(
+            "workflow led(q: Text) -> Text {",
+            "workflow led(q: Text) -> Text {\n  access { run: [owner]  answer panle: [owner] }",
+        ),
+        "it asks nothing under the name `panle` (did you mean `panel`?)",
+    );
+    refused(
+        &talk("").replace(
+            "  say work(talk).log\n",
+            "  call undoes()\n  undo { task sorry -> s: Text { by: chair goal: \"x\" speakers: [employee] ensure s.words > 1 } }\n",
+        ).replace("workflow debate", "tools t { url: \"http://127.0.0.1:9/mcp\"  tool undoes() -> Text once \"Does.\" }\nworkflow debate"),
+        "a talk that a person takes part in waits for them",
+    );
+    let finish = talk("").replace("ecology", "finish");
+    refused(&finish, "`finish` cannot be picked by `moderator`");
+    let outside = talk("").replace(
+        "type Case { lead: Text }",
+        "type Case { lead: Text untrusted }",
+    );
+    refused(&outside, "who is asked is named by untrusted text");
+}
+
+/// The question open in the run of a folder: its id, and all of it.
+fn still_open(d: &Path) -> Option<Value> {
+    let j = d.join("r.jsonl");
+    let all = leash::pending(j.to_str().unwrap()).unwrap();
+    all.first().map(|q| q["data"].clone())
+}
+
+#[test]
+fn a_person_reads_the_talk_and_is_read_by_the_agents() {
+    let s = service(json!([
+        {"calls": [["hand_over", {"to": "ecology", "why": "Is it safe?"}]]},
+        {"text": "Yes, but for the reeds."},
+        {"calls": [["hand_over", {"to": "employee", "why": "Easier to mow?"}]]},
+        {"calls": [["submit", {"verdict": "East side it is."}]]},
+    ]));
+    let d = folder("floor", &at(TALK, &s, "anthropic"));
+    let args = [
+        "run",
+        ".",
+        "debate",
+        "q=side",
+        "case={\"lead\": \"ana\"}",
+        "--as",
+        "owner",
+        "--journal",
+        "r.jsonl",
+    ];
+    leash(&d, &args);
+    let q = still_open(&d).unwrap();
+    assert_eq!(q["roles"], json!(["employee"]));
+    assert_eq!(q["message"], "chair gives you the floor: Easier to mow?");
+    assert_eq!(q["context"]["people"]["only"], json!(["ana"]));
+    let read_first = json!({"task": "Settle this: side", "said": [
+        "(chair, to ecology) Is it safe?", "(ecology) Yes, but for the reeds.", "(chair, to employee) Easier to mow?"]});
+    assert_eq!(q["context"]["show"], read_first);
+    // Played again without an answer, it waits, and asks no model.
+    leash(&d, &args);
+    assert_eq!(s.asked.lock().unwrap().len(), 3);
+    let id = q["id"].as_str().unwrap();
+    let say = |who: &str| {
+        let words = "The east side.";
+        let as_ = ["answer", "r.jsonl", id, "provide", "--value", words, "--as"];
+        leash(&d, &[&as_[..], &["employee", "--who", who]].concat())
+    };
+    assert!(!say("bo").status.success());
+    let out = say("ana");
+    let why = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{why}");
+    let out = leash(&d, &args);
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(said.contains("(ana, employee) The east side."), "{said}");
+    assert!(said.contains("after 1"), "{said}");
+    let asked = s.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 4);
+    let last = read(&asked[3]);
+    let theirs = last.last().unwrap();
+    assert_eq!(theirs.0, "user");
+    assert!(
+        theirs.1.contains("(ana, employee) The east side."),
+        "{last:?}"
+    );
+    // It is told who may have the floor, and which of them is a person.
+    let tool = asked[2]["tools"].as_array().unwrap();
+    let tool = tool.iter().find(|t| t["name"] == "hand_over").unwrap();
+    let says = tool["description"].as_str().unwrap();
+    assert!(says.contains("- employee: a person"), "{says}");
+
+    // Cut after each line of the record, and taken up again: what they said
+    // is asked of them once, and no model is asked again.
+    let all = std::fs::read_to_string(d.join("r.jsonl")).unwrap();
+    let lines: Vec<&str> = all.lines().collect();
+    let kind = |l: &str| serde_json::from_str::<Value>(l).unwrap()["kind"].clone();
+    let had = s.answers.lock().unwrap().as_array().unwrap().clone();
+    let answered = lines.iter().position(|l| kind(l) == "ask.answered");
+    for cut in answered.unwrap() + 1..lines.len() {
+        let turns = lines[..cut]
+            .iter()
+            .filter(|l| kind(l) == "agent.turn")
+            .count();
+        s.begin(json!(had[turns.min(3)..]));
+        std::fs::write(d.join("r.jsonl"), lines[..cut].join("\n") + "\n").unwrap();
+        let out = leash(&d, &args);
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "cut at {cut}: {said}");
+        let whole = std::fs::read_to_string(d.join("r.jsonl")).unwrap();
+        let theirs = whole.matches("\"person\":true").count();
+        assert_eq!(theirs, 1, "cut at {cut}: {whole}");
+    }
+
+    // The record is a test of the program.
+    let out = leash(
+        &d,
+        &["test", ".", "--from", "r.jsonl", "--name", "as it went"],
+    );
+    let made = String::from_utf8_lossy(&out.stdout).to_string();
+    let why = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{made}{why}");
+    let written = std::fs::read_to_string(d.join("main.leash")).unwrap() + &made;
+    assert!(
+        written.contains("answer talk with provide \"The east side.\" as employee who ana"),
+        "{written}{why}"
+    );
+}
+
+#[test]
+fn a_person_leads_from_one_process_to_the_next() {
+    let s = service(json!([
+        {"text": "They grow on the west."},
+        {"calls": [["submit", {"verdict": "East side it is."}]]},
+    ]));
+    let d = folder("leads", &at(TALK, &s, "anthropic"));
+    let args = [
+        "run",
+        ".",
+        "led",
+        "q=side",
+        "--as",
+        "owner",
+        "--journal",
+        "r.jsonl",
+    ];
+    leash(&d, &args);
+    let q = still_open(&d).unwrap();
+    assert_eq!(q["roles"], json!(["moderator"]));
+    assert_eq!(
+        q["choices"],
+        json!(["chair", "ecology", "employee", "finish"])
+    );
+    assert_eq!(s.asked.lock().unwrap().len(), 0);
+    let answer = |what: &[&str]| {
+        let id = still_open(&d).unwrap()["id"].as_str().unwrap().to_string();
+        let out = leash(&d, &[&["answer", "r.jsonl", &id], what].concat());
+        let why = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{why}");
+        leash(&d, &args)
+    };
+    answer(&[
+        "ecology",
+        "--value",
+        "What of the reeds?",
+        "--as",
+        "moderator",
+    ]);
+    // Read by the one who has the floor, which has nothing to hand in with.
+    let asked = s.asked.lock().unwrap().clone();
+    let last = read(&asked[0]).last().unwrap().1.clone();
+    assert!(
+        last.contains("(moderator, to ecology) What of the reeds?"),
+        "{last}"
+    );
+    assert!(
+        last.contains("You are ecology, and moderator gives you the floor."),
+        "{last}"
+    );
+    assert!(!tools(&asked[0]).contains(&"submit".to_string()));
+    answer(&["employee", "--as", "moderator"]);
+    answer(&[
+        "provide",
+        "--value",
+        "East, for the mower.",
+        "--as",
+        "employee",
+    ]);
+    let out = answer(&["finish", "--value", "East, then.", "--as", "moderator"]);
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        said.contains("(moderator ends the talk) East, then."),
+        "{said}"
+    );
+    let asked = s.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    let last = read(&asked[1]).last().unwrap().1.clone();
+    for line in [
+        "(ecology) They grow on the west.",
+        "(moderator, to employee)\n",
+        "(employee) East, for the mower.",
+        "(moderator ends the talk) East, then.",
+        "You are chair, and the talk above is over.",
+    ] {
+        assert!(last.contains(line), "{last}\n--- does not say\n{line}");
+    }
+    assert!(!tools(&asked[1]).contains(&"hand_over".to_string()));
+}

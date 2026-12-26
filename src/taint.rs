@@ -2917,6 +2917,9 @@ impl<'f> Taint<'f> {
             let v = self.ev(a, &mut vec![]);
             read.join(&self.whole(&v));
         }
+        for (role, p) in t.hands.iter().flat_map(|h| h.named()) {
+            self.asked_of(role, p, t.line);
+        }
         // A program given a value by the task prints what it made of it.
         for x in &t.fixed {
             let info = self.info(&x.tool);

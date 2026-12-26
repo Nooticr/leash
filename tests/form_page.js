@@ -69,6 +69,17 @@ workflow quick(name: Text) -> Text {
 }
 
 agent writer { provider: openai  model: "m"  url: "http://127.0.0.1:MODEL/v1" }
+workflow panel() -> Text {
+  expose "/panel" as client { key: HELLO_KEY  page: yes }
+  access { run: [owner, client]  decide: [owner, client, clerk] }
+  task settle -> verdict: Text {
+    by: writer
+    goal: "Which side of the bank?"
+    speakers: [writer, clerk] up to 6 led by client
+    ensure verdict.contains("east")
+  }
+  return verdict
+}
 type Plan { title: Text  steps: List<Text> }
 workflow tells(of: Text) -> Text {
   expose "/tells" as client { key: HELLO_KEY  page: yes  streams: [answer, plan] }
@@ -183,6 +194,15 @@ const model = http.createServer((req, res) => {
     const words = plan ? ['{"title": "Tides", "steps": ["Mo', 'on", "Sun"]}'] : /Say what you know/.test(body) ? [`The moon ${HOSTILE}`, "\npulls."] : ["I do", " not know"];
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (delta) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+    if (body.includes("gives you the floor")) {
+      send({ content: "Dry on the east." });
+      return res.end("data: [DONE]\n\n");
+    }
+    if (body.includes("the talk above is over")) {
+      // What the client said is read here, or it is not what they get.
+      send({ tool_calls: [{ index: 0, id: "1", type: "function", function: { name: "submit", arguments: JSON.stringify({ verdict: body.includes("(client, to writer) What of the feet?") && body.includes("That will do.") ? "The east side." : "Neither." }) } }] });
+      return res.end("data: [DONE]\n\n");
+    }
     for (const w of words) {
       send(plan ? { tool_calls: [{ index: 0, id: "1", type: "function", function: { ...(w === words[0] && { name: "submit" }), arguments: w } }] } : { content: w });
       await pieces.wait();
@@ -411,6 +431,22 @@ async function main() {
     await locked.getByText("Done", { exact: true }).waitFor();
     assert.equal(await writing.locator("*").count(), 0);
     await locked.locator(".result").getByText("pulls.").waitFor();
+
+    // Who leads a talk says who speaks next, with words for them.
+    await locked.goto(`${base}/panel`);
+    await locked.getByLabel("Key").fill(KEY);
+    await locked.getByRole("button", { name: "Go on" }).click();
+    await locked.getByRole("button", { name: "Start" }).click();
+    await locked.getByRole("heading", { name: "You lead this talk: who speaks first?" }).waitFor();
+    await locked.getByLabel("What you say to them").fill("What of the feet?");
+    await locked.getByRole("button", { name: "Writer", exact: true }).click();
+    await locked.getByRole("heading", { name: "Who speaks next? Or is the talk over?" }).waitFor();
+    await locked.locator(".ask").getByText("(writer) Dry on the east.").waitFor();
+    await locked.getByLabel("What you say to them").fill("That will do.");
+    await shot(locked, "leads");
+    await locked.getByRole("button", { name: "Finish", exact: true }).click();
+    await locked.getByText("Done", { exact: true }).waitFor();
+    assert.equal(await locked.locator(".result").innerText(), "The east side.");
 
     // A conversation: each message is a run, which is told whose it is.
     const chat = await open({ viewport: { width: 800, height: 700 } });

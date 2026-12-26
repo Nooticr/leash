@@ -99,8 +99,10 @@ they want is a refund ([Agents that work together](docs/src/ch08-05-together.md)
 - `handoffs: [billing, tech] up to 4` in a task: whoever has it may give it to one of these, who goes on in the same conversation, with its own system text and its own tools. Whoever has the task at the end hands in
   the result, held to every `ensure`. It counts as no failure and as no attempt; a run that stops in between goes on with whoever had it, and makes no call twice.
 - `speakers: [writer, critic] up to 6`: the task's agent leads a talk. It gives the floor to one of them, who reads all that was said and answers in words; only the leader hands in the result.
+- People take part in a talk: `speakers: [ecology, resident(case.for)] up to 10 led by mayor timeout 2d`. A role among the speakers is a person, who reads the talk and answers in words or lets it pass; `led by` a role lets a person
+  say who speaks next, and the task's agent hands in the result. Who does not answer in time is not waited for.
 - An agent may bring its own `tools: [refund]` and `knows: [tariffs top 3]` to every task it does. The rules on untrusted text and on private data see the tools of every agent a task may come to.
-- `work(reply).by` is who handed in, so the next message of a customer can go to whoever answered the last one. `work(reply).log` is the whole talk.
+- `work(reply).by` is who handed in, so the next message of a customer can go to whoever answered the last one. `work(reply).log` is the whole talk, with what `leash tell` said to it.
 - In a test, `task reply hands over to billing "why" then calls refund(...) then returns "..."`, and `then says "..."` for a speaker. `leash explain` shows what each of them is sent, and a recorded run becomes a test with them.
 
 **An agent whose service is down is left alone.** `rest: 10m after 5 failures` in an agent counts the failures of its service over all the runs. Then its tasks go to their `escalate to` at once, with no request made, until one

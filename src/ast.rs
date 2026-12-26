@@ -924,8 +924,12 @@ impl Step {
                 if let Some(by) = &mut t.by {
                     out.extend(by.args.iter_mut());
                 }
-                let to = t.hands.iter_mut().flat_map(|h| &mut h.to);
-                out.extend(to.flat_map(|r| &mut r.args));
+                if let Some(h) = &mut t.hands {
+                    out.extend(h.to.iter_mut().flat_map(|r| &mut r.args));
+                    let people = h.people.iter_mut().chain(&mut h.leader);
+                    let people = people.flat_map(|(_, p)| p);
+                    out.extend(people.filter_map(|p| p.who.as_mut()));
+                }
                 if let Some(parts) = &mut t.system {
                     parts_mut(parts, &mut out);
                 }
@@ -3858,6 +3862,15 @@ pub struct Sometimes {
 #[derive(Debug, Clone)]
 pub struct Hands {
     pub to: Vec<AgentRef>,
+    /// `speakers: [critic, manager(case.lead)]`: the roles among those who may
+    /// be given the floor, each with the people of it that are named.
+    pub people: Whom,
+    /// `led by manager`: a person says who speaks next, and when the talk is
+    /// over; then the task's agent does it.
+    pub leader: Option<(String, Vec<AskedOf>)>,
+    /// `timeout 1d`: how long a person who has the floor, or who gives it,
+    /// is waited for. The talk goes on without them.
+    pub timeout: Option<String>,
     /// How many times it changes hands at most.
     pub most: u32,
     /// Only the task's own agent says who goes on, and hands in: whoever it
@@ -3866,6 +3879,30 @@ pub struct Hands {
     pub line: usize,
     /// The task as whoever is given the floor has it, made when first asked.
     pub floor: std::sync::OnceLock<Box<Task>>,
+}
+
+impl Task {
+    /// People take part in it: it may wait for one of them.
+    pub fn people(&self) -> Option<&Hands> {
+        self.hands.as_ref().filter(|h| h.asked().next().is_some())
+    }
+}
+
+impl Hands {
+    /// The roles whose people take part, and who of each.
+    pub fn asked(&self) -> impl Iterator<Item = (&str, &[AskedOf])> {
+        let all = self.people.iter().chain(&self.leader);
+        all.map(|(role, people)| (role.as_str(), people.as_slice()))
+    }
+
+    /// Everyone of them that is named, and as which role.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &AskedOf)> {
+        named_in(&self.people).chain(
+            self.leader
+                .iter()
+                .flat_map(|(role, people)| people.iter().map(move |p| (role.as_str(), p))),
+        )
+    }
 }
 
 /// A tool of a task with some of its inputs given by the program.

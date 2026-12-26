@@ -659,6 +659,7 @@ pub fn worded(ask: &Value, again: Option<&str>) -> String {
         "declines",
         "optional",
         "not_taken",
+        "says",
     ];
     for (k, v) in context.as_object().into_iter().flatten() {
         if !hints.contains(&k.as_str()) && !v.is_null() {
@@ -679,6 +680,12 @@ fn written(v: &Value) -> String {
 
 pub fn provides(ask: &Value) -> bool {
     ask["choices"] == json!(["provide"])
+}
+
+/// Whether words may go with the choice: who leads a talk says whom they give
+/// the floor to, and what they want of them.
+pub fn with_words(ask: &Value) -> bool {
+    ask["context"]["says"] == true
 }
 
 /// What a form may hold: one text, number, yes or no, or one of a few.
@@ -703,7 +710,12 @@ fn form(ask: &Value) -> Value {
             json!({"type": "string", "title": "Answer", "enum": ask["choices"]}),
         )
     };
-    json!({"type": "object", "properties": {name: field}, "required": [name]})
+    let mut form = json!({"type": "object", "properties": {name: field}, "required": [name]});
+    if with_words(ask) {
+        form["properties"]["words"] =
+            json!({"type": "string", "title": "What you have to say to them"});
+    }
+    form
 }
 
 /// The answer a filled form gives, as the endpoint takes it; none when the
@@ -727,7 +739,10 @@ pub fn answered(ask: &Value, said: &Value) -> Option<Value> {
             };
             one(json!("provide"), value)
         }
-        Some("accept") => one(said["content"]["answer"].clone(), Value::Null),
+        Some("accept") => one(
+            said["content"]["answer"].clone(),
+            said["content"]["words"].clone(),
+        ),
         Some("decline") => {
             let no = ask["context"]["declines"] == true
                 || ask["choices"]
@@ -1000,5 +1015,17 @@ mod tests {
             json!({"ask": "1.2", "n": 1, "answer": "provide", "value": [1, 2]})
         );
         assert!(worded(&yes, None).contains("\"total\": 3"));
+        // Who leads a talk says whom they give the floor to, and why.
+        let talk = json!({"ask": "1.1#floor1", "n": 0, "choices": ["ecology", "finish"], "message": "Who speaks next?", "context": {"says": true}});
+        assert_eq!(form(&talk)["required"], json!(["answer"]));
+        assert_eq!(form(&talk)["properties"]["words"]["type"], "string");
+        assert_eq!(worded(&talk, None), "Who speaks next?");
+        let said =
+            json!({"action": "accept", "content": {"answer": "ecology", "words": "The reeds?"}});
+        let got = answered(&talk, &said).unwrap();
+        assert_eq!(
+            (&got["answer"], &got["value"]),
+            (&json!("ecology"), &json!("The reeds?"))
+        );
     }
 }

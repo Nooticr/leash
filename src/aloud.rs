@@ -530,7 +530,7 @@ impl<'a> Feed<'a> {
                 let cut = matches!(
                     kind,
                     "task.attempt_failed" | "task.attempt_interrupted" | "task.handed"
-                );
+                ) && !crate::desks::by_person(&ev);
                 let ends = cut || matches!(kind, "task.done" | "task.failed");
                 if ends_run || (ours && ends) {
                     let (now, later): (Vec<Bit>, Vec<Bit>) = bits.into_iter().partition(|b| {

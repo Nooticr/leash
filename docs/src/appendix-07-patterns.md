@@ -128,7 +128,7 @@ agents that talk.
 | Evaluator and optimizer | `repeat up to 4 until review.good`, with `previous(review)` told to the writer; or [`ensure judge by`](ch06-03-judges.md) |
 | Autonomous agent | a `task` with `tools`, under a [`policy`](ch09-02-approvals.md): what it may do, what waits for a person, how long it may go on |
 | Handoff, or swarm | [`handoffs: [billing, tech] up to 4`](ch08-05-together.md#handing-a-task-over-handoffs): whoever has the task gives it to another, who has tools and knowledge of its own |
-| Group chat, or debate | [`speakers: [writer, critic] up to 6`](ch08-05-together.md#agents-that-talk-speakers): one leads, gives the floor, and decides |
+| Group chat, or debate | [`speakers: [writer, critic] up to 6`](ch08-05-together.md#agents-that-talk-speakers): one leads, gives the floor, and decides. A role among them is a person, and [`led by moderator`](ch08-05-together.md#people-in-a-talk) lets one lead |
 | Circuit breaker | [`rest: 10m after 5 failures`](ch10-02-kinds.md#a-service-that-is-down-rest) in the agent, the `api` or the set of `tools`, over all the runs; [`isolated as lost trip 5`](appendix-01-reference.md#for) in a loop |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
 | Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |

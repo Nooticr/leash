@@ -485,6 +485,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
     // first.
     let mut open: Vec<(usize, Value)> = vec![];
     let mut log: Vec<String> = vec![];
+    let mut heard = std::collections::HashSet::new();
     let mut so_far = String::new();
     let mut attempt = 1;
     // How often it was tried, and what the last try fell on.
@@ -606,6 +607,20 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                     so_far = cut.to_string();
                 }
             }
+            // What a person told it while it worked: once, though each
+            // attempt reads it anew.
+            "task.told" => {
+                if heard.insert(d["n"].as_u64()) {
+                    let (who, role) = (words(&d["who"]), words(&d["by"]));
+                    let who = match who.is_empty() {
+                        true => role,
+                        false => format!("{who}, {role}"),
+                    };
+                    log.push(format!("({who}) {}", words(&d["text"]).trim()));
+                }
+            }
+            // What a person said on the floor, or as they gave it.
+            "task.handed" if crate::desks::by_person(e) => log.push(crate::desks::line(d)),
             "task.handed" => {
                 handed_on += 1;
                 passed_on = true;

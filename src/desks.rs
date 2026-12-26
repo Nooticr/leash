@@ -13,6 +13,11 @@
 //! gives the floor to one after the other; each says its words, and only the
 //! one who leads hands in. An agent that hands over ends its attempt; whoever
 //! takes over begins the next with what was said before it.
+//!
+//! A person may have the floor (`speakers: [critic, manager]`, a role of the
+//! program), or give it (`led by manager`): each time a question, whose answer
+//! is what they say. A talk that a person leads is over when they say so, and
+//! the task's own agent then does the task from what was said.
 
 use crate::ast::*;
 use crate::host::{EarlierCall, Msg, ToolSpec};
@@ -23,6 +28,11 @@ use std::collections::HashMap;
 pub const TOOL: &str = "hand_over";
 /// How many times a task changes hands when it does not say.
 pub const MOST: u32 = 8;
+/// What a person who leads answers when the talk is over.
+pub const FINISH: &str = "finish";
+/// Words of an answer that mean something else already: whoever goes by one
+/// cannot be picked by a person.
+const ANSWERS: [&str; 5] = ["provide", "approve", "reject", "retry", "abort"];
 
 /// The agents that may do a task, by name; none of it: any of the program.
 type May = Option<Vec<String>>;
@@ -243,7 +253,8 @@ pub fn wrong(f: &File, t: &Task) -> Vec<String> {
     let Some(h) = &t.hands else { return vec![] };
     let word = word(h);
     let mut out = vec![];
-    if h.to.is_empty() {
+    let leads = h.leader.as_ref().map(|(role, _)| role.as_str());
+    if h.to.is_empty() && h.people.is_empty() {
         out.push(match h.led {
             true => "`speakers: []` names nobody to give the floor to".to_string(),
             false => "`handoffs: []` names nobody to hand the task to".to_string(),
@@ -267,6 +278,7 @@ pub fn wrong(f: &File, t: &Task) -> Vec<String> {
             out.push(format!("`{word}` names `{said}` twice"));
         }
         if h.led
+            && leads.is_none()
             && t.by
                 .as_ref()
                 .is_some_and(|b| b.name == r.name && b.path == r.path)
@@ -282,8 +294,43 @@ pub fn wrong(f: &File, t: &Task) -> Vec<String> {
             out.push(format!("`{word}` names `{said}`, {why}"));
         }
     }
+    for (i, (role, _)) in h.people.iter().enumerate() {
+        if h.people[..i].iter().any(|(r, _)| r == role) {
+            out.push(format!(
+                "`{word}` names `{role}` twice: name its people once, `{role}(ana, bo)`"
+            ));
+        }
+        if leads == Some(role) {
+            out.push(format!(
+                "`{role}` leads the talk, and is not one of its `speakers`: who leads says what they have to say as they give the floor"
+            ));
+        }
+    }
+    if let Some(leader) = leads {
+        let all = h.to.iter().map(|r| r.name.as_str());
+        let all = all.chain(h.people.iter().map(|(r, _)| r.as_str()));
+        let taken =
+            |n: &&str| *n == FINISH || ANSWERS.contains(n) || crate::people::HANDS.contains(n);
+        for n in all.filter(taken) {
+            out.push(format!(
+                "`{n}` cannot be picked by `{leader}`, who leads: that word is an answer of its own. Give it another name"
+            ));
+        }
+        if h.to.iter().any(|r| r.name == leader) || t.by.as_ref().is_some_and(|b| b.name == leader)
+        {
+            out.push(format!(
+                "`{leader}` is the role that leads and an agent of the talk: nobody could tell one from the other"
+            ));
+        }
+    }
+    if let (Some(long), true) = (&h.timeout, h.asked().next().is_none()) {
+        out.push(format!(
+            "`{word}: [...] timeout {long}` is how long a person is waited for, and nobody but agents takes part: how long an agent has is `within: {long}`"
+        ));
+    }
     if let Some(a) = (t.by.as_ref().filter(|b| !b.handed)).and_then(|b| f.agent(&b.name)) {
-        if let Some(why) = cannot(a, false) {
+        // Where a person leads, it hands nothing over.
+        if let Some(why) = cannot(a, leads.is_some()) {
             out.push(format!(
                 "`{word}`: the task begins with `{}`, {why}",
                 a.name
@@ -291,6 +338,21 @@ pub fn wrong(f: &File, t: &Task) -> Vec<String> {
         }
     }
     out
+}
+
+/// A role and those of its people that are named: `clerk(case.lead)`.
+pub fn spelled(role: &str, people: &[crate::ast::AskedOf]) -> String {
+    let of: Vec<&str> = people.iter().map(|p| p.src.as_str()).collect();
+    match of.is_empty() {
+        true => role.to_string(),
+        false => format!("{role}({})", of.join(", ")),
+    }
+}
+
+/// Everyone the task may go to, as the program names them.
+pub fn all(h: &Hands) -> Vec<String> {
+    let people = h.people.iter().map(|(role, of)| spelled(role, of));
+    h.to.iter().map(|r| r.spelled()).chain(people).collect()
 }
 
 pub fn word(h: &Hands) -> &'static str {
@@ -327,7 +389,10 @@ pub fn cannot(a: &AgentDecl, speaks: bool) -> Option<String> {
 pub fn spec(f: &File, h: &Hands, to: &[String], left: u32) -> ToolSpec {
     let mut who = String::new();
     for n in to {
-        let can = f.agent(n).map(|a| a.can.join(", ")).unwrap_or_default();
+        let can = match f.agent(n) {
+            Some(a) => a.can.join(", "),
+            None => "a person, who reads the talk and may take their time".to_string(),
+        };
         who.push_str(&match can.is_empty() {
             true => format!("\n- {n}"),
             false => format!("\n- {n}: {can}"),
@@ -370,6 +435,10 @@ pub struct Leg {
     pub why: String,
     /// The floor was given back: `why` is what was said on it.
     pub back: bool,
+    /// A person who led has ended the talk: the task's agent does it now.
+    pub ends: bool,
+    /// The same, as the log of the task has it: `(editor, to critic) well?`.
+    pub line: String,
     pub said: Vec<Said>,
 }
 
@@ -381,12 +450,44 @@ pub struct Said {
     pub calls: Vec<EarlierCall>,
 }
 
+/// How a task went from one to the other, in a line: who, to whom, and the
+/// words. `d`: what `task.handed` says.
+pub fn line(d: &Value) -> String {
+    let of = |k: &str| d[k].as_str().unwrap_or("").trim();
+    let (from, to, why) = (of("from"), of("to"), of("why"));
+    let from = match of("who") {
+        "" => from.to_string(),
+        who => format!("{who}, {from}"),
+    };
+    let late = d["unanswered"].as_str();
+    let said = match (d["back"] == true, d["ends"] == true, late) {
+        (true, _, Some(long)) => format!("({from}) (no answer within {long})"),
+        (true, _, None) if d["passes"] == true => format!("({from} passes) {why}"),
+        (true, _, None) => format!("({from}) {why}"),
+        (_, true, Some(long)) => {
+            format!("({from}) (has not said within {long} who goes on: the talk ends here)")
+        }
+        (_, true, None) => format!("({from} ends the talk) {why}"),
+        _ => format!("({from}, to {to}) {why}"),
+    };
+    said.trim().to_string()
+}
+
+/// Whether it was a person who had the floor, or who gave it: no attempt of
+/// an agent's ended.
+pub fn by_person(e: &Value) -> bool {
+    e["kind"] == "task.handed" && e["data"]["person"] == true
+}
+
 /// The stretches of a task that ended in other hands, since it last went up
 /// to another agent (`escalate to` begins anew): from the events of its step.
-pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>) -> Vec<Leg> {
+/// `keeps`: a person led the talk, which is over before the task goes up; it
+/// is not held again.
+pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>, keeps: bool) -> Vec<Leg> {
     let mut out: Vec<Leg> = vec![];
     for e in events {
         match e["kind"].as_str().unwrap_or("") {
+            "task.escalated" if keeps => {}
             "task.escalated" => out.clear(),
             "task.handed" => {
                 let whole = crate::journal::as_it_was(e);
@@ -416,6 +517,8 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>) -> Vec<Leg> {
                     to: of(d, "to"),
                     why: of(d, "why").trim().to_string(),
                     back: d["back"] == true,
+                    ends: d["ends"] == true,
+                    line: line(d),
                     said: d["said"]
                         .as_array()
                         .into_iter()
@@ -433,11 +536,17 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>) -> Vec<Leg> {
 /// The words of people (by their place among the run's) that stand in what
 /// `me` reads of these stretches: those told to whoever had the task then,
 /// or in a talk that one leads, to `me` itself.
-pub fn stands<'e>(events: impl IntoIterator<Item = &'e Value>, me: &str, led: bool) -> Vec<u64> {
+pub fn stands<'e>(
+    events: impl IntoIterator<Item = &'e Value>,
+    me: &str,
+    h: &crate::ast::Hands,
+) -> Vec<u64> {
+    let led = h.led;
     let (mut all, mut now) = (vec![], vec![]);
     for e in events {
         let d = &e["data"];
         match e["kind"].as_str().unwrap_or("") {
+            "task.escalated" if h.leader.is_some() => {}
             "task.escalated" => all.clear(),
             "task.told" => now.extend(d["n"].as_u64().map(|n| (n, d["attempt"].clone()))),
             "task.handed" => {
@@ -473,14 +582,28 @@ fn say(out: &mut Vec<Msg>, theirs: bool, said: &str) {
     }
 }
 
+/// As what an agent has the task now. `last`: it can go to nobody from here.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum As {
+    /// It is given the floor, and says its words.
+    Speaker,
+    /// It leads the talk.
+    Leader { last: bool },
+    /// The talk that a person led is over: it does the task.
+    Closer,
+    /// The task was handed to it.
+    Next { last: bool },
+}
+
 /// Puts what was said before `me` has the task after its own message, and
-/// the words that put it in its hands. `last`: it can go to nobody from here.
+/// the words that put it in its hands.
 ///
 /// Handed over, the whole of it is read as one conversation, whoever spoke.
 /// In a talk that one leads, each reads what the others said on their floor,
 /// as said to it, and what it looked up itself.
-pub fn before(out: &mut Vec<Msg>, legs: &[Leg], led: bool, me: &str, last: bool) {
+pub fn before(out: &mut Vec<Msg>, legs: &[Leg], me: &str, now: As) {
     let Some(end) = legs.last() else { return };
+    let led = !matches!(now, As::Next { .. });
     for leg in legs {
         let own = leg.by == me;
         let as_said = |s: &str| match own {
@@ -507,13 +630,10 @@ pub fn before(out: &mut Vec<Msg>, legs: &[Leg], led: bool, me: &str, last: bool)
             }
         }
         match (leg.back, led) {
-            (true, _) => say(out, own, &as_said(&leg.why)),
+            (true, _) if own => say(out, true, &leg.why),
+            (true, _) => say(out, false, &leg.line),
             (false, true) if own => say(out, true, &format!("(to {}) {}", leg.to, leg.why)),
-            (false, true) => say(
-                out,
-                false,
-                &format!("({}, to {}) {}", leg.by, leg.to, leg.why),
-            ),
+            (false, true) => say(out, false, &leg.line),
             (false, false) => say(
                 out,
                 true,
@@ -521,18 +641,18 @@ pub fn before(out: &mut Vec<Msg>, legs: &[Leg], led: bool, me: &str, last: bool)
             ),
         }
     }
-    let mut now = match (led, end.back) {
-        (true, false) => format!("You are {me}, and {} gives you the floor. What stands above was said before. Answer in words, as {me}: what you write is what the others read.", end.by),
-        (true, true) => format!("You are {me}, and it is your turn again."),
-        (false, _) => format!("You are {me}, and this task is yours now: {} handed it to you. What stands above was said and done before. Go on from there: what is done is not done again.", end.by),
+    let mut now = match now {
+        As::Speaker => format!("You are {me}, and {} gives you the floor. What stands above was said before. Answer in words, as {me}: what you write is what the others read.", end.by),
+        As::Leader { last } => format!(
+            "You are {me}, and it is your turn again. {}",
+            match last {
+                false => "Give the floor to somebody, or finish the task.",
+                true => "Nobody has the floor after this: finish the task.",
+            }
+        ),
+        As::Closer => format!("You are {me}, and the talk above is over. Now do the task from what was said in it."),
+        As::Next { last } => format!("You are {me}, and this task is yours now: {} handed it to you. What stands above was said and done before. Go on from there: what is done is not done again.{}", end.by, if last { " It cannot be handed on: finish it." } else { "" }),
     };
-    match (led, end.back, last) {
-        (true, false, _) => {}
-        (true, true, false) => now.push_str(" Give the floor to somebody, or finish the task."),
-        (true, true, true) => now.push_str(" Nobody has the floor after this: finish the task."),
-        (false, _, true) => now.push_str(" It cannot be handed on: finish it."),
-        (false, _, false) => {}
-    }
     match out.last_mut() {
         Some(Msg::User(last)) => last.push_str(&format!("\n\n{now}")),
         // What the others said to it ends in what it is to do.

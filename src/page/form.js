@@ -679,7 +679,10 @@ function one(id, place, ends) {
     if (c.declines && !others.includes("reject")) others.push("reject");
     const why = others.includes("reject") && !c.declines ? el("input", { "aria-label": "If no, why", placeholder: "if no, why" }) : null;
     if (why) inside.push(el("p", null, why));
-    row.push(...others.map((x) => button(x === "reject" ? (c.optional ? "Rather not say" : c.declines ? "Decline, and stop here" : "No") : x === "approve" ? "Yes" : title(x), () => send(x, x === "reject" && why && why.value.trim() ? why.value.trim() : undefined), x === "approve")));
+    // Who leads a talk: what they say goes with whom they pick.
+    const say = c.says ? el("textarea", { "aria-label": "What you say to them", placeholder: "what you say to them (it may stay empty)" }) : null;
+    if (say) inside.push(el("p", null, say));
+    row.push(...others.map((x) => button(x === "reject" ? (c.optional ? "Rather not say" : c.declines ? "Decline, and stop here" : "No") : x === "approve" ? "Yes" : title(x), () => send(x, (x === "reject" ? why && why.value.trim() : say && say.value.trim()) || undefined), x === "approve")));
     return el("form", { class: "ask", onsubmit: (ev) => {
       ev.preventDefault();
       const got = read && taken(read, bad);

@@ -399,8 +399,13 @@ fn form(ask: &Value) -> Value {
         }
         return form;
     }
-    json!({"type": "object", "required": ["answer"], "properties": {
-        "answer": {"type": "string", "enum": ask["choices"]}}})
+    let mut form = json!({"type": "object", "required": ["answer"], "properties": {
+        "answer": {"type": "string", "enum": ask["choices"]}}});
+    if crate::mcp::with_words(ask) {
+        form["properties"]["value"] =
+            json!({"type": "string", "description": "What you have to say to them"});
+    }
+    form
 }
 
 // ---- a run, in the protocol's events ----

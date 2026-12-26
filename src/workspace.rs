@@ -2074,6 +2074,13 @@ pub fn facts(file: &File) -> Facts {
                     .or_default()
                     .push(r.target.clone()),
                 Step::Task(t) => {
+                    let asked = t.hands.iter().flat_map(|h| h.asked());
+                    f.asks.extend(asked.map(|(role, _)| Asks {
+                        workflow: wf.to_string(),
+                        role: role.to_string(),
+                        label: format!("to speak in `{}`", t.name),
+                        line: t.line,
+                    }));
                     let to = t.hands.iter().flat_map(|h| &h.to);
                     for by in t.by.iter().chain(to) {
                         let v = f.agents.entry(wf.to_string()).or_default();

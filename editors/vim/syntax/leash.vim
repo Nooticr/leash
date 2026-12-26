@@ -103,6 +103,8 @@ syn match   leashKeyword     "^\s*\zshear\>\ze\s\+\""
 " `handoffs: [billing] up to 4`, `task t hands over to billing then says "..."`.
 syn match   leashKeyword     "\<\%(handoffs\|speakers\|questions\)\>\ze\s*:"
 syn match   leashKeyword     "\<hands\s\+over\s\+to\>"
+" `speakers: [critic, resident] up to 8 led by mayor timeout 2d`.
+syn match   leashKeyword     "\<led\s\+by\>"
 syn match   leashKeyword     "\<says\>\ze\s*\""
 syn match   leashKeyword     "\<fresh\>\ze\s\+as\>"
 syn match   leashKeyword     "\<kept\>\ze\s\+\d"

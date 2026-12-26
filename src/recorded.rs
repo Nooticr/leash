@@ -384,6 +384,8 @@ impl Tape {
                         }
                     }
                 }
+                // What a person said there is an answer of theirs.
+                "task.handed" if crate::desks::by_person(e) => {}
                 "task.handed" => {
                     let tries = tape.tasks.entry(path.clone()).or_default();
                     if open.insert(path, false) != Some(true) {
@@ -1159,6 +1161,9 @@ fn answer_line(
         let v = lit(&data["value"], ty.as_ref(), file, 2)
             .map_err(|m| format!("the answer to `{name}`: {m}"))?;
         (format!(" {v}"), Some(data["value"].clone()))
+    } else if let (true, Some(words)) = (data["answer"] != "reject", data["value"].as_str()) {
+        // Whom a person who leads a talk picked, and what they said to them.
+        (format!(" {}", quoted(words)), Some(json!(words)))
     } else if let Some(why) = crate::journal::why_not(data) {
         // A no with its reason, which an agent may have heard.
         (format!(" {}", quoted(why)), Some(json!(why)))

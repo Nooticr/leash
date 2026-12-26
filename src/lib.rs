@@ -4649,14 +4649,20 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
             "workflow.started" => m["label"] = d["label"].clone(),
             // To whom it went, each time: those are no tries of it.
             "task.handed" => {
-                let r = json!({"from": d["from"], "to": d["to"], "why": d["why"]});
+                let mut r = json!({"from": d["from"], "to": d["to"], "why": d["why"]});
+                for k in ["person", "who", "back", "ends", "passes", "unanswered"] {
+                    if !d[k].is_null() {
+                        r[k] = d[k].clone();
+                    }
+                }
                 match m["handed"].as_array_mut() {
                     Some(all) => all.push(r),
                     None => m["handed"] = json!([r]),
                 }
             }
             "task.started" => {
-                let went = m["handed"].as_array().map_or(0, |h| h.len() as u64);
+                let all = m["handed"].as_array().into_iter().flatten();
+                let went = all.filter(|h| h["person"] != true).count() as u64;
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)
@@ -4670,7 +4676,8 @@ fn played(events: &[Value]) -> std::collections::HashMap<String, Value> {
                 }
             }
             "task.attempt_failed" => {
-                let went = m["handed"].as_array().map_or(0, |h| h.len() as u64);
+                let all = m["handed"].as_array().into_iter().flatten();
+                let went = all.filter(|h| h["person"] != true).count() as u64;
                 let n = d["attempt"]
                     .as_u64()
                     .unwrap_or(1)

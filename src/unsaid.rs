@@ -515,8 +515,11 @@ pub fn deaf(file: &File) -> Vec<(usize, String)> {
         })
     }
     fn asks(list: &[Step]) -> bool {
-        list.iter()
-            .any(|s| matches!(s, Step::Ask(_)) || s.blocks().iter().any(|b| asks(b)))
+        list.iter().any(|s| match s {
+            Step::Ask(_) => true,
+            Step::Task(t) if t.people().is_some() => true,
+            s => s.blocks().iter().any(|b| asks(b)),
+        })
     }
     // A policy with a name that nothing uses says nothing of any failure.
     let idle = |n: &&crate::ast::NamedFailures| !file.used_failures.contains(&n.name);
@@ -638,12 +641,23 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<Str
         lines.push(format!("`{tool}` is offered to {} alone", list_of(who)));
     }
     if let Some(h) = &t.hands {
-        let to: Vec<String> = h.to.iter().map(|r| r.spelled()).collect();
-        let (does, most) = (list_of(&to), h.most);
+        let (does, most) = (list_of(&crate::desks::all(h)), h.most);
+        let leader = h.leader.as_ref();
         lines.push(match h.led {
+            true if leader.is_some() => {
+                let who = leader.map(|(role, people)| crate::desks::spelled(role, people));
+                format!("a talk: {}, a person, gives the floor to {does}, {most} times at most, and whoever does the task then hands in the result", who.unwrap_or_default())
+            }
             true => format!("a talk: whoever does the task gives the floor to {does}, {most} times at most, and hands in the result"),
             false => format!("whoever has the task may hand it to {does}, who goes on in the same conversation, {most} times at most"),
         });
+        if let Some(long) = &h.timeout {
+            let end = match leader {
+                Some(_) => ", or ends where it is the one who leads",
+                None => "",
+            };
+            lines.push(format!("a person who has not answered after {long} is not waited for: the talk goes on without them{end}"));
+        }
     }
     if t.on_fail.is_none() {
         lines.push(when_it_fails(file, by, around));

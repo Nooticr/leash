@@ -299,10 +299,119 @@ test "the critic is heard before it is printed" {
 - A speaker has the tools it brings itself, and may use them before it answers.
   The task's own tools are the leader's.
 - `up to 6` is how many times the floor is given.
-- `work(agree).log` is the whole talk, each part under the name of who said it, with the tools it called. A word that
-  someone sent in with `leash tell` is on the journal (`task.told`), and not in it.
+- `work(agree).log` is the whole talk, each part under the name of who said it, with the tools it called, and what
+  someone [said to it](ch15-01-runs.md#telling-an-agent-something-leash-tell) with `leash tell`.
 - What a speaker says is what the next one reads. What its tools answered it does not see: a speaker says what
   matters of it.
+
+## People in a talk
+
+```leash,fragment
+speakers: [<agent>, <role>(<person>)] up to <N> led by <role> timeout <time>
+```
+
+A role among the `speakers` is a person. They are given the floor like an agent is, read
+the same talk, and answer in words of their own.
+
+*Listing 8-28a: a resident is heard before the bank is chosen (main.leash)*
+
+```leash
+use roles { owner, resident, mayor }
+
+type Plan { place: Text  asked_by: Text }
+
+agent clerk { provider: anthropic  model: "claude-sonnet-5-5"  system: "You write down what a meeting agrees on." }
+agent ecology { provider: anthropic  model: "claude-haiku-5-5"  system: "You speak for the river and what lives in it."  can: ["rivers"] }
+
+workflow settle(plan: Plan) -> Text {
+  access { run: [owner]  decide: [owner, resident] }
+  task talk -> bank: Text {
+    by:       clerk
+    goal:     "Which bank is moved at {plan.place}?"
+    speakers: [ecology, resident(plan.asked_by)] up to 6 timeout 2d
+    ensure bank.words <= 20 else "one sentence"
+  }
+  say work(talk).log
+  return bank
+}
+
+test "the resident who asked is heard" {
+  run settle(plan: { place: "the mill", asked_by: "ana" }) as owner
+  task talk
+    hands over to ecology "Which bank has more life in it?"
+    then says "The west one: the reeds."
+    then hands over to resident "Can you live with the east one?"
+    then returns "The east bank is moved."
+  answer talk with provide "Yes, if the path stays." as resident who ana
+  expect result == "The east bank is moved."
+  expect said "(ana, resident) Yes, if the path stays."
+}
+
+test "nobody answers, and the talk goes on" {
+  run settle(plan: { place: "the mill", asked_by: "ana" }) as owner
+  task talk
+    hands over to resident "Can you live with the east one?"
+    then returns "The east bank is moved."
+  later 2d
+  expect said "(resident) (no answer within 2d)"
+  expect result == "The east bank is moved."
+}
+```
+
+The person is asked as an [`ask`](ch09-01-ask.md) asks, wherever questions are
+answered: in the lists of work, on the pages, with `leash answer`. They see the goal and
+all that was said, write their words, or let it pass (`reject`).
+
+- `resident(plan.asked_by)` names the person. With `resident` alone, anyone with that role
+  may answer.
+- `timeout 2d` is how long they are waited for. After that the talk goes on without them, and says so. With no `timeout`, the run waits.
+- What a person says is trusted, like the answer to an `ask`. What agents say is not made so by being said in the same talk.
+
+A person can lead too. After `led by`, a role says who speaks next, in place of the task's agent:
+
+*Listing 8-28b: the mayor gives the floor (main.leash)*
+
+```leash
+use roles { owner, resident, mayor }
+
+agent clerk { provider: anthropic  model: "claude-sonnet-5-5"  system: "You write down what a meeting agrees on." }
+agent ecology { provider: anthropic  model: "claude-haiku-5-5"  system: "You speak for the river and what lives in it." }
+
+workflow meeting(place: Text) -> Text {
+  access { run: [owner]  decide: [mayor, resident] }
+  task talk -> minutes: Text {
+    by:       clerk
+    goal:     "Which bank is moved at {place}? Write down what was agreed."
+    speakers: [ecology, resident] up to 10 led by mayor timeout 2d
+    ensure minutes.words <= 60 else "in three sentences at most"
+  }
+  return minutes
+}
+
+test "the mayor asks both, and closes" {
+  run meeting(place: "the mill") as owner
+  answer talk with ecology "Which bank has more life in it?" as mayor
+  task talk says "The west one: the reeds."
+  answer talk with resident as mayor
+  answer talk with provide "Then move the east one." as resident
+  answer talk with finish "The east one it is." as mayor
+  task talk returns "Agreed: the east bank is moved, and the reeds stay."
+  expect result == "Agreed: the east bank is moved, and the reeds stay."
+}
+```
+
+- The mayor answers with the name of a speaker, or with `finish`. The words after it are
+  what they say to that speaker, and may be left out.
+- When the talk is over, the task's own agent, `clerk`, reads all of it and hands in the
+  result. It is held to every `ensure`.
+- The talk is over after `finish`, after `up to 10` turns, and when the mayor has not said within
+  two days who goes on.
+
+At the command line, the choice goes where `approve` goes in other answers:
+
+```bash
+leash answer run.jsonl '1.1#floor1' ecology --value "Which bank has more life in it?" --as mayor --program .
+```
 
 ## What does not go together
 
@@ -315,7 +424,9 @@ draws or hears. With `outside`, a remote agent, among the `handoffs` of Listing 
 main.leash:43:8: task `reply`: `handoffs` names `outside`, a remote agent, which is given its task whole and answers once: call it from a task of its own
 ```
 
-`handoffs` and `speakers` do not go with `best of`, `reuse` or a given `answer` either.
+`handoffs` and `speakers` do not go with `best of`, `reuse` or a given `answer` either. A role is
+for a talk only: nobody but an agent does a task, so `handoffs: [resident]` is refused, and
+an [`ask`](ch09-01-ask.md) is how a person decides something.
 
 ## Which to choose
 
@@ -326,6 +437,7 @@ main.leash:43:8: task `reply`: `handoffs` names `outside`, a remote agent, which
 | parts of the work are to be done apart, and read by one agent | [workflows as tools](ch08-01-declaring.md#a-workflow-as-a-tool), each with an answer of its own |
 | the work belongs to somebody else from here on | `handoffs` |
 | the result is better for being talked over | `speakers` |
+| people are to say their part in it, or to lead it | `speakers` with a role, `led by` |
 
 The first two cost least and are the easiest to test: the program decides, and no model
 is asked who is next. In a talk of six turns the last speaker reads the five
@@ -335,7 +447,8 @@ before it, so the text a model is sent grows with every turn.
 
 An agent may bring `tools` and `knows` of its own to every task it does. With
 `handoffs`, whoever has a task may give it to another agent, who goes on in the
-same conversation. With `speakers`, one agent leads and the others say their words. Both
+same conversation. With `speakers`, one agent leads and the others say their words; a role
+among them, or after `led by`, is a person. Both
 end after a number of turns the program names, are held to the same `ensure`s, and are
 played in a test with `hands over to` and `says`.
 

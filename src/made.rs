@@ -602,6 +602,7 @@ fn build(base: &Arc<File>, src: &str, allowed: &Allowed) -> Result<(File, String
         queues: base.queues.iter().flat_map(|q| both(&q.name)).collect(),
         rules: base.rules.iter().flat_map(|r| both(&r.name)).collect(),
         memories: base.memories.iter().flat_map(|m| both(&m.name)).collect(),
+        roles: base.roles.iter().cloned().collect(),
     });
     let read = crate::parser::parse_module(src, SPAN, Some(&resolve));
     crate::parser::declared_elsewhere(Default::default());

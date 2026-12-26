@@ -553,6 +553,15 @@ pub fn by_time(ask: &Value) -> Vec<(u64, ByTime)> {
     out
 }
 
+/// Whether this event says that the time of that question ran out. Those of
+/// a talk stand at one place, one after the other, and each says its own.
+pub fn ended(e: &Value, ask: &Value) -> bool {
+    let its = &e["data"]["id"];
+    e["kind"] == "ask.timeout"
+        && e["addr"] == ask["addr"]
+        && (its.is_null() || *its == ask["data"]["id"])
+}
+
 /// When something is next done to an open question by time alone: that, or
 /// its end.
 pub fn next_change(ask: &Value, ended: bool) -> Option<u64> {
@@ -873,7 +882,7 @@ pub fn asked(
         return vec![];
     };
     let now = crate::inbox::now_ms();
-    let ended = |addr: &Value| j.of_kind("ask.timeout").any(|e| e["addr"] == *addr);
+    let ended = |q: &Value| j.of_kind("ask.timeout").any(|e| ended(e, q));
     let mut out = vec![];
     for q in j.pending() {
         let d = &q["data"];
@@ -939,7 +948,7 @@ pub fn asked(
             "overdue": context["due"].as_u64().is_some_and(|t| t < now),
             // Since when its time stands still.
             "suspended": d["suspended"].as_u64().filter(|_| stands_still(d, now)).map(crate::keep::show),
-            "next_change": next_change(&q, ended(&q["addr"])).map(crate::keep::show),
+            "next_change": next_change(&q, ended(&q)).map(crate::keep::show),
         }));
     }
     out

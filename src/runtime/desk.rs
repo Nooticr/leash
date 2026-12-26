@@ -1,8 +1,9 @@
 //! A task that changes hands (`handoffs:`, `speakers:`), while it is played:
-//! who has it, whom it may go to from here, and what each of them said.
+//! who has it, whom it may go to from here, and what each of them said. A
+//! person who has the floor, or who gives it, is asked a question.
 
 use super::*;
-use crate::ast::Hands;
+use crate::ast::{AskedOf, Hands};
 use crate::desks;
 
 /// A task that may change hands, as it stands before an attempt.
@@ -16,9 +17,20 @@ pub(super) struct Desk<'a> {
     /// The one who has it was given the floor by who leads: it says its
     /// words, and hands nothing in.
     pub speaks: bool,
+    /// It is a person's turn, and no agent's.
+    pub person: Option<Asked<'a>>,
     /// What was said and called in the attempt that ended, for whoever has
     /// the task next.
     pub said: Vec<Value>,
+}
+
+/// Whose turn it is, where it is a person's.
+#[derive(Clone, Copy)]
+pub(super) struct Asked<'a> {
+    role: &'a str,
+    people: &'a [AskedOf],
+    /// They say who speaks next.
+    leads: bool,
 }
 
 /// To whom, and why.
@@ -72,13 +84,14 @@ impl<'a> Desk<'a> {
     /// Puts what was said before `me` into the conversation. Answers whose
     /// calls are shown in it.
     pub fn before(&self, me: &str, messages: &mut Vec<Msg>) {
-        desks::before(
-            messages,
-            &self.legs,
-            self.hands.led,
-            me,
-            self.to.is_empty() && !self.speaks,
-        );
+        let last = self.to.is_empty();
+        let now = match (self.hands.led, self.speaks) {
+            (false, _) => desks::As::Next { last },
+            (true, true) => desks::As::Speaker,
+            (true, false) if self.hands.leader.is_some() => desks::As::Closer,
+            (true, false) => desks::As::Leader { last },
+        };
+        desks::before(messages, &self.legs, me, now);
     }
 
     /// Whether what was called in a stretch of this agent's is read by `me`.
@@ -96,7 +109,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         first: &Arc<Bound>,
         a: &str,
     ) -> Result<(Desk<'a>, Arc<Bound>), String> {
-        let legs = self.journal.with(|j| desks::legs(j.at(a)));
+        let legs = (self.journal).with(|j| desks::legs(j.at(a), h.leader.is_some()));
         let mut others: Vec<Arc<Bound>> = vec![];
         for r in &h.to {
             let word = desks::word(h);
@@ -109,19 +122,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 others.push(b);
             }
         }
-        let speaks = h.led && legs.last().is_some_and(|l| !l.back);
-        let up = match legs.last().filter(|l| !l.back) {
+        let given = legs.last().filter(|l| !l.back && !l.ends);
+        let speaks = h.led && given.is_some();
+        let up = match given {
             Some(l) => others.iter().find(|b| b.agent.name == l.to),
             None => None,
         };
         let up = up.unwrap_or(first).clone();
-        let gone = legs.iter().filter(|l| !l.back).count() as u32;
+        let gone = legs.iter().filter(|l| !l.back && !l.ends).count() as u32;
         let left = h.most.saturating_sub(gone);
+        let ended = legs.last().is_some_and(|l| l.ends);
+        let of = |(role, people): &'a (String, Vec<AskedOf>), leads: bool| Asked {
+            role,
+            people,
+            leads,
+        };
+        let person = match (given, &h.leader) {
+            (Some(l), _) => {
+                // An agent of the talk goes by its own name.
+                let agent = up.agent.name == l.to;
+                let role = h.people.iter().find(|(role, _)| !agent && *role == l.to);
+                role.map(|r| of(r, false))
+            }
+            (None, Some(leader)) if left > 0 && !ended => Some(of(leader, true)),
+            _ => None,
+        };
+        let leads = person.is_some_and(|w| w.leads);
         let mut to = vec![];
-        if left > 0 && !speaks {
+        if leads {
+            // The task's own agent speaks where it is named among them.
+            let named = |b: &&Arc<Bound>| h.to.iter().any(|r| r.name == b.agent.name);
+            let all = std::iter::once(first).filter(named).chain(&others);
+            to.extend(all.map(|b| b.agent.name.clone()));
+        } else if left > 0 && !speaks && h.leader.is_none() {
             let all = std::iter::once(first).chain(&others);
             to.extend(all.map(|b| b.agent.name.clone()));
             to.retain(|n| *n != up.agent.name);
+        }
+        if !to.is_empty() || leads {
+            to.extend(h.people.iter().map(|(role, _)| role.clone()));
         }
         let desk = Desk {
             hands: h,
@@ -129,9 +168,125 @@ impl<'a, 'h> Runtime<'a, 'h> {
             to,
             left,
             speaks,
+            person,
             said: vec![],
         };
         Ok((desk, up))
+    }
+
+    /// The turn of a person in a talk: their words on the floor they were
+    /// given, or whom they give it to. It is asked as any question is, and
+    /// what they say is on record as what an agent says there.
+    pub(super) fn a_person_speaks(
+        &mut self,
+        t: &'a Task,
+        (d, who): (&Desk<'a>, Asked<'a>),
+        first: &str,
+        (a, p): (&str, &str),
+    ) -> R<()> {
+        let handed = |j: &Journal| j.at(a).filter(|e| e["kind"] == "task.handed").count();
+        let nth = self.journal.with(|j| handed(j)) as u32 + 1;
+        let id = format!("{a}#floor{nth}");
+        let said: Vec<&str> = d.legs.iter().map(|l| l.line.as_str()).collect();
+        let mut context = json!({"show": {"task": self.goal_words(t)}});
+        if !said.is_empty() {
+            context["show"]["said"] = json!(said);
+        }
+        self.rights_on(&t.name, &mut context);
+        let whom = !who.people.is_empty() || self.whom.iter().any(|(r, _)| r == who.role);
+        if whom {
+            match self.asked_as(who.role, who.people) {
+                Ok(people) => context["people"] = people,
+                Err(why) => return self.task_failed(a, p, &why),
+            }
+        }
+        let put = self.journal.recorded(a, "ask.waiting", key_of(&[&id]));
+        if put.is_none() && self.halted().is_none() {
+            if let Err(why) = crate::staff::somebody(self.file, &[who.role], &context["people"]) {
+                return self.task_failed(a, p, &format!("`{}` has the floor: {why}", who.role));
+            }
+        }
+        let mut choices: Vec<&str> = vec![];
+        let message = match d.legs.last().filter(|_| !who.leads) {
+            Some(l) => {
+                choices.push("provide");
+                for (k, v) in [("text", json!(true)), ("wants", json!("Text"))] {
+                    context[k] = v;
+                }
+                // They may let it pass: the talk goes on.
+                context["declines"] = json!(true);
+                context["optional"] = json!(true);
+                match l.why.is_empty() {
+                    true => format!("{} gives you the floor", l.by),
+                    false => format!("{} gives you the floor: {}", l.by, l.why),
+                }
+            }
+            None => {
+                choices.extend(d.to.iter().map(String::as_str));
+                choices.push(desks::FINISH);
+                // What they have to say goes with whom they pick.
+                context["says"] = json!(true);
+                match (d.legs.is_empty(), d.left) {
+                    (true, _) => "You lead this talk: who speaks first?".to_string(),
+                    (_, 1) => "Who speaks next, for the last time? Or is the talk over?".into(),
+                    _ => "Who speaks next? Or is the talk over?".into(),
+                }
+            }
+        };
+        let after = d.hands.timeout.as_deref();
+        let roles = [who.role.to_string()];
+        let ans = self.ask(&id, a, p, 0, &roles, &message, &choices, context, after);
+        let mut over = json!({"from": who.role, "person": true, "cost": 0, "why": ""});
+        let ans = match (ans, after) {
+            (Err(Stop::Waiting), Some(after)) => {
+                self.escalate_asks(a);
+                let limit = expr::duration_ms(after).unwrap_or(i64::MAX) as u64;
+                let key = key_of(&[&id]);
+                // On record as over, and this process died before it went on.
+                let was = self.journal.recorded(a, "ask.timeout", key).is_some();
+                if !was && !self.open_so_long(&id, limit) {
+                    return Err(Stop::Waiting);
+                }
+                let said = json!({"after": after, "over": true, "id": id});
+                self.emit(a, p, "ask.timeout", key, said);
+                over["unanswered"] = json!(after);
+                Value::Null
+            }
+            (Err(Stop::Waiting), None) => {
+                self.escalate_asks(a);
+                return Err(Stop::Waiting);
+            }
+            (ans, _) => ans?,
+        };
+        self.heard();
+        if let Some(name) = ans["who"].as_str().filter(|w| !w.is_empty()) {
+            over["who"] = json!(name);
+        }
+        let words = match ans["answer"].as_str() {
+            Some("reject") => crate::journal::why_not(&ans).unwrap_or("").to_string(),
+            _ if ans["value"].is_null() => String::new(),
+            _ => expr::text(&ans["value"]),
+        };
+        over["why"] = json!(words.trim());
+        let picked = ans["answer"].as_str().unwrap_or(desks::FINISH);
+        match (who.leads, picked) {
+            (false, answer) => {
+                let to = d.legs.last().map_or(first, |l| l.by.as_str());
+                over["to"] = json!(to);
+                over["back"] = json!(true);
+                if answer == "reject" {
+                    over["passes"] = json!(true);
+                }
+            }
+            (true, desks::FINISH) => {
+                over["to"] = json!(first);
+                over["ends"] = json!(true);
+            }
+            (true, next) => over["to"] = json!(next),
+        }
+        let key = key_of(&["floor"]).wrapping_add(nth);
+        self.emit(a, p, "task.handed", key, over);
+        Ok(())
     }
 
     /// A tool the task is done with, as this agent is told of it: where

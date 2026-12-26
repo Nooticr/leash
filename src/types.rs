@@ -7411,6 +7411,9 @@ impl<'a> Typer<'a> {
                 for by in t.by.iter().chain(to) {
                     self.agent_ref(by, scopes);
                 }
+                for (role, p) in t.hands.iter().flat_map(|h| h.named()) {
+                    self.asked_of(role, p, scopes, t.line);
+                }
                 if let Some(b) = t.best.as_ref().filter(|b| !b.by.handed) {
                     self.settled.agents_named.insert(b.by.name.clone());
                 }

@@ -694,7 +694,7 @@ fn an_input_goes_where_the_service_reads_it() {
     }
     refused(
         "use roles { owner }\ntools srv { url: \"http://127.0.0.1:9\"  use: [t]  tool t(a: Text as \"b\") -> Text reads \"T.\" }\nmain { return \"x\" }",
-        "`as` is for a tool of an `api`",
+        "are for a tool of an `api`",
     );
 }
 

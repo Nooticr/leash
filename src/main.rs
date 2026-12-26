@@ -6064,6 +6064,9 @@ fn told_in_tree(
     }
 }
 
+/// What is put before the words of whoever gives somebody the floor.
+const WORDS: &str = "what you say to them (enter alone: nothing)";
+
 /// What is put before the value of a question that takes one.
 fn value_hint(context: &Value) -> String {
     if let Some(o) = context["options"].as_array() {
@@ -6146,12 +6149,15 @@ fn ask_by_key(
                 _ => {}
             }
         };
-        if choice != "provide" {
-            return Some((choice, None));
+        match (choice.as_str(), context["says"] == true) {
+            ("provide", _) => show(&format!("  {} › ", value_hint(context))),
+            // Whom they give the floor to in a talk, and what they say.
+            (_, true) => show(&format!("  {WORDS} › ")),
+            _ => return Some((choice, None)),
         }
-        show(&format!("  {} › ", value_hint(context)));
         choice
     };
+    let optional = optional || context["says"] == true;
     let mut line = String::new();
     loop {
         match kb.next()? {
@@ -6175,6 +6181,7 @@ fn ask_by_key(
     }
     show("\n");
     match line.trim() {
+        "" if choice != "provide" => Some((choice, None)),
         "" => Some(("reject".into(), None)),
         v => Some((choice, Some(v.to_string()))),
     }
@@ -6235,12 +6242,16 @@ fn ask_here(
             println!("  \x1b[2mone of: {}\x1b[0m", choices.join(", "));
             continue;
         };
-        let value = if choice == "provide" {
-            print!("  {} › ", value_hint(context));
+        let talks = choice != "provide" && context["says"] == true;
+        let value = if choice == "provide" || talks {
+            match talks {
+                true => print!("  {WORDS} › "),
+                false => print!("  {} › ", value_hint(context)),
+            }
             let _ = std::io::stdout().flush();
             let mut v = String::new();
             stdin.lock().read_line(&mut v).map_err(|e| e.to_string())?;
-            Some(v.trim().to_string())
+            Some(v.trim().to_string()).filter(|v| !(talks && v.is_empty()))
         } else {
             None
         };
@@ -6362,6 +6373,7 @@ fn given_value(journal: &str, id: &str, typed: &str) -> Result<serde_json::Value
 /// What was typed, for a question of this context.
 fn typed_value(context: &Value, typed: &str) -> Result<serde_json::Value, String> {
     let words = context["options"].is_array()
+        || context["says"] == true
         || matches!(context["wants"].as_str(), Some("Text" | "Text?"));
     if matches!(context["wants"].as_str(), Some("Bool" | "Bool?")) {
         match typed.trim().to_lowercase().as_str() {

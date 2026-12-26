@@ -5128,6 +5128,11 @@ task agree -> slogan: Text {
   speakers: [writer, critic] up to 6
   ensure slogan.words <= 5
 }
+task settle -> bank: Text {
+  by: clerk
+  goal: "Which bank is moved: {plan}"
+  speakers: [ecology, resident(case.for)] up to 10 led by mayor timeout 2d
+}
 ```
 
 **`handoffs`.** The agent that has the task may give it to another of the group: those named, and the task's own agent. It does so with `hand_over(to, why)`, a tool the engine offers while the
@@ -5137,11 +5142,26 @@ none of the first one's. It reads the task, the words each agent wrote, under it
 **`speakers`.** The task's agent leads. It gives the floor to one of those named, with what it wants of them; that one reads the goal, what the task `reads:` and all that was said, may use the tools it brings itself,
 and answers in words, which are held to nothing. Then it is the leader's turn again. Only the leader hands in, and only it has the task's own tools.
 
+**People in a talk.** A name among the `speakers` that is a role, and no agent of the program, is a person: `resident`, or those of its people that are named, as in an `ask`: `resident(case.for)`, `clerk(not starter)`.
+They are asked as by an `ask` for a `Text`: the question shows the goal and all that was said, `provide` gives their words, and `reject` lets it pass. Every agent that has the floor after them reads their words.
+
+- `led by ROLE`: a person says who speaks next, in place of the task's agent. They answer with the name of one of the `speakers`, and may say what they want of them (the answer's value), or with `finish`. The task's own agent then
+  reads the whole talk and hands in the result, held to every `ensure`. It may be one of the `speakers` too. An agent cannot be named after `led by`: it leads as the one the task is `by`.
+- `timeout D`: how long a person is waited for. A speaker who has not answered by then loses the floor, and the talk goes on: the log says so. With a leader who has not, the talk ends, as with `finish`. With no `timeout` the run waits.
+- A person's words are trusted, as the answer to an `ask` is. What agents say stays what it was.
+- Who may answer is held to the same rules as an `ask`: roles, names, staff that is away, delegation, the lists of work. `access { answer settle: [...] }` names the talk by its task.
+- The leader's words go beside the name they answer with: `leash answer RUN ASK ecology --value "What of the reeds?"`, `{"answer": "ecology", "value": "..."}` over HTTP and AG-UI, `words` in the form of an MCP client, and `ecology: What of the reeds?` in an A2A message.
+- A role stands once among the `speakers`, the leader is not one of them, and `handoffs` takes no role: a person does no task (`ask` them).
+- Every turn, a person's too, counts towards `up to N`. A leader's word and a speaker's answer to it are one turn.
+- In a test: `answer settle with provide "..." as resident`, `answer settle with ecology "..." as mayor`, `answer settle with finish as mayor`, `answer settle with reject as resident`, and `later 2d` for one who never answers.
+
+What holds of both:
+
 - `up to N`, of 1 to 100, is how many times the task changes hands, 8 where it is not said. After that `hand_over` is not offered, and a call of it is refused with that reason.
 - It is no failure: it takes nothing from a `retry`, and neither `{attempt}` nor `work(reply).attempts` counts it. An attempt that fails is made again by whoever had the task, on the conversation as it
   stood when they got it. `escalate to` begins the task anew with the agent above, who may hand it on too where it is one of the group.
 - `requires: [t]` is met by whichever agent called `t`.
-- On the journal it is `task.handed` (`from`, `to`, `why`, and `said` for a speaker's words). A run that stops in between goes on with whoever had the task, and makes no call again. `work(reply).by` is who handed in, and `.log` has every part under its agent's name.
+- On the journal it is `task.handed` (`from`, `to`, `why`, and `said` for a speaker's words; `person: true` for a person's turn). A run that stops in between goes on with whoever had the task, and makes no call again. `work(reply).by` is who handed in, and `.log` has every part under the name of who said it, `(ana, resident) ...` for a person, with what was said to it by `leash tell`.
 - The agents are named, or held by a value of the type `Agent`. Refused: an agent that is `remote` or `quarantined` or a media model; one with `tools: none`, but as a speaker; `handoffs` beside `speakers`; either beside `best of`, `reuse` or `answer`.
 - In a test: `task reply hands over to billing "why" then calls refund(...) then returns "..."`, and `says "..."` for a speaker's words. A test that sends the task to an agent it cannot go to is refused.
 
@@ -13777,7 +13797,8 @@ POST /runs/{id}/tell      {as, text, step?, who?}                      (§12)
   (`handoffs`, `speakers`) it is new to each agent once: one that has the task
   again later finds it where it was said, before what was learned since. A word is for the task it was said
   to: the same task in the next round of a loop is another. `told` in the run's
-  status has each word and who read it.
+  status has each word and who read it, and `work(step).log` has it once, where
+  it was read.
 - A word is 8,000 characters at most. It is held to the data policy like the rest
   of what the model is sent (§8).
 

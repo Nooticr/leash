@@ -400,9 +400,16 @@ fn steps(
                 let mut extra =
                     format!("tools=[{}] ensure x{}", t.tools.join(", "), t.ensures.len());
                 if let Some(h) = &t.hands {
-                    let to: Vec<String> = h.to.iter().map(|r| r.spelled()).collect();
                     let word = crate::desks::word(h);
-                    extra.push_str(&format!(" {word}=[{}] up to {}", to.join(", "), h.most));
+                    let to = crate::desks::all(h).join(", ");
+                    extra.push_str(&format!(" {word}=[{to}] up to {}", h.most));
+                    if let Some((role, people)) = &h.leader {
+                        let who = crate::desks::spelled(role, people);
+                        extra.push_str(&format!(" led by {who}"));
+                    }
+                    if let Some(long) = &h.timeout {
+                        extra.push_str(&format!(" timeout {long}"));
+                    }
                 }
                 if let Some(a) = t.autonomy {
                     extra.push_str(&format!(" autonomy={}", a.name()));
@@ -491,13 +498,7 @@ fn steps(
                     "ask",
                     "ask     ",
                     {
-                        let one = |(role, people): (&str, &[crate::ast::AskedOf])| {
-                            let of: Vec<&str> = people.iter().map(|p| p.src.as_str()).collect();
-                            match of.is_empty() {
-                                true => role.to_string(),
-                                false => format!("{role}({})", of.join(", ")),
-                            }
-                        };
+                        let one = |(role, people)| crate::desks::spelled(role, people);
                         let all: Vec<String> = a.asked().map(one).collect();
                         format!("{} decides", all.join(" or "))
                     },
