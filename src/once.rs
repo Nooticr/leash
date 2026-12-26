@@ -101,6 +101,7 @@ pub fn take(
     run: &str,
     key: &str,
     args: &Value,
+    with: Option<&str>,
 ) -> Result<Taken, String> {
     let at = now();
     let out = board.keep_at(&|_| this(tool, value), &mut |doc| {
@@ -116,6 +117,9 @@ pub fn take(
                 json!({"state": "sent", "key": key, "run": run, "by": by, "args": args,
                     "at": at, "updated": at, "version": 1, "tries": 1}),
             );
+            if let Some(with) = with {
+                t[value]["with"] = json!(with);
+            }
             return Ok(json!({"go": key, "version": 1}));
         };
         match r["state"].as_str() {
@@ -131,6 +135,9 @@ pub fn take(
                 r["updated"] = json!(at);
                 r["version"] = json!(version);
                 r["tries"] = json!(r["tries"].as_u64().unwrap_or(0) + 1);
+                if let Some(with) = with {
+                    r["with"] = json!(with);
+                }
                 Ok(json!({"go": r["key"], "version": version}))
             }
         }

@@ -226,8 +226,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         value: &str,
         r: &Value,
     ) -> Ahead {
-        let answer = r["answer"].as_str().unwrap_or("").to_string();
-        let fit = r["fit"] != false;
+        // What was answered to somebody else's key is theirs.
+        let own = r["with"].as_str() == self.once_with(full).as_deref();
+        let answer = r["answer"].as_str().filter(|_| own);
+        let answer = answer.unwrap_or("").to_string();
+        let fit = own && r["fit"] != false;
         let when = r["updated"]
             .as_u64()
             .map(crate::keep::show)
@@ -246,7 +249,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "version": r["version"], "at": r["updated"],
                 "answer": expr::short(&Value::from(answer.clone()), 400)}),
         );
-        let told = if fit {
+        let told = if !own {
+            format!("`{name}` was already done for {by} {value} ({whose}), with another key than this run was given: it is not done again, and what it answered is not this run's to read")
+        } else if fit {
             format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. It answered: {answer}")
         } else {
             format!("`{name}` was already done for {by} {value} ({whose}): it is not done again. What it answered is not shown")
@@ -274,7 +279,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "`{name}`: this run has nowhere to keep what was done"
             ));
         };
-        match crate::once::take(&*board, full, by, value, &self.run_id, key, args) {
+        let with = self.once_with(full);
+        let run = &self.run_id;
+        match crate::once::take(&*board, full, by, value, run, key, args, with.as_deref()) {
             Ok(Taken::Go { key, version }) => {
                 self.emit(
                     a,

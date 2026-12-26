@@ -34,6 +34,8 @@ pub struct Asks {
     pub kid: Option<String>,
     /// A statement that somebody else signed, sent in place of its own.
     pub given: Option<String>,
+    /// It is somebody's token, which the program was sent and passes on.
+    pub passed: bool,
     /// Asked as JSON, not as a form.
     pub json: bool,
     /// Whose tokens are taken, by their `iss`: any, where it is empty.
@@ -116,6 +118,11 @@ impl Asks {
                     None => self.stated(user.as_deref(), Some(&scopes))?,
                 };
                 say("assertion", &stated);
+                // What Microsoft's sign-in asks to be told, and others pass
+                // over (RFC 6749, 3.2).
+                if self.passed {
+                    say("requested_token_use", "on_behalf_of");
+                }
             }
             Behalf::Code { code, back, proof } => {
                 say("grant_type", "authorization_code");
@@ -241,8 +248,21 @@ fn slot(name: &str) -> Slot {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    // Where each run brings somebody's token, there is a name for each: those
+    // whose token is over, and that nobody asks for now, are let go.
+    if all.len() >= SLOTS && !all.contains_key(name) {
+        all.retain(|_, s| match (Arc::strong_count(s), s.try_lock()) {
+            (1, Ok(held)) => {
+                (held.as_ref()).is_some_and(|h| h.refresh.is_some() || h.until > Instant::now())
+            }
+            _ => true,
+        });
+    }
     all.entry(name.to_string()).or_default().clone()
 }
+
+/// How many names are held before the old ones are looked for.
+const SLOTS: usize = 256;
 
 /// The refresh tokens that services gave in place of those they were sent, by
 /// who asked for what: in the program's `.leash`, and beside the runs.

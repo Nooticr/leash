@@ -300,7 +300,7 @@ pub(crate) fn stand_in_memory(j: &crate::journal::Journal, id: &str) -> Option<V
 }
 
 /// Whether the run lives: it is under way, waits, or is about to begin.
-fn lives(dir: &Path, id: &str, since: u64, now: u64) -> bool {
+pub(crate) fn lives(dir: &Path, id: &str, since: u64, now: u64) -> bool {
     let path = journal_of(dir, id);
     let young = now.saturating_sub(since) < TO_BEGIN;
     match std::fs::metadata(&path) {

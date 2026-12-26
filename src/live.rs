@@ -50,6 +50,8 @@ pub struct LiveHost {
     /// that takes a key per tenant finds it.
     tenant: String,
     tenant_folder: Option<std::path::PathBuf>,
+    /// The call it makes now is given a secret of the run.
+    opened: bool,
     /// Whose account the call being made acts on (`on_account`), and whose
     /// each open session of a tool server was begun for.
     acting: Option<crate::host::Acting>,
@@ -596,6 +598,7 @@ impl LiveHost {
             repeats: HashMap::new(),
             tenant: crate::tenant::DEFAULT.to_string(),
             tenant_folder: None,
+            opened: false,
             acting: None,
             session_of: HashMap::new(),
             held_to: Default::default(),
@@ -889,7 +892,7 @@ impl LiveHost {
             .map(|h| (h.name.as_str(), String::new()))
             .collect();
         // A cookie is most often what says who asks.
-        let keyed = key_set.is_some() || !cookies.is_empty();
+        let keyed = key_set.is_some() || !cookies.is_empty() || self.opened;
         crate::net::guard(&url, keyed || crate::net::carries_a_key(&named))?;
         let shown = crate::net::hide(&url);
         let watch = watched();
@@ -1395,7 +1398,7 @@ impl LiveHost {
         limit: Option<Duration>,
         most: u64,
     ) -> Result<Result<ureq::Response, Turned>, String> {
-        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        crate::net::guard(url, self.opened || crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
         let agent = self.agent_for(url);
         let watch = watched();
@@ -4281,6 +4284,15 @@ impl LiveHost {
     /// service would answer for whoever that key is, not for this tenant. The
     /// default tenant, and every other set, carry the variable's.
     fn key_for(&self, ep: &Endpoint) -> Result<Option<String>, String> {
+        if let Some(o) = ep.oauth.as_ref().filter(|_| ep.per_run()) {
+            // For this run alone, and in no file: what it is had for is gone
+            // when the run is.
+            let asks = self.sign_in(ep, o)?;
+            let post = |form: &str, basic: Option<&str>| self.post_form(&asks.at, form, basic);
+            let token = crate::oauth::token(&asks, &[], post)?;
+            crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
+            return Ok(Some(token));
+        }
         if let Some(o) = ep.oauth.as_ref().filter(|o| o.each) {
             let (runs, whose) = self.account_of(ep)?;
             let asks = self.sign_in(ep, o)?;
@@ -4326,11 +4338,20 @@ impl LiveHost {
 
     /// The name and the password a service is asked with.
     fn named(&self, ep: &Endpoint, l: &Login) -> Result<(String, String), String> {
-        let user = match &l.name {
-            Some(n) => n.clone(),
-            None => self.held(ep, &l.user)?,
+        let password = self.held(ep, &l.password)?;
+        let both = match &l.name {
+            Some(n) => (n.clone(), password),
+            None if l.user.var == crate::ast::PER_RUN => match password.split_once(':') {
+                Some((user, password)) => (user.to_string(), password.to_string()),
+                None => {
+                    return Err(format!(
+                        "`{}` is asked with a name and a password that the run is given, and its secret is not both, `name:password`",
+                        ep.name
+                    ))
+                }
+            },
+            None => (self.held(ep, &l.user)?, password),
         };
-        let both = (user, self.held(ep, &l.password)?);
         match [&both.0, &both.1]
             .iter()
             .any(|s| s.contains(char::is_control))
@@ -4466,9 +4487,8 @@ impl LiveHost {
     /// The tools of a server that only people may ask are held to
     /// `tools.lock` as a run first uses them, since no run asks before.
     fn held_to_lock(&mut self, set: &str) -> Result<(), String> {
-        let asked = |e: &Endpoint| {
-            crate::tools_lock::listed_by_server(e) && e.oauth.as_ref().is_some_and(|o| o.each)
-        };
+        let asked =
+            |e: &Endpoint| crate::tools_lock::listed_by_server(e) && crate::accounts::is_own(e);
         if self.held_to.contains(set) || !self.tools.get(set).is_some_and(asked) {
             return Ok(());
         }
@@ -4543,6 +4563,7 @@ impl LiveHost {
                 Some(k) => Some(crate::oauth::given(held(k)?, k)?),
                 None => None,
             },
+            passed: (o.given.iter()).any(|k| k.var == crate::ast::PER_RUN),
             json: o.json,
             issued_by: o.issued_by.clone(),
             behalf,
@@ -4670,6 +4691,16 @@ impl LiveHost {
         var: &str,
         per_tenant: bool,
     ) -> Result<Option<String>, String> {
+        if var == crate::ast::PER_RUN {
+            let its = self.acting.as_ref().filter(|a| a.set == ep.account());
+            let its = its.ok_or_else(|| {
+                format!(
+                    "`{}` is asked with a key that the run is given (`per run`), and none is here: `connect {} with token` gives it",
+                    ep.name, ep.name
+                )
+            })?;
+            return crate::secrets::read(its.runs.as_deref(), &its.whose).map(Some);
+        }
         self.key_in(&format!("tools `{}`", ep.name), var, per_tenant)
     }
 
@@ -4795,6 +4826,133 @@ impl LiveHost {
             }
             other => Err(format!("unknown provider `{other}`")),
         }
+    }
+}
+
+impl LiveHost {
+    /// One call of a tool, with everything it is given in hand.
+    fn call_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        let (set, name) = full.split_once('.').unwrap_or(("", full));
+        let _quiet = Quiet::of(self.tools.get(set).and_then(|e| e.quiet.as_deref()));
+        self.held_to_lock(set)?;
+        // The engine's screens answer through the backend the program names.
+        if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
+            return self.screen(name, args);
+        }
+        // The web: fetched here, by the host that reaches the network.
+        if set == crate::builtin::SET && crate::web::NAMES.contains(&name) {
+            return self.web(name, args);
+        }
+        // A program of the machine that keeps running, for this run.
+        if set == crate::builtin::SET {
+            let boxes = (&*self.boxes, &self.boxed);
+            if let Some(answer) = self.procs.call(name, args, &self.file, key, boxes) {
+                return answer;
+            }
+        }
+        // A program of this machine, run directly, in the set's directory.
+        if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
+            let base = self.file.root.as_deref();
+            let limit = ep
+                .timeout
+                .as_deref()
+                .and_then(crate::expr::fine_ms)
+                .map(|ms| Duration::from_millis(ms as u64))
+                .unwrap_or(Duration::from_secs(60));
+            if let Some(img) = &ep.image {
+                let program = ep.program(name);
+                return (self.boxes).run(ep, img, base, program, args, limit, key, &self.boxed);
+            }
+            // The folder itself is reached through no link: written inside,
+            // it must be inside.
+            let dir = crate::process::set_dir(base, ep)?;
+            return crate::machine::run(&dir, ep.remote_name(name), args, limit, key, ep);
+        }
+        // A model from the hub, fetched once.
+        if self.tools.get(set).is_some_and(|e| e.hub) {
+            let repo = args["repo"].as_str().unwrap_or("");
+            let file = args["file"].as_str().unwrap_or("gguf");
+            return crate::hub::download_in(repo, file, self.file.pin_root()).map(Value::from);
+        }
+        // A query on a database: read only, its inputs bound, its answer
+        // shaped as its output says.
+        if let Some(ep) = self.tools.get(set).filter(|e| e.db) {
+            let tool = ep
+                .apis
+                .iter()
+                .find(|t| t.name == name)
+                .ok_or_else(|| format!("db `{set}` has no tool `{name}`"))?;
+            let dsn = match self.key_for(ep)? {
+                Some(k) => k,
+                None => match (&ep.url, &ep.key) {
+                    (Some(u), _) => u.clone(),
+                    (None, Some(var)) => {
+                        return Err(format!(
+                            "db `{set}`: the variable {var} is not set: it holds the database's connection string"
+                        ))
+                    }
+                    (None, None) => return Err(format!("db `{set}` has no `url`")),
+                },
+            };
+            // The database the program said it is: its queries were checked
+            // as that one reads them, so a connection string to another is
+            // not one they may run on.
+            if let Some(named) = ep.db_kind.as_deref().and_then(crate::db::kind_named) {
+                let is = crate::db::kind(&dsn).map_err(|m| format!("db `{set}`: {m}"))?;
+                if is != named {
+                    return Err(format!(
+                        "db `{set}` is `kind: {}`, and its connection string is {}'s",
+                        ep.db_kind.as_deref().unwrap_or(""),
+                        crate::db::name(is)
+                    ));
+                }
+            }
+            return crate::db::query(
+                &dsn,
+                self.file.root.as_deref(),
+                tool,
+                args,
+                &self.tenant,
+                call_limit(ep),
+                &self.file,
+            );
+        }
+        if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
+            let tool = ep
+                .apis
+                .iter()
+                .find(|t| t.name == name)
+                .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
+            let mut args = args.clone();
+            let purse = self.purse(ep, &mut args)?;
+            return self.request(ep, tool, &args, key, purse.as_ref());
+        }
+        let resource = self
+            .tools
+            .get(set)
+            .and_then(|e| e.contracts.iter().find(|c| c.name == name && c.is_asked()));
+        if let Some(tool) = resource.cloned() {
+            return match tool.method.as_str() {
+                "prompt" => self.prompt(set, &tool, args),
+                "list" => self.list(set, &tool.path),
+                _ => self.resource(set, &tool, args),
+            };
+        }
+        // The server's own name for the tool, which may not be the program's.
+        let remote = self
+            .tools
+            .get(set)
+            .map(|e| e.remote_name(name).to_string())
+            .unwrap_or_else(|| name.to_string());
+        if let Some(profile) = self.tools.get(set).and_then(|e| e.ucp.clone()) {
+            return self.shop(set, name, &remote, &profile, args, key);
+        }
+        let mut args = args.clone();
+        let purse = match self.tools.get(set) {
+            Some(ep) => self.purse(ep, &mut args)?,
+            None => None,
+        };
+        self.mcp(set, name, &remote, &args, key, purse.as_ref())
     }
 }
 
@@ -5083,127 +5241,16 @@ impl Host for LiveHost {
     }
 
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
-        let (set, name) = full.split_once('.').unwrap_or(("", full));
-        let _quiet = Quiet::of(self.tools.get(set).and_then(|e| e.quiet.as_deref()));
-        self.held_to_lock(set)?;
-        // The engine's screens answer through the backend the program names.
-        if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
-            return self.screen(name, args);
-        }
-        // The web: fetched here, by the host that reaches the network.
-        if set == crate::builtin::SET && crate::web::NAMES.contains(&name) {
-            return self.web(name, args);
-        }
-        // A program of the machine that keeps running, for this run.
-        if set == crate::builtin::SET {
-            let boxes = (&*self.boxes, &self.boxed);
-            if let Some(answer) = self.procs.call(name, args, &self.file, key, boxes) {
-                return answer;
-            }
-        }
-        // A program of this machine, run directly, in the set's directory.
-        if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
-            let base = self.file.root.as_deref();
-            let limit = ep
-                .timeout
-                .as_deref()
-                .and_then(crate::expr::fine_ms)
-                .map(|ms| Duration::from_millis(ms as u64))
-                .unwrap_or(Duration::from_secs(60));
-            if let Some(img) = &ep.image {
-                let program = ep.program(name);
-                return (self.boxes).run(ep, img, base, program, args, limit, key, &self.boxed);
-            }
-            // The folder itself is reached through no link: written inside,
-            // it must be inside.
-            let dir = crate::process::set_dir(base, ep)?;
-            return crate::machine::run(&dir, ep.remote_name(name), args, limit, key, ep);
-        }
-        // A model from the hub, fetched once.
-        if self.tools.get(set).is_some_and(|e| e.hub) {
-            let repo = args["repo"].as_str().unwrap_or("");
-            let file = args["file"].as_str().unwrap_or("gguf");
-            return crate::hub::download_in(repo, file, self.file.pin_root()).map(Value::from);
-        }
-        // A query on a database: read only, its inputs bound, its answer
-        // shaped as its output says.
-        if let Some(ep) = self.tools.get(set).filter(|e| e.db) {
-            let tool = ep
-                .apis
-                .iter()
-                .find(|t| t.name == name)
-                .ok_or_else(|| format!("db `{set}` has no tool `{name}`"))?;
-            let dsn = match self.key_for(ep)? {
-                Some(k) => k,
-                None => match (&ep.url, &ep.key) {
-                    (Some(u), _) => u.clone(),
-                    (None, Some(var)) => {
-                        return Err(format!(
-                            "db `{set}`: the variable {var} is not set: it holds the database's connection string"
-                        ))
-                    }
-                    (None, None) => return Err(format!("db `{set}` has no `url`")),
-                },
-            };
-            // The database the program said it is: its queries were checked
-            // as that one reads them, so a connection string to another is
-            // not one they may run on.
-            if let Some(named) = ep.db_kind.as_deref().and_then(crate::db::kind_named) {
-                let is = crate::db::kind(&dsn).map_err(|m| format!("db `{set}`: {m}"))?;
-                if is != named {
-                    return Err(format!(
-                        "db `{set}` is `kind: {}`, and its connection string is {}'s",
-                        ep.db_kind.as_deref().unwrap_or(""),
-                        crate::db::name(is)
-                    ));
-                }
-            }
-            return crate::db::query(
-                &dsn,
-                self.file.root.as_deref(),
-                tool,
-                args,
-                &self.tenant,
-                call_limit(ep),
-                &self.file,
-            );
-        }
-        if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
-            let tool = ep
-                .apis
-                .iter()
-                .find(|t| t.name == name)
-                .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
-            let mut args = args.clone();
-            let purse = self.purse(ep, &mut args)?;
-            return self.request(ep, tool, &args, key, purse.as_ref());
-        }
-        let resource = self
-            .tools
-            .get(set)
-            .and_then(|e| e.contracts.iter().find(|c| c.name == name && c.is_asked()));
-        if let Some(tool) = resource.cloned() {
-            return match tool.method.as_str() {
-                "prompt" => self.prompt(set, &tool, args),
-                "list" => self.list(set, &tool.path),
-                _ => self.resource(set, &tool, args),
-            };
-        }
-        // The server's own name for the tool, which may not be the program's.
-        let remote = self
-            .tools
-            .get(set)
-            .map(|e| e.remote_name(name).to_string())
-            .unwrap_or_else(|| name.to_string());
-        if let Some(profile) = self.tools.get(set).and_then(|e| e.ucp.clone()) {
-            return self.shop(set, name, &remote, &profile, args, key);
-        }
-        let mut args = args.clone();
-        let purse = match self.tools.get(set) {
-            Some(ep) => self.purse(ep, &mut args)?,
-            None => None,
+        // The secrets it is given, themselves, from here to the service.
+        let its = (self.file.contract(full)).filter(|t| crate::secrets::takes(&self.file, t));
+        let Some(its) = its else {
+            return self.call_keyed(full, args, key);
         };
-        self.mcp(set, name, &remote, &args, key, purse.as_ref())
+        let given = crate::secrets::opened(&self.file, its, args, self.tenant_folder.as_deref())?;
+        self.opened = true;
+        let answer = self.call_keyed(full, &given, key);
+        self.opened = false;
+        answer
     }
 
     fn resent(&mut self) -> Option<Value> {

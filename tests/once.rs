@@ -379,6 +379,7 @@ fn a_thing_under_way_in_another_run_is_not_sent_and_one_that_failed_is_sent_agai
         "elsewhere",
         "k-elsewhere",
         &json!({}),
+        None,
     )
     .unwrap();
     let host = Desk::new(vec![("refund", json!({"order": "A-1"}))]);

@@ -3309,8 +3309,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let mut ms = 0i64;
         let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
-        let sets = crate::accounts::sets(self.file).map(|(e, _)| e.name.clone());
+        let sets = (self.file.tools.iter()).filter(|e| crate::accounts::is_own(e));
         let acting = sets
+            .map(|e| e.name.clone())
             .map(|set| (set.clone(), self.acting(&format!("{set}."))))
             .collect();
         let mut guard = Guard {
@@ -5544,7 +5545,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             Stop::Failed(format!("`{name}` is not {}: {m}", expr::type_name(t)))
                         })?;
                     }
-                    self.bind(name, v);
+                    match crate::accounts::set_of_key(name) {
+                        Some(set) => self.acts_for(set, v.as_str().unwrap_or("")),
+                        None => self.bind(name, v),
+                    }
                 }
                 Step::Call(c) => self.call_step(c, addr, path, idx)?,
                 Step::Fail(x) => return Err(self.step_fails(x, addr, path, idx)),
@@ -8045,6 +8049,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.host.on_account(acting.as_ref());
         let answer = self.host.tool_keyed(full, args, key);
         self.host.on_account(None);
+        let answer = answer.and_then(|v| self.secrets_apart(full, v));
         drop((race, whole));
         let failed = answer.as_ref().err().map(String::as_str);
         self.service_answered(a, full, key, failed);

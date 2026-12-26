@@ -197,9 +197,9 @@ const VALUES: [&str; 9] = [
 ];
 
 /// The types the language has of its own.
-const TYPES: [&str; 18] = [
+const TYPES: [&str; 19] = [
     "Text", "Int", "Number", "Bool", "Money", "Duration", "Url", "Json", "Audio", "Image", "Video",
-    "Document", "Model3D", "File", "List", "Map", "Approval", "Agent",
+    "Document", "Model3D", "File", "List", "Map", "Approval", "Agent", "Secret",
 ];
 
 /// A bracket that is open where the editor stands.

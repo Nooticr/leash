@@ -825,6 +825,7 @@ test "what is left is collected" {
 | the same, never sent as they are | `digest { user: …  password: … }` |
 | a token, for the program itself | `oauth { token: "https://…/token"  client: ID  secret: SECRET }` |
 | each person to sign in, and be acted for on their own account | `oauth { account: per person  … }`, and the step `connect`: [a section of its own](ch08-06-accounts.md) |
+| the key, or the sign-in, of whoever began the run | `per run` in the place of the variable, and `connect stock with token`: [the section after](ch08-07-given-keys.md) |
 | a token, for somebody who signed in elsewhere | the same with `refresh: REFRESH_TOKEN` |
 | a token, for a name and a password | the same with `user: NAME  password: PASSWORD` |
 | its own token in place of another you hold | the same with `subject: THEIR_TOKEN as jwt` |

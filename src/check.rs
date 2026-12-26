@@ -543,6 +543,7 @@ pub fn check(f: &File) -> Vec<String> {
         }
     }
     c.recursive_types();
+    c.errs.extend(crate::secrets::misplaced(f));
     // After the types: a rule may be about one of them.
     c.rules();
     c.team();
@@ -1276,6 +1277,9 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            if e.per_run() {
+                self.each_their_own(e, e.line);
+            }
             if let Some(o) = &e.oauth {
                 if o.each {
                     self.each_their_own(e, o.line);
@@ -1652,7 +1656,8 @@ impl<'a> Checker<'a> {
                 _ if is_a_query => !there.insert((1, called.to_string())),
                 _ => !there.insert((2, called.to_string())),
             };
-            let one_line = || crate::endpoint::in_an_address(ty.solid(), self.f);
+            let secret = *ty.solid() == Type::Secret;
+            let one_line = || secret || crate::endpoint::in_an_address(ty.solid(), self.f);
             let why = match place {
                 _ if said.is_some() && own => {
                     "is in the path, or is the whole body: that is where it goes".to_string()
@@ -1738,6 +1743,8 @@ impl<'a> Checker<'a> {
                         near(name, t.inputs.iter().map(|(n, _)| n.as_str()))
                     ),
                 ),
+                // Some services take the key there: `/bot{token}/send`.
+                Some((_, Type::Secret)) if what == "path" => {}
                 Some((_, ty))
                     if matches!(ty, Type::Optional(_) | Type::Bool | Type::Number | Type::Money)
                         || !crate::endpoint::in_an_address(ty, self.f) =>
@@ -4080,6 +4087,18 @@ impl<'a> Checker<'a> {
             let why = match p {
                 None => format!("names no input of `{}`{}", w.name, near(name, w.params.iter().map(|p| p.name.as_str()))),
                 Some(_) if had.contains(&name.as_str()) => "is there twice".to_string(),
+                Some(p) if claim == SignedIn::BEARER => {
+                    let may_lack = p.default.is_some() || matches!(p.ty, Type::Optional(_));
+                    if *p.ty.solid() != Type::Secret {
+                        format!("is {}: the token somebody signed in with is a `Secret`, which is kept with no run and shown nowhere: `{name}: Secret`", crate::expr::type_name(&p.ty))
+                    } else if e.page && !may_lack {
+                        format!("may be none: who signs in on the page (`page: yes`) has a session, and no token: `{name}: Secret?`")
+                    } else {
+                        had.push(name);
+                        continue;
+                    }
+                }
+                Some(p) if *p.ty.solid() == Type::Secret => format!("is a `Secret`, and what a token says of someone is none. The token itself is `claims: {{ {name}: bearer }}`"),
                 Some(_) if claim.trim().is_empty() => "names no claim: `\"sub\"` is who they are".to_string(),
                 Some(p) if !claimed(&p.ty, self.f) => format!(
                     "is {}: what a sign-in says of someone is a text, a number, a yes or no, one of a few words, or a list of these",
@@ -4090,9 +4109,13 @@ impl<'a> Checker<'a> {
                     continue;
                 }
             };
+            let said = match claim.as_str() {
+                SignedIn::BEARER => "bearer".into(),
+                claim => format!("\"{claim}\""),
+            };
             self.err(
                 line,
-                format!("{what}: `claims: {{ {name}: \"{claim}\" }}` {why}"),
+                format!("{what}: `claims: {{ {name}: {said} }}` {why}"),
             );
         }
     }
@@ -7894,7 +7917,10 @@ impl<'a> Checker<'a> {
     /// asked of such a set.
     fn each_their_own(&mut self, e: &Endpoint, line: usize) {
         let name = &e.name;
-        if e.all {
+        let given = e.per_run();
+        if e.all && given {
+            self.err(line, format!("`{name}`: `use: all` and a key that comes with the run (`per run`): its server lists its tools to who asks, and nobody does before a run: name the tools in `use: [...]`"));
+        } else if e.all {
             self.err(line, format!("`{name}`: `use: all` and `account: per person`: its server lists its tools to who is signed in, and nobody is before a run: name the tools in `use: [...]`"));
         }
         let of = |t: &Option<String>| {
@@ -7913,8 +7939,43 @@ impl<'a> Checker<'a> {
             .filter_map(|(what, tool, line)| Some((what, of(tool)?, line)))
             .collect();
         for (what, full, line) in asked {
+            if given {
+                self.err(line, format!("{what} asks `{full}`, with a key that a run is given (`per run`), and this is asked for no run in particular: give it a tool set of its own, with a key of the program's"));
+                continue;
+            }
             self.err(line, format!("{what} asks `{full}`, which acts on a person's own account (`account: per person`), and this is asked for nobody in particular: give it a tool set of its own, with an account of the program's"));
         }
+    }
+
+    /// `connect shop with token`: a set that is asked with a key of the run.
+    fn connects_with(&mut self, set: &str, with: &Expr, line: usize) {
+        if crate::secrets::set(self.f, set).is_some() {
+            return;
+        }
+        let what = match with {
+            Expr::Var(n) => n.as_str(),
+            _ => "...",
+        };
+        let said = format!("`connect {set} with {what}`");
+        let per_person = crate::accounts::set(self.f, set).is_some();
+        let m = match self.f.tools.iter().find(|e| e.name == set) {
+            _ if per_person => format!("{said}: the calls of `{set}` act on a person's own account, who signs in themselves: `connect {set} for user \"What it is for.\" timeout 2d`"),
+            Some(e) if e.command.is_some() || e.cli || e.builtin => format!("{said}: `{set}` is of this machine, and no service is asked: it is given its keys with `env: [...]`"),
+            Some(e) => {
+                let how = match (&e.oauth, &e.login) {
+                    (Some(_), _) => "`subject: per run` in its `oauth`",
+                    (_, Some(_)) => "`password: per run` with its name and password",
+                    _ => "`key: per run`",
+                };
+                format!("{said}: `{set}` is asked with what the program has, not with a key that the run is given: say {how}")
+            }
+            None => {
+                let sets = self.f.tools.iter().map(|e| e.name.as_str());
+                let hint = near(set, sets);
+                format!("{said}: the program has no `api` or `tools` of that name{hint}")
+            }
+        };
+        self.err(line, m);
     }
 
     /// `connect calendar for user`: a set whose calls act on people's own
@@ -7925,6 +7986,7 @@ impl<'a> Checker<'a> {
         }
         let set = &c.set;
         let m = match self.f.tools.iter().find(|e| &e.name == set) {
+            _ if crate::secrets::set(self.f, set).is_some() => format!("`connect {set} for ...`: `{set}` is asked with a key that the run is given (`per run`): `connect {set} with token`, where `token` is a `Secret`"),
             Some(e) if e.oauth.is_some() => format!("`connect {set} for ...`: the calls of `{set}` act on one account, the program's own: say `account: per person` in its `oauth` for each person to sign in on theirs"),
             Some(_) => format!("`connect {set} for ...`: nobody signs in to `{set}`: people do where a set says `oauth {{ issuer: \"https://...\" client: MY_CLIENT_ID account: per person }}`"),
             None if self.f.sign_ins.iter().any(|s| &s.name == set) => {
@@ -7962,6 +8024,10 @@ impl<'a> Checker<'a> {
         };
         let key = crate::accounts::key(account);
         if scopes.iter().any(|s| s.contains(&key)) {
+            return;
+        }
+        if crate::accounts::set(self.f, set).is_none() {
+            self.err(line, format!("{shown}: `{set}` is asked with a key that the run is given (`per run`), and nothing before it in this block, or in one around it, gives it: `connect {set} with token`, where `token` is a `Secret` the workflow is given"));
             return;
         }
         self.err(line, format!("{shown}: `{set}` acts on a person's own account, and nothing before it in this block, or in one around it, says whose: `connect {set} for user \"What it is for.\" timeout 2d`"));
@@ -8640,6 +8706,13 @@ impl<'a> Checker<'a> {
                         self.ty(t, *line);
                     }
                     self.names(e, scopes, &mut vec![], *line);
+                    if let Some(set) = crate::accounts::set_of_key(name) {
+                        self.connects_with(set, e, *line);
+                        let its = crate::accounts::of(self.f, set).unwrap_or(set);
+                        let here = scopes.last_mut().unwrap();
+                        here.insert(crate::accounts::key(its));
+                        continue;
+                    }
                     self.bind(scopes, name, *line);
                 }
                 Step::Say(say) => {
@@ -9802,6 +9875,14 @@ impl<'a> Checker<'a> {
                 of.any(|x| x.args.iter().any(|(k, _)| k == n))
             };
             for n in (c.own.iter()).filter(|n| !c.optional.contains(n) && !given(n)) {
+                let ty = c.inputs.iter().find(|(k, _)| k == n).map(|(_, ty)| ty);
+                if ty.is_some_and(|ty| crate::secrets::within(ty, self.f)) {
+                    self.err(
+                        t.line,
+                        format!("task `{}` offers `{tool}`, whose `{n}` is a `Secret`: the program gives it, `tools: [{tool}({n}: ...)]`, and no agent", t.name),
+                    );
+                    continue;
+                }
                 self.err(
                     t.line,
                     format!("task `{}` offers `{tool}`, whose `{n}` says to which host the key of its api goes: the program gives it, `tools: [{tool}({n}: ...)]`, and no agent, {}", t.name, match c.addressed_by() {

@@ -159,6 +159,7 @@ pub mod schedule;
 pub mod schema;
 pub mod scoring;
 pub mod seals;
+pub mod secrets;
 pub mod seen;
 pub mod sent;
 pub mod serve;
@@ -316,6 +317,7 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     aside.extend(code::settle(file));
     // Which host a key goes to is for the program to say.
     hosts::settle(file);
+    secrets::settle(file);
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     // What begins at a shift's own moments is given them first.
@@ -2998,6 +3000,19 @@ impl<'a> Engine<'a> {
                 }),
             _ => Value::Null,
         };
+        // A secret it is given is put away before anything of it is written.
+        let its = match &recorded {
+            Some(d) => self.program.workflow(d["workflow"].as_str()).ok(),
+            None => Some(wf),
+        };
+        let folder = self.journal.as_deref().map(std::path::Path::new);
+        let run = folder.and_then(|j| j.file_stem()?.to_str()).unwrap_or("");
+        let folder = folder.and_then(std::path::Path::parent);
+        let secret = match its.filter(|_| self.host.live()) {
+            Some(w) => secrets::inputs(&self.program.file, w, inputs, folder, run, true)?,
+            None => inputs.clone(),
+        };
+        let inputs = &secret;
         let (wf, inputs, context, role) = match &recorded {
             Some(d) => {
                 let same =

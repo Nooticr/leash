@@ -2028,6 +2028,38 @@ their own browser.
 - **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
 - **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set, or [sign-in with a name](#a-sign-in-with-a-name). The `account` of a set is the person's alone: nothing acts for two at once.
 
+### A key that the run is given: `Secret` and `key: per run`
+
+```
+api billing {
+  url: "https://api.billing.example.com/v1"
+  key: per run                                          // not a variable of the server: the run has it
+  tool open_invoices() -> List<Invoice> reads get "/invoices" "The invoices nobody has paid."
+}
+
+workflow chase(token: Secret) -> Int {
+  connect billing with token                            // asked with this one, to the end of the block
+  call open_invoices() -> all: List<Invoice>
+  return all.len
+}
+```
+
+- **`Secret`** is the type of a key, a token or a password. A run is given one as an input, or by a tool whose answer holds one (`type Session { token: Secret  user: Text }`). It may be kept in a `let`, a record or a list, given to a
+  workflow that is `run`, compared with another `Secret` or with `none`, handed to `connect … with` and to an input of a tool. Everything else is refused by `leash check`: in a text, in JSON (`to_json`, a `Json`), compared with a text, a method asked of it,
+  returned to a caller, in a signal, a queue, a note, a memory or a lock, shown to a person, among what a task reads or gives, as the input of a tool of this machine (`command`, `allow`, `db`), and in a type held to more (`type Key = Secret { … }`).
+- **`per run`** stands where the variable of a key does, in an `api` and in the `tools` of an MCP server or a remote agent: `key`; `password` of `basic` and `digest`, and their `user` with it (the secret is then `name:password`); in `oauth`, `subject` and
+  `actor` (a token to change for one of the service, RFC 8693), `assertion` beside `grant: assertion` (RFC 7523, and *on behalf of*), and `password`. One set takes one secret. `per run` goes with no `per tenant`, no `account: per person` and no `use: all`.
+- **`connect SET with SECRET`** gives it: from there on, to the end of the block, the set is asked with this one, and so are the tools an agent has of it, an `undo`, a call in a queue for a yes and one sent again after a crash. It waits for nothing.
+  A call of the set, or a task that offers one of its tools, with no `connect` before it is refused. `once`, `once by` and `reuse` go by the call, whichever secret it was asked with; what another's call was answered is not given to this run.
+- **An input of a tool that is a `Secret`** goes where any input goes: in the path (`post "/bot{token}/send"`), a header, a query, a cookie or the body. An agent is not asked for it: a task that offers the tool gives it, `tools: [send(token: token)]`.
+- **What is kept.** The journal, and all that is made from it, has a name in its place (`secret:` and 32 hexadecimal digits, which say nothing of it). It is in `secrets/`, in the folder of the runs (a tenant's in its own), for the server's user alone, and
+  sealed under `LEASH_ACCOUNTS_KEY` where that is set. It is deleted once every run that holds it is over. Where a service says it back, in an answer or an error, the record has `[secret:given to the run]`; the token that a sign-in gave for it is kept in memory only.
+- **Who gives it.** A caller gives it as an input, in the clear and over HTTPS; its schema is a text with `"format": "password"`, `"writeOnly": true`, and the engine's pages have a password box for it. A text that has the form of a name (`secret:…`) is refused,
+  so that nobody who reads a journal can act with what it names; so is an empty one. A door where people sign in gives the token of the call with `claims: { token: bearer }` ([§7](#callers-who-signed-in-signed_in)).
+  `leash run . token=SHOP_KEY` names a variable that holds it, or a file, `token=@key.txt`, never the secret itself.
+- **Tests** write it as a text: `run chase(token: "k") as owner`.
+- A type a program itself names `Secret` is used in place of this one.
+
 ### A service held to its OpenAPI document: `openapi`
 
 ```
@@ -4739,7 +4771,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), `Duration` (below, *Duration*), `Json` (below, *Json*), the files `Audio`, `Image`, `Video`,
+Types: `Text`, `Int`, `Number` (below, *Number*), `Bool`, `Url`, `Money` (below, *Money*), `Duration` (below, *Duration*), `Json` (below, *Json*), `Secret` (a key or a token of the run, §3), the files `Audio`, `Image`, `Video`,
 `Document`, `Model3D` and `File` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
@@ -15275,7 +15307,8 @@ a `route`. Each of the two is a text or the name of a variable of the server.
   `scope` is, is a list where the input is one). It is **not the caller's to give**: it is on no card and in no
   tool's schema, and a call that gives it is a `400`; so a workflow that reads the orders of `person` reads
   nobody else's, whatever it was asked and whatever its agent was talked into. One that the token lacks is the input's default, or `none`; where it has
-  neither, or the claim is not of its type, the call is a `403` that names it.
+  neither, or the claim is not of its type, the call is a `403` that names it. `token: bearer`, a word without quotes, is the token itself, for an input that is a `Secret`
+  ([§3](#a-key-that-the-run-is-given-secret-and-key-per-run)): to ask another service as this person. Someone signed in on the engine's own page has a session and no token, so with `page: yes` that input is a `Secret?`.
 - *A person's runs are theirs.* The person is the issuer and the `sub` together. Another person who knows a run's id is told that there is no
   such run: they do not read it, answer it or stop it. `limit` counts for each person, and an `Idempotency-Key` is
   each person's own. The journal says who began the run and who answered it (`"who"`), which is what `not starter` and `quorum` (§8) go by.

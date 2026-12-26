@@ -129,6 +129,11 @@ function field(name, s, needed, was, inside) {
   if (s.type === "string" && /\ban http\(s\) URL/i.test(s.description)) {
     return boxed(el("input", { type: "url", required: needed, value: was, placeholder: "https://" }), "", (b) => b.value.trim() || undefined);
   }
+  // A secret is not shown as it is typed, and never filled in from what was.
+  if (s.type === "string" && s.format === "password") {
+    const box = el("input", { type: "password", autocomplete: "off", required: needed });
+    return boxed(box, "It goes to this run alone, and is shown to nobody.", (b) => b.value || undefined);
+  }
   if (s.type === "string") {
     const box = el("textarea", { required: needed, rows: 1 });
     if (was !== undefined && was !== null) box.value = String(was);

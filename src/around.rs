@@ -125,6 +125,8 @@ impl Known {
             Step::Let(_, Expr::Field(of, _), ..) if matches!(of.as_ref(), Expr::Var(n) if n.starts_with('(')) => {
                 None
             }
+            // `connect shop with token` gives nothing a name.
+            Step::Let(n, ..) if crate::accounts::is_key(n) => None,
             Step::Let(n, ..) if !n.contains('\u{b7}') => said("let", n),
             Step::If(i) if is_if(i) => named("if", &i.bind),
             Step::Seq(all) if is_match(all) => named("match", &handed(all).cloned()),

@@ -81,7 +81,8 @@ impl LiveHost {
         let named: Vec<_> = (ep.headers.iter())
             .map(|h| (h.name.as_str(), String::new()))
             .collect();
-        crate::net::guard(base, key_set.is_some() || crate::net::carries_a_key(&named))?;
+        let keyed = key_set.is_some() || self.opened;
+        crate::net::guard(base, keyed || crate::net::carries_a_key(&named))?;
         let shown = format!("{}/{}", crate::net::hide(base), tool.path);
         // As any other tool is asked again: while the service is busy, and
         // half as often once a connection broke.

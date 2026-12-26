@@ -857,7 +857,8 @@ impl<'f> Taint<'f> {
             return false;
         }
         match self.f.under(t) {
-            Type::Bool | Type::Approval | Type::Agent => true,
+            // A secret is a name in the run, whatever somebody sent.
+            Type::Bool | Type::Approval | Type::Agent | Type::Secret => true,
             Type::List(i) | Type::Optional(i) => self.closed(i, depth + 1),
             // Its keys are texts: what came in may be one.
             Type::Map(_) => false,

@@ -313,6 +313,11 @@ pub const FIELDS: [&str; 20] = [
     "is",
 ];
 
+/// Whether it writes what it is asked of, whole, into a text.
+pub fn writes(name: &str) -> bool {
+    matches!(name, "to_text" | "to_json" | "to_xml" | "join" | "to_csv")
+}
+
 /// Whether any value has a member of this name: for the checker, which
 /// knows the name before it knows the type.
 pub fn known(name: &str) -> bool {

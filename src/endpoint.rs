@@ -947,6 +947,20 @@ pub fn known_inputs(file: &File, wf: &Workflow, e: &Expose) -> Result<Map<String
         let Some(p) = wf.params.iter().find(|p| p.name == *name) else {
             continue;
         };
+        if claim == crate::ast::SignedIn::BEARER {
+            let v = match (&who.bearer, &p.default) {
+                (Some(t), _) => json!(t.0),
+                (None, Some(_)) => continue,
+                (None, None) if matches!(p.ty, Type::Optional(_)) => Value::Null,
+                _ => {
+                    return Err(
+                        "this needs the token of your sign-in, and a session has none".into(),
+                    )
+                }
+            };
+            out.insert(name.clone(), v);
+            continue;
+        }
         let list = matches!(file.solid(&p.ty), Type::List(_));
         let v = crate::signed::given(crate::signed::claim(&who.claims, claim), list);
         if v.is_null() {

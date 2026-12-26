@@ -233,7 +233,8 @@ function starting() {
     const w = mine.find((x) => x.name === which.value);
     inputs.replaceChildren(...w.inputs.map((i) => el("p", null, el("label", null, i.name, " ",
       el("span", { class: "quiet" }, [/^List<Text>/.test(i.type) ? "one a line" : /^Text\b/.test(i.type) ? "" : i.type, i.required ? "" : "may be left empty"].filter(Boolean).join(", ")),
-      el("textarea", { name: i.name, required: i.required, rows: 1 })))));
+      /^Secret\b/.test(i.type) ? el("input", { type: "password", autocomplete: "off", name: i.name, required: i.required })
+        : el("textarea", { name: i.name, required: i.required, rows: 1 })))));
     return w;
   };
   which.addEventListener("change", boxes);

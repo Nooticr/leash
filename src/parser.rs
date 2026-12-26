@@ -70,6 +70,7 @@ pub struct Parser<'s> {
     /// The program declares a type named `Money`: the name is that type's.
     own_money: bool,
     own_duration: bool,
+    own_secret: bool,
     own_json: bool,
     /// The same of `Number`.
     own_number: bool,
@@ -1072,6 +1073,7 @@ impl<'s> Parser<'s> {
         };
         let (own_money, own_number, own_json) = (own("Money"), own("Number"), own("Json"));
         let own_duration = own("Duration");
+        let own_secret = own("Secret");
         Parser {
             src,
             toks,
@@ -1095,6 +1097,7 @@ impl<'s> Parser<'s> {
             applied: Default::default(),
             own_money,
             own_duration,
+            own_secret,
             own_json,
             own_number,
             own_work: Default::default(),
@@ -1311,6 +1314,9 @@ impl<'s> Parser<'s> {
             return Err(format!(
                 "line {line}: `{word}:` names the environment variable that holds the key, written without quotes (`{word}: {shown}`); the key itself is never written in a program"
             ));
+        }
+        if self.is_kw("per") && self.is_kw_at(1, "run") {
+            return self.stop("`per run` is for the key of an `api`, or of the `tools` of an MCP server or a remote agent, and for the sign-in of one: here the key is the program's own, the variable that holds it (`key: MY_API_KEY`)");
         }
         self.ident()
     }
@@ -4447,7 +4453,7 @@ impl<'s> Parser<'s> {
                     return Err(format!("line {line}: api `{}`: `hosts` names the hosts its addresses may be at: `hosts: [\"*.partner.example\"]`", e.name));
                 }
             } else if self.setting("key")? {
-                e.key = Some(self.key_name()?);
+                e.key = Some(self.key_or_the_runs()?);
                 e.key_per_tenant = self.per_tenant();
             } else if self.setting("header")? {
                 let name = self.string()?;
@@ -4694,6 +4700,27 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")
     }
 
+    /// The name of a variable, or `per run`: the key comes with the run.
+    fn key_or_the_runs(&mut self) -> PResult<String> {
+        if self.is_kw("per") && self.is_kw_at(1, "run") {
+            self.bump();
+            self.bump();
+            if self.is_kw("per") {
+                return self.stop("a key that comes with the run is that run's alone, whichever tenant it is of: `per run`, and nothing after it");
+            }
+            return Ok(PER_RUN.into());
+        }
+        self.key_name()
+    }
+
+    /// The same, of a set's sign-in.
+    fn key_var_or_the_runs(&mut self) -> PResult<KeyVar> {
+        Ok(KeyVar {
+            var: self.key_or_the_runs()?,
+            per_tenant: self.per_tenant(),
+        })
+    }
+
     /// `SHOP_KEY` or `SHOP_KEY per tenant`.
     fn key_var(&mut self) -> PResult<KeyVar> {
         Ok(KeyVar {
@@ -4858,7 +4885,7 @@ impl<'s> Parser<'s> {
             if self.setting("user")? {
                 match self.peek() {
                     Tok::Str(_) => l.name = Some(self.string()?),
-                    _ => l.user = self.key_var()?,
+                    _ => l.user = self.key_var_or_the_runs()?,
                 }
             } else if self.setting("password")? {
                 if let Tok::Str(_) = self.peek() {
@@ -4866,7 +4893,7 @@ impl<'s> Parser<'s> {
                         "line {at}: `password` names the variable of the machine that holds it (`password: SHOP_PASSWORD`): a password is not written in a program"
                     ));
                 }
-                l.password = self.key_var()?;
+                l.password = self.key_var_or_the_runs()?;
             } else {
                 return Err(format!(
                     "line {at}: `{how}` holds `user` (a name, or the variable that holds it) and `password` (a variable)"
@@ -4878,6 +4905,12 @@ impl<'s> Parser<'s> {
         if l.password.var.is_empty() || l.name.is_none() && l.user.var.is_empty() {
             return Err(format!(
                 "line {line}: {who} holds a `user` and a `password`: `{how} {{ user: SHOP_USER  password: SHOP_PASSWORD }}`"
+            ));
+        }
+        // Both come as one, `name:password`, as they are sent.
+        if l.user.var == PER_RUN && l.password.var != PER_RUN {
+            return Err(format!(
+                "line {line}: {who}: `user: per run` with the password of the machine: the secret that the run is given is then both, `name:password`: `{how} {{ user: per run  password: per run }}`"
             ));
         }
         Ok(l)
@@ -5107,7 +5140,7 @@ impl<'s> Parser<'s> {
                 },
                 "scopes" => o.scopes = texts(self)?,
                 "subject" | "actor" => {
-                    let k = self.key_var()?;
+                    let k = self.key_var_or_the_runs()?;
                     let kind = match self.eat_kw("as") {
                         true => self.ident()?,
                         false => "access_token".into(),
@@ -5134,7 +5167,18 @@ impl<'s> Parser<'s> {
                     }
                 }
                 _ => {
-                    let k = self.key_var()?;
+                    // What says who somebody is may come with the run; who
+                    // the program is, and a token that is given anew at each
+                    // use, are the machine's.
+                    let k = match key.as_str() {
+                        "password" | "assertion" => self.key_var_or_the_runs()?,
+                        _ if self.is_kw("per") => {
+                            return Err(format!(
+                                "line {at}: `{key}: per run`: what may come with the run is the `subject`, the `actor`, the `password` or the `assertion`; `{key}` is a variable of the machine"
+                            ))
+                        }
+                        _ => self.key_var()?,
+                    };
                     match key.as_str() {
                         "client" => o.client = k,
                         "secret" => o.secret = Some(k),
@@ -5224,6 +5268,10 @@ impl<'s> Parser<'s> {
             (
                 o.given.is_some() && o.signs.is_some(),
                 "has both `signs` and an `assertion`: the statement is one it signs, or one it was given",
+            ),
+            (
+                o.given.iter().any(|k| k.var == PER_RUN) && !o.assertion,
+                "has an `assertion: per run` and no `grant: assertion`: a token that comes with the run says for whom it asks, not who the program is",
             ),
             (
                 o.given.is_some() && o.secret.is_some() && !o.assertion,
@@ -5988,7 +6036,7 @@ impl<'s> Parser<'s> {
                     e.root = Some(r)
                 }
                 "key" => {
-                    e.key = Some(self.key_name()?);
+                    e.key = Some(self.key_or_the_runs()?);
                     e.key_per_tenant = self.per_tenant();
                 }
                 // `use: all`: whatever the server lists when a run begins.
@@ -9454,6 +9502,7 @@ impl<'s> Parser<'s> {
             // A type the program declares by that name is its own.
             "Money" if !self.own_money => Type::Money,
             "Duration" if !self.own_duration => Type::Duration,
+            "Secret" if !self.own_secret => Type::Secret,
             "Json" if !self.own_json => Type::Json,
             "Audio" => Type::Audio,
             "Image" => Type::Image,
@@ -10310,9 +10359,14 @@ impl<'s> Parser<'s> {
                         let l = self.line();
                         let name = self.ident()?;
                         self.expect_sym(":")?;
+                        if self.eat_kw("bearer") {
+                            claims.push((name, crate::ast::SignedIn::BEARER.to_string()));
+                            self.eat_sym(",");
+                            continue;
+                        }
                         let Tok::Str(_) = self.peek() else {
                             return Err(format!(
-                                "line {l}: `claims` says which claim of the token an input is read from, its name in quotes: `claims: {{ {name}: \"sub\" }}`"
+                                "line {l}: `claims` says which claim of the token an input is read from, its name in quotes: `claims: {{ {name}: \"sub\" }}`, or `{name}: bearer` for the token itself, where the input is a `Secret`"
                             ));
                         };
                         claims.push((name, self.string()?));
@@ -12914,6 +12968,11 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Ident(k) if k == "for")
         {
             self.step_connect(n, line)
+        } else if self.is_kw("connect")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "with")
+        {
+            self.step_connect_with(line)
         } else if self.is_kw("wait") && self.waits() {
             self.step_nap(n, line)
         } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_) | Tok::Ident(_)) {
@@ -14433,6 +14492,19 @@ impl<'s> Parser<'s> {
             role: self.ident()?,
             line,
         })
+    }
+
+    /// `connect shop with token`: from here on, to the end of the block, the
+    /// calls of `shop` carry this secret. Held as a value of the block, under
+    /// a name that no program can write.
+    #[inline(never)]
+    fn step_connect_with(&mut self, line: usize) -> PResult<Step> {
+        self.bump();
+        let set = self.ident()?;
+        self.bump();
+        let (with, _) = self.expr_src()?;
+        let name = crate::accounts::key(&set);
+        Ok(Step::Let(name, with, line, Some(Type::Secret)))
     }
 
     /// `connect calendar for user "To put the meeting in your calendar."

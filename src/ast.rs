@@ -17,6 +17,9 @@ pub enum Type {
     /// How long something lasts (`90s`, `1h30m`), held as the text that
     /// writes it (see `span`).
     Duration,
+    /// A key or a token that the run is given, held as a name that says
+    /// nothing of it (see `secrets`).
+    Secret,
     /// Any JSON value, for what the program writes no type for (see `json`).
     Json,
     /// A recording, by the path of its file: what a model that reads a
@@ -1591,12 +1594,17 @@ pub struct SignedIn {
     /// The claim that says of which tenant of the server a person is.
     pub tenant: Option<String>,
     /// The inputs that are read from the token, each from which claim: they
-    /// are known, and no caller's to give.
+    /// are known, and no caller's to give. `SignedIn::BEARER` in the place of
+    /// a claim is the token itself (`claims: { token: bearer }`).
     pub claims: Vec<(String, String)>,
     /// `introspect: { client: DESK_CLIENT  secret: DESK_SECRET }`: the place
     /// is asked whether a token is good (`src/signed/asked.rs`).
     pub introspect: Option<Introspect>,
     pub line: usize,
+}
+
+impl SignedIn {
+    pub const BEARER: &'static str = "\u{0}bearer";
 }
 
 /// How a door asks the place its callers sign in at about their token.
@@ -6277,6 +6285,10 @@ pub struct AgentDecl {
     pub line: usize,
 }
 
+/// What stands for the name of a variable where the key comes with the run
+/// (`key: per run`): no variable has a blank in its name.
+pub const PER_RUN: &str = "per run";
+
 /// The NAME of a variable that holds a key, each tenant's own when
 /// `per tenant`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -6696,20 +6708,24 @@ impl Endpoint {
         }
     }
 
+    /// Whether it is asked with a key that comes with the run.
+    pub fn per_run(&self) -> bool {
+        let its = |k: &KeyVar| k.var == PER_RUN;
+        let o = self.oauth.iter().flat_map(OAuth::vars);
+        let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
+        self.key.as_deref() == Some(PER_RUN) || o.chain(l).any(its)
+    }
+
     /// The names of the variables that hold the set's keys.
     pub fn keys(&self) -> Vec<&str> {
         let o = self.oauth.iter().flat_map(OAuth::vars);
         let l = self.login.iter().flat_map(|l| [&l.user, &l.password]);
         let o = (o.chain(l).map(|k| k.var.as_str())).filter(|v| !v.is_empty());
+        let key = self.key.as_deref();
         let wallet = self.x402.iter().map(|x| x.wallet.var.as_str());
         let signs = self.mandate.iter().map(|m| m.key.var.as_str());
-        self.key
-            .as_deref()
-            .into_iter()
-            .chain(o)
-            .chain(wallet)
-            .chain(signs)
-            .collect()
+        let all = key.into_iter().chain(o).chain(wallet).chain(signs);
+        all.filter(|v| *v != PER_RUN).collect()
     }
 
     /// The name the set's server knows a tool by: the program's own, unless
@@ -8012,6 +8028,7 @@ impl File {
             | Type::Url
             | Type::Money
             | Type::Duration
+            | Type::Secret
             | Type::Json
             | Type::Audio
             | Type::Image

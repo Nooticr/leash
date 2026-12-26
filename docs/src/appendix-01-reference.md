@@ -1144,6 +1144,7 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Number` | a number that need not be whole, worked out in decimal |
 | `Money` | an amount with its currency |
 | `Duration` | a length of time: `90s`, `1h30m`; from outside also as ISO 8601 writes it, `PT1H30M` |
+| `Secret` | [a key or a token the run is given](ch08-07-given-keys.md): it is given on (`connect shop with token`, an input of a tool) and shown to nobody |
 | `Json` | any JSON value: `.at("a.1.b")`, `.text`, `.int`, `.number`, `.bool`, `.items`, `.keys`, `.len`, `.kind`, `.with(path, value)`, `.without(path)`; `.jq(r"…")` and `.jq_all(r"…")` play a jq program on it, or on any other value ([Json](std/json.md)) |
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
@@ -5411,7 +5412,34 @@ main(user: Text) -> Int {
 }
 ```
 
-[SPEC §3, On a person's own account](https://github.com/nooticr/leash/blob/main/SPEC.md#on-a-persons-own-account-account-per-person)
+**With a key the run is given.**
+
+```leash,fragment
+connect <set> with <secret>
+```
+
+From here to the end of the block, `<set>`, whose key or sign-in says `per run`, is asked with this `Secret`: an input of the workflow, or what a tool answered.
+It waits for nothing.
+
+```leash
+use roles { member }
+
+api shop {
+  url: "https://shop.example.com"
+  key: per run
+  tool points() -> Int reads get "/points" "The points of whoever asks."
+}
+
+main(token: Secret) -> Int {
+  access { run: [member] }
+  connect shop with token
+  call points() -> n: Int
+  return n
+}
+```
+
+SPEC §3: [On a person's own account](https://github.com/nooticr/leash/blob/main/SPEC.md#on-a-persons-own-account-account-per-person),
+[A key that the run is given](https://github.com/nooticr/leash/blob/main/SPEC.md#a-key-that-the-run-is-given-secret-and-key-per-run)
 
 ### wait for signal
 

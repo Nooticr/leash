@@ -210,7 +210,14 @@ fn taken_from(v: &mut Value, at: &mut String, keys: &[(String, String)], places:
 }
 
 fn mark(name: &str) -> String {
-    format!("[secret:{}]", name.strip_suffix(OF_TENANT).unwrap_or(name))
+    let name = name.strip_suffix(OF_TENANT).unwrap_or(name);
+    // One that the run was given goes by a number, which tells nobody a thing.
+    let given = crate::secrets::GIVEN;
+    let name = match name.starts_with(given) {
+        true => given.trim_end(),
+        false => name,
+    };
+    format!("[secret:{name}]")
 }
 
 /// The keys that `take_out` took out of a value, where they were. One that
@@ -252,6 +259,9 @@ fn key_named(name: &str) -> Option<String> {
     });
     held.or_else(|| {
         let (tenant, folder) = theirs.with(|t| t.who.clone())?;
+        if var.starts_with(crate::secrets::GIVEN) {
+            return crate::secrets::cut_out(var, folder.as_deref());
+        }
         let key = crate::tenant::key(folder.as_deref(), &tenant, var)?;
         register_tenant_key(var, &key);
         Some(key)
@@ -267,7 +277,7 @@ pub(crate) fn text_with(s: &str, keys: &[(String, String)]) -> String {
     let mut out = s.to_string();
     for (name, value) in keys {
         if out.contains(value.as_str()) {
-            out = out.replace(value.as_str(), &format!("[secret:{name}]"));
+            out = out.replace(value.as_str(), &mark(name));
         }
     }
     out

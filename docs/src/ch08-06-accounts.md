@@ -348,4 +348,4 @@ A server does the same with `GET /accounts` and `DELETE /accounts/calendar/u-7`.
 for who has not signed in, and a link leads them there. No call is made for nobody, on somebody else's account, or on that of a person a stranger named. In a test
 everybody is signed in, unless a line says they are not.
 
-The next section is about [agents that work together](ch08-05-together.md).
+The next section, [With a key the run is given](ch08-07-given-keys.md), is about a key or a token that whoever begins the run brings.

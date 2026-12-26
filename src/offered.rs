@@ -253,7 +253,12 @@ pub fn link(file: &mut File) -> Vec<String> {
         let mut inputs = vec![];
         let mut optional = vec![];
         let mut about = vec![];
+        let mut own = vec![];
         for p in &wf.params {
+            // Not for a model to say, nor to know of.
+            if crate::secrets::within(&p.ty, file) {
+                own.push(p.name.clone());
+            }
             if crate::expr::holds_agent(&p.ty, file) {
                 if p.default.is_none() {
                     errs.push(format!(
@@ -319,6 +324,7 @@ pub fn link(file: &mut File) -> Vec<String> {
             inputs,
             has_input: true,
             optional,
+            own,
             about,
             output: Some(wf.out_type.clone()),
             acts,

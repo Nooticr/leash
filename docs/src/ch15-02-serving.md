@@ -1435,6 +1435,7 @@ test "the orders read are those of who asks" {
 - **`claims: { person: "sub" }`** fills an input from the token. `sub` is who they are; `"email"`, `"scope"` or a claim of
   your own do as well, and `"realm_access.roles"` finds one inside another. Such an input is not the caller's to give: it is not on the card,
   and a call that gives it is refused. So the agent above can be talked into anything, and has still read one person's orders.
+  `token: bearer` is the token itself, a `Secret`, to [ask the next service as the same person](ch08-07-given-keys.md#as-the-person-who-signed-in).
 - **What a person began is theirs.** Another who learns the run's id is told there is no such run. `limit` counts for each
   person, and so does an `Idempotency-Key`. The journal has who began the run and who answered it, which is what
   [`not starter`](ch09-02-approvals.md) goes by.

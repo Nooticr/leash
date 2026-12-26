@@ -56,6 +56,11 @@ pub fn key(set: &str) -> String {
     format!("account {set}")
 }
 
+/// The set, or the sign-in, that such a name is of.
+pub fn set_of_key(name: &str) -> Option<&str> {
+    name.strip_prefix("account ")
+}
+
 /// Whether it is such a name: no block hands it on to what comes after.
 pub fn is_key(name: &str) -> bool {
     name.starts_with("account ")
@@ -77,9 +82,18 @@ pub fn set<'f>(file: &'f File, name: &str) -> Option<(&'f Endpoint, &'f OAuth)> 
     sets(file).find(of).or_else(|| sets(file).find(own))
 }
 
-/// The name of the accounts that `set` acts on, if they are people's.
+/// The name of what `set` acts with, if it is not the program's: the
+/// accounts of people, or a secret that the run is given (`key: per run`).
 pub fn of<'f>(file: &'f File, set_: &str) -> Option<&'f str> {
-    set(file, set_).map(|(e, _)| e.account())
+    let own = set(file, set_).map(|(e, _)| e);
+    let own = own.or_else(|| crate::secrets::set(file, set_));
+    own.map(Endpoint::account)
+}
+
+/// Whether what a set is asked with is somebody's own: it is known once a
+/// run says whose.
+pub fn is_own(e: &Endpoint) -> bool {
+    e.per_run() || e.oauth.as_ref().is_some_and(|o| o.each)
 }
 
 /// Each name of accounts once.
@@ -137,7 +151,7 @@ impl Held {
 }
 
 /// The key of this machine, if it was given one.
-fn sealed_with() -> Option<crate::seals::Held> {
+pub(crate) fn sealed_with() -> Option<crate::seals::Held> {
     let text = std::env::var(KEY).ok().filter(|v| !v.trim().is_empty())?;
     Some(crate::seals::Held {
         var: KEY.into(),

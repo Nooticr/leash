@@ -386,6 +386,7 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
             | Type::Int
             | Type::Number
             | Type::Duration
+            | Type::Secret
             | Type::Approval
             | Type::Agent => None,
             Type::List(i) | Type::Map(i) | Type::Optional(i) => open(f, i, depth + 1),

@@ -82,7 +82,8 @@ every word below as taken.
 | `spawn` | begins a separate run and goes on | [Calling workflows](ch04-03-calling.md) |
 | `ask` | a question to a person | [Roles and `ask`](ch09-01-ask.md) |
 | `wait` | waits for a while, or for a signal | [Waiting](ch11-02-waiting.md) |
-| `connect` | acts on a person's own account at a service, once they have signed in there | [On a person's own account](ch08-06-accounts.md) |
+| `connect` | acts on a person's own account at a service, once they have signed in there; `connect shop with token`: with a key the run is given | [On a person's own account](ch08-06-accounts.md), [With a key the run is given](ch08-07-given-keys.md) |
+| `per run` | in the place of a key's variable: the run is given it | [With a key the run is given](ch08-07-given-keys.md) |
 | `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
 | `try`, `try within` | several steps that are one piece of work, tried again together or gone on without; and how long they may take | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
@@ -136,6 +137,7 @@ every word below as taken.
 | `Number` | the type of numbers that need not be whole | [Number](std/number.md) |
 | `Money` | the type of amounts with a currency | [Money](std/money.md) |
 | `Duration` | the type of lengths of time: `90s`, `1h30m` | [Time and durations](std/time.md#durations) |
+| `Secret` | the type of a key or a token that a run is given | [With a key the run is given](ch08-07-given-keys.md) |
 | `Json` | the type of any JSON value | [Json](std/json.md) |
 | `Bool` | the type of `true` and `false` | [Bool](std/bool.md) |
 | `List` | `List<T>`, the type of lists | [List](std/list.md) |

@@ -169,7 +169,7 @@ fn look_by(
 ) -> Result<Vec<Seen>, String> {
     let mut seen = vec![];
     for e in file.tools.iter().filter(|e| listed_by_server(e)) {
-        let each = e.oauth.as_ref().is_some_and(|o| o.each);
+        let each = crate::accounts::is_own(e);
         match which {
             Which::Ours if each => continue,
             Which::One(set) if e.name != set => continue,

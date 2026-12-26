@@ -339,6 +339,7 @@ pub fn finish(
     // Some places say little in the token, and the rest where they are asked
     // with the other one.
     let wanted: Vec<&str> = (s.claims.iter().map(|(_, c)| c.as_str()))
+        .filter(|c| *c != crate::ast::SignedIn::BEARER)
         .chain(s.tenant.as_deref())
         .collect();
     let lacks = |claims: &Value| wanted.iter().any(|c| claim(claims, c).is_null());
@@ -486,6 +487,7 @@ pub fn person(runs: &Path, session: &str, at: &str, issuer: &str, now: u64) -> O
         issuer: from.to_string(),
         subject: held["subject"].as_str().unwrap_or("").to_string(),
         claims: held["claims"].clone(),
+        bearer: None,
     })
     .filter(|p| !p.subject.is_empty())
 }
@@ -509,6 +511,7 @@ mod tests {
             issuer: "https://a.example/".into(),
             subject: s.into(),
             claims: json!({"name": s}),
+            bearer: None,
         };
         let now = 1_700_000_000_000;
         let min = 60_000;

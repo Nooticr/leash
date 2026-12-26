@@ -1560,6 +1560,13 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             ))
         }
         Type::Duration => false,
+        // What is wrong is said without it.
+        Type::Secret => {
+            return match v.as_str() {
+                Some(s) if !s.trim().is_empty() => Ok(()),
+                _ => Err("a Secret is a text, and no empty one".into()),
+            }
+        }
         Type::Json => !v.is_null(),
         Type::Number if v.is_number() => {
             return Num::read(v).and_then(|n| n.plus(&Num::ZERO)).map(|_| ())
@@ -3027,6 +3034,10 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::Number => json!({"type": "number"}),
         Type::Json => json!({"description": "Any JSON value"}),
+        Type::Secret => json!({
+            "type": "string", "format": "password", "writeOnly": true,
+            "description": "A key or a token: it is kept apart from the record of the run",
+        }),
         Type::Duration => json!({
             "type": "string",
             "description": "How long: 90s, 15m, 1h30m or 2d, or as ISO 8601 writes it, PT15M",
@@ -3184,6 +3195,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Number => "Number".into(),
         Type::Money => "Money".into(),
         Type::Duration => "Duration".into(),
+        Type::Secret => "Secret".into(),
         Type::Json => "Json".into(),
         Type::Audio => "Audio".into(),
         Type::Image => "Image".into(),

@@ -46,6 +46,8 @@ This chapter has four sections:
   paid by the call, sign-ins, and payments abroad that wait for outside checks.
 - [On a person's own account](ch08-06-accounts.md): people who sign in to a service
   once, and agents that act for each of them there.
+- [With a key the run is given](ch08-07-given-keys.md): the key, or the sign-in, of
+  whoever begins the run, given on to the next service and written down nowhere.
 - [Agents that work together](ch08-05-together.md): what an agent brings to every
   task it does, a task that goes from one agent to another, and agents that talk
   with one of them leading.

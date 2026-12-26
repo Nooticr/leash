@@ -184,6 +184,7 @@ fn whose(issuer: &str, audience: &str, said: Value) -> Result<Person, String> {
         issuer: issuer.to_string(),
         subject,
         claims: said,
+        bearer: None,
     })
 }
 

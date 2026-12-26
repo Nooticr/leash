@@ -1737,6 +1737,9 @@ fn stands_still(s: &Value, now: u64) -> bool {
 /// that wait, each is looked at again now and then, so a question's
 /// `timeout` does what it says without a visitor.
 fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, hourly: u32) {
+    if crate::secrets::any(&sweeper.program.file) {
+        crate::secrets::sweep(std::path::Path::new(&sweeper.runs));
+    }
     // What the policy says of how long journals live (`keep journals`,
     // `redact`): carried out at the start and then every hour.
     if st.sweeps.is_multiple_of(hourly) {
@@ -6631,7 +6634,9 @@ fn start(server: &Arc<Server>, stream: &Conn, req: &Request) -> std::io::Result<
         &context,
         &role,
         crate::inbox::now_ms(),
-    ) {
+    )
+    .and_then(|()| crate::secrets::may_be(&server.program.file, wf, &inputs))
+    {
         let code = if crate::runtime::not_for_role(&m) {
             403
         } else {
@@ -6976,7 +6981,7 @@ fn begin(
     origin: Value,
 ) -> Result<(), String> {
     begin_as(
-        server, id, workflow, inputs, context, role, origin, true, false,
+        server, id, workflow, inputs, context, role, origin, true, false, false,
     )
     .map(|_| ())
 }
@@ -6994,7 +6999,7 @@ fn begin_asked(
     origin: Value,
 ) -> Result<(), String> {
     begin_as(
-        server, id, workflow, inputs, context, role, origin, true, true,
+        server, id, workflow, inputs, context, role, origin, true, true, false,
     )
     .map(|_| ())
 }
@@ -7019,7 +7024,7 @@ fn begin_once(
     origin: Value,
 ) -> Result<bool, String> {
     begin_as(
-        server, id, workflow, inputs, context, role, origin, false, true,
+        server, id, workflow, inputs, context, role, origin, false, true, false,
     )
 }
 
@@ -7034,6 +7039,7 @@ fn begin_as(
     origin: Value,
     take_empty: bool,
     asked: bool,
+    ours: bool,
 ) -> Result<bool, String> {
     // Begun by a call that is part of a trace, it goes on with that trace.
     let mut origin = origin;
@@ -7102,6 +7108,17 @@ fn begin_as(
             return Err(m);
         }
     }
+    // A secret it is given is put away before anything of the run is written.
+    let wf = server.program.file.workflow(workflow).expect("seen above");
+    let runs = std::path::Path::new(&server.runs);
+    let file = &server.program.file;
+    let inputs = match crate::secrets::inputs(file, wf, &inputs, Some(runs), id, ours) {
+        Ok(inputs) => inputs,
+        Err(m) => {
+            lock(&server.profiles).remove(id);
+            return Err(m);
+        }
+    };
     lock(&server.starting).insert(id.to_string(), workflow.to_string());
     // The journal exists from this moment: the run can be read at once.
     // Created, never emptied: if another call got there first, the run is
@@ -7528,8 +7545,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     // What a run somebody waits for begins, they wait for too.
                     .on_spawn(move |req| {
                         let asked = lock(&again.ahead).contains(&parent);
-                        let begin = if asked { begin_asked } else { begin };
-                        begin(
+                        begin_as(
                             &again,
                             &req.id,
                             &req.workflow,
@@ -7537,7 +7553,11 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             req.context.clone(),
                             &req.role,
                             req.origin.clone(),
+                            true,
+                            asked,
+                            true,
                         )
+                        .map(|_| ())
                     })
                     // A run it told to stop is played now, only to be wound up.
                     .on_stopped(move |run| spawn_run(&stopped, run.to_string(), None))
@@ -8196,10 +8216,12 @@ fn let_in_at(
             Some(Some(how)) => asked::person(&issuer, &audience, token, &how, &request),
             Some(None) => Err(No::Away("a variable of `introspect` is not set".into())),
         };
-        who.map_err(|why| match why {
+        let who = who.map_err(|why| match why {
             No::Token(m) => Shut::Token(m),
             No::Away(m) => Shut::Away(m),
-        })?
+        })?;
+        let bearer = Some(crate::signed::Bearer(token.to_string()));
+        crate::signed::Person { bearer, ..who }
     };
     of_this_tenant(tenant, s, &who)?;
     Ok(Expose {
@@ -8905,7 +8927,9 @@ fn start_exposed(
         &json!({}),
         &e.role,
         crate::inbox::now_ms(),
-    ) {
+    )
+    .and_then(|()| crate::secrets::may_be(file, wf, &inputs))
+    {
         let code = if crate::runtime::not_for_role(&m) {
             403
         } else {
@@ -8934,7 +8958,9 @@ fn start_exposed(
             .and_then(|t| t.lines().next().map(String::from))
             .and_then(|l| serde_json::from_str::<Value>(&l).ok());
         if let Some(first) = first {
-            if !crate::expr::same(&first["data"]["inputs"], &inputs, file) {
+            let runs = std::path::Path::new(&server.runs);
+            let given = crate::secrets::named_inputs(file, wf, &inputs, Some(runs));
+            if !crate::expr::same(&first["data"]["inputs"], &given, file) {
                 let why = match key.is_some_and(|k| k.starts_with("ag-ui:")) {
                     true => "this `threadId` and `runId` began a run with other messages: a new message takes a new `runId`",
                     false => "this `Idempotency-Key` began a run with other inputs: a new question takes a new key",

@@ -201,7 +201,7 @@ pub fn keyed(e: &Endpoint) -> bool {
 /// The inputs of a tool that say to which host the key goes, among more than
 /// the program has written out.
 pub fn decide<'a>(f: &File, e: &'a Endpoint, t: &'a ApiTool) -> Vec<&'a str> {
-    if !keyed(e) {
+    if !keyed(e) && !crate::secrets::takes(f, t) {
         return vec![];
     }
     let few = |name: &str| {

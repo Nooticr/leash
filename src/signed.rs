@@ -28,6 +28,18 @@ pub struct Person {
     /// `sub`: their name at that place, which it gives to nobody else.
     pub subject: String,
     pub claims: Value,
+    /// The token they came with, where they came with one.
+    pub bearer: Option<Bearer>,
+}
+
+/// A token, which is not written out with the rest.
+#[derive(Clone, PartialEq)]
+pub struct Bearer(pub String);
+
+impl std::fmt::Debug for Bearer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("…")
+    }
 }
 
 /// Why a token opens nothing.
@@ -163,6 +175,7 @@ pub fn person(
         issuer: keys.issuer.clone(),
         subject,
         claims,
+        bearer: None,
     })
 }
 

@@ -270,6 +270,20 @@ fn loose(t: &Type) -> bool {
     matches!(t, Type::Named(n) if n.starts_with('{'))
 }
 
+/// Whether a value of a type is a secret or has one in it, that of a record
+/// written with no type too.
+fn holds_secret(t: &Type, f: &File) -> bool {
+    match t {
+        Type::Named(n) if loose(t) => {
+            let its = LOOSE.with(|l| l.borrow().get(n).cloned());
+            its.is_some_and(|all| all.iter().any(|(_, t)| holds_secret(t, f)))
+        }
+        Type::List(t) | Type::Map(t) | Type::Optional(t) => holds_secret(t, f),
+        Type::Tuple(all) => all.iter().any(|t| holds_secret(t, f)),
+        _ => crate::secrets::within(t, f),
+    }
+}
+
 thread_local! {
     /// For an editor: each field read, kept while someone asks for them.
     static READS: std::cell::RefCell<Option<Vec<Read>>> = const { std::cell::RefCell::new(None) };
@@ -2421,6 +2435,13 @@ impl<'a> Typer<'a> {
                 }
                 return;
             }
+            // In a test it is written as any text.
+            if self.tests && (g, plain(want)) == (&Type::Text, &Type::Secret) {
+                return;
+            }
+            if *plain(want) == Type::Json && holds_secret(g, self.f) {
+                return self.err(line, format!("{what} is {}, where a `Json` is expected: a `Secret` keeps its type, or it would be sent and kept as any text", article(g)));
+            }
             if !compatible(g, want) {
                 // What stands in a queue carries the queue's own fields.
                 let item = match (g, plain(want)) {
@@ -2445,6 +2466,8 @@ impl<'a> Typer<'a> {
                         ": how many seconds it is, `time.in_seconds`".into()
                     }
                     (Type::Duration, Type::Text) => ": written as a text it is `\"{time}\"`".into(),
+                    (Type::Text, Type::Secret) => ": a text is kept with the run and read by whoever may read it. A secret is one from the start: an input of the run or a field a tool answers with, `token: Secret`".into(),
+                    (Type::Secret, _) => ": what a secret is nobody sees, the program neither".into(),
                     _ => String::new(),
                 };
                 self.err(
@@ -3102,9 +3125,46 @@ impl<'a> Typer<'a> {
     fn parts(&mut self, parts: &[Part], scopes: &Scopes, line: usize) {
         for p in parts {
             if let Part::Expr(e) = p {
-                self.expr(e, scopes, &mut vec![], line);
+                let of = self.expr(e, scopes, &mut vec![], line);
+                self.unsaid(&of, line, "a text");
             }
         }
+    }
+
+    /// A secret is said nowhere: not alone, and not with the record or the
+    /// list it stands in.
+    fn unsaid(&mut self, of: &Ty, line: usize, place: &str) {
+        let Some(t) = of.as_ref().filter(|t| holds_secret(t, self.f)) else {
+            return;
+        };
+        let what = match plain(t.solid()) {
+            Type::Secret => "a `Secret` is".into(),
+            _ => format!("{} holds a `Secret`, which is", article(t)),
+        };
+        self.err(line, format!("{what} written in no {}: a run only gives it on, `connect shop with token` or as an input of a tool", place.trim_start_matches("a ")));
+    }
+
+    /// What is asked of a value that is a secret or holds one.
+    fn asked_of_secret(&mut self, t: &Type, method: &str, line: usize) -> bool {
+        if matches!(method, "exists" | "or") || !holds_secret(t, self.f) {
+            return false;
+        }
+        if matches!(t.solid(), Type::Secret) {
+            self.err(line, format!("`.{method}` is asked of a `Secret`, and what it is nobody sees, the program neither: a run only gives it on, `connect shop with token` or as an input of a tool"));
+            return true;
+        }
+        let field = match t.solid() {
+            Type::Named(n) => {
+                (self.f.type_decl(n)).is_some_and(|d| d.fields.iter().any(|(k, _)| k == method))
+            }
+            _ => false,
+        };
+        let written =
+            !field && (crate::members::writes(method) || crate::json::JQ.contains(&method));
+        if written {
+            self.err(line, format!("`.{method}` is asked of {}, which holds a `Secret`: a secret is written in nothing. Take the fields that are wanted", article(t)));
+        }
+        written
     }
 
     /// `pairs.to_map`: a list of (key, value) pairs made a map.
@@ -3886,7 +3946,8 @@ impl<'a> Typer<'a> {
             Expr::Str(parts) => {
                 for p in parts {
                     if let Part::Expr(x) = p {
-                        self.expr(x, scopes, locals, line);
+                        let of = self.expr(x, scopes, locals, line);
+                        self.unsaid(&of, line, "a text");
                     }
                 }
                 Some(Type::Text)
@@ -3959,6 +4020,12 @@ impl<'a> Typer<'a> {
                     }
                 }
                 let of = self.expr(o, scopes, locals, line);
+                if of
+                    .as_ref()
+                    .is_some_and(|t| self.asked_of_secret(t, name, line))
+                {
+                    return None;
+                }
                 if let Some(Type::Map(value)) = &of {
                     if let Some(t) = self.map_field(e, value, name, line) {
                         return t;
@@ -4292,6 +4359,12 @@ impl<'a> Typer<'a> {
         // One of a few texts has a text's methods; `.or` gives back
         // one of the few when what stands in for it is one.
         let whole = self.expr(o, scopes, locals, line);
+        if whole
+            .as_ref()
+            .is_some_and(|t| self.asked_of_secret(t, method, line))
+        {
+            return None;
+        }
         if crate::json::JQ.contains(&method.as_str()) {
             let at = e as *const Expr as usize;
             let given = args.iter().map(|a| match a {
@@ -5232,7 +5305,13 @@ impl<'a> Typer<'a> {
                 // Two agents are the same when they are the same
                 // agent, given the same things.
                 if let (Some(x), Some(y)) = (&a, &b) {
-                    if !comparable(x, y) {
+                    // In a test a secret is the text it was given as.
+                    let told = self.tests
+                        && matches!(
+                            (x, y),
+                            (Type::Secret, Type::Text) | (Type::Text, Type::Secret)
+                        );
+                    if !told && !comparable(x, y) {
                         self.err(
                             line,
                             format!(
@@ -6684,6 +6763,13 @@ impl<'a> Typer<'a> {
             let Some(ty) = Self::lookup(scopes, &[], n) else {
                 continue;
             };
+            if holds_secret(&ty, self.f) {
+                self.err(t.line, format!("task `{}` reads `{n}`, which {} a `Secret`: an agent is told of none. Give it to the tool that needs it, `tools: [send(key: {n})]`", t.name, match ty.solid() {
+                    Type::Secret => "is",
+                    _ => "holds",
+                }));
+                continue;
+            }
             let files = crate::sent::files_of(n, &ty, self.f);
             if !files.is_empty() {
                 names.push((n.clone(), ty));
@@ -7485,7 +7571,8 @@ impl<'a> Typer<'a> {
                     self.asked_of(role, p, scopes, a.line);
                 }
                 if let Some(e) = &a.show {
-                    self.expr(e, scopes, &mut vec![], a.line);
+                    let of = self.expr(e, scopes, &mut vec![], a.line);
+                    self.unsaid(&of, a.line, "a question");
                 }
                 if let Some((_, acts)) = &a.timeout {
                     self.actions(acts, scopes, a.line);
@@ -7928,6 +8015,11 @@ impl<'a> Typer<'a> {
             }
             Step::Let(name, e, line, ty) => {
                 let got = self.expr(e, scopes, &mut vec![], *line);
+                if let Some(set) = crate::accounts::set_of_key(name) {
+                    let what = format!("`connect {set} with ...`: what it is given");
+                    self.fits(&got, &Type::Secret, *line, &what);
+                    return;
+                }
                 let got = self.apart(name, got, *line);
                 if let Some(t) = ty {
                     // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
@@ -7982,7 +8074,11 @@ impl<'a> Typer<'a> {
                                         | Type::Model3D
                                         | Type::File
                                 );
-                            if !via_text && !compatible(g, t) {
+                            let ends = |k: Type| *plain(it) == k || *plain(ig) == k;
+                            let hidden = *plain(it) == Type::Json && holds_secret(ig, self.f);
+                            if hidden || (ends(Type::Secret) && !compatible(g, t)) {
+                                self.fits(&got, t, *line, &format!("`{name}`"));
+                            } else if !via_text && !compatible(g, t) {
                                 self.err(
                                     *line,
                                     format!(

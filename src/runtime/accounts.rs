@@ -1,6 +1,8 @@
 //! Whose account a call is made on (`account: per person`, `src/accounts.rs`):
 //! that of the person the last `connect` in this block, or in one around it,
 //! was for. What a block connects is its own: nothing of it is there after.
+//! And with which secret of the run (`key: per run`, `src/secrets.rs`): the
+//! one the last `connect ... with` gave, whose name stands in the same place.
 
 use super::*;
 use crate::accounts;
@@ -12,6 +14,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let name = accounts::key(accounts::of(self.file, set).unwrap_or(set));
         let here = self.scopes.last_mut().unwrap();
         here.insert(name, Value::from(whose));
+    }
+
+    /// Whether what a set is asked with is a secret that the run is given.
+    pub(super) fn is_given(&self, set: &str) -> bool {
+        accounts::set(self.file, set).is_none() && crate::secrets::set(self.file, set).is_some()
+    }
+
+    /// What a tool answered, as the run may hold it: a secret in it is put
+    /// away before it is written or shown anywhere.
+    pub(super) fn secrets_apart(&self, full: &str, said: Value) -> Result<Value, String> {
+        if !self.host.live() {
+            return Ok(said);
+        }
+        // Held under the name of the journal: it says when the run is over.
+        let (runs, run) = self.journal.with(|j| (j.folder(), j.named()));
+        let run = run.unwrap_or_default();
+        crate::secrets::answered(self.file, full, said, runs.as_deref(), &run)
     }
 
     /// Whether they are signed in there, with all the program asks for.
@@ -41,12 +60,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let Some(account) = accounts::of(self.file, set) else {
             return Ok(None);
         };
+        let given = self.is_given(set);
         let Some(whose) = self.account_here(full) else {
-            return Err(format!(
-                "`{full}` acts on a person's own account, and no `connect {set} for ...` says whose here"
-            ));
+            return Err(match given {
+                true => format!("`{full}` is asked with a key that the run is given (`per run`), and no `connect {set} with ...` gives one here"),
+                false => format!("`{full}` acts on a person's own account, and no `connect {set} for ...` says whose here"),
+            });
         };
-        if !self.is_connected(set, &whose) {
+        if !given && !self.is_connected(set, &whose) {
             return Err(accounts::none_of(set, &whose, None));
         }
         Ok(Some(Acting {
@@ -66,12 +87,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// What names a thing that is done once, on whoever's account: the event
-    /// `e-1` of one person is not that of another.
+    /// `e-1` of one person is not that of another. (Whose a secret is that a
+    /// run is given is not known, and the same person has another tomorrow:
+    /// what is done with one is done, `once_with`.)
     pub(super) fn once_value(&self, full: &str, args: &Value, by: &str) -> Option<String> {
         let value = crate::once::value_by(args, by)?;
+        let set = full.split_once('.').map_or("", |(set, _)| set);
         Some(match self.account_here(full) {
-            Some(whose) => format!("{value} for {whose}"),
-            None => value,
+            Some(whose) if !self.is_given(set) => format!("{value} for {whose}"),
+            _ => value,
         })
+    }
+
+    /// The secret of the run that a call is made with, by its name: what it
+    /// answered is not shown to a run that has another.
+    pub(super) fn once_with(&self, full: &str) -> Option<String> {
+        let (set, _) = full.split_once('.')?;
+        self.account_here(full).filter(|_| self.is_given(set))
     }
 }

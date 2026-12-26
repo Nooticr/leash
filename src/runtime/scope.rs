@@ -799,6 +799,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "not_starter": need.not_starter, "starter": starter});
             }
             let whose = match self.account_here(full) {
+                // Which secret of the run says nothing to who is asked.
+                Some(whose) if self.once_with(full).is_some() => {
+                    ctx["account"] = json!(whose);
+                    " with the key the run was given".into()
+                }
                 Some(whose) => {
                     ctx["account"] = json!(whose);
                     format!(" on the account of {whose}")

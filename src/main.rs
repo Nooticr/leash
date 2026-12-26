@@ -5190,6 +5190,21 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     | leash::ast::Type::File
             )
         );
+        // `token=SHOP_KEY`: as a program names its keys. Written out, it would
+        // stand in the shell's history and in the list of what runs here.
+        if matches!(ty, Some(leash::ast::Type::Secret)) {
+            let read = words.iter().any(|w| w.starts_with(&format!("{k}=@")));
+            let its = match read {
+                true => Some(v.trim_end_matches(['\r', '\n']).to_string()),
+                false => std::env::var(&v).ok(),
+            };
+            let its = its.filter(|s| !s.is_empty()).ok_or_else(|| match read {
+                true => format!("input `{k}`: the file is empty"),
+                false => format!("input `{k}` is a `Secret`: say the name of the variable that holds it, `{k}=SHOP_KEY`, or a file, `{k}=@key.txt`. No variable of the name given is set"),
+            })?;
+            inputs[k.as_str()] = Value::String(its);
+            continue;
+        }
         // `level=2`, where the choices are "1", "2" and "3".
         let chosen = matches!(ty, Some(leash::ast::Type::Named(n)) if program
             .file
@@ -5514,6 +5529,15 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         );
         if let Some(s) = screen {
             s.finish();
+        }
+        // What the runs that are over were given is forgotten.
+        if leash::secrets::any(&program.file) {
+            if let Some(dir) = journal
+                .as_deref()
+                .and_then(|j| std::path::Path::new(j).parent())
+            {
+                leash::secrets::sweep(dir);
+            }
         }
         // One that did not begin leaves nothing behind.
         if let (None, Some(j)) = (flags.get("journal"), &journal) {

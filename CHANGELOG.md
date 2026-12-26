@@ -516,6 +516,13 @@ Tried on the examples that the makers of AsyncAPI publish.
 **An endpoint asks whether a token is still good: `introspect: { client: ORDERS_ID  secret: ORDERS_SECRET }`, beside `signed_in`.** ([Callers who signed in](docs/src/ch15-02-serving.md#callers-who-signed-in-signed_in)) A signed token opened the door until it ran out, also after it was
 taken back, and a token that says nothing itself opened none. The place that gave it is asked now (RFC 7662), and its answer holds for 30 seconds, or as `keep` says.
 
+**A run can be given a key or a token, and ask a service with it: `key: per run`, and `connect billing with token`.** ([With a key the run is given](docs/src/ch08-07-given-keys.md)) `Secret` is the type of such an input. A set of tools can be asked
+with the key of the customer who began the run, or as the person who signed in and called it, in place of the program's own.
+- `claims: { token: bearer }` gives a run the token of its caller. `subject: per run`, in an `oauth`, changes it for one that is good at the next service and still that person's; `grant: assertion  assertion: per run` is the same as Microsoft Entra ID has it.
+- A `Secret` goes in no text, no JSON, no question and no model: `leash check` refuses it. The record of the run has a name in its place, what a service says back of it is cut out, and it is deleted when the run is over.
+- A tool can take one as an input, in its path, a header, a query or its body, or answer one: the token of a service's own sign-in call is then the key of the calls after it.
+- `leash run . token=SHOP_KEY` names the variable that holds it, never the key itself.
+
 **A jq program is asked of any value: `order.jq(r".lines | map(.qty) | add")`.** ([Asking it with jq](docs/src/std/json.md#asking-it-with-jq)) Expressions in the language of other workflow tools can be taken over as they are:
 `.jq(r"…")` gives the one value, `.jq_all(r"…")` every one, and what comes with the run is given by name, `least: 3` for `$least`.
 - `leash check` reads it with the rest and shows a mistake at its word (jq has no function `mpa`: did you mean `map`?), and names that nothing gives a value.
