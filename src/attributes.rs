@@ -9,7 +9,8 @@
 
 use crate::ast::{Due, Emit, Expr, File, Type, TypeDecl};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// What a signal says of itself, beside its value.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -409,6 +410,9 @@ pub const READS_TRAIL: &str = "the trail of a signal";
 /// The type of one line of a trail.
 pub const HOP: &str = "Hop";
 
+/// The attribute of an event that says where it has been.
+pub const TRAIL: &str = "trail";
+
 /// The most lines a trail has: of a longer one, the last.
 const HOPS: usize = 100;
 
@@ -419,7 +423,24 @@ pub const AROUND: &str = "the trail around";
 /// hand it on: where it is read, and in every member of a workspace that has
 /// to do with another, since that one may read it.
 pub fn hands_on(file: &File) -> bool {
-    file.asked.contains(READS_TRAIL) || !file.uses.is_empty() || !file.public.is_empty()
+    file.asked.contains(READS_TRAIL) || of_a_workspace(file) || shares(file)
+}
+
+/// Whether other members may hand it signals, or take them.
+fn of_a_workspace(file: &File) -> bool {
+    !file.uses.is_empty() || !file.public.is_empty()
+}
+
+/// Whether its events say where they have been, to others or here.
+fn shares(file: &File) -> bool {
+    file.events.iter().any(|d| d.trail) || file.webhooks.iter().any(|h| h.trail)
+}
+
+/// What the events of this program say they are from: a line of a trail with
+/// one of these is the program's own, come back.
+pub fn sources(file: &File) -> Vec<&str> {
+    let all = file.events.iter().filter(|d| d.trail);
+    all.map(|d| d.source.as_str()).collect()
 }
 
 /// Whether `received(order)` has a `trail` in this program: not where a type
@@ -436,26 +457,178 @@ pub fn comes_with_items(file: &File) -> bool {
     hands_on(file) || reads_one(file)
 }
 
-/// Several trails as one, in the order of their moments, each line once.
-pub fn joined(all: Vec<Value>) -> Vec<Value> {
+/// Several trails as one, in the order of their moments, each line once, and
+/// none before what it came after. `own`: `sources` of the program.
+pub fn joined(all: Vec<Value>, own: &[&str]) -> Vec<Value> {
     let mut out: Vec<Value> = vec![];
+    let mut at: HashMap<[String; 3], usize> = HashMap::new();
     for h in all {
-        if !out
-            .iter()
-            .any(|x| x["name"] == h["name"] && x["id"] == h["id"])
-        {
-            out.push(h);
+        match at.entry(names_it(&h, own)) {
+            Entry::Vacant(e) => {
+                e.insert(out.len());
+                out.push(h);
+            }
+            // The program knows its own best.
+            Entry::Occupied(e) => {
+                let there = &mut out[*e.get()];
+                if h["source"].is_null() && !there["source"].is_null() {
+                    *there = h;
+                }
+            }
         }
     }
     // (Those of one moment stay as they came.)
     out.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
+    let mut out = after_all(out);
     let long = out.len().saturating_sub(HOPS);
     out.split_off(long)
 }
 
+/// A trail that goes on with this line, which is there once, and last.
+pub fn on_to(all: Vec<Value>, last: Value, own: &[&str]) -> Vec<Value> {
+    let its = names_it(&last, own);
+    let mut out = joined(all, own);
+    out.retain(|h| names_it(h, own) != its);
+    out.push(last);
+    let long = out.len().saturating_sub(HOPS);
+    out.split_off(long)
+}
+
+/// What tells a line from every other: two programs may give one id.
+fn names_it(h: &Value, own: &[&str]) -> [String; 3] {
+    let text = |k: &str| h[k].as_str().unwrap_or("").to_string();
+    let source = match text("source") {
+        s if own.contains(&s.as_str()) => String::new(),
+        s => s,
+    };
+    [text("name"), text("id"), source]
+}
+
+/// Lines that stand in the order of their moments, each one after what it came
+/// after: the clocks of two machines may say otherwise.
+fn after_all(all: Vec<Value>) -> Vec<Value> {
+    let mut of: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, h) in all.iter().enumerate() {
+        of.entry(h["id"].as_str().unwrap_or(""))
+            .or_default()
+            .push(i);
+    }
+    // Those that wait for a line which stands behind them.
+    let mut waits = vec![0usize; all.len()];
+    let mut then: Vec<Vec<usize>> = vec![vec![]; all.len()];
+    for (i, h) in all.iter().enumerate() {
+        for a in h["after"].as_array().into_iter().flatten() {
+            let its = a.as_str().and_then(|a| of.get(a));
+            if let Some(first) = its.and_then(|x| x.first()).filter(|first| **first > i) {
+                waits[i] += 1;
+                then[*first].push(i);
+            }
+        }
+    }
+    if waits.iter().all(|n| *n == 0) {
+        return all;
+    }
+    // (A line waits only for one that stands behind it: none waits in a ring.)
+    let mut order = vec![];
+    let mut free: BTreeSet<usize> = (0..all.len()).filter(|i| waits[*i] == 0).collect();
+    while let Some(i) = free.pop_first() {
+        order.push(i);
+        for j in &then[i] {
+            waits[*j] -= 1;
+            if waits[*j] == 0 {
+                free.insert(*j);
+            }
+        }
+    }
+    let mut all: Vec<Option<Value>> = all.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| all[i].take()).collect()
+}
+
+/// A trail as an event says it: JSON in one line, each of its lines with the
+/// program it is of. As many of the last ones as there is room for, by `long`.
+pub fn written(
+    trail: &[Value],
+    source: &str,
+    most: usize,
+    long: impl Fn(&str) -> usize,
+) -> Option<String> {
+    let line = |h: &Value| {
+        let mut out = json!({});
+        for (k, v) in h.as_object().into_iter().flatten() {
+            let nothing = v.is_null() || v.as_array().is_some_and(Vec::is_empty);
+            if !nothing {
+                out[k] = v.clone();
+            }
+        }
+        if out["source"].is_null() {
+            out["source"] = json!(source);
+        }
+        out.to_string()
+    };
+    let mut room = most.saturating_sub(2);
+    let mut last = vec![];
+    for h in trail.iter().rev() {
+        let one = line(h);
+        let its = long(&one) + 1;
+        if its > room {
+            break;
+        }
+        room -= its;
+        last.push(one);
+    }
+    last.reverse();
+    (!last.is_empty()).then(|| format!("[{}]", last.join(",")))
+}
+
+/// The trail that an event of this source says it has; none, where what it
+/// says is no trail.
+pub fn brought(text: &str, source: Option<&str>) -> Option<Vec<Value>> {
+    let said: Vec<Value> = serde_json::from_str(text).ok()?;
+    let line = |v: &Value| {
+        let s = v.as_str()?;
+        (s.len() <= LONGEST && !s.chars().any(char::is_control)).then(|| s.to_string())
+    };
+    let maybe = |v: &Value| match v {
+        Value::Null => Some(None),
+        v => line(v).map(Some),
+    };
+    let one = |h: &Value| {
+        h.is_object().then_some(())?;
+        let at = crate::keep::moment(h["at"].as_str()?, None)?;
+        let after = match &h["after"] {
+            Value::Null => vec![],
+            v => (v.as_array()?.iter().take(HOPS))
+                .map(line)
+                .collect::<Option<Vec<_>>>()?,
+        };
+        let from = maybe(&h["source"])?.or(source.map(String::from));
+        Some(json!({
+            "name": line(&h["name"])?, "id": line(&h["id"])?, "by": line(&h["by"])?,
+            "run": maybe(&h["run"])?, "at": crate::keep::stamp(at), "after": after,
+            "source": from,
+        }))
+    };
+    let long = said.len().saturating_sub(HOPS);
+    let all: Option<Vec<Value>> = said[long..].iter().map(one).collect();
+    all.filter(|all| !all.is_empty())
+}
+
+/// What an event brought, and that it came here as this signal.
+pub fn come(
+    file: &File,
+    been: Vec<Value>,
+    (signal, id): (&str, &str),
+    (by, now): (&str, u64),
+) -> Vec<Value> {
+    let after: Vec<Value> = been.last().map(|h| h["id"].clone()).into_iter().collect();
+    let here = hop(signal, id, by, None, now, &after);
+    on_to(been, here, &sources(file))
+}
+
 /// A line of a trail: a signal, or an item that was put on a queue.
 pub fn hop(name: &str, id: &str, by: &str, run: Option<&str>, at: u64, after: &[Value]) -> Value {
-    json!({"name": name, "id": id, "by": by, "run": run, "at": crate::keep::stamp(at), "after": after})
+    json!({"name": name, "id": id, "by": by, "run": run, "at": crate::keep::stamp(at),
+           "after": after, "source": null})
 }
 
 /// What of it the sender chose the words of, or whoever wrote to them.
@@ -533,7 +706,7 @@ pub fn is_named(file: &File) -> bool {
 }
 
 /// The type of a line of a trail.
-pub fn hop_declared() -> TypeDecl {
+pub fn hop_declared(file: &File) -> TypeDecl {
     let maybe = || Type::Optional(Box::new(Type::Text));
     let fields: Vec<(&str, Type, &str)> = vec![
         ("name", Type::Text, "the signal, or the queue it was put on"),
@@ -550,15 +723,25 @@ pub fn hop_declared() -> TypeDecl {
             Type::List(Box::new(Type::Text)),
             "the ids of what that run had been given by then",
         ),
+        (
+            "source",
+            maybe(),
+            "the program it is of, as that one's events say it; none for this program's own",
+        ),
     ];
+    // An id may be words that whoever sent it chose. Of a line that another
+    // program wrote, so may the rest.
+    let mut strange = vec!["id", "after", "source"];
+    if shares(file) || of_a_workspace(file) {
+        strange.extend(["name", "by", "run"]);
+    }
     let own = |n: &&str| n.to_string();
     TypeDecl {
         held: Default::default(),
         name: HOP.into(),
         docs: fields.iter().map(|(n, _, d)| (own(n), own(d))).collect(),
         fields: fields.into_iter().map(|(n, t, _)| (own(&n), t)).collect(),
-        // An id may be words that whoever sent it chose.
-        untrusted: vec!["id".into(), "after".into()],
+        untrusted: strange.iter().map(own).collect(),
         ..declared(false)
     }
 }
@@ -722,4 +905,84 @@ pub fn given(w: &crate::ast::Workflow) -> Vec<&str> {
 /// Why `received(name)` cannot be read where it stands.
 pub fn refused(name: &str) -> String {
     format!("`received({name})` is what came with a signal (its id, who said it, what it is about): `{name}` is no signal here. It is read of the name after `->` in a `wait for signal`, in its `where` and after it; of the name that a `skip` or an `urgent` gives the signal; of the input that is the signal, in a workflow that listens with `on signal`; and of the item of a loop over what is ready in a queue, `for {name} in jobs.ready`")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(name: &str, id: &str, at: u64, after: &[&str]) -> Value {
+        let after: Vec<Value> = after.iter().map(|a| json!(a)).collect();
+        hop(name, id, "w", None, at * 1000, &after)
+    }
+
+    fn ids(all: &[Value]) -> Vec<&str> {
+        all.iter().map(|h| h["id"].as_str().unwrap()).collect()
+    }
+
+    /// The clock of one machine is behind: what came after stands after.
+    #[test]
+    fn a_line_never_stands_before_what_it_came_after() {
+        let all = vec![
+            line("a", "1", 10, &[]),
+            line("b", "2", 5, &["1"]),
+            line("c", "3", 4, &["2"]),
+            line("d", "4", 7, &[]),
+        ];
+        assert_eq!(ids(&joined(all, &[])), ["4", "1", "2", "3"]);
+        // One id under several names: the order of their moments.
+        let all = vec![
+            line("placed", "A", 1, &[]),
+            line("paid", "A", 2, &["A"]),
+            line("sent", "A", 3, &["A"]),
+        ];
+        assert_eq!(joined(all.clone(), &[]), all);
+        // Two that each say the other came first: both are there.
+        let ring = vec![line("x", "8", 5, &["9"]), line("y", "9", 6, &["8"])];
+        assert_eq!(joined(ring, &[]).len(), 2);
+        let last = line("z", "10", 1, &["A"]);
+        assert_eq!(ids(&on_to(all, last, &[])).last(), Some(&"10"));
+    }
+
+    #[test]
+    fn a_line_is_there_once_and_two_programs_may_give_one_id() {
+        let of = |source: &str| {
+            let mut h = line("a", "1", 1, &[]);
+            h["source"] = json!(source);
+            h
+        };
+        let all = vec![of("https://us"), of("https://them"), line("a", "1", 1, &[])];
+        let one = joined(all, &["https://us"]);
+        assert_eq!(one, [line("a", "1", 1, &[]), of("https://them")]);
+    }
+
+    #[test]
+    fn many_lines_are_soon_put_in_order() {
+        let begun = std::time::Instant::now();
+        let all: Vec<Value> = (0..20_000u64)
+            .map(|i| {
+                let before = (i + 1).to_string();
+                line("a", &i.to_string(), 20_000 + i % 7, &[&before])
+            })
+            .collect();
+        assert_eq!(joined(all, &[]).len(), HOPS);
+        assert!(begun.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn as_much_is_written_as_there_is_room_for_and_read_back() {
+        let all: Vec<Value> = (0..50u64)
+            .map(|i| line("placed", &format!("é{i}"), i, &["x"]))
+            .collect();
+        let long = |t: &str| t.len();
+        let text = written(&all, "https://us", 1_000, long).unwrap();
+        assert!(text.len() <= 1_000, "{}", text.len());
+        let back = brought(&text, Some("https://no")).unwrap();
+        assert!(back.len() > 5 && back.len() < 50, "{}", back.len());
+        let mut last = all[49].clone();
+        last["source"] = json!("https://us");
+        assert_eq!(back.last(), Some(&last));
+        assert_eq!(written(&all, "s", 10, long), None);
+        assert_eq!(written(&[], "s", 1_000, long), None);
+    }
 }

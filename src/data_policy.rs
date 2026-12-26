@@ -812,6 +812,15 @@ impl Fence {
 pub fn check(f: &File) -> Vec<(usize, String)> {
     let mut out = vec![];
     let known_tool = |pattern: &str| pattern == "leash.calc" || crate::whole::speaks_of(f, pattern);
+    // What a program says to others goes by the name of its block.
+    let told = |pattern: &str| {
+        let all = f.events.iter().flat_map(|d| {
+            let sends = d.sends.iter();
+            sends.map(move |s| format!("{}.{}", d.name, s.signal))
+        });
+        all.into_iter()
+            .any(|n| crate::ast::tool_matches(pattern, &n))
+    };
     for l in &f.data_lines {
         let scope = match &l.agent {
             Some(a) => format!("the policy for {a}"),
@@ -827,9 +836,9 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             }
         }
         match &l.to {
-            DataTo::Tool(p) if !known_tool(p) => out.push(say(format!(
-                "`{p}` matches no declared tool (write `set.tool` or `set.*`)"
-            ))),
+            DataTo::Tool(p) if !known_tool(p) && (l.agent.is_some() || !told(p)) => out.push(say(
+                format!("`{p}` matches no declared tool (write `set.tool` or `set.*`)"),
+            )),
             DataTo::Model(Door::Agent(n)) => {
                 if f.agent(n).is_none() {
                     out.push(say(format!(

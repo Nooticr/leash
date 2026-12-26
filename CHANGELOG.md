@@ -195,6 +195,11 @@ Besides, every value is checked against the schema itself, whole (`patternProper
 workflow, run and moment, and what each came after. The engine keeps it through signals, waits, queues, `spawn`, runs by name, workflows used as tools, `begin again`, and from member to member of a
 workspace: no program passes it on, and none can forget to. `received(job)` works for the item of a loop over `jobs.ready` too: who put it there, when, and by which way it came.
 
+**It goes on from one program to the next: `trail: shared`.** ([From one program to the next](docs/src/ch15-02-serving.md#from-one-program-to-the-next-trail-shared)) In an `events` block, each event says where its signal has been, over HTTP
+or a message broker, and what the block hears goes on from there; in a `webhook … from cloudevents`, what comes does. Every line has the `source` of the program it is of, and one that comes of two events has both their histories.
+A program that is not in Leash reads it as JSON and adds a line of its own. Where nothing says so, an event tells nobody of it.
+A data rule may name an `events` block, `deny emails to tool shop.*`: the rules held for events before, but a program with no other tool could not write one.
+
 **A service that is down is left alone by every run: `api shop { rest: 10m after 5 failures … }`.** ([The service of a tool](docs/src/ch10-02-kinds.md#the-service-of-a-tool)) After that many failed calls in a row, over
 all the runs, no tool of the `api` (or of the set of `tools`) is called for so long: a `call` fails at once, an agent is told and goes on without, and one call tries the service when the time is over. It was there for an agent's
 model only.

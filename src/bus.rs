@@ -666,9 +666,14 @@ impl Bus {
             None,
             &format!("{}.{}", self.decl.name, env.signal),
         );
-        // What it says of itself is sent too.
+        // What it says of itself is sent too, and where it has been, where
+        // that is said to go with it.
+        let mut about = env.about.clone();
+        if !self.decl.trail {
+            about.trail.clear();
+        }
         let mut all = json!({"data": env.value});
-        env.about.write(&mut all);
+        about.write(&mut all);
         let held = crate::data_policy::count_in_value(&all, &denied);
         if !held.is_empty() {
             return Err(Not::Refused(format!(
@@ -683,7 +688,6 @@ impl Bus {
             Some(_) => None,
             None => fence.url(&what, &url).map_err(|r| yet(r.why))?,
         };
-        let mut about = env.about.clone();
         if self.tenant != crate::tenant::DEFAULT {
             about
                 .more
@@ -701,7 +705,19 @@ impl Bus {
             None => None,
             Some(sort) => Some((sort.content(), self.in_bytes(env, sort)?)),
         };
+        let trail = Some(&about.trail).filter(|t| !t.is_empty()).and_then(|t| {
+            let most = match (self.decl.form, broker) {
+                (Form::Headers, Some(Kind::PubSub)) => 1_000,
+                (Form::Headers, _) => 4_000,
+                _ => 32_000,
+            };
+            crate::attributes::written(t, &self.decl.source, most, |t| match self.decl.form {
+                Form::Headers => crate::cloudevents::in_header(t).len(),
+                _ => t.len(),
+            })
+        });
         let sent = Sent {
+            trail,
             bytes,
             id: &id,
             source: &self.decl.source,

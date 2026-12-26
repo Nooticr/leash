@@ -8750,6 +8750,7 @@ webhook "<path>" from <github | stripe | slack | shopify | linear | gitlab | tel
   [event: "<header>"]
   [id: "<header>"]
   [verify: <VARIABLE>]
+  [trail: shared]
   on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
   ...
 }
@@ -8761,7 +8762,7 @@ the service documents, made with the key the variable holds; its body is read as
 the type of the first line whose event and `where` fit, and that line says the
 signal, as the role. The delivery's id is the signal's: one sent twice is taken
 once. `event:` and `id:` are for `from header` and `from token`, and name the headers that hold
-them. `from header` is for a service that signs its body; `from token` for one that sends the key itself in that header, as GitLab (with a secret token) and
+them. `trail: shared` is for `from cloudevents`: `received(x).trail` goes on from [the trail the event has](ch15-02-serving.md#from-one-program-to-the-next-trail-shared). `from header` is for a service that signs its body; `from token` for one that sends the key itself in that header, as GitLab (with a secret token) and
 Telegram do. `from a2a` is for an agent that was given a task (`call_back`, [a2a and rpc](#a2a-and-rpc)): the events are the states of the task, `"artifact"` and `"message"`, and the value a `RemoteTask`. `verify:` names the word a service asks with first, by a `GET`, as Meta does (WhatsApp). All of a body is untrusted text, unless its type marks the fields that are.
 `leash webhook` tries one without the service.
 
@@ -8800,6 +8801,7 @@ events <name> {
   [form: <whole | headers | plain>]
   [data: <json | avro | protobuf>] [registry: <"https://..." | VARIABLE>]
   [ids: <whole | own>]
+  [trail: shared]
   [group: "<name>"]
   [subscribe: <"text" | ["text" ...]>]
   send <signal> [<name>] [as "<type>"] [to "<place>"] [headers { "<name>": <value> ... }] [, <signal> ...]
@@ -8814,7 +8816,8 @@ events <name> {
 **Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
 the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
 `header:` names; in its place, `oauth`, `basic` or `digest` signs in as an [`api`](#api) does. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
-not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
+not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. With `trail: shared`,
+an event says [where its signal has been](ch15-02-serving.md#from-one-program-to-the-next-trail-shared), and what the block hears goes on from there. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 
 With the address of a message broker (MQTT 3.1.1 and 5, RabbitMQ, AMQP 1.0, NATS, Kafka, Redis, Amazon SQS and SNS, Google Pub/Sub, a WebSocket: [the addresses and places of each](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.

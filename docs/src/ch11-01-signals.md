@@ -389,12 +389,13 @@ Neither `check` nor `book` passes anything on, and neither can forget to. A line
 | `run` | the run of that workflow; none from outside |
 | `at` | the moment |
 | `after` | the ids of what that run had been given by then: two or more where it had waited for several |
+| `source` | the program it is of, where another one sent it along; none for your own |
 
 - **The item of a queue has one too.** In a loop over `parcels.ready`, `received(p)` is what came with the item: `signal` is the queue's name, `id` what names it, `by` who put it there.
 - It goes on **through every way** one run leads to another: a signal, a wait, an item, a `spawn`, a workflow run by name or used as a tool, `begin again`, and what a queue
   says by itself when an item expires or is closed. In a [workspace](ch13-02-workspaces.md) it goes on from member to member.
 - **What comes from outside begins a trail.** Nobody can send one along, so the lines in it are the engine's. An `id` in it may still be a stranger's words, and is
-  [untrusted text](ch08-02-untrusted.md).
+  [untrusted text](ch08-02-untrusted.md). Two programs that hear each other's events may agree to send it: [`trail: shared`](ch15-02-serving.md#from-one-program-to-the-next-trail-shared).
 - It is **kept only where it is read**: in a program that says `.trail` somewhere, and in the members of a workspace. Of a trail longer than 100 lines, the last 100 are kept.
 
 ## A run that several signals begin: `and`

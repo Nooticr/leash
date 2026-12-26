@@ -1779,6 +1779,9 @@ pub struct EventsDecl {
     /// `ids: own`: an event has the id its signal was given, as it is, with
     /// nothing before it; unsaid (`whole`), `order_placed/A-17`.
     pub own_ids: bool,
+    /// `trail: shared`: an event says where its signal has been, and one that
+    /// comes goes on from what it says of that.
+    pub trail: bool,
     /// `group: "desks"`: what several servers hear a broker under, each
     /// message going to one of them.
     pub group: Option<String>,
@@ -1868,6 +1871,8 @@ pub struct Webhook {
     /// Of an `events` block: what it hears at a message broker. No address of
     /// the server is this one's then, and no key.
     pub heard: Option<Hears>,
+    /// `trail: shared`: what comes goes on from where it says it has been.
+    pub trail: bool,
     pub lines: Vec<Heard>,
     pub line: usize,
 }

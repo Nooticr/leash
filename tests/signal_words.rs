@@ -109,7 +109,10 @@ impl Drop for Served {
 }
 
 fn serve(dir: &Path, vars: &[(&str, &str)]) -> Served {
-    let port = support_port::free_port();
+    serve_at(dir, support_port::free_port(), vars)
+}
+
+fn serve_at(dir: &Path, port: u16, vars: &[(&str, &str)]) -> Served {
     let child = Command::new(BIN)
         .args(["serve", ".", "--runs", "runs", "--port", &port.to_string()])
         .current_dir(dir)
@@ -901,6 +904,282 @@ fn what_an_events_block_must_say_is_asked_for_by_the_compiler() {
     );
     assert_ne!(code, 0);
     assert!(said.contains("`SW_URL` is not set"), "{said}");
+}
+
+fn accepted(src: &str) {
+    if let Err(e) = Program::parse(src) {
+        panic!("refused:\n{}\n{src}", e.join("\n"));
+    }
+}
+
+/// How a program tells of a trail, and its side of what two programs share.
+const TOLD: &str = r#"
+use roles { owner, bus }
+type Bill { id: Text }
+fn told(all: List<Hop>) -> Text =
+  all.map(h => "{h.name} {h.id} by {h.by} of {h.source ?? "us"} after {h.after.join("+")}").join(" | ")
+"#;
+
+fn beside(name: &str, form: &str, trail: &str, sends: &str) -> String {
+    format!(
+        r#"
+events out {{ url: SW_URL  key: SW_KEY  source: "https://{name}.example"  form: {form}  {trail}  send {sends} }}
+webhook "/in" from cloudevents key SW_KEY as bus {{ {trail} on any b: Bill emit came(b) }}
+"#
+    )
+}
+
+/// A signal goes from one program to another and back, and each reads all of
+/// where it has been: also that it came of two.
+#[test]
+fn where_a_signal_has_been_goes_with_its_event() {
+    for (form, trail) in [
+        ("whole", "trail: shared"),
+        ("headers", "trail: shared"),
+        ("whole", ""),
+    ] {
+        let shop = format!(
+            r#"{TOLD}
+signal placed: Bill
+signal paid: Bill
+signal billed: Bill
+signal came: Bill
+signal closed: Bill
+{}
+workflow bill(o: Bill, p: Bill) -> Text {{
+  on signal placed and paid where o.id == p.id as owner
+  emit billed(o) {{ id: "b" }}
+  // The answer of the other program, and with it what led to it.
+  wait for signal came where c.id == o.id timeout 20s -> c
+  emit closed(o) {{ id: "z" }}
+  return "billed"
+}}
+workflow close(b: Bill) -> Text {{
+  on signal closed as owner
+  return told(received(b)?.trail ?? [])
+}}
+"#,
+            beside("shop", form, trail, "billed")
+        );
+        let office = format!(
+            r#"{TOLD}
+signal came: Bill
+signal stamped: Bill
+{}
+workflow stamp(b: Bill) -> Text {{
+  on signal came as bus
+  emit stamped(b) {{ id: "s" }}
+  return told(received(b)?.trail ?? [])
+}}
+"#,
+            beside("office", form, trail, "stamped")
+        );
+        let name = format!("trail-{form}-{}", trail.len());
+        let (a, b) = (
+            folder(&format!("{name}-shop"), &shop),
+            folder(&format!("{name}-office"), &office),
+        );
+        let (at, to) = (support_port::free_port(), support_port::free_port());
+        let on = |dir: &Path, port: u16, other: u16| {
+            let url = format!("http://127.0.0.1:{other}/in");
+            serve_at(
+                dir,
+                port,
+                &[
+                    ("SW_URL", url.as_str()),
+                    ("SW_KEY", "k1"),
+                    ("LEASH_TOKEN", "k"),
+                    ("NO_PROXY", "127.0.0.1"),
+                    ("LEASH_RETRY_SECS", "1"),
+                ],
+            )
+        };
+        let (_shop, _office) = (on(&a, at, to), on(&b, to, at));
+        for (signal, id) in [("placed", "o"), ("paid", "p")] {
+            let said = json!({"signal": signal, "value": {"id": "1"}, "as": "owner", "id": id});
+            let key = [("authorization", "Bearer k")];
+            let (code, _, got) = call(at, "POST", "/signals", &key, &said.to_string());
+            assert!(code < 300, "{got}");
+        }
+        let there = results(&b, 1);
+        let here = results(&a, 2);
+        if trail.is_empty() {
+            assert_eq!(there, ["came billed/b by bus of us after "]);
+            assert!(!here[1].contains("example"), "{here:?}");
+            continue;
+        }
+        let shop = "placed o by owner of S after  | paid p by owner of S after  | billed b by bill of S after o+p";
+        let of = |s: &str| shop.replace(" of S", &format!(" of {s}"));
+        assert_eq!(
+            there,
+            [format!(
+                "{} | came billed/b by bus of us after b",
+                of("https://shop.example")
+            )],
+            "{form}"
+        );
+        // What it said itself is its own, though it came back.
+        let mine = shop.replace("of S", "of us");
+        let mut all: Vec<&str> = here[1].split(" | ").collect();
+        for own in mine.split(" | ").take(2) {
+            assert!(all.contains(&own), "{own}: {here:?}");
+            all.retain(|h| *h != own);
+        }
+        assert_eq!(
+            all,
+            [
+                "billed b by bill of https://shop.example after o+p",
+                "came billed/b by bus of https://office.example after b",
+                "stamped s by stamp of https://office.example after billed/b",
+                "came stamped/s by bus of us after s",
+                "closed z by bill of us after o+p+stamped/s",
+            ],
+            "{form}"
+        );
+    }
+}
+
+/// What may not leave the program does not leave it in a trail; and what is
+/// not sent keeps no event back.
+#[test]
+fn a_trail_is_held_to_the_data_rules_where_it_is_sent() {
+    for (trail, rule, goes) in [
+        ("", "*", 1),
+        ("trail: shared", "*", 0),
+        ("trail: shared", "out.billed", 0),
+        ("trail: shared", "out.*", 0),
+    ] {
+        let there = taker(&[204]);
+        let url = format!("http://127.0.0.1:{}/in", there.port);
+        let src = format!(
+            r#"{TOLD}
+policy {{ deny emails to tool {rule} }}
+signal placed: Bill
+signal billed: Bill
+events out {{ url: SW_URL  source: "https://shop.example"  {trail}  send billed }}
+workflow bill(b: Bill) -> Text {{
+  on signal placed as owner
+  emit billed(b) {{ id: "b" }}
+  return told(received(b)?.trail ?? [])
+}}
+"#
+        );
+        let dir = folder("held", &src);
+        let vars = [("SW_URL", url.as_str()), ("NO_PROXY", "127.0.0.1")];
+        let args = [
+            "emit",
+            ".",
+            "placed",
+            "--as",
+            "owner",
+            "--id",
+            "ana@shop.example",
+            "--value",
+            r#"{"id": "1"}"#,
+            "--runs",
+            "runs",
+        ];
+        let (_, said) = leash(&dir, &args, &vars);
+        // (The run goes on by itself, and sends once it is over.)
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut kept = String::new();
+        while !kept.contains("billed") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            kept = std::fs::read_to_string(dir.join("runs/events/out.jsonl")).unwrap_or_default();
+        }
+        assert_eq!(
+            kept.contains("which the policy"),
+            goes == 0,
+            "{said}\n{kept}"
+        );
+    }
+}
+
+/// What an event says of where it has been, as a test plays it; and what is
+/// no such thing begins a trail as if nothing had been said.
+#[test]
+fn an_event_goes_on_from_where_it_says_it_has_been() {
+    let program = |trail: &str| {
+        format!(
+            r#"{TOLD}
+signal came: Bill
+webhook "/in" from cloudevents key SW_KEY as bus {{ {trail} on any b: Bill emit came(b) }}
+workflow take(b: Bill) -> Text {{
+  on signal came as bus
+  return "{{told(received(b)?.trail ?? [])}}, {{received(b)?.attributes?.get("trail") ?? "-"}}"
+}}
+"#
+        )
+    };
+    let plays = |shared: &str, said: &str, then: &str| {
+        let src = format!(
+            r#"{}
+test "it comes" {{
+  run take from webhook "/in" {{ specversion: "1.0", id: "e", source: "https://bank.example", type: "x", trail: r"""{said}""", data: {{ id: "1" }} }}
+  expect result == r"""{then}"""
+}}
+"#,
+            program(shared)
+        );
+        passes(&src);
+    };
+    let one = r#"[{"name":"paid","id":"7","by":"till","at":"2026-01-01T10:00:00+02:00"}]"#;
+    plays(
+        "trail: shared",
+        one,
+        "paid 7 by till of https://bank.example after  | came e by bus of us after 7, -",
+    );
+    // Not read where the program does not say so: an attribute as any other.
+    plays("", one, &format!("came e by bus of us after , {one}"));
+    for no in [
+        "mountain",
+        "[]",
+        r#"[{"name":"paid"}]"#,
+        r#"[{"name":"paid","id":"7","by":"till","at":"soon"}]"#,
+        r#"[{"name":"paid","id":"7","by":["till"],"at":"2026-01-01T10:00:00Z"}]"#,
+    ] {
+        plays(
+            "trail: shared",
+            no,
+            &format!("came e by bus of us after , {no}"),
+        );
+    }
+    // Too long for an attribute, and no trail that is read here: left out.
+    let long = format!("[{}]", vec![&one[1..one.len() - 1]; 20].join(","));
+    plays("", &long, "came e by bus of us after , -");
+}
+
+#[test]
+fn what_a_shared_trail_cannot_stand_in_is_refused() {
+    let with = |more: &str| format!("{SHOP}\n{more}\n");
+    refused(
+        &with("events e { url: \"mqtt://x\"  source: \"a\"  form: plain  trail: shared  send paid to \"p\" }"),
+        "`form: plain` sends the value alone",
+    );
+    refused(
+        &with("events e { url: E_URL  source: \"a\"  trail: all  send paid }"),
+        "`trail` is `shared`",
+    );
+    refused(
+        &with("webhook \"/g\" from github key G_KEY as robot { trail: shared  on \"issues\" o: Order emit paid(o) }"),
+        "only a CloudEvent says that",
+    );
+    // The names in it may be another program's words.
+    let sent = |trail: &str| {
+        format!(
+            r#"{SHOP}
+tools desk {{ url: "http://127.0.0.1:1/mcp" use: [send] }}
+webhook "/in" from cloudevents key SW_KEY as robot {{ {trail} on any o: Order emit paid(o) }}
+workflow take(o: Order) -> Text {{
+  on signal paid as robot
+  call send(to: received(o)?.trail?.first?.name ?? "") -> r: Text
+  return r
+}}
+"#
+        )
+    };
+    accepted(&sent(""));
+    refused(&sent("trail: shared"), "untrusted");
 }
 
 const LEFT: &str = r#"

@@ -74,6 +74,8 @@ pub struct Event {
     pub raw: Option<Raw>,
     /// What it says of itself beside: what it is about, where it is from.
     pub about: About,
+    /// Where it says it has been, of a CloudEvent.
+    pub trail: Option<String>,
 }
 
 /// The signal a call says: its value, and what it says of itself.
@@ -457,6 +459,7 @@ pub fn events(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Vec<Even
             name,
             body: task,
             raw: None,
+            trail: None,
         }]);
     }
     if hook.from != EVENTS {
@@ -470,6 +473,7 @@ pub fn events(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Vec<Even
             body: e.data,
             raw: e.raw,
             about: e.about,
+            trail: e.trail,
         })
         .collect())
 }
@@ -543,6 +547,7 @@ fn read(hook: &Webhook, headers: &Headers, body: &[u8]) -> Result<Event, String>
         id,
         body,
         raw: None,
+        trail: None,
         about: About {
             kind: Some(name.clone()).filter(|n| !n.is_empty()),
             ..About::default()
@@ -654,8 +659,31 @@ pub fn outcome<'f>(
             _ => Err("a file is given by its http(s) address".into()),
         });
         own.map_err(at)?;
+        // Where it has been, up to here.
+        let been = (e.trail.as_deref())
+            .filter(|_| hook.trail)
+            .and_then(|t| crate::attributes::brought(t, e.about.source.as_deref()));
+        let mut its = e.about.clone();
+        if let (None, Some(t)) = (&been, &e.trail) {
+            // No trail that is read here: an attribute as any other.
+            its.more.insert(crate::attributes::TRAIL.into(), t.clone());
+            if its.check().is_err() {
+                its.more.remove(crate::attributes::TRAIL);
+            }
+        }
+        let arrived = |about: &mut About, id: &Option<String>| {
+            let Some(been) = &been else { return };
+            let id = about.id.as_ref().or(id.as_ref()).cloned();
+            about.trail = crate::attributes::come(
+                file,
+                been.clone(),
+                (&l.signal, id.as_deref().unwrap_or("")),
+                (&hook.role, now),
+            );
+        };
+        arrived(&mut its, &e.id);
         let mut brief = json!({"id": e.id, "at": now, "by": hook.role});
-        e.about.write(&mut brief);
+        its.write(&mut brief);
         let with = crate::attributes::record(file, &l.signal, &brief, false);
         let vars = json!({ l.bind.as_str(): got, crate::attributes::key(&l.bind): with });
         if let Some((cond, src)) = &l.cond {
@@ -669,7 +697,7 @@ pub fn outcome<'f>(
         let value = crate::testing::eval_in(file, &l.value, &vars)
             .map_err(|m| format!("`emit {}(...)`: {m}", l.signal))?;
         // What the line says of it stands before what the call does.
-        let (mut id, mut about) = (delivery(hook, e), e.about.clone());
+        let (mut id, mut about) = (delivery(hook, e), its);
         if let Some(said) = &l.said {
             let ev = &mut |x: &crate::ast::Expr| crate::testing::eval_in(file, x, &vars);
             let (own, its) = said
@@ -677,6 +705,7 @@ pub fn outcome<'f>(
                 .map_err(|m| format!("`emit {}(...)`: {m}", l.signal))?;
             id = own.or(id);
             about = its.over(about);
+            arrived(&mut about, &id);
         }
         return Ok(Outcome::Says(l, Box::new(Told { value, id, about })));
     }
@@ -762,6 +791,7 @@ pub fn of_message(m: &crate::broker::Came, usual: Option<Sort>) -> Result<Vec<Ev
                     body: e.data,
                     raw: e.raw,
                     about,
+                    trail: e.trail,
                 }
             })
             .collect());
@@ -783,6 +813,7 @@ pub fn of_message(m: &crate::broker::Came, usual: Option<Sort>) -> Result<Vec<Ev
         id: m.id.clone(),
         body,
         raw,
+        trail: None,
         about: About {
             id: m.id.clone(),
             more: beside,
@@ -1182,6 +1213,7 @@ mod tests {
 
     fn hook(from: &str) -> Webhook {
         Webhook {
+            trail: false,
             path: "/x".into(),
             from: from.into(),
             header: "X-Acme-Signature".into(),

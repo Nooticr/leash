@@ -612,6 +612,62 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
   An event you hear has the same two in `received(o).attributes`, and a signal declared as a `Text` is given its data as they came, unread.
 - A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
 
+### From one program to the next: `trail: shared`
+
+Inside a program, the engine keeps [where a signal has been](ch11-01-signals.md#where-a-signal-has-been-trail). An event that leaves it says nothing of that, and the next program begins anew.
+With `trail: shared` the event takes its history along, and the program that hears it goes on from there:
+
+*Listing 15-3j: an office that sees how a bill came to it (office/main.leash)*
+
+```leash
+use roles { bus }
+
+type Bill { id: Text, cents: Int }
+signal bill_came: Bill
+signal bill_stamped: Bill
+
+webhook "/bills" from cloudevents key EVENTS_KEY as bus {
+  trail: shared
+  on "com.example.billed" b: Bill emit bill_came(b)
+}
+
+events out {
+  url:    SHOP_URL
+  key:    SHOP_KEY
+  source: "https://office.example"
+  trail:  shared
+  send bill_stamped as "com.example.bill.stamped"
+}
+
+workflow stamp(b: Bill) -> List<Text> {
+  on signal bill_came as bus
+  emit bill_stamped(b) { id: b.id }
+  return (received(b)?.trail ?? []).map(h => "{h.name} by {h.by} at {h.source ?? "this office"}")
+}
+
+test "a bill comes with all that led to it" {
+  run stamp from webhook "/bills" {
+    specversion: "1.0", id: "billed/A7", type: "com.example.billed", source: "https://shop.example",
+    trail: r"""[{"name": "paid", "id": "p7", "by": "till", "at": "2026-01-04T09:00:00Z"},
+                {"name": "billed", "id": "A7", "by": "bill", "at": "2026-01-04T09:00:02Z", "after": ["p7"]}]""",
+    data: { id: "A7", cents: 1850 }
+  }
+  expect result == [
+    "paid by till at https://shop.example",
+    "billed by bill at https://shop.example",
+    "bill_came by bus at this office",
+  ]
+}
+```
+
+What `stamp` says goes back to the shop with four lines: the two that came, that the bill came to the office, and that it was stamped there. The shop reads the first two as `https://shop.example`, whose they are.
+
+- In an `events` block it holds both ways: for what it sends, and for what it [hears of a broker](#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others). In a `webhook` it is for `from cloudevents`.
+- **You say it, since it tells something.** Who hears the event learns the names of your workflows and the ids of your signals and runs.
+- **What another program wrote is its word, not the engine's.** In a program that says `trail: shared`, the names in a trail are [untrusted text](ch08-02-untrusted.md), as its ids always are.
+- A program that is no Leash program takes part too. The attribute is `trail`, a JSON list as in the test above: it reads that, and sends its own event with one more line at the end. `run`, `after` and `source` may be left out.
+- The 100 lines a trail may have go in one event. With `form: headers` there is room for the last 15 to 20.
+
 ## A message broker: Kafka, RabbitMQ, MQTT, SQS and others
 
 Give an `events` block the address of a broker, and the program speaks to it itself. `to` says where a signal goes there, and `hear` what the program listens to:

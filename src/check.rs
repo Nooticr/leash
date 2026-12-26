@@ -3414,6 +3414,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if h.trail && h.from != crate::webhook::EVENTS {
+            self.err(h.line, format!("{what}: `trail: shared` goes on from where an event says it has been, and only a CloudEvent says that: `from cloudevents`"));
+        }
         let known = crate::webhook::SENDERS;
         let own = matches!(h.from.as_str(), "header" | "token");
         if !own && !known.contains(&h.from.as_str()) {
@@ -3644,6 +3647,9 @@ impl<'a> Checker<'a> {
                     d.line,
                     format!("{what}: it sends nothing: `send order_placed`"),
                 );
+            }
+            if d.trail && d.form == Form::Plain && !d.sends.is_empty() {
+                self.err(d.line, format!("{what}: with `trail: shared` an event says where its signal has been, and `form: plain` sends the value alone. `form: headers` has the value as its body too, and what the event says of itself in headers"));
             }
             // Of a variable, the server says it as it begins.
             if let Some(m) = d

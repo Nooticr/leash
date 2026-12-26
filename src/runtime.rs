@@ -2256,7 +2256,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn trail_among(&self, names: &[&HashMap<String, Value>]) -> Value {
-        use crate::attributes::{joined, of_key, AROUND};
+        use crate::attributes::{joined, of_key, sources, AROUND};
         let mut all: Vec<&Value> = vec![];
         let began = self.globals.get("received").and_then(Value::as_array);
         all.extend(began.into_iter().flatten());
@@ -2286,7 +2286,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 each.push(id);
             }
         }
-        json!({"hops": joined(hops), "last": each})
+        json!({"hops": joined(hops, &sources(self.file)), "last": each})
     }
 
     /// The trail of what this step says, or puts on a queue: what led to it,
@@ -2296,11 +2296,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let after = here["last"].as_array().cloned().unwrap_or_default();
         let run = Some(self.run_id.as_str());
         let own = crate::attributes::hop(name, id, &self.kept_wf, run, self.clock(), &after);
-        let mut all = here["hops"].as_array().cloned().unwrap_or_default();
-        // The same item again, in the hands of who holds it: once, and last.
-        all.retain(|h| h["name"] != name || h["id"] != id);
-        all.push(own);
-        crate::attributes::joined(all)
+        let all = here["hops"].as_array().cloned().unwrap_or_default();
+        crate::attributes::on_to(all, own, &crate::attributes::sources(self.file))
     }
 
     /// An item of a queue is begun, in the loop that goes through them.

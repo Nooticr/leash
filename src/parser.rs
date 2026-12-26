@@ -10886,6 +10886,7 @@ impl<'s> Parser<'s> {
             role,
             verify: None,
             heard: None,
+            trail: false,
             lines: vec![],
             line,
         };
@@ -10904,6 +10905,8 @@ impl<'s> Parser<'s> {
                 self.bump();
                 self.expect_sym(":")?;
                 h.verify = Some(self.key_name()?);
+            } else if self.setting("trail")? {
+                h.trail = self.trail_shared(l, &format!("webhook \"{}\"", h.path))?;
             } else if self.eat_kw("on") {
                 h.lines.push(self.heard(l)?);
             } else {
@@ -10960,6 +10963,7 @@ impl<'s> Parser<'s> {
             form: Form::Whole,
             document: None,
             own_ids: false,
+            trail: false,
             group: None,
             subscribe: vec![],
             data: None,
@@ -11047,6 +11051,8 @@ impl<'s> Parser<'s> {
                         ))
                     }
                 };
+            } else if self.setting("trail")? {
+                d.trail = self.trail_shared(l, &what)?;
             } else if self.setting("form")? {
                 d.form = match self.ident()?.as_str() {
                     "headers" => Form::Headers,
@@ -11163,7 +11169,18 @@ impl<'s> Parser<'s> {
         if d.url.is_none() && d.url_var.is_none() && d.document.is_none() {
             return Err(format!("line {line}: {what} says where they go: {FORM}"));
         }
+        hears.iter_mut().for_each(|h| h.trail = d.trail);
         Ok((d, hears))
+    }
+
+    /// `trail: shared`, once its name is read.
+    fn trail_shared(&mut self, l: usize, what: &str) -> PResult<bool> {
+        match self.ident()?.as_str() {
+            "shared" => Ok(true),
+            other => Err(format!(
+                "line {l}: {what}: `trail` is `shared` (an event says where its signal has been, `received(o).trail`, and one that comes goes on from there), or left out, not `{other}`"
+            )),
+        }
     }
 
     /// `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit
@@ -11205,6 +11222,7 @@ impl<'s> Parser<'s> {
             key: String::new(),
             role,
             verify: None,
+            trail: false,
             heard: Some(Hears {
                 block: block.to_string(),
                 topics,

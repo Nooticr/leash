@@ -10218,12 +10218,13 @@ needs to read no value, and no type has to make room for them.
 - **`expires`** is of the signal: past that moment no workflow begins with it, and no wait takes it, though it may have been kept. It is on record as said, with
   `expired`. `kept 30d` in the declaration is how long the engine keeps one that nobody took.
 - **Where it has been: `received(o).trail`**, a `List<Hop>`: every signal and queue item that led to this one, in the order of their moments, itself last. The engine keeps
-  it; no program passes it on, and nobody outside can send one. A `Hop` is `name` (the signal, or the queue), `id` (its id, or the item's key), `by` (the
-  workflow that said it, or the role outside), `run: Text?`, `at`, and `after: List<Text>`: the ids of the last hop of each thing that run had been given when it spoke. What a step says goes on from
+  it; no program passes it on, and nobody outside can send one, but in an event to a program that says [`trail: shared`](#where-signals-go-besides-events). A `Hop` is `name` (the signal, or the queue), `id` (its id, or the item's key), `by` (the
+  workflow that said it, or the role outside), `run: Text?`, `at`, `after: List<Text>`: the ids of the last hop of each thing that run had been given when it spoke, and `source: Text?`: the program it is of, as the events of that one
+  say it, and none for this program's own. No hop stands before one that it came after, whatever the clocks of two machines say. What a step says goes on from
   the signals that began its run, those it waited for and the items it holds, as far as their names can be read there, and from what stood around a workflow
   that was run by name, spawned or called as a tool. `begin again` hands on what led to the run, not what it heard since. An item that expires into another queue, and what `else emit` and `then emit`
-  say, go on from the item, `by` `the engine`. The last 100 hops are kept. A hop's `id` and `after` are untrusted text. It is kept by a program that says `.trail`, and by every
-  member of a workspace that uses another or makes a name `public`; there `Hop` is a type of the language's own.
+  say, go on from the item, `by` `the engine`. The last 100 hops are kept. A hop's `id`, `after` and `source` are untrusted text; so are `name`, `by` and `run` where the hop may be another program's, in a program that says `trail: shared` and in the members of a
+  workspace. It is kept by a program that says `.trail` or `trail: shared`, and by every member of a workspace that uses another or makes a name `public`; there `Hop` is a type of the language's own.
 - **`received(j)` of a queue's item**: in `for j in jobs.ready`, a `Received` as well, never none: `signal` is the queue's name, `id` the item's key, `at` and `time` when it was
   put there, `by` the workflow that put it, `priority` and `expires` the item's, `attributes` empty, and `trail`. A loop inside may not give its items the same name.
 - **What a stranger may have written.** `type`, `subject`, `source` and every attribute are untrusted text: they may have come from another service.
@@ -14711,7 +14712,7 @@ outside. No server of yours stands between.
   between programs, version 1.0, in the three forms it has over HTTP: the whole event as the body
   (`application/cloudevents+json`), its attributes as `ce-` headers with its `data` as the body, and several in one body
   (`application/cloudevents-batch+json`), which are answered one by one, under `events`. The value a line reads is the event's `data`; its `id`, `source`, `subject`, `time` and other attributes are what
-  `received(o)` says of the signal, `expirytime` is its `expires`, and a `where` may read them. One event is one `source` and one `id`. The `OPTIONS` request by which a sender
+  `received(o)` says of the signal, `expirytime` is its `expires`, and a `where` may read them. One event is one `source` and one `id`. With a line `trail: shared` in the webhook, `received(o).trail` goes on from the `trail` the event has ([`events`](#where-signals-go-besides-events)). The `OPTIONS` request by which a sender
   asks whether it may send here is answered with its origin allowed. In a test, `run ship from webhook "/events" "com.shop.order" { … }` gives the data alone, and with
   no type after the address, the whole event.
 - *Agent2Agent.* `from a2a` hears what an agent says of a task it was given (`call_back`, [§3](#an-agent-as-a-service-a2a)), in either version. The value a line reads is a
@@ -14744,6 +14745,7 @@ events shop {
   send order_placed as "com.example.order.placed"
   send paid, refunded                   // the signal's own name is the type
   ids: own                              // optional: an event has the id its signal says, and that alone
+  trail: shared                         // optional: an event says where its signal has been, and one that comes goes on from there
 }
 ```
 
@@ -14755,7 +14757,11 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
   With `ids: own`, it is the signal's own id and nothing else: two signals that say one id are then one event to who hears them.
   A value that is no JSON says so in its attributes: `attributes: Map { "datacontenttype": "application/xml", "dataschema": "…" }` on a signal of a `Text` sends the
   text as it is, of that type. `received(o).attributes` has both of an event that is heard, and a signal declared as a `Text` is given its data as they came. The texts of the block are fixed: a `{` in its `source` or a type is refused.
-  The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy.
+  The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy, by the name of the block: `deny emails to tool shop.*`, or of one signal of it, `shop.order_placed`. An event that holds such a thing is not sent, and is written down.
+- *`trail: shared`* puts [where the signal has been](#what-a-signal-says-of-itself) (`received(o).trail`) into its event, as the attribute `trail`: a JSON list in one line, the first hop first and the signal
+  itself last, each with `name`, `id`, `by`, `at` and `source`, and `run` and `after` where it has them. A hop that has no `source` is given the block's. As many of the last hops go as there is room for: 32,000 characters, with `form: headers` 4,000, and
+  1,000 of them at Google Pub/Sub. It tells who hears the event the names of the program's workflows and the ids of its signals and runs, and so it is said by the program and never by itself. What the block hears (below) goes on from the trail
+  that its event has: each of those hops, with the event's `source` where it says none, and then the signal that came of it. `form: plain` has no place for one and is refused beside a `send`. What stands there and is no such list is an attribute as any other.
 - *`to "/orders/{o.city}"`* after a signal is a path under the block's address, and what the value puts in it is one part of that path, written as an address writes it.
 - *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. *`form: plain`* sends the value alone, and no event: JSON, or a `Text` as it is
   (`text/plain`, or what its `datacontenttype` says). It needs no `source`. `header: "aeg-sas-key"` names the header the

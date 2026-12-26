@@ -68,7 +68,7 @@ pub fn item_types(file: &mut File) {
     }
     let hop = crate::attributes::HOP;
     if trail && (named || file.asked.contains(hop)) && file.type_decl(hop).is_none() {
-        made.push(crate::attributes::hop_declared());
+        made.push(crate::attributes::hop_declared(file));
     }
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
@@ -1070,8 +1070,7 @@ fn say_later(it: &mut Value, queue: &str, why: &str, at: u64, signal: &Value) {
             at,
             std::slice::from_ref(item),
         );
-        let all = t.iter().cloned().chain([own]).collect();
-        unsaid["trail"] = json!(crate::attributes::joined(all));
+        unsaid["trail"] = json!(crate::attributes::on_to(t.clone(), own, &[]));
     }
     it["unsaid"].as_array_mut().unwrap().push(unsaid);
 }
@@ -2253,8 +2252,7 @@ fn escalate(m: &mut Map<String, Value>, now: u64) -> Vec<Value> {
         let mut work = json!({"priority": it["priority"]});
         if let Some(t) = it["trail"].as_array() {
             let here = crate::attributes::hop(&to, id, "the engine", None, now, &[json!(id)]);
-            let all = t.iter().cloned().chain([here]).collect();
-            work["trail"] = json!(crate::attributes::joined(all));
+            work["trail"] = json!(crate::attributes::on_to(t.clone(), here, &[]));
         }
         let _ = put(
             m,

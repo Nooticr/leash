@@ -36,6 +36,8 @@ pub struct Came {
     pub raw: Option<Raw>,
     /// With its id, and where it is from: together they name it.
     pub about: About,
+    /// Where it says it has been: what stood in its attribute `trail`.
+    pub trail: Option<String>,
 }
 
 impl Came {
@@ -197,6 +199,7 @@ fn came(mut said: HashMap<String, String>, data: Value) -> Result<Came, String> 
         })
         .transpose()
     };
+    let trail = said.remove(crate::attributes::TRAIL);
     let about = About {
         id: Some(id),
         kind: Some(kind.clone()),
@@ -216,6 +219,7 @@ fn came(mut said: HashMap<String, String>, data: Value) -> Result<Came, String> 
         data,
         raw: None,
         about,
+        trail,
     })
 }
 
@@ -250,7 +254,7 @@ fn plain(v: &str) -> String {
 }
 
 /// The same the other way: what a header can hold of a value.
-fn in_header(v: &str) -> String {
+pub(crate) fn in_header(v: &str) -> String {
     let mut out = String::new();
     for b in v.bytes() {
         match b {
@@ -270,6 +274,8 @@ pub struct Sent<'v> {
     /// When it happened, in ms since 1970.
     pub at: u64,
     pub about: &'v About,
+    /// Where it has been, in one line (`attributes::written`).
+    pub trail: Option<String>,
     pub data: &'v Value,
     /// Its data as bytes, where it goes in no JSON, and what they are.
     pub bytes: Option<(&'static str, Vec<u8>)>,
@@ -291,8 +297,10 @@ impl Sent<'_> {
         ];
         all.extend(self.about.subject.clone().map(|s| ("subject".into(), s)));
         all.extend(self.about.until.map(|t| (EXPIRY.into(), stamp(t))));
+        let trail = crate::attributes::TRAIL;
         let more = self.about.more.clone().into_iter();
-        all.extend(more.filter(|(k, _)| k != OF_DATA));
+        all.extend(more.filter(|(k, _)| k != OF_DATA && (k != trail || self.trail.is_none())));
+        all.extend(self.trail.clone().map(|t| (trail.into(), t)));
         all
     }
 
@@ -450,6 +458,7 @@ mod tests {
         };
         let data = json!({"n": 1, "of": "é"});
         let e = Sent {
+            trail: None,
             bytes: None,
             id: "order_placed/A 1%é",
             source: "https://shop.example",
@@ -487,6 +496,7 @@ mod tests {
                 ..About::default()
             };
             let e = Sent {
+                trail: None,
                 bytes: None,
                 id: "1",
                 source: "https://shop.example",
