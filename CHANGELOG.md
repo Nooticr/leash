@@ -236,6 +236,12 @@ signal order_placed(Order { … }) { id: "A7" }`.
 - An MCP server started with `command:` that stopped reading ended the engine when it was spoken to again, with every run it was playing and with nothing said (2.8.0 too). That is a failure of the one call.
 - `leash test --from` tells the calls of a program apart by their arguments: `tool sh when args == ["-c", "ls"] returns …`.
 
+**An `api` can have a host that differs from call to call, and still a key.** ([A host that differs from call to call](docs/src/ch08-01-declaring.md#a-host-that-differs-from-call-to-call))
+`url: "https://{shop}.shops.example/v1"` is filled in with an input of the tool, one word of letters, digits and `-`. `hosts: ["*.partner.example"]` says at which hosts the
+addresses may be that come with the calls (`post "{to}"`), and such an `api` can hold a `key`, which it could not. The key goes to those hosts alone, by no redirect, and the program says to which: an agent
+is not told of the input and an untrusted text is refused there, unless every host is written out. One host that is down does not set the tool aside for the others.
+Names that end with `.localhost` are this machine, and are asked of no name server: 2.8.0 let a key go to one in the clear, and went wherever the network said it was.
+
 **Programs run in a container: `tools box { image: "python:3.13"  allow: [python3, sh]  root: "work" }`.** ([In a container](docs/src/ch08-01-declaring.md#in-a-container))
 A program of the machine could do whatever the engine can. With an `image`, `docker`, `podman` or `nerdctl` runs it: it sees `root` and the `volumes` that are named, reaches nobody unless
 `network` says so, and is gone at its `timeout`, with its container. `tools pandoc { image: "pandoc/core:3.5" }` makes the one program of an image a tool. `container: per run` keeps one for the

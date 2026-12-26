@@ -1356,8 +1356,8 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             (_, "api" | "handlers") => {
                 out.words(&[
-                    "url", "openapi", "proto", "key", "oauth", "basic", "digest", "tool", "header",
-                    "query", "headers", "timeout", "quiet", "tries", "rest",
+                    "url", "hosts", "openapi", "proto", "key", "oauth", "basic", "digest", "tool",
+                    "header", "query", "headers", "timeout", "quiet", "tries", "rest",
                 ]);
                 return out.0;
             }

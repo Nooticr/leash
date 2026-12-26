@@ -555,6 +555,7 @@ impl LiveHost {
                 .timeout(Duration::from_secs(600))
                 .build(),
             local: ureq::AgentBuilder::new()
+                .resolver(crate::net::found)
                 .redirects(0)
                 .timeout(Duration::from_secs(600))
                 .build(),
@@ -604,18 +605,22 @@ impl LiveHost {
         if tool.method == "rpc" {
             return self.by_grpc(ep, tool, args, key);
         }
+        let mut left = args.as_object().cloned().unwrap_or_default();
         // An address may end in a query of its own (`...?api_key=K`): the
         // path goes before it, and what the call adds after.
-        let (base, own) = match ep.url.as_deref().unwrap_or("").split_once('?') {
+        let service = crate::hosts::filled(ep, tool, &mut left)?;
+        let (base, own) = match service.split_once('?') {
             Some((base, own)) => (base, own.trim_end_matches('&')),
-            None => (ep.url.as_deref().unwrap_or(""), ""),
+            None => (service.as_str(), ""),
         };
         let base = base.trim_end_matches('/');
-        let mut left = args.as_object().cloned().unwrap_or_default();
         // `post "{to}"`: the address comes with the call.
         let given = match tool.addressed_by() {
             Some(to) => match left.remove(to) {
-                Some(Value::String(u)) => Some(u),
+                Some(Value::String(u)) => match crate::hosts::refusal(ep, &u) {
+                    Some(why) => return Err(format!("egress: {why}")),
+                    None => Some(u),
+                },
                 _ => return Err(format!("`{}` needs `{to}`", tool.name)),
             },
             None => None,
@@ -891,9 +896,10 @@ impl LiveHost {
                         // What only reads an address that came with the call
                         // follows it, each address held to the rules of the
                         // first; it carries no key to anyone.
+                        let alone = ep.hosts.is_empty() || !crate::hosts::keyed(ep);
                         let next = rules
                             .as_ref()
-                            .filter(|_| method == "GET" && hops < crate::web::MOST_HOPS)
+                            .filter(|_| alone && method == "GET" && hops < crate::web::MOST_HOPS)
                             .and_then(|r2| Some((r2, r.header("location")?)));
                         let Some((held, to)) = next else {
                             // Not followed, and read: the program takes the
@@ -911,6 +917,9 @@ impl LiveHost {
                             return Err(why);
                         };
                         url = crate::web::next(held, &url, to)?;
+                        if let Some(why) = crate::hosts::refusal(ep, &url) {
+                            return Err(format!("egress: {why}"));
+                        }
                         agent = crate::web::agent_for(held, &url, call_limit(ep), wire.as_ref())?;
                         (hops, tries) = (hops + 1, 0);
                         continue;
@@ -5550,7 +5559,7 @@ fn in_an_address(name: &str, v: &Value, ty: Option<&Type>) -> Vec<(String, Strin
 }
 
 /// A text as it may stand in a path or a query.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     let mut out = String::new();
     for b in text.bytes() {
         match b {

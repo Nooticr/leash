@@ -1878,12 +1878,16 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            for (line, why) in crate::hosts::problems(self.f, e) {
+                self.err(line, why);
+            }
             if given
+                && e.hosts.is_empty()
                 && (e.key.is_some() || e.oauth.is_some() || e.login.is_some() || e.x402.is_some())
             {
                 self.err(
                     e.line,
-                    format!("api `{}`: a key goes to the one service it is for, and here the address comes with each call: whoever gives it would be sent the key", e.name),
+                    format!("api `{}`: a key goes to the one service it is for, and here the address comes with each call: whoever gives it would be sent the key. Say at which hosts it may be, and the key goes to those alone: `hosts: [\"*.partner.example\"]`", e.name),
                 );
             }
             if e.proto.is_some() {
@@ -9384,6 +9388,25 @@ impl<'a> Checker<'a> {
             }
         }
         self.fixed_inputs(t, scopes);
+        // What says where a key goes is given by the program.
+        for tool in &t.tools {
+            let Some(c) = self.f.contract(tool) else {
+                continue;
+            };
+            let given = |n: &String| {
+                let mut of = t.fixed.iter().filter(|x| x.tool == *tool);
+                of.any(|x| x.args.iter().any(|(k, _)| k == n))
+            };
+            for n in (c.own.iter()).filter(|n| !c.optional.contains(n) && !given(n)) {
+                self.err(
+                    t.line,
+                    format!("task `{}` offers `{tool}`, whose `{n}` says to which host the key of its api goes: the program gives it, `tools: [{tool}({n}: ...)]`, and no agent, {}", t.name, match c.addressed_by() {
+                        Some(_) => "unless `hosts` names each host in full",
+                        None => "unless its type is one of a few words (`type Region = \"eu\" | \"us\"`)",
+                    }),
+                );
+            }
+        }
         // What its agent may make, and who may do it.
         let makes = t.tools.iter().any(|n| {
             crate::made::NAMES.contains(&n.as_str())

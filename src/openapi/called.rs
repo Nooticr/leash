@@ -158,7 +158,10 @@ fn may_miss(t: &ApiTool, name: &str) -> bool {
 
 impl Read {
     /// Makes of a tool that names an operation the request it stands for.
-    pub fn resolve(&self, t: &mut ApiTool) {
+    /// `url`: where the program says the service is, whose parts are none of
+    /// the operation's.
+    pub fn resolve(&self, t: &mut ApiTool, url: Option<&str>) {
+        let of_url = crate::hosts::parts(url.unwrap_or(""));
         if t.method != Operation::WORD {
             return;
         }
@@ -207,7 +210,10 @@ impl Read {
         };
         for way in 0..3 {
             for (n, _) in &t.inputs {
-                if t.whole.as_ref() == Some(n) || op.pairs.iter().any(|(x, _)| x == n) {
+                if t.whole.as_ref() == Some(n)
+                    || of_url.contains(&n.as_str())
+                    || op.pairs.iter().any(|(x, _)| x == n)
+                {
                     continue;
                 }
                 let free = |m: &&(String, Type)| {
@@ -220,7 +226,10 @@ impl Read {
         }
         let mut lost: Vec<&str> = vec![];
         for (n, _) in &t.inputs {
-            if t.whole.as_ref() == Some(n) || op.pairs.iter().any(|(x, _)| x == n) {
+            if t.whole.as_ref() == Some(n)
+                || of_url.contains(&n.as_str())
+                || op.pairs.iter().any(|(x, _)| x == n)
+            {
                 continue;
             }
             let of = its.inputs.iter().map(|(m, _)| m.as_str());

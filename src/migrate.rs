@@ -259,6 +259,10 @@ fn declarations(file: &File) -> u32 {
                         .as_ref()
                         .map(|r| format!(" rest {} {}", r.long, r.after))
                         .unwrap_or_default()
+                    + &match e.hosts.is_empty() {
+                        true => String::new(),
+                        false => format!(" hosts {:?}", e.hosts),
+                    }
                     + &match e.headers.is_empty() {
                         true => String::new(),
                         false => format!(" headers {:?}", e.headers),

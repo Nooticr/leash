@@ -6443,6 +6443,9 @@ pub struct Endpoint {
     pub url: Option<String>,
     /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
     pub url_var: Option<String>,
+    /// `hosts: ["*.partner.example"]`, in an `api` whose addresses come with
+    /// the calls: where they may be, and so where its key may go.
+    pub hosts: Vec<String>,
     pub key: Option<String>,
     /// `key: NOOTICR_TOKEN per tenant`: each tenant calls the set with its
     /// own key (`tenant::key`), never with the variable's: the service then

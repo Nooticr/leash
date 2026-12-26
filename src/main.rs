@@ -3498,7 +3498,11 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             },
             // Each of its tools is given the address it calls.
             (None, None) if !e.apis.is_empty() && !e.db => {
-                "no address of its own: each call is given one".to_string()
+                let at = match e.hosts.is_empty() {
+                    true => String::new(),
+                    false => format!(", at {}", e.hosts.join(", ")),
+                };
+                format!("no address of its own: each call is given one{at}")
             }
             (None, None) => "(no url: usable in tests only)".to_string(),
         };

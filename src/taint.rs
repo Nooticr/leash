@@ -1512,9 +1512,11 @@ impl<'f> Taint<'f> {
             Expr::Check(tool, args) => {
                 let info = self.info(tool);
                 let mut given = T::default();
-                for (_, x) in args {
+                for (name, x) in args {
                     let v = self.ev(x, loc);
-                    given.join(&self.whole(&v));
+                    let t = self.whole(&v);
+                    self.leads(&format!("`check {tool}`"), &info, name, &t, self.line);
+                    given.join(&t);
                 }
                 let ty = self.f.contract(&info.full).and_then(|c| c.output.clone());
                 V {
@@ -3485,6 +3487,25 @@ impl<'f> Taint<'f> {
 
     /// The values the program gives a tool: in a `call`, or as inputs of a
     /// tool it offers an agent.
+    /// Text from outside does not say to which host a key goes.
+    fn leads(&mut self, said: &str, info: &Info, name: &str, t: &T, line: usize) {
+        let Some(o) = t.origin().filter(|_| !self.private) else {
+            return;
+        };
+        let set = info.full.split('.').next().unwrap_or("");
+        let set = self.f.tools.iter().find(|e| e.name == set);
+        let tool = set.and_then(|e| {
+            let of = |t: &&ApiTool| info.full == format!("{}.{}", e.name, t.name);
+            Some((e, e.apis.iter().find(of)?))
+        });
+        if tool.is_some_and(|(e, t)| crate::hosts::decide(self.f, e, t).contains(&name)) {
+            self.err(
+                line,
+                format!("{said}: its input `{name}` says to which host the key of its api goes, and is untrusted text ({o}): pick it among the program's own values, or say why it is safe with `.vouch(\"...\")`"),
+            );
+        }
+    }
+
     fn given_args(
         &mut self,
         said: &str,
@@ -3503,6 +3524,7 @@ impl<'f> Taint<'f> {
             let v = self.ev(e, &mut vec![]);
             let t = self.whole(&v);
             all.join(&t);
+            self.leads(said, info, name, &t, line);
             if let Some(o) = t.origin() {
                 // Private data goes to a tool the policy shuts it out of.
                 let hit: Vec<&str> = denied

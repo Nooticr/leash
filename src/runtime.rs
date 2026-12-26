@@ -13713,6 +13713,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if self.journal.tool_broken(full, now).is_some()
             || crate::rest::said(&f.reason)
             || crate::web::by_address(self.file, full)
+            || crate::hosts::many(self.file, full)
         {
             return;
         }

@@ -765,7 +765,7 @@ impl Fence {
         // The resolved address, pinned for the call.
         if self.live && self.egress.deny_private {
             let mut urls: Vec<String> = vec![];
-            urls.extend(crate::egress::tool_url(f, full));
+            urls.extend(crate::egress::tool_url_for(f, full, args));
             urls.extend(
                 crate::egress::side_urls(f, full)
                     .into_iter()

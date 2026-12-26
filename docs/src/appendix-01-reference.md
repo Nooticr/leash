@@ -2487,7 +2487,7 @@ main(site: Text = "https://nord.example/about") {
 
 ```leash,fragment
 api <name> {
-  url: "<base address>" | <VARIABLE>
+  url: "<base address, with {input}>" | <VARIABLE>   // or hosts: ["<host>" | "*.<domain>", ...]
   [key: <VARIABLE> [per tenant]
    | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
    | oauth: <name> | basic: <name> | digest: <name>
@@ -2549,6 +2549,11 @@ An `api` with no `url` holds tools whose address comes with the call: `tool tell
 Url, job: Text) -> Text once post "{to}" "..."`. It takes no key, goes to `https://`
 only, and never to this machine or its network but at a host an `egress allow` names. A `get` of such a set follows up to five
 redirects, each held to the same.
+
+A `url` may have parts that the call fills in, `https://{shop}.shops.example/v1`: each tool has an input of that name, and in the host it is one
+word of letters, digits and `-`. `hosts: ["*.partner.example"]`, in an `api` with no `url`, says at which hosts the addresses of its calls may be, and lets it have a
+key. Where a key goes along, the input that decides the host is given by the program (`tools: [orders(shop: shop)]`) and not by an agent or an untrusted
+text, unless each host is written out ([A host that differs from call to call](ch08-01-declaring.md#a-host-that-differs-from-call-to-call)).
 
 **Example.**
 

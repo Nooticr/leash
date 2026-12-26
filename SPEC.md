@@ -1581,7 +1581,8 @@ api callbacks {
 ```
 
 The other inputs go in the query or the body, as for any tool. It gets no `key`,
-`oauth` or `x402`: whoever gave the address would be sent the key. It is held to the
+`oauth` or `x402`: whoever gave the address would be sent the key, unless the `api` says at which
+hosts the addresses may be (below). It is held to the
 policy's `egress` as any `Url` argument, and further: `https://` only, and never this
 machine or its network by what the name resolves to, but at a host an `egress allow`
 names. One that is refused so fails at once and is not tried again: no other try would be let through. A `call` step's
@@ -1592,6 +1593,36 @@ A `get` of this kind follows a redirect, up to five, each held to the same rules
 asks for any type (`Accept: */*`), and what comes back is the source of the page as it is sent.
 An address marked `untrusted` is untrusted text like another, and this tool acts:
 the call is refused until a person approves it, or the program vouches for the address.
+
+**A host that differs from call to call.** A `url` written between quotes may have parts that a call fills in, in its host or in its
+path, and an `api` without a `url` may list the hosts its addresses are at:
+
+```
+api shops {
+  url: "https://{shop}.shops.example/v1"
+  key: SHOPS_KEY
+  tool orders(shop: Text, status: Text) -> List<Int> get "/orders" "The orders of a shop."
+}
+api partners {
+  hosts: ["*.partner.example", "hooks.friend.example"]
+  key: PARTNERS_KEY
+  tool tell(to: Url, job: Text) -> Text  once post "{to}" "Tells a partner."
+}
+```
+
+- Every tool of the `api` has an input for each part, a `Text` or a type that is a few words (in the path, an `Int` too), which goes there and nowhere else.
+- In the host it is one label: letters, digits and `-`, 63 at most, with no `-` at either end. Anything else fails the call, and no request is made. In the path it is encoded as one segment.
+- After its last part to fill in, the host goes on with two names or more (`.shops.example`), or with `.localhost`. A scheme, a port or a password is not filled in.
+  An `api` that speaks gRPC has no such part, nor has an address that a variable holds.
+- `hosts` names hosts as `egress allow` does, asked over `https` but on this machine: not `*`, and not every host of a top-level name (`*.com`). A call whose address is at none of them fails as one that `egress` refuses. With a key, no redirect is followed.
+- **Who says where a key goes.** Where something is sent that is for the service alone (`key`, `oauth`, `basic`, `digest`, `x402`, or a header held in a variable), the input that decides the host is
+  the program's. An agent is not told of it: a task gives it (`tools: [orders(shop: shop)]`), and one that offers the tool without it is an error of `leash check`. Untrusted text there is an error too, in a `call`, a `check` and a
+  task's list, unless it is `.vouch("…")`ed. Neither holds where the program has written out each host: the type of the input is a few words, or no line of `hosts` has a `*`.
+- `egress` is read with the parts filled in. `leash check` refuses an address that no `egress allow` could let through, and the call is held to the rest.
+- One host that does not answer says nothing of the others: such a tool is not set aside (§7). A `rest` is for the whole `api`.
+- With `openapi`, the parts are the program's own, beside the inputs of the operation.
+
+`localhost`, and every name that ends with `.localhost`, is this machine: it is looked up nowhere.
 
 **One input as the whole body.** The body of a `post`, a `put` or a `patch` is an object of the
 inputs its path does not take. Where the service wants something else there (a list, a text, or

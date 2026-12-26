@@ -27,7 +27,7 @@ use crate::wire::Wire;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::Read;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 /// The engine's tools that reach the web.
@@ -134,7 +134,14 @@ pub fn first_refusal(f: &File, full: &str, args: &Value, rules: &Rules) -> Optio
             let (set, name) = full.split_once('.')?;
             let set = f.tools.iter().find(|e| e.name == set)?;
             let tool = set.apis.iter().find(|t| t.name == name)?;
-            tool.addressed_by()?
+            let input = tool.addressed_by()?;
+            let of = args[input]
+                .as_str()
+                .and_then(|u| crate::hosts::refusal(set, u));
+            if let Some(why) = of {
+                return Some(format!("`{full}`: {why}"));
+            }
+            input
         }
     };
     let url = args[input].as_str()?;
@@ -211,8 +218,8 @@ pub(crate) fn agent_for(
             .user_agent(concat!("leash/", env!("CARGO_PKG_VERSION")))
     };
     let port = crate::egress::port_of(url);
-    let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
-        Ok(a) => a.collect(),
+    let addrs: Vec<SocketAddr> = match crate::net::look_up(&host, port) {
+        Ok(a) => a,
         // Behind a proxy, a name this machine cannot look up is the proxy's.
         Err(_) if crate::egress::proxied(url) => return Ok(crate::net::proxied(base()).build()),
         Err(e) => return Err(format!("`{host}` does not resolve: {e}")),

@@ -24,7 +24,7 @@ use crate::ast::*;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 /// What holds for a call: every `egress` line that speaks for it. A host
 /// must be on every list (an agent's list narrows the program's), and no
@@ -93,7 +93,7 @@ pub fn host_matches(pattern: &str, host: &str) -> bool {
 }
 
 /// A pattern without the `http://` that may stand before it.
-fn bare(pattern: &str) -> &str {
+pub(crate) fn bare(pattern: &str) -> &str {
     pattern.strip_prefix("http://").unwrap_or(pattern)
 }
 
@@ -262,10 +262,8 @@ impl Rules {
 pub fn resolve_public(url: &str) -> Result<Vec<SocketAddr>, String> {
     let host = crate::net::host_of(url);
     let port = port_of(url);
-    let addrs: Vec<SocketAddr> = (host.as_str(), port)
-        .to_socket_addrs()
-        .map_err(|e| format!("`{host}` does not resolve: {e}"))?
-        .collect();
+    let addrs =
+        crate::net::look_up(&host, port).map_err(|e| format!("`{host}` does not resolve: {e}"))?;
     if addrs.is_empty() {
         return Err(format!("`{host}` resolves to no address"));
     }
@@ -515,6 +513,14 @@ pub fn tool_url(f: &File, full: &str) -> Option<String> {
     }
 }
 
+/// The same, with the parts of it that this call fills in.
+pub fn tool_url_for(f: &File, full: &str, args: &Value) -> Option<String> {
+    let url = tool_url(f, full)?;
+    let set = full.split('.').next()?;
+    let e = f.tools.iter().find(|e| e.name == set)?;
+    Some(crate::hosts::shown(e, url, full, args))
+}
+
 /// The other addresses a tool's set has the engine speak to, and what for:
 /// where it signs in, where a shop's keys are read.
 pub fn side_urls(f: &File, full: &str) -> Vec<(&'static str, String)> {
@@ -586,7 +592,7 @@ pub fn tool_refusal(f: &File, agent: Option<&str>, full: &str, args: &Value) -> 
     if r.is_empty() {
         return None;
     }
-    if let Some(url) = tool_url(f, full) {
+    if let Some(url) = tool_url_for(f, full, args) {
         if let Some(why) = r.refuses_url(&url) {
             return Some(format!("`{full}` is at {}: {why}", crate::net::hide(&url)));
         }
@@ -620,6 +626,9 @@ pub fn offered_refusal(f: &File, agent: &str, full: &str) -> Option<String> {
     let set = full.split('.').next()?;
     let e = f.tools.iter().find(|e| e.name == set)?;
     let url = e.url.as_deref()?;
+    if crate::hosts::may_be_let(f, url) {
+        return None;
+    }
     r.refuses_url(url)
         .map(|why| format!("`{full}` is at {}: {why}", crate::net::hide(url)))
 }
@@ -657,7 +666,8 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
             Some(a) => rules(f, Some(a)),
             None => program.clone(),
         };
-        if let Some(why) = r.refuses_url(&d.url) {
+        let some = crate::hosts::may_be_let(f, &d.url);
+        if let Some(why) = r.refuses_url(&d.url).filter(|_| !some) {
             out.push((
                 d.line,
                 format!(
@@ -700,6 +710,9 @@ pub fn report(f: &File) -> Vec<String> {
             String::new()
         } else {
             match r.refuses_url(&d.url) {
+                Some(_) if crate::hosts::may_be_let(f, &d.url) => {
+                    "  held to it at each call".to_string()
+                }
                 None => "  allowed".to_string(),
                 Some(why) => format!("  REFUSED: {why}"),
             }

@@ -11,7 +11,7 @@
 //! machine that opens once, and what goes through it is passed on.
 
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,7 +39,7 @@ impl Wire {
         client.resolver(move |name: &str| {
             let at = match &addrs {
                 Some(a) => a.clone(),
-                None => name.to_socket_addrs()?.collect(),
+                None => crate::net::found(name)?,
             };
             match wire.through(&at) {
                 Ok(door) => Ok(door),

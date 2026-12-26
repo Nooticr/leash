@@ -3349,10 +3349,15 @@ impl<'s> Parser<'s> {
     /// string stand as they are written here, and a name in braces would be sent
     /// to as such. (A database's says its kind, and `db.rs` reads it.)
     fn address(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
+        self.address_of(what, false)
+    }
+
+    /// `parts`: whether a call may fill in some of it.
+    fn address_of(&mut self, what: &str, parts: bool) -> PResult<(Option<String>, Option<String>)> {
         let line = self.line();
         let at = self.place(what)?;
         if let Some(said) = &at.0 {
-            if said.contains('{') || !(said.contains("://") || said.is_empty()) {
+            if said.contains('{') && !parts || !(said.contains("://") || said.is_empty()) {
                 return Err(format!(
                     "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. It is the same for every call; what differs from one to the next stands in the path of a tool (`post \"/orders/{{id}}\"`)"
                 ));
@@ -4376,7 +4381,20 @@ impl<'s> Parser<'s> {
             let line = self.line();
             if self.setting("url")? {
                 let what = format!("api `{}`", e.name);
-                (e.url, e.url_var) = self.address(&what)?;
+                (e.url, e.url_var) = self.address_of(&what, true)?;
+            } else if self.setting("hosts")? {
+                if !e.hosts.is_empty() {
+                    return Err(format!("line {line}: api `{}` has two `hosts`", e.name));
+                }
+                self.expect_sym("[")?;
+                while !self.is_sym("]") {
+                    e.hosts.push(self.string()?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+                if e.hosts.is_empty() {
+                    return Err(format!("line {line}: api `{}`: `hosts` names the hosts its addresses may be at: `hosts: [\"*.partner.example\"]`", e.name));
+                }
             } else if self.setting("key")? {
                 e.key = Some(self.key_name()?);
                 e.key_per_tenant = self.per_tenant();
@@ -4447,7 +4465,7 @@ impl<'s> Parser<'s> {
                     _ => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
+                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");

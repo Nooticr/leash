@@ -39,6 +39,21 @@ pub fn is_local(url: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Where a name is. `localhost`, and every name that ends with `.localhost`,
+/// is this machine and is asked of nobody: a request to one is let go in the
+/// clear, and no answer from the network may send it elsewhere.
+pub(crate) fn look_up(host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::{Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+    let low = host.to_ascii_lowercase();
+    if low.ends_with(".localhost") {
+        return Ok(vec![
+            (Ipv4Addr::LOCALHOST, port).into(),
+            (Ipv6Addr::LOCALHOST, port).into(),
+        ]);
+    }
+    Ok((host, port).to_socket_addrs()?.collect())
+}
+
 /// The proxy requests go through, as the environment names one. A variable
 /// that is set and empty names none.
 fn proxy() -> Option<(String, &'static str)> {
@@ -110,6 +125,14 @@ pub fn by_proxy(url: &str) -> Option<&'static str> {
     let (_, var) = proxy()?;
     let no = ["NO_PROXY", "no_proxy"].map(|v| std::env::var(v).unwrap_or_default());
     (!is_local(url) && !no.iter().any(|n| spared(n, url))).then_some(var)
+}
+
+/// The same, of a `host:port` as a client asks for it.
+pub(crate) fn found(name: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    match name.rsplit_once(':').map(|(h, p)| (h, p.parse())) {
+        Some((host, Ok(port))) if !host.starts_with('[') => look_up(host, port),
+        _ => Ok(std::net::ToSocketAddrs::to_socket_addrs(name)?.collect()),
+    }
 }
 
 /// A client that goes through the proxy, where there is one.

@@ -622,7 +622,8 @@ The request goes to `https://hooks.partner.example/done` with the body `{"job": 
 "words": 3}`. An address given by somebody else is a way to have your server call what
 they cannot reach themselves, so more is refused here than for a `url:` you wrote:
 
-- no `key:` may stand in such an `api`: whoever gave the address would be sent it;
+- no `key:` may stand in such an `api`, for whoever gave the address would be sent it,
+  unless it says [to which hosts the key goes](#a-host-that-differs-from-call-to-call);
 - only `https://`, and never this machine or its network, by what the name resolves to at
   that moment. A host that the policy's `egress allow` names is let through, and `egress allow ["http://*"]` lets plain `http://` go to
   any public host. A refused address fails at once, and is not tried again. `on fail { skip }` goes on without it, and an agent that
@@ -630,6 +631,86 @@ they cannot reach themselves, so more is refused here than for a `url:` you wrot
 - a `get` follows a redirect, five at most, and each is held to the same;
 - with an `egress allow`, no host but those it names. [Protecting data](ch08-03-data.md)
   says more of `egress`.
+
+### A host that differs from call to call
+
+Some services give each customer a host of their own: `north.shops.example`,
+`south.shops.example`. Write the part that differs between `{` and `}`, and give each
+tool an input of that name. Partners who are each at an address of their own, and all know
+your key, are an `api` with `hosts:` in place of a `url:`:
+
+*Listing 8-26h: a key for many hosts (main.leash)*
+
+```leash
+use roles { owner }
+
+type Region = "eu" | "us"
+
+api shops {
+  url: "https://{shop}.shops.example/v1"
+  key: SHOPS_KEY
+  tool open_orders(shop: Text, status: Text) -> List<Int> get "/orders" "The numbers of a shop's orders."
+}
+
+api desk {
+  url: "https://{region}.desk.example"
+  key: DESK_KEY
+  tool tickets(region: Region) -> Int get "/tickets/open/count" "How many tickets are open."
+}
+
+api partners {
+  hosts: ["*.partner.example", "hooks.friend.example"]
+  key: PARTNERS_KEY
+  tool tell(to: Url, orders: List<Int>) -> Text  once post "{to}" "Tells a partner which orders are open."
+}
+
+agent clerk { provider: anthropic  model: "claude-haiku-5-5" }
+
+main(shop: Text, partner: Url) -> Text {
+  task look -> note: Text {
+    by: clerk
+    tools: [open_orders(shop: shop), tickets]
+    goal: "How busy is the shop, and which desk has less to do?"
+    ensure note.words <= 60 else "Sixty words at most."
+  }
+  call open_orders(shop: shop, status: "open") -> orders: List<Int>
+  call tell(to: partner, orders: orders) -> heard: Text
+  return note
+}
+
+test "each request goes to the host its call says" {
+  run main(shop: "north", partner: "https://a.partner.example/orders") as owner
+  task look calls open_orders(status: "open") then calls tickets(region: "eu") returns "Two orders. The desk in the EU is quiet."
+  tool open_orders returns [7, 8]
+  tool tickets returns 0
+  tool tell returns "ok"
+  expect called open_orders(shop: "north", status: "open") 2 times
+  expect called tell(to: "https://a.partner.example/orders", orders: [7, 8])
+}
+```
+
+```text
+ok    each request goes to the host its call says  (22 events)
+1 test(s), 0 failed
+```
+
+The first request is `GET https://north.shops.example/v1/orders?status=open`. A key goes to no
+host but these:
+
+- What fills a part of the host is one word of letters, digits and `-`. `north.evil.example`,
+  or `evil.example/`, fails the call. After the last such part, the host goes on with a domain:
+  `https://{shop}` and `https://{shop}.com` are refused.
+- An address under `hosts:` is at one of them. A redirect is not followed.
+- The program says which host, not an agent. Under a domain that many share, anyone may have a
+  name, and an agent that was talked into writing it would send your key there. So the task gives
+  the shop, `open_orders(shop: shop)`, and its agent is not told of the input.
+- Nor does a text from outside: `leash check` refuses it, unless you say why it is safe,
+  `shop.vouch("looked up in our own list")`.
+- Where the program has written out every host there is, an agent may choose: the type of the input
+  is a few words (`Region`), or `hosts:` has no `*`.
+
+A part of the path can differ in the same way: `url: "https://api.example.com/{account}"`.
+`leash doctor` prints each address as it is written.
 
 ### A service that wants more than a key
 

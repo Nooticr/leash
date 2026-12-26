@@ -69,6 +69,7 @@ pub mod guards;
 pub mod hardening;
 pub mod history;
 pub mod host;
+mod hosts;
 pub mod house;
 pub mod hub;
 pub mod inbox;
@@ -306,6 +307,8 @@ pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<Str
     // The code a model writes acts where it works on the program's files;
     // a process a program starts is held as its program is.
     aside.extend(code::settle(file));
+    // Which host a key goes to is for the program to say.
+    hosts::settle(file);
     // A schedule that names no zone keeps the program's clock: its
     // `cron "0 9 * * *"` is nine where the program's day is.
     // What begins at a shift's own moments is given them first.
@@ -1275,7 +1278,8 @@ fn merge_read(
             if e.url.is_none() && e.url_var.is_none() {
                 e.url = read.address.clone();
             }
-            e.apis.iter_mut().for_each(|t| read.resolve(t));
+            let url = e.url.clone();
+            (e.apis.iter_mut()).for_each(|t| read.resolve(t, url.as_deref()));
         }
         // What was written out of a schema is where the program names it.
         if let Some(read) = held.get(&p) {
