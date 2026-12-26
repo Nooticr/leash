@@ -276,6 +276,21 @@ impl Sent<'_> {
     }
 }
 
+impl Sent<'_> {
+    /// Its value alone, a text as it is.
+    pub fn plain(&self) -> Result<(Headers, Vec<u8>), String> {
+        let said = self.about.more.contains_key(OF_DATA);
+        let (kind, body) = match (said, self.data.as_str()) {
+            (false, Some(text)) => ("text/plain".to_string(), text.to_string()),
+            _ => match (self.sort()?, self.data.as_str()) {
+                ((kind, true), Some(text)) => (kind, text.to_string()),
+                ((kind, _), _) => (kind, self.data.to_string()),
+            },
+        };
+        Ok((vec![("content-type".into(), kind)], body.into_bytes()))
+    }
+}
+
 type Headers = Vec<(String, String)>;
 
 #[cfg(test)]

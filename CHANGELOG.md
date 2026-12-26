@@ -460,6 +460,12 @@ the workflow it ran had an `approved` of its own, and a `notify` told of the wro
 - `run follow from events shop "parcels/7" "com.carrier.parcel" { … }` tries it in a test, with no broker.
 - Tried against the brokers themselves on one machine, Kafka 2.8 to 4.2 among them; not against a cluster, or one in the cloud.
 
+**The channel of a broker is held to its document: `events desk { asyncapi: "shop.yaml"  server: "live"  … }`.** ([Held to the broker's own document](docs/src/ch15-02-serving.md#held-to-the-brokers-own-document)) An AsyncAPI document, 2.x or 3.x, says
+where a broker is, which topics it has and what a message on each holds. `leash check` holds to it where the block's signals go, what it listens to, the types of both, and the headers a message needs, and names what differs. The block needs no `url`: it is the document's.
+Tried on the examples that the makers of AsyncAPI publish.
+
+**A message can be its value alone: `form: plain`**, for those who read no CloudEvents, with headers of its own, `send order_placed o to "orders" headers { "x-order": o.id }`. And `to "/orders/{o.city}"` is a path where the block's address is a web one. Tried with RabbitMQ, NATS and Kafka.
+
 **People sign in to a service themselves, and agents act there on their account.** ([On a person's own account](docs/src/ch08-06-accounts.md)) `oauth { account: per person  issuer: "…"  client: CALENDAR_ID }` in an `api` or
 a `tools` block, and the step `connect calendar for user "To find an hour for you" timeout 2d`: the run waits until they have, and goes on by itself. Only one account could be used before, the program's, or that of somebody whose token
 you had by other means.

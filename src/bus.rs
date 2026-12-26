@@ -25,7 +25,7 @@
 
 pub mod hear;
 
-use crate::ast::{EventsDecl, Expr, File, Part, Sends};
+use crate::ast::{EventsDecl, Expr, File, Form, Part, Sends};
 use crate::broker::{Address, Kind, Out, Sender, Who};
 use crate::cloudevents::Sent;
 use crate::transport::{emitted, own_id, Envelope};
@@ -263,8 +263,17 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
         let word = match () {
             _ if d.hears > 0 => "hear",
             _ if d.group.is_some() => "group",
-            _ if d.of_broker() => "to",
-            _ => return None,
+            _ => {
+                // To the web, a place is a path of the address.
+                let own = |s: &Sends| s.to.as_ref().map(|to| (s.signal.clone(), begins(to)));
+                let odd = |to: &str| !to.starts_with('/') || to.contains(['?', '#']);
+                let (signal, to) = d.sends.iter().filter_map(own).find(|(_, to)| odd(to))?;
+                return Some(format!(
+                    "`send {signal} to \"{to}...\"`: {} is a web address, and a place there is a path of it, `to \"/orders\"`; a broker's address begins with {}",
+                    crate::net::hide(url),
+                    crate::broker::NAMES
+                ));
+            }
         };
         return Some(format!(
             "`{word}` is of a message broker, and {} is none: a broker's address begins with {}",
@@ -279,8 +288,16 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
             d.key.as_deref().unwrap_or("EVENTS_KEY"),
         ));
     }
-    if d.by_headers && kind == Kind::Mqtt {
+    if d.form == Form::Headers && kind == Kind::Mqtt {
         return Some("`form: headers`: a message of MQTT 3.1.1 has none. Leave `form` out: the event is whole in the message".into());
+    }
+    if let Some(s) = d.sends.iter().find(|s| !s.headers.is_empty()) {
+        if kind == Kind::Mqtt {
+            return Some(format!(
+                "`send {}`: a message of MQTT 3.1.1 has no headers",
+                s.signal
+            ));
+        }
     }
     for s in &d.sends {
         let Some(to) = &s.to else {
@@ -304,9 +321,29 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
     None
 }
 
-/// Where a signal goes on this broker. What the value fills in is one word
+/// What a place begins with, before any part of the value.
+fn begins(to: &Expr) -> String {
+    match to {
+        Expr::Str(parts) => match parts.first() {
+            Some(Part::Lit(s)) => s.clone(),
+            _ => String::new(),
+        },
+        to => fixed(to).unwrap_or_default(),
+    }
+}
+
+/// The address of a path under a web address.
+fn beneath(url: &str, path: &str) -> String {
+    let (at, query) = match url.split_once('?') {
+        Some((at, q)) => (at, format!("?{q}")),
+        None => (url, String::new()),
+    };
+    format!("{}{path}{query}", at.trim_end_matches('/'))
+}
+
+/// Where a signal goes on this broker, or under this web address. What the value fills in is one word
 /// of it: who writes the value does not say to which other topic it goes.
-fn place(file: &File, kind: Kind, s: &Sends, value: &Value) -> Result<String, String> {
+fn place(file: &File, kind: Option<Kind>, s: &Sends, value: &Value) -> Result<String, String> {
     let to = s.to.as_ref().ok_or("it names no place on the broker")?;
     let whole = match (fixed(to), to) {
         (Some(p), _) => p,
@@ -322,10 +359,20 @@ fn place(file: &File, kind: Kind, s: &Sends, value: &Value) -> Result<String, St
                     Part::Expr(e) => {
                         let v = crate::testing::eval_in(file, e, &vars)?;
                         let text = crate::expr::text(&v);
-                        if let Some(why) = crate::broker::bad_part(kind, &text) {
+                        let why = match kind {
+                            Some(kind) => crate::broker::bad_part(kind, &text),
+                            None if matches!(text.as_str(), "" | "." | "..") => {
+                                Some("is no part of a path".into())
+                            }
+                            None => None,
+                        };
+                        if let Some(why) = why {
                             return Err(format!("{text:?}, which is to stand in it, {why}"));
                         }
-                        out.push_str(&text);
+                        match kind {
+                            Some(_) => out.push_str(&text),
+                            None => out.push_str(&crate::live::encoded(&text)),
+                        }
                     }
                 }
             }
@@ -333,10 +380,34 @@ fn place(file: &File, kind: Kind, s: &Sends, value: &Value) -> Result<String, St
         }
         _ => return Err("where it goes is one text between quotes".into()),
     };
-    match crate::broker::bad_place(kind, &whole, false) {
+    match kind.and_then(|k| crate::broker::bad_place(k, &whole, false)) {
         None => Ok(whole),
         Some(why) => Err(format!("{whole:?}: {why}")),
     }
+}
+
+/// The headers a line says, worked out from the value.
+fn own_headers(file: &File, s: &Sends, value: &Value) -> Result<Vec<(String, String)>, String> {
+    let vars = match &s.bind {
+        Some(b) => json!({ b.as_str(): value }),
+        None => json!({}),
+    };
+    let one = |(n, e): &(String, Expr)| {
+        let v = crate::testing::eval_in(file, e, &vars)?;
+        // One that is none is left out.
+        if v.is_null() {
+            return Ok(None);
+        }
+        let text = crate::expr::text(&v);
+        match text.chars().any(char::is_control) {
+            true => Err(format!("its header \"{n}\": {text:?} is not one line")),
+            false => Ok(Some((n.clone(), text))),
+        }
+    };
+    let all = s.headers.iter().map(one);
+    Ok((all.collect::<Result<Vec<_>, String>>()?.into_iter())
+        .flatten()
+        .collect())
 }
 
 impl Bus {
@@ -542,17 +613,21 @@ impl Bus {
             about: &about,
             data: &env.value,
         };
-        let (mut headers, body) = match self.decl.by_headers {
-            true => sent.by_headers().map_err(Not::Refused)?,
-            false => {
+        let (mut headers, body) = match self.decl.form {
+            Form::Headers => sent.by_headers().map_err(Not::Refused)?,
+            Form::Plain => sent.plain().map_err(Not::Refused)?,
+            Form::Whole => {
                 let (kind, body) = sent.whole().map_err(Not::Refused)?;
                 (vec![("content-type".into(), kind.to_string())], body)
             }
         };
+        if let Some(line) = self.decl.sends(&env.signal) {
+            headers.extend(own_headers(&self.file, line, &env.value).map_err(Not::Refused)?);
+        }
         if let Some(kind) = broker {
             let line =
                 (self.decl.sends(&env.signal)).ok_or_else(|| yet("it is not sent".into()))?;
-            let to = place(&self.file, kind, line, &env.value)
+            let to = place(&self.file, Some(kind), line, &env.value)
                 .map_err(|m| Not::Refused(format!("where it goes: {m}")))?;
             // A broker that takes an id once is told whose it is.
             let id = match kind {
@@ -570,6 +645,15 @@ impl Bus {
             self.give(&url, &m)?;
             return Ok((200, Some(to)));
         }
+        let under = self.decl.sends(&env.signal).filter(|s| s.to.is_some());
+        let url = match under {
+            Some(line) => {
+                let path = place(&self.file, None, line, &env.value)
+                    .map_err(|m| Not::Refused(format!("where it goes: {m}")))?;
+                beneath(&url, &path)
+            }
+            None => url,
+        };
         if let Some(name) = &self.decl.key {
             let key = var(name).ok_or_else(|| yet(format!("`{name}` is not set")))?;
             let key = key.trim();

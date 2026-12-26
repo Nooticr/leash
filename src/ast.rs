@@ -1715,9 +1715,9 @@ pub struct EventsDecl {
     pub header: Option<String>,
     /// What an event says it is from, unless its signal says so itself.
     pub source: String,
-    /// `form: headers`: its attributes as headers, and its value as the body;
-    /// unsaid (`whole`), all of it is in the body.
-    pub by_headers: bool,
+    pub form: Form,
+    /// `asyncapi: "shop.yaml"`: what the broker's own document says of it.
+    pub document: Option<crate::asyncapi::Document>,
     /// `ids: own`: an event has the id its signal was given, as it is, with
     /// nothing before it; unsaid (`whole`), `order_placed/A-17`.
     pub own_ids: bool,
@@ -1741,7 +1741,21 @@ pub struct Sends {
     pub kind: Option<String>,
     /// The topic, the queue or the subject, on a message broker.
     pub to: Option<Expr>,
+    /// `headers { "x-order": o.id }`: those it has besides.
+    pub headers: Vec<(String, Expr)>,
     pub line: usize,
+}
+
+/// How an event is put in a message: `form:` of an `events` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Form {
+    /// All of it in the body.
+    #[default]
+    Whole,
+    /// Its attributes as headers, and its value as the body.
+    Headers,
+    /// Its value alone: no event to who hears it, only a message.
+    Plain,
 }
 
 impl EventsDecl {
@@ -1754,11 +1768,6 @@ impl EventsDecl {
     pub fn kind_of(&self, signal: &str) -> Option<&str> {
         let s = self.sends(signal)?;
         Some(s.kind.as_deref().unwrap_or(&s.signal))
-    }
-
-    /// Whether it says something that only a message broker has.
-    pub fn of_broker(&self) -> bool {
-        self.hears > 0 || self.group.is_some() || self.sends.iter().any(|s| s.to.is_some())
     }
 }
 

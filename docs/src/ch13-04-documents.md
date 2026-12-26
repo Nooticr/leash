@@ -67,6 +67,7 @@ your program that no longer fits it.
 |---|---|
 | `type Order from "https://…"` | a [JSON Schema](ch03-02-types.md), or a message of a `.proto` |
 | `openapi: "https://…"` in an `api` | the [document of a service](ch08-01-declaring.md#held-to-an-openapi-document), whose operations your tools name |
+| `asyncapi: "https://…"` in an `events` | the [document of a message broker](ch15-02-serving.md#held-to-the-brokers-own-document) |
 | `proto: "https://….proto"` in an `api` | a [gRPC service](ch08-01-declaring.md#a-service-that-speaks-grpc) |
 | `import "https://…" as name` | a prompt, a script, or JSON with a type |
 

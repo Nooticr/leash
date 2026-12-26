@@ -8615,13 +8615,14 @@ workflow note(invoice: Object) -> Text {
 ```leash,fragment
 events <name> {
   url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | VARIABLE>
+  [asyncapi: "<file or address>"] [server: "<name>" [{ <variable>: "<value>" ... }]]
   [key: <VARIABLE>]
   [header: "<header>"]
   source: "<address>"
-  [form: <whole | headers>]
+  [form: <whole | headers | plain>]
   [ids: <whole | own>]
   [group: "<name>"]
-  send <signal> [<name>] [as "<type>"] [to "<place>"] [, <signal> ...]
+  send <signal> [<name>] [as "<type>"] [to "<place>"] [headers { "<name>": <value> ... }] [, <signal> ...]
   hear "<place>" [, "<place>"] as <role> {
     on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
     ...
@@ -8632,13 +8633,16 @@ events <name> {
 
 **Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
 the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
-`header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
+`header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
 not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 
 With the address of a message broker (MQTT, RabbitMQ, NATS, Kafka), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.
 `hear` names the place, with the broker's own signs for several, and says a signal as a [webhook](#webhook) does: a CloudEvent is known by its `type`, any other message by its topic. A message is taken once its signal is on
 disk, and one that cannot be read is written in `runs/events/<name>.refused.jsonl`. `group:` lets several servers share what comes.
+
+With `asyncapi:` the compiler holds the places, the types and the headers to the AsyncAPI document of the broker, and the `url` may be left out: it is that of the document's `server:`
+([Held to the broker's own document](ch15-02-serving.md#held-to-the-brokers-own-document)).
 
 **Example.**
 

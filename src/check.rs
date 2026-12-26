@@ -3158,6 +3158,38 @@ impl<'a> Checker<'a> {
             let scope: Vec<HashSet<String>> = s.bind.iter().map(|b| with_it(b)).collect();
             self.names(to, &scope, &mut vec![], s.line);
         }
+        for s in &d.sends {
+            let scope: Vec<HashSet<String>> = s.bind.iter().map(|b| with_it(b)).collect();
+            for (i, (n, v)) in s.headers.iter().enumerate() {
+                self.names(v, &scope, &mut vec![], s.line);
+                let fine = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+                let why = match () {
+                    _ if n.is_empty() || !n.chars().all(fine) => {
+                        "the name of a header is letters, digits, `-`, `_` and `.`"
+                    }
+                    _ if s.headers[..i].iter().any(|(x, _)| x.eq_ignore_ascii_case(n)) => {
+                        "it is there twice"
+                    }
+                    _ if n.eq_ignore_ascii_case("content-type") => {
+                        "the engine says that one; a `Text` that is no JSON says what it is in the `attributes` of its signal, `\"datacontenttype\": \"text/csv\"`"
+                    }
+                    _ if n.eq_ignore_ascii_case("authorization") => {
+                        "the key of the block goes there: `key: EVENTS_KEY`"
+                    }
+                    _ if d.header.as_ref().is_some_and(|h| h.eq_ignore_ascii_case(n)) => {
+                        "the key of the block goes there (`header`)"
+                    }
+                    _ if n.to_ascii_lowercase().starts_with("ce-") => {
+                        "what a CloudEvent says of itself is said by its signal"
+                    }
+                    _ => continue,
+                };
+                self.err(
+                    s.line,
+                    format!("{what}: `send {}`, header \"{n}\": {why}", s.signal),
+                );
+            }
+        }
         let f = self.f;
         let ears = || (f.webhooks.iter()).filter(|h| h.of(&d.name));
         let mut seen: Vec<&str> = vec![];
@@ -3209,7 +3241,7 @@ impl<'a> Checker<'a> {
             seen.push(&d.name);
             let plain =
                 |t: &str| !t.is_empty() && !t.chars().any(|c| c.is_whitespace() || c.is_control());
-            if !plain(&d.source) {
+            if !plain(&d.source) && !(d.source.is_empty() && d.form == Form::Plain) {
                 self.err(
                     d.line,
                     format!("{what}: `source` says which program its events are from, as an address with no blank in it: `source: \"https://shop.example\"`"),
@@ -3230,6 +3262,9 @@ impl<'a> Checker<'a> {
                 self.err(d.line, format!("{what}: {m}"));
             }
             self.at_broker(d);
+            for (line, why) in crate::asyncapi::misfits(self.f, d) {
+                self.err(line, format!("{what}: {why}"));
+            }
             if let Some(k) = &d.key {
                 let name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
                 if !k.chars().all(name) {

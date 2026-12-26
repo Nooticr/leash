@@ -441,6 +441,28 @@ fn a_program_hears_a_broker_and_sends_to_it() {
     assert_eq!(left.len(), 2);
 }
 
+/// `form: plain`: what is in the message is the value, and no event is around
+/// it. Heard again, it is known by its topic.
+#[test]
+fn a_value_goes_alone() {
+    let b = Broker::new();
+    let src = SHOP.replace("  source: \"https://shop.example\"", "  form: plain");
+    let d = folder("plain", &src);
+    let url = b.url();
+    let vars = [("BROKER_URL", url.as_str())];
+    let inputs = r#"{"order":{"id":"A-17","customer":"Ana"}}"#;
+    let args = ["run", ".", "--workflow", "place", "--as", "shop"];
+    let args = [&args[..], &["--runs", "runs", "--input", inputs]].concat();
+    let (code, said) = leash(&d, &args, &vars);
+    assert_eq!(code, 0, "{said}");
+    let want = json!({"id": "A-17", "customer": "Ana"});
+    assert_eq!(b.came(), [("orders/A-17/placed".to_string(), want)]);
+    // MQTT 3.1.1 has no headers.
+    let src = src.replace("/placed\"", "/placed\" headers { \"x-a\": o.id }");
+    let src = src.replace("BROKER_URL", "\"mqtts://mq.example\"");
+    refused(&src, "a message of MQTT 3.1.1 has no headers");
+}
+
 #[test]
 fn a_broker_that_is_away_is_waited_for() {
     let b = Broker::new();

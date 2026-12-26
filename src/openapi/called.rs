@@ -7,9 +7,9 @@
 //! types. The two are put together when the program is read, so that what is
 //! left is a tool like any other; and `leash check` holds what the program
 //! says to what the document does.
-use super::{address, operations, parse, snake, written, Op, LARGEST};
+use super::{address, operations, parse, snake, Op, LARGEST};
 use crate::ast::{ApiTool, File, Operation, Place, Type, TypeDecl};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,15 +45,8 @@ pub fn read(path: &str, dir: &Path, root: &Path, asked: &[String]) -> Result<Rea
     let doc = parse(&text).map_err(|why| format!("{path}: {why}"))?;
     let all = operations(&doc);
     let one = |id: &String| {
-        let made = find(&all, id).and_then(|o| {
-            let whole = format!("{} {}", o.method, o.path);
-            let w = written(&doc, path, Some("service"), &[whole], &HashSet::new(), true)?;
-            let f = crate::parser::parse_whole(&w.text, 0, None).map_err(|e| e.join("; "))?;
-            match f.tools.first().is_some_and(|e| e.apis.len() == 1) {
-                true => Ok(Arc::new(f)),
-                false => Err("it cannot be a tool".into()),
-            }
-        });
+        let made = find(&all, id)
+            .and_then(|o| super::answer_of(&doc, &format!("{} {}", o.method, o.path)));
         (id.clone(), made)
     };
     Ok(Read {
@@ -399,6 +392,24 @@ pub fn misfits(f: &File, t: &ApiTool) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether a type of the program is that of the one answer of `made`.
+pub(crate) fn answer_fits(f: &File, made: &File, ty: &Type, giving: bool) -> Result<(), String> {
+    let Some(doc) = &tool(made).output else {
+        return Ok(());
+    };
+    let mut fits = Fits {
+        f,
+        made,
+        giving,
+        line: false,
+        inside: vec![],
+    };
+    if giving && matches!(ty, Type::Optional(_)) && !matches!(doc, Type::Optional(_)) {
+        return Err("is always there, and this may be none".into());
+    }
+    fits.one(ty, doc)
 }
 
 struct Fits<'a> {

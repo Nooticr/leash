@@ -322,6 +322,11 @@ fn to_nowhere(doc: &Value, from: &Value, met: &mut HashSet<String>) -> Option<St
 }
 
 /// What stands where a reference points.
+/// What a `$ref` stands for in a document that has all of its files.
+pub(crate) fn meant<'d>(doc: &'d Value, v: &Value) -> Option<&'d Value> {
+    place(doc, v)
+}
+
 fn place<'d>(doc: &'d Value, v: &Value) -> Option<&'d Value> {
     let mut at = doc;
     for part in v["$ref"]
@@ -358,6 +363,7 @@ fn is_old(doc: &Value) -> bool {
     let of = |k: &str| doc[k].as_str().unwrap_or("").to_string();
     of("$schema").contains("/draft-0")
         || of("openapi").starts_with("3.0")
+        || doc["asyncapi"] != json!(null)
         || doc["swagger"] != json!(null)
 }
 
@@ -518,6 +524,29 @@ impl Kept<'_> {
         }
         Ok(())
     }
+}
+
+/// Each file that was read, and what is in it.
+type Files = Vec<(PathBuf, String)>;
+
+/// A document that is no schema, with the files it names: together, the name
+/// it has among them, and each file.
+pub(crate) fn joined(
+    path: &str,
+    dir: &Path,
+    root: &Path,
+) -> Result<(Value, String, Files), String> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut kept = Kept {
+        root: Some(&root),
+        keys: HashMap::new(),
+        docs: Map::new(),
+        files: vec![],
+        old: false,
+        base: None,
+    };
+    let key = kept.at(path, dir, false).and_then(|p| kept.read(&p))?;
+    Ok((json!({ "files": kept.docs }), key, kept.files))
 }
 
 /// What a schema may say that a type is not held to.

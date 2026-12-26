@@ -151,6 +151,14 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
                     all.extend(rel);
                 }
             }
+            // What the document of a broker says, with the files it names.
+            if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if i == "asyncapi" && dir.join(&p).is_file() {
+                    let its = crate::asyncapi::files(&p, dir, root);
+                    all.extend(its.iter().filter_map(|f| relative(root, f)));
+                }
+            }
             // What a gRPC service says of itself, with what that imports.
             if let (Tok::Ident(i), Tok::Sym(":"), Tok::Str(p)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
                 let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");

@@ -684,6 +684,134 @@ The key is `name:password`. Use the address with the `s` (for NATS, `tls://`): a
 
 What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can write. `received(p)?.attributes?.get("topic")` says where a message came.
 
+### A message that is its value alone
+
+Not everybody who listens wants a CloudEvent. `form: plain` sends the value and nothing around it, and `headers` says what stands beside it, where the broker has headers:
+
+```leash,fragment
+events desk {
+  url:  BROKER_URL
+  key:  BROKER_KEY
+  form: plain
+  send order_placed o to "orders" headers { "x-order": o.id, "x-gift": o.gift }
+}
+```
+
+A header whose value is none is left out. MQTT 3.1.1 has no headers, and a block that says some for it is refused. A signal that is a `Text` goes as the text it is. Without an event around it, a message has
+no `type`, no `source` and no id of its own: who hears it knows it by its topic. Prefer the CloudEvent, the default, where you write both sides.
+
+The same goes for a web address: there `to "/orders/{o.city}"` is a path under the block's `url`, and what the value puts in it stays one part of that path.
+
+### Held to the broker's own document
+
+What an [OpenAPI document](ch08-01-declaring.md#held-to-an-openapi-document) is to a service that is asked, an AsyncAPI document is to one that is told things: it says where the
+broker is, which topics there are, and what a message on each of them holds. This is `shop.yaml`, kept beside the program:
+
+```yaml
+asyncapi: 3.0.0
+info: { title: Shop, version: "2" }
+servers:
+  live: { host: "mq.shop.example", protocol: mqtts, security: [{ type: userPassword }] }
+  test: { host: "mq.test.example", protocol: mqtts }
+channels:
+  orders:
+    address: "orders/{city}"
+    parameters: { city: { description: Where it goes } }
+    messages:
+      placed: { payload: { $ref: "#/components/schemas/Order" } }
+  parcels:
+    address: "parcels/{number}/moved"
+    parameters: { number: {} }
+    messages:
+      moved:
+        payload:
+          type: object
+          required: [number, state]
+          properties: { number: { type: string }, state: { enum: [out, in, lost] } }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, city, total]
+      properties: { id: { type: string }, city: { type: string }, total: { type: integer } }
+```
+
+*Listing 15-3f: a desk that is held to the document of its broker (main.leash)*
+
+```leash,with=shop.yaml
+use roles { shop, carrier }
+
+type Order from "shop.yaml#/components/schemas/Order"
+type State = "out" | "in" | "lost"
+type Parcel { number: Text, state: State }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  asyncapi: "shop.yaml"
+  server:   "live"
+  key:      BROKER_KEY
+  form:     plain
+  send order_placed o to "orders/{o.city}"
+  hear "parcels/+/moved" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+
+workflow sell(o: Order) -> Text {
+  access { run: [shop] }
+  emit order_placed(o)
+  return "sold"
+}
+
+workflow follow(p: Parcel) -> Text {
+  on signal parcel_moved as carrier
+  return "{p.number} is {p.state}"
+}
+
+test "a parcel is followed" {
+  run follow from events desk "parcels/7/moved" Parcel { number: "P1", state: "lost" }
+  expect result == "P1 is lost"
+}
+```
+
+The block has no `url`: the document says where the server `live` is, and that whoever speaks to it signs in, so a block without a `key` is refused. `type Order from …` takes the type of a message from the document. You may write it yourself
+as well, as `Parcel` is here, and then it is held to it. This program does not know that parcels get lost, and names a topic that is not there:
+
+*Listing 15-3g: what the document does not say (main.leash)*
+
+```leash,fails,with=shop.yaml
+use roles { shop, carrier }
+
+type Order from "shop.yaml#/components/schemas/Order"
+type State = "out" | "in"
+type Parcel { number: Text, state: State }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  asyncapi: "shop.yaml"
+  server:   "test"
+  form:     plain
+  send order_placed o to "order/{o.city}"
+  hear "parcels/+/moved" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+```
+
+```text
+main.leash:14:3: events desk: `send order_placed`: the document has no such place. It has "orders/{city}", "parcels/{number}/moved"
+      14 |   send order_placed o to "order/{o.city}"
+         |   ^^^^^^^^^^^^^^^^^
+main.leash:15:39: events desk: `on any`: in the document the message `moved` at "parcels/{number}/moved" has a field `state` that may be "lost" too, which `State` has not
+      15 |   hear "parcels/+/moved" as carrier { on any p: Parcel emit parcel_moved(p) }
+         |                                       ^^^^^^
+```
+
+`leash check` says it, before a message goes to a topic where nobody listens. When the document changes, it names each line that no longer fits. The document may also stay at its address, `asyncapi: "https://shop.example/asyncapi.yaml"`:
+[`leash fetch`](ch13-04-documents.md) reads it.
+
+A document is written from the side of the service, or of who uses it, and does not say which. So the block is not held to which way a message goes: that is for you to read.
+
 ## Stopping
 
 `POST /runs/{id}/cancel` with `{as, reason, spawned}`, or `DELETE

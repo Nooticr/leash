@@ -14345,8 +14345,12 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
   A value that is no JSON says so in its attributes: `attributes: Map { "datacontenttype": "application/xml", "dataschema": "…" }` on a signal of a `Text` sends the
   text as it is, of that type. `received(o).attributes` has both of an event that is heard, and a signal declared as a `Text` is given its data as they came. The texts of the block are fixed: a `{` in its `source` or a type is refused.
   The value and what it says of itself are held to the [data rules](#data-in-flight-mask-deny-allow) of the policy.
-- *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. `header: "aeg-sas-key"` names the header the
+- *`to "/orders/{o.city}"`* after a signal is a path under the block's address, and what the value puts in it is one part of that path, written as an address writes it.
+- *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. *`form: plain`* sends the value alone, and no event: JSON, or a `Text` as it is
+  (`text/plain`, or what its `datacontenttype` says). It needs no `source`. `header: "aeg-sas-key"` names the header the
   key goes in, alone, in place of `Authorization: Bearer`.
+- *`send order_placed o to "/orders" headers { "x-order": o.id, "x-gift": o.gift }`*: headers of the message's own, each a text, a number, a `Bool` or an amount; one that is none is left out, and one that is not a single
+  line is not sent and written down. `Content-Type`, `Authorization`, the name in `header:` and what begins with `ce-` are the engine's to say.
 - *At least once, in the order they were said.* What runs have said is on their journals, and it is sent from there: a signal is sent even if the server stops
   just after it was said. What has been sent is written in `runs/events/<name>.jsonl`. Any `2xx` is a yes. A `400`, `413`, `415` or `422` says that the event cannot be read: it is written down with the
   reason, and the next one goes. Anything else (no answer, `401`, `404`, `429`, `5xx`) is tried again, after 1, 2, 4 … 60 seconds or when `Retry-After` says, and those after it
@@ -14383,9 +14387,9 @@ The same block with a broker's address. The program speaks to it itself, with no
 | `nats://`, `tls://` | NATS, with JetStream where a stream keeps the subject | a subject, `orders.eu` | a subject; `*` is one word, `>` the rest |
 | `kafka://`, `kafkas://` (several hosts, with commas between) | Kafka 2.1 and later | a topic, `orders` | a topic, whole |
 
-- *`to`* is needed for each `send`, and refused where the address is a web one. It is one text. What it reads of the value, `o`, is one word of the place: a
+- *`to`* is needed for each `send`. It is one text. What it reads of the value, `o`, is one word of the place: a
   value that holds the broker's own signs (`/`, `+`, `#`; `.`, `*`, `>`) or a blank is not sent, and written down as refused. Nobody who writes a value chooses another topic with it.
-- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says (not over MQTT 3.1.1, which has none).
+- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says; `form: plain` sends the value alone, and `headers { … }` after `to` says headers of its own (neither headers over MQTT 3.1.1, which has none).
   The attribute `partitionkey` of a signal is Kafka's key: events with one key stay in order.
   It is sent once the broker says that it has it (`PUBACK`, a confirm, an `ack`), at least once and in order, as over HTTP. A topic, queue or exchange that is not there is waited for.
 - *`hear`* says the place, or several, and as which role. Its lines are those of a [webhook](#what-another-service-says-webhook): the first whose event and `where` fit says the signal, and what no
@@ -14404,6 +14408,29 @@ The same block with a broker's address. The program speaks to it itself, with no
 - A signal that goes to a place where the program hears it and says it again is refused by the compiler: whoever listens would be told twice.
 - *In a test*, `run follow from events shop "parcels/7" "com.carrier.parcel" { number: "P1", state: "out" }` is the event that comes at that topic; with no type, `run follow from events shop "parcels/raw" Parcel { … }`
   is a message of that value. `events shop "parcels/7" … { … }` is one that comes while the run waits.
+
+**Held to an AsyncAPI document.** `asyncapi: "shop.yaml"` in the block names the document that describes the broker (AsyncAPI 2.x and 3.x, JSON or YAML; a file of the program, or an address that [`leash fetch`](#documents-kept-at-an-address) reads).
+It is read with the files that its `$ref`s name, is part of the plan, and `leash check` holds the block to it:
+
+```
+events desk {
+  asyncapi: "shop.yaml"
+  server:   "production" { region: "us" }      // which of its servers, and what its variables are
+  key:      BROKER_KEY
+  form:     plain
+  send order_placed o to "orders/{o.city}"
+  hear "parcels/+/moved" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+```
+
+- *Where the broker is.* A block with no `url` speaks to the server that `server:` names, or to the only one there is. A variable of its address that is not said is what the document says it usually is, and is one of its `enum`. The protocols are `mqtt`,
+  `mqtts` (`secure-mqtt`), `amqp`, `amqps`, `nats`, `kafka`, `kafka-secure`, `http` and `https`; any other is refused by name. A `url` of the block's own wins, and is of a protocol that a server of the document speaks. Where the server asks for a sign-in, a block without a `key` is refused.
+- *Which places there are.* Each `to` is the address of a channel, a part of the value standing where the address has a parameter (and one that is written out is one of the parameter's `enum`). Each `hear` takes in one channel at least. The exchange, the queue and the Kafka topic of a channel's
+  bindings are read.
+- *What a message holds.* The type of a signal that goes to a channel, and that of each line that hears one, is held to the payload of one of its messages, as the [types of an `api`](#held-to-an-openapi-document) are to an OpenAPI document; a line `on "…"` to those of its type or its place.
+  A message whose payload has `specversion`, or whose content type says so, is a CloudEvent: its `type` and its `data` are held to, and the block leaves `form` out. To any other goes `form: plain`, or `form: headers`. A header that the message `required`s is said.
+  A payload in Avro or Protobuf is refused where a signal goes to it.
+- *Not held to:* which way a message goes, since a document may be written from either side; a channel whose address is `null`; what the document says of `correlationId`, replies and bindings beside those above.
 
 Not spoken: MQTT 5, AMQP 1.0 (Azure Service Bus, ActiveMQ), Avro and Protobuf in a message, and the brokers of the clouds that are reached by their own APIs (SQS, Pub/Sub): the first by a bridge, the last by an `api`.
 

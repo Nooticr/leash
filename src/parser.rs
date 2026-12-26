@@ -10399,7 +10399,8 @@ impl<'s> Parser<'s> {
             key: None,
             header: None,
             source: String::new(),
-            by_headers: false,
+            form: Form::Whole,
+            document: None,
             own_ids: false,
             group: None,
             sends: vec![],
@@ -10436,15 +10437,43 @@ impl<'s> Parser<'s> {
                     }
                 };
             } else if self.setting("form")? {
-                d.by_headers = match self.ident()?.as_str() {
-                    "headers" => true,
-                    "whole" => false,
+                d.form = match self.ident()?.as_str() {
+                    "headers" => Form::Headers,
+                    "whole" => Form::Whole,
+                    "plain" => Form::Plain,
                     other => {
                         return Err(format!(
-                            "line {l}: {what}: `form` is `whole` (all of the event in the body) or `headers` (its attributes as `ce-` headers, its value as the body), not `{other}`"
+                            "line {l}: {what}: `form` is `whole` (all of the event in the body), `headers` (its attributes as `ce-` headers, its value as the body) or `plain` (its value alone, no CloudEvent), not `{other}`"
                         ))
                     }
                 };
+            } else if self.setting("asyncapi")? {
+                if d.document.as_ref().is_some_and(|x| !x.path.is_empty()) {
+                    return Err(format!("line {l}: {what} has two `asyncapi`"));
+                }
+                let of = d.document.get_or_insert_with(Default::default);
+                of.path = self.string()?;
+                of.line = l;
+                fixed(
+                    &what,
+                    "asyncapi",
+                    &of.path,
+                    l,
+                    "it names a file of the program, or an address",
+                )?;
+            } else if self.setting("server")? {
+                let name = self.string()?;
+                let mut vars = vec![];
+                if self.eat_sym("{") {
+                    while !self.is_sym("}") {
+                        let n = self.ident()?;
+                        self.expect_sym(":")?;
+                        vars.push((n, self.string()?));
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                }
+                d.document.get_or_insert_with(Default::default).server = Some((name, vars));
             } else if self.is_kw("send") {
                 self.bump();
                 loop {
@@ -10452,7 +10481,7 @@ impl<'s> Parser<'s> {
                     let signal = self.ident()?;
                     let bind = match (
                         self.peek(),
-                        self.is_kw_at(1, "as") || self.is_kw_at(1, "to"),
+                        ["as", "to", "headers"].iter().any(|w| self.is_kw_at(1, w)),
                     ) {
                         (Tok::Ident(_), true) => Some(self.ident()?),
                         _ => None,
@@ -10481,11 +10510,24 @@ impl<'s> Parser<'s> {
                         }
                         false => None,
                     };
+                    let mut headers = vec![];
+                    if self.is_kw("headers") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                        self.bump();
+                        self.bump();
+                        while !self.is_sym("}") {
+                            let n = self.string()?;
+                            self.expect_sym(":")?;
+                            headers.push((n, self.expr()?));
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("}")?;
+                    }
                     d.sends.push(Sends {
                         signal,
                         bind,
                         kind,
                         to,
+                        headers,
                         line: l,
                     });
                     if !self.eat_sym(",") {
@@ -10503,7 +10545,11 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
-        if d.url.is_none() && d.url_var.is_none() {
+        if let Some(of) = d.document.as_ref().filter(|x| x.path.is_empty()) {
+            let name = of.server.as_ref().map_or("", |(n, _)| n);
+            return Err(format!("line {line}: {what}: `server: \"{name}\"` is one of an AsyncAPI document, and none is named: `asyncapi: \"shop.yaml\"`"));
+        }
+        if d.url.is_none() && d.url_var.is_none() && d.document.is_none() {
             return Err(format!("line {line}: {what} says where they go: {FORM}"));
         }
         Ok((d, hears))

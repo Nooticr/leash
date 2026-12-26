@@ -315,6 +315,7 @@ pub fn names(src: &str) -> Vec<(usize, Kind, String)> {
                 }
             }
             _ if colon && word(i - 2) == "openapi" => Kind::Service,
+            _ if colon && word(i - 2) == "asyncapi" => Kind::Schema,
             _ if colon && word(i - 2) == "proto" => Kind::Proto,
             _ if i > 0 && word(i - 1) == "import" && word(i + 1) == "as" => Kind::Text,
             _ => continue,

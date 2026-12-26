@@ -1762,6 +1762,21 @@ fn address(doc: &Value, from: &str) -> Option<String> {
     url::Url::parse(&url).ok()?.has_host().then_some(url)
 }
 
+/// One request of a document, as a tool of a file of its own, with the types
+/// it needs.
+pub(crate) fn answer_of(
+    doc: &Value,
+    which: &str,
+) -> Result<std::sync::Arc<crate::ast::File>, String> {
+    let which = [which.to_string()];
+    let w = written(doc, "", Some("service"), &which, &HashSet::new(), true)?;
+    let f = crate::parser::parse_whole(&w.text, 0, None).map_err(|e| e.join("; "))?;
+    match f.tools.first().is_some_and(|e| e.apis.len() == 1) {
+        true => Ok(std::sync::Arc::new(f)),
+        false => Err("it cannot be a tool".into()),
+    }
+}
+
 /// The same, of a service that speaks gRPC, by its `.proto`: `dir` is the
 /// program's folder, and the file is in it, for a program reads it each time.
 fn add_proto(

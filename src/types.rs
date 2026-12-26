@@ -687,6 +687,27 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             &format!("where `{}` is sent", s.signal),
         );
     }
+    // And so is each of its headers, or what is as good as one.
+    for s in f.events.iter().flat_map(|d| &d.sends) {
+        let ty = f.signal(&s.signal).map(|x| x.ty.clone());
+        let mut scope: HashMap<String, Ty> = HashMap::new();
+        if let Some(b) = &s.bind {
+            scope.extend(came(b, ty));
+        }
+        for (n, v) in &s.headers {
+            let got = t.expr(v, &vec![scope.clone()], &mut vec![], s.line);
+            // (One that is none is left out.)
+            let own = got.as_ref().map(Type::solid);
+            if matches!(
+                own,
+                Some(Type::Int | Type::Number | Type::Bool | Type::Money)
+            ) {
+                continue;
+            }
+            let what = format!("the header \"{n}\" of `{}`", s.signal);
+            t.fits(&got, &Type::Optional(Box::new(Type::Text)), s.line, &what);
+        }
+    }
     // What a webhook hears is true or false, and what it says is its signal.
     for h in &f.webhooks {
         for l in &h.lines {

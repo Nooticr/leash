@@ -17,6 +17,7 @@ pub mod analyze;
 pub mod ap2;
 mod around;
 pub mod ast;
+pub mod asyncapi;
 mod attributes;
 pub mod audit;
 pub mod autonomy;
@@ -837,6 +838,7 @@ fn merge_read(
     // What each gRPC service it names says of itself.
     let mut protos: std::collections::HashMap<(PathBuf, String), proto::Read> = Default::default();
     // And by the file and the name of the `api`: what its document says.
+    let mut brokers = std::collections::HashMap::new();
     let mut documents: std::collections::HashMap<(PathBuf, String), openapi::called::Read> =
         Default::default();
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
@@ -971,6 +973,27 @@ fn merge_read(
                 })?;
             given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
             documents.insert((p.clone(), e.name.clone()), read);
+        }
+        // And what one says of the broker an `events` block speaks to.
+        for d in &f.events {
+            let Some(of) = &d.document else { continue };
+            let ears: Vec<&ast::Webhook> = f.webhooks.iter().filter(|h| h.of(&d.name)).collect();
+            let read = asyncapi::read(d, &ears, p_dir, &file_root).and_then(|read| {
+                let url = match (&d.url, &d.url_var) {
+                    (None, None) => Some(read.address(d)?),
+                    _ => None,
+                };
+                Ok((std::sync::Arc::new(read), url))
+            });
+            let (read, url) = read.map_err(|why| {
+                vec![format!(
+                    "{shown}:{}: `asyncapi: {:?}`: {why}",
+                    of.line % FILE_SPAN,
+                    of.path
+                )]
+            })?;
+            given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
+            brokers.insert((p.clone(), d.name.clone()), (read, url));
         }
         let full = |name: &str| {
             if module.is_empty() {
@@ -1288,6 +1311,16 @@ fn merge_read(
             }
             let url = e.url.clone();
             (e.apis.iter_mut()).for_each(|t| read.resolve(t, url.as_deref()));
+        }
+        for d in &mut f.events {
+            let Some(of) = &mut d.document else { continue };
+            let Some((read, url)) = brokers.get(&(p.clone(), d.name.clone())) else {
+                continue;
+            };
+            of.read = Some(std::sync::Arc::clone(read));
+            if d.url.is_none() && d.url_var.is_none() {
+                d.url = url.clone();
+            }
         }
         // What was written out of a schema is where the program names it.
         if let Some(read) = held.get(&p) {
