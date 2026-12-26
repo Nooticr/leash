@@ -99,6 +99,7 @@ What to notice:
 | `anyway` | `note x = v anyway`: write over another run's write | [note](#note) |
 | `api` | a set of tools that are plain HTTP requests | [api](#api) |
 | `approve` | in a policy: a person says yes to each call | [policy](#policy) |
+| `around` | steps before and after each step of a kind | [around](#around) |
 | `ask` | a question to a person (a step, or an `on fail` action) | [ask](#ask) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [autonomy](#autonomy) |
 | `always` | `answer t with approve always`: yes, and from now on | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
@@ -6514,6 +6515,47 @@ main(name: Text = "Ana") {
 ```
 
 [SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### around
+
+```leash,fragment
+around <kind>[, <kind>...] [when <condition>] {
+  <steps>
+  proceed
+  <steps>
+}
+```
+
+**Meaning.** Steps played before and after each step of these kinds. `proceed` is the step itself. In a workflow it is for the steps written there; at the top of the program, for those of every workflow but the ones it runs itself.
+
+- The kinds: `task`, `call`, `run`, `spawn`, `ask`, `wait`, `emit`, `say`, `notify`, `post`, `for`, `repeat`, `try`, `race`, `parallel`, `listen`, `stages`, `follow`, `hold`, and `step` for any.
+- `when` reads `step.kind` and `step.name`, and is worked out as the program is read.
+- The steps read `step.kind`, `step.name`, `step.given` (a `Json`) and, after `proceed`, `step.output`; in a workflow, its inputs too.
+- They are a `call`, a `run`, a `let`, a `say`, a `notify`, an `emit`, a `post`, a `wait`, an `if`, a `try`, an `ensure`, a `fail`, or a step that keeps something. A task, a question or a loop goes in a workflow that is `run`.
+- Of several, the first one written is the outermost.
+- If a step before `proceed` fails, the step is not played. If the step fails, what stands after `proceed` is not.
+- The tools an agent calls in its turns are no steps of the program: [gate](#gate) and [policy](#policy) hold those.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+tools shop { url: "https://shop.example/mcp"  tool reserve(item: Text) -> Text once "Reserves" }
+
+main(item: Text = "lamp") -> Text {
+  around call {
+    let begun = now()
+    proceed
+    say "{step.name}, asked for at {begun}, gave {step.output}"
+  }
+  call reserve(item: item) -> reference: Text
+  return reference
+}
+```
+
+See [Steps around each step](ch10-01-on-fail.md#steps-around-each-step-around).
+[SPEC §7, Steps around each step of a kind](https://github.com/nooticr/leash/blob/main/SPEC.md#steps-around-each-step-of-a-kind-around)
 
 ### on event
 

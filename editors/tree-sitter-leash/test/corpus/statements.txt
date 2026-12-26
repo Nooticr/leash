@@ -1041,3 +1041,165 @@ type Order { id: Text }
         (field_name
           (identifier))
         (type_identifier)))))
+
+==================
+Steps around each step of a kind
+==================
+
+around call, run when step.name != "clock.now" {
+  run told(step.name)
+  proceed
+  say "{step.output}"
+}
+
+main {
+  around emit { say "a"  proceed }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (identifier))
+  (clause
+    (identifier)
+    (identifier)
+    (binary_expression
+      (field_expression
+        (identifier)
+        (field_identifier))
+      (string
+        (string_content)))
+    (block
+      (clause
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (field_expression
+              (identifier)
+              (field_identifier)))))
+      (clause
+        (identifier))
+      (clause
+        (identifier)
+        (string
+          (interpolation
+            (field_expression
+              (identifier)
+              (field_identifier)))))))
+  (clause
+    (identifier)
+    (block
+      (clause
+        (identifier)
+        (identifier)
+        (block
+          (clause
+            (identifier)
+            (string
+              (string_content))
+            (identifier)))))))
+
+==================
+Steps a run goes between
+==================
+
+main {
+  text = stages from draft at most 6 {
+    draft(notes: Text = "") { go to ship(text: notes) }
+    ship(text: Text) { yield text }
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier)
+        (integer)
+        (block
+          (clause
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (type_identifier)
+                  (string))))
+            (block
+              (clause
+                (identifier)
+                (identifier)
+                (call_expression
+                  (identifier)
+                  (arguments
+                    (named_argument
+                      (field_name
+                        (identifier))
+                      (identifier)))))))
+          (clause
+            (call_expression
+              (identifier)
+              (arguments
+                (named_argument
+                  (field_name
+                    (identifier))
+                  (type_identifier))))
+            (block
+              (clause
+                (identifier)
+                (identifier)))))))))
+
+==================
+Several kinds of signal
+==================
+
+main {
+  chart = listen timeout 30d quiet 12h {
+    on pulse -> p { yield p }
+    until signal closed -> c
+  }
+}
+
+---
+
+(source_file
+  (clause
+    (identifier)
+    (block
+      (assignment
+        (identifier)
+        (identifier))
+      (clause
+        (identifier)
+        (duration)
+        (identifier)
+        (duration)
+        (block
+          (clause
+            (identifier)
+            (identifier)
+            (arrow_binding
+              (identifier))
+            (block
+              (clause
+                (identifier)
+                (identifier))))
+          (clause
+            (identifier)
+            (identifier)
+            (identifier)
+            (arrow_binding
+              (identifier))))))))

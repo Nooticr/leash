@@ -466,7 +466,7 @@ test "a refund" {
   another `at`), and one whose files are not the ones fetched (a file
   changed, added or removed since, by its sha256): each time with the file,
   the line, and `leash fetch` to run. A changed package is not run.
-- **A package's agents, models, roles, policy and tools stay with it.** They
+- **A package's agents, models, roles, policy, tools and the `around`s at its top stay with it.** They
   are for running and testing it alone, as a program; the program that reads
   it does not read them, nor its tests, evals, `zone`, `sandbox`, `team` or
   `tenant`. A package's task runs under the agent of the program's workflow
@@ -7992,6 +7992,7 @@ on error    { notify owner "Failed" call alert_ops }   // this workflow ends fai
 on error    { emit trouble(failure_reason) }           // or says a signal, that others listen to
 on finalize { call archive_run }                       // this workflow ends, done, failed or stopped
 on cancel   { log stopped  call release_seat }         // this workflow is stopped before its end
+around call { run told(step.name)  proceed }           // steps, before and after each step of a kind (below)
 ```
 
 `on fail` is written in the order it is played: `retry` (one), then any
@@ -8358,6 +8359,36 @@ where what was just made or written stands: the visible values are those from
 before it.
 The call is written to the journal first: it leaves at most once per run. A
 handler's error is an event (`handler.failed`).
+
+### Steps around each step of a kind: `around`
+
+A hook holds actions, and changes nothing. What is to be *done* before and after each call, each task, each question is steps, written once:
+
+```
+around call, run when step.name != "clock.now" {
+  run entered("asked for {step.name}: {step.given}")
+  proceed
+  run entered("done: {step.output ?? "nothing"}")
+}
+```
+
+- **Where.** In a workflow, among its settings: it stands around the steps written in that workflow, those in its loops, branches, `try`s and `stages` included, and not around those of
+  a workflow it runs. At the top of the program, in any of its files: around those of every workflow, but the workflows it runs itself and those they run. One at the top of a package stays with the package, as its policy does.
+- **Which.** The kinds are `task`, `call`, `run`, `spawn`, `ask`, `wait`, `emit`, `say`, `notify`, `post`, `for`, `repeat`, `try`, `race`, `parallel`, `listen`, `stages`, `follow` and `hold`; `step` is any of them, and
+  any step that keeps something (`note`, `add`, `close`, `remember` …). A workflow declared as a `task` is one of kind `task` where it is run. A `let`, an `if`, a `return` and an `ensure` are none.
+- **`when`** picks among them as the program is read, and so reads `step.kind` and `step.name` alone. What a run decides is an `if` inside.
+- **`proceed`** is the step itself, once, among the steps and in no block of them. It is all of the step: its `on fail` with the retries, its `within`.
+- **What its steps read.** `step.kind`; `step.name` (a call's tool with its set, `shop.reserve`; the workflow, the task, the signal, the figure; what a question or a block gives its name to, and else its kind); `step.given`, a `Json` (the inputs of a
+  `call`, a `run` and a `spawn` by their names, without agents; the value of an `emit` or a `post`; `{}` for the others); after `proceed`, `step.output`, of the step's own type, `none` where it gives nothing. In a workflow, its inputs too; and what they made
+  themselves, before `proceed` as after. Not what the other steps of the workflow make: not each of the places it is written at has it.
+- **What they may be.** A `call`, a `run`, a `let`, `uuid()` and `now()`, a `say`, a `notify`, an `emit`, a `post`, a step that keeps something, a `wait`, an `if`, a `try`, an `ensure`, a `fail`. A task, a question or a loop stands in a workflow
+  that is `run`. An agent reads nothing of them.
+- **Several**: the first one written is the outermost, and those of the program stand outside those of a workflow. None stands around the steps of another.
+- **If something fails.** A step before `proceed` that fails, fails the workflow, and the step is not played: so a question, a check, a quota can hold it back. If the step fails, what stands after `proceed` is not played: `on error` or a `try` hears of that. What should not stop the work stands in a `try { … } on fail { skip }`.
+- **They are steps.** They are written in before the program is checked. So they are in its plan and in what it may cost, a text from outside keeps its mark through `step.given` and `step.output`, a run that waits in one goes on in it, and one that was done is not done
+  again. They have numbers of their own past the last of the workflow: the addresses of the others are what they were.
+- It is of the program's own steps. The tools an agent calls in its turns are held by `gate`, `approve` and `limit` (§9), and heard with `on event tool.called`.
+- **Refused at check**: an `around` with no step it would stand around (a kind or a name that is not there), a `when` that reads anything of the run, `step.output` before `proceed`, `step` read whole, one without `proceed` or with nothing beside it.
 
 ## 8. People and access
 

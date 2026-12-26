@@ -44,7 +44,7 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 46] = [
+const TOP: [&str; 47] = [
     "workflow",
     "task",
     "agent",
@@ -91,15 +91,16 @@ const TOP: [&str; 46] = [
     "knowledge",
     "session",
     "main",
+    "around",
 ];
 
 /// The words that begin a line of a workflow.
-const STEPS: [&str; 49] = [
+const STEPS: [&str; 50] = [
     "undo", "task", "workflow", "run", "spawn", "call", "let", "await", "say", "wait", "fail",
     "emit", "post", "start", "ask", "for", "if", "match", "repeat", "ensure", "return", "yield",
     "agent", "agents", "access", "budget", "schedule", "expose", "route", "before", "after", "on",
     "break", "continue", "hold", "race", "listen", "stages", "calls", "stop", "try", "together",
-    "note", "add", "close", "version", "tags", "metadata", "connect",
+    "note", "add", "close", "version", "tags", "metadata", "connect", "around",
 ];
 
 /// The words that begin a line of a test.

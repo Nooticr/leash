@@ -202,6 +202,9 @@ Each signal is taken in the order it came, whatever its kind, and what its steps
 A state machine, or a graph, is written as it is drawn. Each stage says what it takes and each `go to` gives it, so the compiler refuses an arrow that leads nowhere or forgets something, a stage no arrow
 leads to, and a circle with no way out. The coverage of the tests names the stages none of them came to.
 
+**Steps before and after each step of a kind, written once: `around call when step.name == "shop.reserve" { run entered("asked: {step.given}")  proceed  run entered("done: {step.output}") }`.** ([Steps around each step](docs/src/ch10-01-on-fail.md#steps-around-each-step-around))
+In a workflow, or at the top for the whole program. The hooks there were tell of a step and change nothing; these are steps, which can hold it back, ask somebody, write in another system, and are in the plan, the costs and the journal like the rest.
+
 **Signals that belong together, inside a run: `wait for signal order and payment where p.order == o.id timeout 3d -> o, p`.** ([Two signals that belong together](docs/src/ch11-02-waiting.md#two-signals-that-belong-together))
 One of each, whichever comes first, and all of them or none. Only a run's beginning could ask for that before (`on signal order and payment where …`).
 

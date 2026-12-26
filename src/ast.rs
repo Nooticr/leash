@@ -1146,6 +1146,36 @@ impl Step {
         out
     }
 
+    /// The same number, to change it; of the steps an `around` may hold.
+    pub fn num_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Step::Run(r) => Some(&mut r.num),
+            Step::Call(c) => Some(&mut c.num),
+            Step::Say(s) => Some(&mut s.num),
+            Step::Wait(w) => Some(&mut w.num),
+            Step::Emit(e) => Some(&mut e.num),
+            Step::Post(p) => Some(&mut p.num),
+            Step::Keep(k) => Some(&mut k.num),
+            Step::Made(m) => Some(&mut m.num),
+            _ => None,
+        }
+    }
+
+    /// Its number among the blocks of its workflow.
+    pub fn seq_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Step::For(f) => Some(&mut f.seq),
+            Step::If(i) => Some(&mut i.seq),
+            Step::Repeat(r) => Some(&mut r.seq),
+            Step::Race(r) => Some(&mut r.seq),
+            Step::Listen(l) => Some(&mut l.seq),
+            Step::Stages(g) => Some(&mut g.seq),
+            Step::Branches(b) => Some(&mut b.seq),
+            Step::Ensure(_, _, seq, _) => Some(seq),
+            _ => None,
+        }
+    }
+
     /// The lists of steps this step holds in its own workflow.
     pub fn blocks_mut(&mut self) -> Vec<&mut Vec<Step>> {
         match self {
@@ -1382,6 +1412,7 @@ pub struct Body {
     pub access: Option<Access>,
     pub autonomy: Option<Autonomy>,
     pub hooks: Vec<Hook>,
+    pub arounds: Vec<Around>,
     /// When the workflow begins on its own, with nobody starting it.
     pub schedules: Vec<Schedule>,
     /// The signals that begin it.
@@ -2937,6 +2968,20 @@ impl Keep {
             KeepOp::Tell { .. } => "run.spoken",
         }
     }
+    /// The name it gives what it read, or did.
+    pub fn name_mut(&mut self) -> Option<&mut String> {
+        match &mut self.op {
+            KeepOp::Count { bind, .. }
+            | KeepOp::Take { bind, .. }
+            | KeepOp::Look { bind, .. }
+            | KeepOp::Stand { bind, .. }
+            | KeepOp::Recall { bind, .. } => Some(bind),
+            KeepOp::Stop { bind, .. }
+            | KeepOp::StopEvery { bind, .. }
+            | KeepOp::Tell { bind, .. } => bind.as_mut(),
+            _ => None,
+        }
+    }
     /// What the step is called in a plan and in the journal's addresses.
     pub fn label(&self) -> String {
         match &self.op {
@@ -4189,6 +4234,26 @@ pub struct Run {
     pub whom: Whom,
     /// `metadata: { desk: "refunds" }`: said with what it did.
     pub metadata: Facts,
+}
+
+/// `around call when step.name != "clock.now" { ... proceed ... }`: steps
+/// played before and after each step of a kind (`crate::around`). They are
+/// written into the workflow before it is checked, and none is left then.
+#[derive(Debug, Clone)]
+pub struct Around {
+    /// `call`, `task`; `step` for any.
+    pub kinds: Vec<String>,
+    pub when: Option<(Expr, String)>,
+    /// What stands before `proceed`, and after it.
+    pub before: Vec<Step>,
+    pub after: Vec<Step>,
+    pub line: usize,
+}
+
+impl Around {
+    pub fn called(&self) -> String {
+        format!("around {}", self.kinds.join(", "))
+    }
 }
 
 /// Roles, and who of each: `clerk(handler)`.
@@ -7489,6 +7554,8 @@ pub struct File {
     /// `failures patient { on fail transient { ... } }`: what is done about a
     /// failure, said once and used by name (`on fail as patient`).
     pub failures: Vec<NamedFailures>,
+    /// `around call { ... }` at the top of the program: of every workflow.
+    pub arounds: Vec<Around>,
     /// Those that something uses.
     pub used_failures: std::collections::BTreeSet<String>,
     /// `oauth erp { ... }`: a sign-in with a name.

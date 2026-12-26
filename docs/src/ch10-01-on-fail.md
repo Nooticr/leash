@@ -1062,7 +1062,7 @@ times. These are two of the *hooks*, which the rest of this section covers.
 A hook is a block of actions attached to a moment of a workflow. Unlike
 `on fail`, which decides what happens to a failing task, the other hooks only
 observe: they tell people, write a line on the journal, or call your
-application. They never change what the run does. They hold for the workflows that this one runs too, and read the names of the workflow
+application. They never change what the run does ([`around`](#steps-around-each-step-around), further down, holds steps that do). They hold for the workflows that this one runs too, and read the names of the workflow
 they are written in: `{name}` in a hook of `main` is `main`'s, whatever is being played.
 
 *Listing 10-15: the forms of the hooks*
@@ -1219,6 +1219,141 @@ The signal is said once, and the run fails as it would have. Where the reason is
 call must meet, and it is covered with the other checks on tools in
 [Approvals and gates](ch09-02-approvals.md).
 
+## Steps around each step: `around`
+
+A hook tells of a step. Sometimes there is work to do before or after it: a line in the company's books for each reservation, a person's yes before anything goes out, a figure moved after each call.
+Written by hand, that work stands at every place, and is forgotten at the next one. `around` says it once:
+
+*Listing 10-16b: each reservation is in the books, before and after (main.leash)*
+
+```leash
+use roles { owner }
+
+tools shop {
+  url: "https://shop.example/mcp"
+  tool stock(item: Text) -> Int reads "How many are left"
+  tool reserve(item: Text, n: Int) -> Text once "Reserves, and gives the reference"
+}
+tools books {
+  url: "https://books.example/mcp"
+  tool enter(line: Text) -> Text once "Writes a line in the company's books"
+}
+
+around call when step.name == "shop.reserve" {
+  run entered("asked for {step.name}: {step.given}")
+  proceed
+  run entered("done, {step.output}")
+}
+
+workflow entered(line: Text) -> Text {
+  call enter(line: line) -> page: Text
+  return page
+}
+
+main(item: Text = "lamp") -> Text {
+  call stock(item: item) -> left: Int
+  if left < 2 { return "too few" }
+  call reserve(item: item, n: 2) -> reference: Text
+  return reference
+}
+
+test "both ends of a reservation are in the books" {
+  tool stock returns 5
+  tool reserve returns "R-81"
+  tool enter returns "page 3"
+  run main() as owner
+  expect result == "R-81"
+  expect called enter(line: "asked for shop.reserve: {\"item\":\"lamp\",\"n\":2}")
+  expect called enter(line: "done, R-81")
+  expect called enter 2 times
+}
+```
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    both ends of a reservation are in the books  (21 events)
+1 test(s), 0 failed
+```
+
+After `around` stand the kinds of step it is for, several with commas (`around call, run`), or `step` for all. `proceed` is the step itself. What is written before it is played before,
+and what is written after it, after. `when` picks among the steps by what they are: it reads `step.kind` and `step.name`, and nothing the run finds out.
+
+The steps read four things of the one they stand around:
+
+| | |
+|---|---|
+| `step.kind` | `call`, `run`, `task`, `ask`, `emit`… |
+| `step.name` | the tool with its set (`shop.reserve`), or the name of the workflow, the task, the signal |
+| `step.given` | what it was given, as `Json` |
+| `step.output` | what it gave, after `proceed` |
+
+This one stands at the top of the program, so it is around the calls of every workflow; `entered`, which it runs, is left out, or it would have no end. Written in a workflow, it is around
+that workflow's own steps.
+
+The plan shows what comes of it:
+
+```bash
+$ leash plan .
+```
+
+```text
+plan 139ce623cbbf
+1               main                       workflow  
+1.1               left                     call      stock, by the engine itself
+1                 if left < 2                
+1.3               entered                  workflow (run)  
+1.3.1               page                   call      enter, by the engine itself
+1.2               reference                call      reserve, by the engine itself
+1.4               entered                  workflow (run)  
+1.4.1               page                   call      enter, by the engine itself
+```
+
+These are steps like the others. They are on the journal, a run stopped between two of them goes on with the next, and a text a stranger wrote is as untrusted in `step.given` as it was in the call.
+
+What stands before `proceed` can keep the step from being played. Here nobody hears of an offer before the owner agrees:
+
+*Listing 10-16c: a yes before each signal goes out (main.leash)*
+
+```leash
+use roles { owner }
+
+signal offer: Text
+
+workflow agreed(what: Text) -> Bool {
+  ask owner -> yes: Bool { label: "May this go out?"  show: what }
+  return yes
+}
+
+main(names: List<Text> = ["Ana", "Bo"]) -> Int {
+  around emit {
+    run agreed(what: "{step.name}: {step.given}") -> yes
+    if !yes { fail "{step.name} was held back" }
+    proceed
+  }
+  sent = for name in names {
+    emit offer("A lamp for {name}")
+    yield name
+  }
+  return sent.len
+}
+
+test "a no keeps it in" {
+  answer yes with provide true
+  answer yes with provide false
+  run main() as owner
+  expect failed "offer was held back"
+  expect emitted offer("A lamp for Ana") 1 times
+}
+```
+
+A task, a question or a loop is written in a workflow of its own, as `agreed` is, and the `around` runs that. If the step itself fails, what is after `proceed` is not played: that is for `on error`, or for
+a `try` around it. Something that should never stop the work, such as a line sent to a dashboard, stands in a `try { … } on fail { skip }`.
+
+An `around` is for the steps you write. What an agent calls in its turns is held by the policy and by `gate`, in [Approvals and gates](ch09-02-approvals.md).
+
 ## Summary of the rules
 
 - A task with no `on fail` anywhere above it has three attempts, then the run
@@ -1230,6 +1365,7 @@ call must meet, and it is covered with the other checks on tools in
 - What a person provides is held to the task's `ensure`s.
 - A `call` has its policy between braces after it, and may end with `skip`.
 - The other hooks observe and tell; they do not change the run.
+- An `around` holds steps, played before and after each step of a kind, with `proceed` where the step itself stands.
 
 The next section, [Kinds of failure](ch10-02-kinds.md), gives a policy one
 section per kind of failure, so that an expired token and a passing outage

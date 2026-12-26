@@ -55,6 +55,9 @@ syn match   leashKeyword     "\%(\<listen\>.*\)\@<=\<quiet\>"
 " `text = stages from draft at most 6 { draft { ... go to review(text: t) } ... }`
 syn match   leashStatement   "\<stages\>\ze\s*\%({\|\%(from\|at\s\+most\)\>\)"
 syn match   leashStatement   "\<go\s\+to\>\ze\s\+\k"
+" `around call, run when step.name != "clock.now" { ... proceed ... }`
+syn match   leashStatement   "\<around\>\ze\s\+\k\+\s*\%({\|,\|\<when\>\)"
+syn match   leashStatement   "^\s*\zsproceed\>\ze\s*\%($\|//\|\k\|}\)"
 " `connect calendar for user`, and `given calendar not connected` in a test.
 syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
 syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"

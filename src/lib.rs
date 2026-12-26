@@ -15,6 +15,7 @@ pub mod aloud;
 mod amount;
 pub mod analyze;
 pub mod ap2;
+mod around;
 pub mod ast;
 mod attributes;
 pub mod audit;
@@ -293,6 +294,8 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
 /// What is refused on the way and leaves the rest readable goes to `aside`;
 /// past what is given back, nothing else can be read.
 pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<String> {
+    // What stands around steps is written in before anything is read.
+    aside.extend(around::settle(file));
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.
     keep::item_types(file);
@@ -1547,6 +1550,7 @@ fn merge_read(
         merged.rule_sets.extend(f.rule_sets);
         merged.rubrics.extend(f.rubrics);
         merged.failures.extend(f.failures);
+        merged.arounds.extend(f.arounds);
         merged.sign_ins.extend(f.sign_ins);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
@@ -1805,6 +1809,7 @@ fn package_file(
     f.context.clear();
     f.context_types.clear();
     f.policy.clear();
+    f.arounds.clear();
     f.autonomy_rules.clear();
     f.agent_policies.clear();
     f.data_lines.clear();

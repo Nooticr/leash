@@ -585,6 +585,13 @@ impl Parser<'_> {
             {
                 format!("there is no `{w}`: steps a run goes between, forwards or back, stand under names in `stages`: `{}`", super::STAGES)
             }
+            "proceed" => format!("`proceed` is the step itself, in an `around`: `{}`", super::AROUND),
+            "middleware" | "interceptor" | "intercept" | "extension" | "extend" | "wrap" | "decorate"
+            | "aspect"
+                if matches!(next, Tok::Ident(_) | Tok::Str(_) | Tok::Sym("{")) =>
+            {
+                format!("there is no `{w}`: steps of your own, before and after each step of a kind, stand in an `around`: `{}`", super::AROUND)
+            }
             "together" => "`together` is followed by its steps: `together { close jobs j done  add bills b  emit billed(b) }`: all of it is kept and said, or nothing".into(),
             "rollback" | "compensate" | "revert" => format!(
                 "there is no `{w}`: what puts a step right is written after it, `undo {{ ... }}`, and is played, last first, when the run fails or is cancelled"

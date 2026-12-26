@@ -985,7 +985,7 @@ pub fn fetch(root: &Path, entry: &Path, update: bool) -> Result<Fetched, String>
 
 /// The words that begin what a package keeps for itself: its agents,
 /// models, tools, policy, tests and the rest the program does not read.
-pub const OWN: [&str; 22] = [
+pub const OWN: [&str; 23] = [
     "program",
     "trial",
     "webhook",
@@ -1008,13 +1008,14 @@ pub const OWN: [&str; 22] = [
     "injection_scan",
     "web_search",
     "lessons",
+    "around",
 ];
 
 /// The declarations at the top of a file, by their lines: from the line of
 /// the word that begins each to the line before the next, with that word
 /// (`public task` is `task`).
 pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
-    const BEGINS: [&str; 54] = [
+    const BEGINS: [&str; 55] = [
         "program",
         "trial",
         "webhook",
@@ -1062,6 +1063,7 @@ pub fn spans(src: &str) -> Vec<(usize, usize, String)> {
         "injection_scan",
         "web_search",
         "lessons",
+        "around",
         "public",
         "private",
         "///",

@@ -15,6 +15,8 @@ pub use recover::parse_whole;
 /// there.
 const AWAITS_NONE: &str = "`await` with nothing started";
 const LISTEN: &str = "listen timeout 7d { on order_placed -> o { ... }  until signal closed -> c }";
+pub(crate) const AROUND: &str =
+    "around call when step.name != \"clock.now\" { run told(\"begins\", step.name)  proceed  run told(\"ended\", step.name) }";
 pub(crate) const STAGES: &str =
     "stages { draft { ... go to review(text: text) }  review(text: Text) { ... } }";
 const CALLS_NONE: &str = "`calls` is what every `call` of this workflow does, and it has none";
@@ -2213,6 +2215,8 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.failures.push(self.failures()?);
+            } else if self.arounds(0) {
+                f.arounds.push(self.around()?);
             } else if (self.is_kw("oauth") || self.is_kw("basic") || self.is_kw("digest"))
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym("{"))
@@ -10773,7 +10777,17 @@ impl<'s> Parser<'s> {
                 let target = match self.ident()?.as_str() {
                     "task" => Target::Task,
                     "workflow" => Target::Workflow,
-                    _ => return self.err("expected `task` or `workflow`"),
+                    other => {
+                        self.pos -= 1;
+                        let word = if before { "before" } else { "after" };
+                        let kind = match crate::around::KINDS.contains(&other) {
+                            true => other,
+                            false => "call",
+                        };
+                        return self.stop(&format!(
+                            "`{word}` is said of a `task` or of the `workflow`, and tells of it (`{word} task {{ log started }}`). Steps of your own, {word} each step of a kind, stand in an `around`: `around {kind} {{ run told(step.name)  proceed }}`"
+                        ));
+                    }
                 };
                 let acts = self.actions_block()?;
                 b.hooks.push(if before {
@@ -10781,6 +10795,8 @@ impl<'s> Parser<'s> {
                 } else {
                     Hook::After(target, acts)
                 });
+            } else if self.arounds(0) {
+                b.arounds.push(self.around()?);
             } else if self.is_kw("when") && !matches!(self.peek_n(1), Tok::Sym(":" | "=")) {
                 let line = self.line();
                 self.bump();
@@ -11913,6 +11929,86 @@ impl<'s> Parser<'s> {
 
     /// `failures patient { on fail transient { ... }  on fail { ... } }`.
     #[inline(never)]
+    /// Whether an `around call { ... }` begins at the n-th token from here.
+    fn arounds(&self, n: usize) -> bool {
+        self.is_kw_at(n, "around") && matches!(self.peek_n(n + 1), Tok::Ident(_) | Tok::Sym("{"))
+    }
+
+    /// `around call, run when step.name != "clock.now" { ... proceed ... }`
+    fn around(&mut self) -> PResult<Around> {
+        let line = self.line();
+        self.bump();
+        let known = crate::around::KINDS;
+        let mut kinds: Vec<String> = vec![];
+        loop {
+            let Tok::Ident(kind) = self.peek().clone() else {
+                return self.stop(&format!(
+                    "`around` says which steps, by their kind, or `step` for all of them: `{AROUND}`"
+                ));
+            };
+            if kind != "step" && !known.contains(&kind.as_str()) {
+                let near = crate::check::near(&kind, known.iter().copied());
+                return self.stop(&format!(
+                    "`around {kind}`: no kind of step is called so{near}. There are `step`, for all of them, and `{}`",
+                    known.join("`, `")
+                ));
+            }
+            self.bump();
+            kinds.push(kind);
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        let when = match self.eat_kw("when") {
+            true => Some(self.expr_src()?),
+            false => None,
+        };
+        self.expect_sym("{")?;
+        let (mut before, mut after) = (vec![], None::<Vec<Step>>);
+        // They are numbered where they are written in.
+        let mut n = 0;
+        while !self.is_sym("}") {
+            if self.is_kw("proceed") && !matches!(self.peek_n(1), Tok::Sym("(" | "=" | ".")) {
+                if after.is_some() {
+                    return self.stop("`proceed` stands once in an `around`: it is the step itself, which is played there");
+                }
+                self.bump();
+                after = Some(vec![]);
+                continue;
+            }
+            let at = self.pos;
+            let mut its = vec![self.step(&mut n)?];
+            its.append(&mut self.queued);
+            for s in &its {
+                if let Err(what) = crate::around::stands(s) {
+                    self.pos = at;
+                    return self.stop(&format!(
+                        "`{what}` does not stand in an `around`, whose steps are written once for each step it is around: write it in a workflow of its own, and `run` that. A `call`, a `let`, a `say`, an `emit`, an `if` and a `try` stand here too"
+                    ));
+                }
+            }
+            after.as_mut().unwrap_or(&mut before).append(&mut its);
+        }
+        let Some(after) = after else {
+            return self.stop(&format!(
+                "an `around` says where the step itself is played, with `proceed`: `{AROUND}`"
+            ));
+        };
+        self.expect_sym("}")?;
+        if before.is_empty() && after.is_empty() {
+            return Err(format!(
+                "line {line}: nothing stands before `proceed`, nor after it: `{AROUND}`"
+            ));
+        }
+        Ok(Around {
+            kinds,
+            when,
+            before,
+            after,
+            line,
+        })
+    }
+
     fn failures(&mut self) -> PResult<NamedFailures> {
         let line = self.line();
         self.expect_kw("failures")?;
@@ -12321,14 +12417,14 @@ impl<'s> Parser<'s> {
                 let tool = self.ident()?;
                 if self.is_sym("(") {
                     return self.stop(&format!(
-                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`, which is played when the run fails or is cancelled; and write the same `call` where the run ends well"
+                        "a hook's `call` names a handler, with nothing after it: `handlers app {{ url: APP_URL  use: [{tool}] }}` sends your application the hook, the step, the reason and the values the run holds. To undo with a tool what this run did, write after the step that did it: `undo {{ call {tool}(...) -> done: Text }}`, which is played when the run fails or is cancelled; and write the same `call` where the run ends well. What each step of a kind has before it or after it is written once in an `around`: `{AROUND}`"
                     ));
                 }
                 v.push(Action::Call(tool));
             } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
                 let w = self.written().to_string();
                 return self.stop(&format!(
-                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
                 ));
             } else {
                 return self.err(

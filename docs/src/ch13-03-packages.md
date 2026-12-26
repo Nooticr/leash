@@ -115,7 +115,7 @@ test "a refund" {
   another `at`), and one whose files are not the ones fetched (a file
   changed, added or removed since, by its sha256): each time with the file,
   the line, and `leash fetch` to run. A changed package is not run.
-- **A package's agents, models, roles, policy and tools stay with it.** They
+- **A package's agents, models, roles, policy, tools and the `around`s at its top stay with it.** They
   are for running and testing it alone, as a program; the program that reads
   it does not read them, nor its tests, evals, `zone`, `sandbox`, `team` or
   `tenant`. A package's task runs under the agent of the program's workflow

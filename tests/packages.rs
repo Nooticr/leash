@@ -510,6 +510,8 @@ agent own {
   url:      "http://own.invalid"
 }
 
+around task { say "the package plays {step.name}"  proceed }
+
 public workflow main(body: Text) -> Text {
   agent: own
   run tasks::classify(body) -> kind
@@ -520,6 +522,7 @@ test "its own test" {
   run main(body: "x") as owner
   task tasks::classify returns "refund"
   expect done
+  expect said "the package plays tasks::classify"
 }
 "#,
             ),
@@ -554,6 +557,13 @@ test "its own test" {
         .map(|a| a.name.as_str())
         .collect();
     assert_eq!(agents, vec!["care"]);
+    // What stands around the steps of all the package does not stand around
+    // the program's.
+    let says = |w: &leash::ast::Workflow| {
+        let of = w.body.steps.iter().map(|s| s.label());
+        of.filter(|l| l == "say").count()
+    };
+    assert_eq!(program.file.workflows.iter().map(says).sum::<usize>(), 0);
     // Its `main` names its own agent: it is the package's to run alone.
     assert!(program.file.workflow("support::main").is_none());
     let text = text.replace(
