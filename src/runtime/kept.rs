@@ -198,8 +198,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let ty = crate::memory::read_type(self.file, &r.name).expect("checked at compile time");
         conform(&given, &ty, self.file).map_err(|m| {
             Stop::Failed(format!(
-                "{shown}: what is kept for `{key}` is not a {} as the program now declares it ({m}): `leash memory <program> erase {} {key}` forgets it",
-                expr::type_name(&ty),
+                "{shown}: what is kept for `{key}` is not {} as the program now declares it ({m}): `leash memory <program> erase {} {key}` forgets it",
+                expr::a_type(&ty),
                 r.name
             ))
         })?;
@@ -356,8 +356,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for v in &values {
             conform(v, &ty, file).map_err(|m| {
                 Stop::Failed(format!(
-                    "{shown}: a subject kept is not a {} as the program now declares it ({m})",
-                    expr::type_name(&ty)
+                    "{shown}: a subject kept is not {} as the program now declares it ({m})",
+                    expr::a_type(&ty)
                 ))
             })?;
         }
@@ -783,10 +783,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .expect("checked")
                     .1;
                 conform(&v, ty, self.file).map_err(|m| {
-                    format!(
-                        "{shown}: `{field}: {src}` is not a {}: {m}",
-                        expr::type_name(ty)
-                    )
+                    format!("{shown}: `{field}: {src}` is not {}: {m}", expr::a_type(ty))
                 })?;
                 record[field.as_str()] = v;
             }

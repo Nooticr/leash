@@ -511,3 +511,54 @@ public type Order from "schemas/order.json#/$defs/Order"
     (identifier)
     (string
       (string_content))))
+
+================================================================================
+A closed type, and a schema that stands in the program
+================================================================================
+
+type Item {
+  name: Text
+  require no other field else "an item has a name"
+}
+type Small { a: Int  require a > 0 else "over 0"  require no other field }
+type Note from r"""
+  type: object
+  """
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (closing
+        (identifier)
+        (identifier)
+        (identifier)
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (field_name
+          (identifier))
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (identifier)
+          (integer))
+        (string
+          (string_content)))
+      (closing
+        (identifier)
+        (identifier)
+        (identifier))))
+  (type_declaration
+    (type_identifier)
+    (identifier)
+    (raw_string)))

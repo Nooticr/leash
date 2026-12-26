@@ -13,25 +13,79 @@ use std::collections::HashMap;
 /// A type spelled out down to its fields, so that changing a field of a type
 /// counts as changing every step that produces it.
 fn spelled(t: &Type, file: &File) -> String {
-    spelled_in(t, file, &mut vec![])
+    let mut inside = Inside {
+        around: vec![],
+        left: PARTS,
+    };
+    let out = spelled_in(t, file, &mut inside);
+    if inside.left > 0 {
+        return out;
+    }
+    // Types that share types, on and on: each once, in place of each time.
+    let mut names = vec![];
+    named_by(t, &mut names);
+    let mut out = crate::expr::type_name(t);
+    let mut n = 0;
+    while let Some(name) = names.get(n).cloned() {
+        let Some(d) = file.type_decl(&name) else {
+            n += 1;
+            continue;
+        };
+        let shapes = d.variants.iter().flat_map(|v| v.fields.iter());
+        for (_, ty) in d.fields.iter().chain(shapes) {
+            named_by(ty, &mut names);
+        }
+        let mut whole = Inside {
+            around: names.clone(),
+            left: PARTS,
+        };
+        out.push(';');
+        out.push_str(&spelled_named(&Type::Named(name), file, &mut whole));
+        n += 1;
+    }
+    out
+}
+
+/// How many parts a type is spelled out to: more than any that is written by
+/// hand has.
+const PARTS: usize = 50_000;
+
+/// The types around the one that is spelled, and how many parts are left.
+struct Inside {
+    around: Vec<String>,
+    left: usize,
+}
+
+/// The types a type names, each once.
+fn named_by(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::List(t) | Type::Map(t) | Type::Optional(t) => named_by(t, out),
+        Type::Tuple(parts) => parts.iter().for_each(|t| named_by(t, out)),
+        Type::Named(n) if !out.contains(n) => out.push(n.clone()),
+        _ => {}
+    }
 }
 
 /// `inside` are the types being spelled out around this one: a type that
 /// holds itself is named there, not spelled again.
-fn spelled_in(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
+fn spelled_in(t: &Type, file: &File, inside: &mut Inside) -> String {
+    if inside.left == 0 {
+        return String::new();
+    }
+    inside.left -= 1;
     if let Type::Named(n) = t {
-        if inside.contains(n) {
+        if inside.around.contains(n) {
             return n.clone();
         }
-        inside.push(n.clone());
+        inside.around.push(n.clone());
         let out = spelled_named(t, file, inside);
-        inside.pop();
+        inside.around.pop();
         return out;
     }
     spelled_named(t, file, inside)
 }
 
-fn spelled_named(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
+fn spelled_named(t: &Type, file: &File, inside: &mut Inside) -> String {
     match t {
         Type::List(inner) => format!("List<{}>", spelled_in(inner, file, inside)),
         Type::Map(inner) => format!("Map<Text, {}>", spelled_in(inner, file, inside)),

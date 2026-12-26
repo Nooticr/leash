@@ -297,7 +297,7 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
     let d = with(
         "looser",
         "s.json",
-        r#"{"type":"object","required":["a"],"minProperties":2,"additionalProperties":false,"properties":{"a":{"type":"string","pattern":"(?=x)y","format":"email"},"b-c":{"type":"string"},"n":{"type":"integer","format":"int64"}}}"#,
+        r#"{"type":"object","required":["a"],"minProperties":2,"additionalProperties":false,"properties":{"a":{"type":"string","pattern":"(?=x)y","format":"idn-hostname"},"any":{"minLength":3},"b-c":{"type":"string"},"n":{"type":"integer","format":"int64"}}}"#,
     );
     let (ok, said) = leash(&d, &["analyze", "main.leash"]);
     assert!(ok, "{said}");
@@ -306,8 +306,9 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
         "of `a`, the pattern (?=x)y is not one that can be read here",
         "the field \"b-c\", which is no name a field has",
         "what `minProperties` says of T",
-        "that T has no other fields (`additionalProperties: false`): one more is let through",
-        "the `format` of `a` (email): any text is taken there",
+        "that T has no other fields",
+        "the `format` of `a` (idn-hostname): any text is taken there",
+        "of `any`, what kind of value it is: any JSON is taken",
         "main.leash:2:",
     ] {
         assert!(said.contains(w), "no `{w}` in: {said}");
@@ -347,7 +348,7 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
         (
             "forms",
             "s.json",
-            r#"{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"b":{"type":"string"}}}]}"#,
+            r#"{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"array","items":{"type":"string"}}]}"#,
             "read it as `Json`",
         ),
         (
@@ -409,4 +410,455 @@ test "however deep" {
     }}"##;
     let d = tree("shapes", &[("main.leash", src), ("s.json", schema)]);
     passes(&d, "main.leash", 3);
+}
+
+/// One program with a schema, a workflow that takes a value of it, and each
+/// value that is one or is none.
+fn holds(name: &str, schema: &str, right: &[&str], wrong: &[(&str, &str)]) {
+    let src = "use roles { owner }\ntype T from \"s.json\"\nworkflow w(x: T) -> Text {\n  access { run: [owner] }\n  return x.to_json\n}\n";
+    let d = tree(name, &[("main.leash", src), ("s.json", schema)]);
+    let run = |v: &str| {
+        let x = format!("x={v}");
+        leash(&d, &["run", "main.leash", &x, "--as", "owner"])
+    };
+    for v in right {
+        let (ok, said) = run(v);
+        assert!(ok, "{name}: {v}: {said}");
+    }
+    for (v, why) in wrong {
+        let (ok, said) = run(v);
+        assert!(!ok, "{name}: {v} was taken");
+        assert!(said.contains(why), "{name}: {v}: no `{why}` in: {said}");
+    }
+    let (_, said) = leash(&d, &["analyze", "main.leash"]);
+    assert!(!said.contains("looser-than-schema"), "{name}: {said}");
+}
+
+#[test]
+fn a_type_is_held_to_what_its_schema_says_of_the_fields_together() {
+    holds(
+        "together",
+        r#"{"type":"object","additionalProperties":false,"required":["kind","amount"],
+          "properties":{"kind":{"enum":["card","bank","cash"]},"amount":{"type":"integer","minimum":1},
+            "card":{"type":"string"},"iban":{"type":"string"},"mail":{"type":"string"},"reason":{"type":"string"},
+            "tags":{"type":"array","items":{"type":"string"}}},
+          "if":{"properties":{"kind":{"const":"card"}}},
+          "then":{"required":["card"],"properties":{"card":{"pattern":"^[0-9]{4}$"}}},
+          "else":{"properties":{"amount":{"maximum":1000}}},
+          "dependentRequired":{"mail":["reason"]},
+          "not":{"required":["card","iban"]},
+          "maxProperties":5}"#,
+        &[
+            r#"{"kind":"card","amount":5000,"card":"1234"}"#,
+            r#"{"kind":"bank","amount":1000,"iban":"NO1","mail":"a","reason":"b"}"#,
+        ],
+        &[
+            (
+                r#"{"kind":"card","amount":5}"#,
+                "where `kind` is \"card\", `card` is there",
+            ),
+            (
+                r#"{"kind":"card","amount":5,"card":"12"}"#,
+                "`card` has the form ^[0-9]{4}$",
+            ),
+            (
+                r#"{"kind":"cash","amount":1001}"#,
+                "where `kind` is not \"card\", `amount` is at most 1000",
+            ),
+            (
+                r#"{"kind":"cash","amount":1,"mail":"a"}"#,
+                "where `mail` is there, `reason` is there",
+            ),
+            (
+                r#"{"kind":"card","amount":1,"card":"1234","iban":"NO1"}"#,
+                "`card` is not there or `iban` is not there",
+            ),
+            (
+                r#"{"kind":"cash","amount":1,"resaon":"x"}"#,
+                "there is `resaon` (did you mean `reason`?)",
+            ),
+            (
+                r#"{"kind":"card","amount":1,"card":"1234","mail":"a","reason":"b","tags":[]}"#,
+                "at most 5 fields",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_record_of_several_forms_is_one_type_held_to_its_forms() {
+    // Said apart by a word, and closed by what its form says.
+    holds(
+        "forms",
+        r##"{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}},"unevaluatedProperties":false,
+          "oneOf":[{"$ref":"#/$defs/card"},{"$ref":"#/$defs/bank"}],
+          "$defs":{
+            "card":{"type":"object","required":["kind","digits"],"properties":{"kind":{"const":"card"},"digits":{"type":"string","minLength":4},"name":{"type":"string"}}},
+            "bank":{"type":"object","required":["kind","iban"],"properties":{"kind":{"const":"bank"},"iban":{"type":"string"},"name":{"type":"string","maxLength":3}}}}}"##,
+        &[
+            r#"{"id":1,"kind":"card","digits":"1234","name":"Ana Maria"}"#,
+            r#"{"id":1,"kind":"bank","iban":"NO1","name":"Ana"}"#,
+        ],
+        &[
+            (
+                r#"{"id":1,"kind":"card","iban":"NO1"}"#,
+                "one of these and no other",
+            ),
+            (
+                r#"{"id":1,"kind":"card","digits":"12"}"#,
+                "one of these and no other",
+            ),
+            (
+                r#"{"id":1,"kind":"bank","iban":"NO1","name":"Maria"}"#,
+                "one of these and no other",
+            ),
+            (
+                r#"{"id":1,"kind":"card","digits":"1234","iban":"NO1"}"#,
+                "`iban`",
+            ),
+            (r#"{"id":1,"digits":"1234"}"#, "`kind`"),
+            (
+                r#"{"id":1,"kind":"card","digits":"1234","zip":"1"}"#,
+                "there is `zip`",
+            ),
+        ],
+    );
+    // One of them at least.
+    holds(
+        "any",
+        r#"{"type":"object","properties":{"mail":{"type":"string"},"tel":{"type":"string"}},
+          "anyOf":[{"required":["mail"]},{"required":["tel"]}]}"#,
+        &[r#"{"mail":"a"}"#, r#"{"mail":"a","tel":"1","more":1}"#],
+        &[("{}", "`mail` is there or `tel` is there")],
+    );
+}
+
+#[test]
+fn what_stands_beside_a_reference_or_a_single_part_holds_too() {
+    holds(
+        "beside",
+        r##"{"$ref":"#/$defs/base","required":["b"],"anyOf":[{"required":["c"]}],
+          "allOf":[{"properties":{"a":{"maxLength":3}}}],
+          "$defs":{"base":{"type":"object","properties":{"a":{"type":"string","minLength":2},"b":{"type":"integer"},"c":{"type":"boolean"}}}}}"##,
+        &[r#"{"a":"xyz","b":1,"c":true}"#],
+        &[
+            (r#"{"a":"xy","c":true}"#, "no `b`"),
+            (r#"{"a":"xy","b":1}"#, "no `c`"),
+            (r#"{"a":"wxyz","b":1,"c":true}"#, "at most 3 characters"),
+            (r#"{"a":"x","b":1,"c":true}"#, "at least 2 characters"),
+        ],
+    );
+    // Up to draft 7 it is passed over, by every reader of schemas.
+    holds(
+        "old",
+        r##"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object",
+          "properties":{"at":{"$ref":"#/$defs/base","required":["b"]}},
+          "$defs":{"base":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"integer"}}}}}"##,
+        &[r#"{"at":{"a":"x"}}"#],
+        &[(r#"{"at":{"a":1}}"#, "expected Text")],
+    );
+}
+
+#[test]
+fn a_text_is_held_to_its_format_and_a_map_to_its_keys() {
+    let forms = [
+        ("date", "2027-02-28", "2027-02-30"),
+        ("date-time", "2027-02-28T10:00:00Z", "2027-02-28 at ten"),
+        ("time", "08:30:00Z", "8.30"),
+        ("duration", "P1DT2H", "PT"),
+        ("email", "ana@shop.com", "ana"),
+        ("uri", "urn:isbn:0451450523", "shop.com/a"),
+        ("uuid", "2f1d9a3e-8f43-4c1c-9a51-0f0e7f9d2b11", "2f1d9a3e"),
+        ("ipv4", "10.0.255.1", "10.0.256.1"),
+        ("hostname", "shop-1.example.com", "-shop.com"),
+    ];
+    for (form, right, wrong) in forms {
+        holds(
+            &format!("form-{form}"),
+            &format!(
+                r#"{{"type":"object","required":["v"],"properties":{{"v":{{"type":"string","format":"{form}"}}}}}}"#
+            ),
+            &[&format!(r#"{{"v":"{right}"}}"#)],
+            &[(&format!(r#"{{"v":"{wrong}"}}"#), "`v` is ")],
+        );
+    }
+    holds(
+        "map",
+        r#"{"type":"object","required":["m"],"properties":{"m":{"type":"object","minProperties":1,"maxProperties":2,
+          "propertyNames":{"pattern":"^[a-z]+$"},"additionalProperties":{"type":"integer","minimum":3}}}}"#,
+        &[r#"{"m":{"a":3,"b":4}}"#],
+        &[
+            (r#"{"m":{}}"#, "`m` has at least 1 key"),
+            (r#"{"m":{"a":3,"b":3,"c":3}}"#, "`m` has at most 2 keys"),
+            (r#"{"m":{"A":3}}"#, "only keys of which each has the form"),
+            (
+                r#"{"m":{"a":2}}"#,
+                "only values of which each is at least 3",
+            ),
+        ],
+    );
+}
+
+const WRITTEN: &str = r###"use roles { owner }
+
+/// What a shop sends.
+public type Payment from r"""
+  {
+    "type": "object",
+    "required": ["kind"],
+    "properties": {
+      "kind": { "enum": ["card", "bank"] },
+      "card": { "$ref": "#/$defs/card" }
+    },
+    "if": { "properties": { "kind": { "const": "card" } } },
+    "then": { "required": ["card"] },
+    "$defs": { "card": { "type": "string", "pattern": "^[0-9]{4}$" } }
+  }
+  """
+
+type Note from r"""
+  type: object
+  required: [text]
+  properties:
+    text: { type: string, maxLength: 5 }
+  """
+
+workflow pay(p: Payment, n: Note) -> Text {
+  access { run: [owner] }
+  return "{p.kind} {p.card ?? "-"} {n.text}"
+}
+
+test "right" {
+  run pay(p: Payment { kind: "card", card: "1234" }, n: Note { text: "hi" }) as owner
+  expect result == "card 1234 hi"
+}
+test "no card" {
+  run pay(p: Payment { kind: "card" }, n: Note { text: "hi" }) as owner
+  expect refused "`card` is there"
+}
+test "too long" {
+  run pay(p: Payment { kind: "bank" }, n: Note { text: "hello you" }) as owner
+  expect refused "at most 5 characters"
+}
+"###;
+
+#[test]
+fn a_schema_may_stand_in_the_program() {
+    let d = tree("written", &[("main.leash", WRITTEN)]);
+    passes(&d, "main.leash", 3);
+    let (ok, said) = leash(&d, &["fmt", "main.leash", "--check", "yes"]);
+    assert!(ok, "{said}");
+    // The same as one text, with no folder.
+    let p = Program::parse(WRITTEN).unwrap();
+    assert!(p.test().iter().all(|r| r.failures.is_empty()));
+    let (ok, said) = leash(&d, &["doc", "main.leash"]);
+    assert!(ok, "{said}");
+    let page = std::fs::read_to_string(d.join(".leash/doc/program.md")).unwrap();
+    assert!(
+        page.contains("\"then\": { \"required\": [\"card\"] },"),
+        "{page}"
+    );
+
+    // What is wrong in it is said at its own line, in JSON and in YAML.
+    let wrong = |from: &str, to: &str, at: &str, why: &str| {
+        let src = WRITTEN.replacen(from, to, 1);
+        assert_ne!(src, WRITTEN);
+        let d = tree("written-wrong", &[("main.leash", &src)]);
+        refused(&d, "main.leash", &[at, why]);
+        let errs = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(errs.contains(why), "{errs}");
+    };
+    wrong("\"kind\"],\n", "\"kind\",],\n", "main.leash:7:", "not JSON");
+    wrong(
+        "maxLength: 5 }",
+        "maxLength: 5",
+        "main.leash:23:",
+        "neither JSON nor YAML",
+    );
+    wrong(
+        "#/$defs/card\"",
+        "#/$defs/crad\"",
+        "main.leash:4:",
+        "there is nothing there",
+    );
+    wrong(
+        "\"$ref\": \"#/$defs/card\"",
+        "\"$ref\": \"card.json\"",
+        "main.leash:4:",
+        "card.json",
+    );
+}
+
+#[test]
+fn a_type_may_say_that_there_is_no_other_field() {
+    let src = r##"
+use roles { owner }
+type Item {
+  name: Text
+  count: Int?
+  require no other field else "an item has a name and a count"
+}
+type Order { items: List<Item>  note: Text? }
+type Strict { a: Int  require a > 0 else "a is over 0"  require no other field }
+workflow read(t: Text) -> Text {
+  access { run: [owner] }
+  return Item.from_json(t).name
+}
+workflow take(o: Order) -> Int { access { run: [owner] }  return o.items.len }
+workflow more(i: Item) -> Text { access { run: [owner] }  return Item { ...i, count: 2 }.to_json }
+workflow strict(t: Text) -> Int { access { run: [owner] }  return Strict.from_json(t).a }
+test "one more" {
+  run read(t: "\{\"name\":\"a\",\"colour\":\"red\"\}") as owner
+  expect failed "an item has a name and a count"
+}
+test "its own" {
+  run read(t: "\{\"name\":\"a\",\"count\":1\}") as owner
+  expect result == "a"
+}
+test "a copy" { run more(i: Item { name: "a" }) as owner  expect result.contains("2") }
+test "said by itself" {
+  run strict(t: "\{\"a\":0,\"b\":1\}") as owner
+  expect failed "it has no field beside those of its type"
+}
+"##;
+    let d = tree("no-other", &[("main.leash", src)]);
+    passes(&d, "main.leash", 4);
+    let (ok, said) = leash(&d, &["fmt", "main.leash", "--check", "yes"]);
+    assert!(said.contains("1 file(s)") || ok, "{said}");
+    let run = |v: &str| {
+        let o = format!("o={v}");
+        leash(
+            &d,
+            &[
+                "run",
+                "main.leash",
+                "--workflow",
+                "take",
+                &o,
+                "--as",
+                "owner",
+            ],
+        )
+    };
+    // In a list, and not of what the type around it says.
+    let (ok, said) = run(r#"{"items":[{"name":"a"},{"name":"b","cuont":2}]}"#);
+    assert!(
+        !ok && said.contains("there is `cuont` (did you mean `count`?)"),
+        "{said}"
+    );
+    let (ok, said) = run(r#"{"items":[{"name":"a"}],"colour":1}"#);
+    assert!(ok, "{said}");
+
+    let wrong = |body: &str, why: &str| {
+        let src = format!("use roles {{ owner }}\n{body}\nworkflow w() -> Int {{ access {{ run: [owner] }}  return 1 }}\n");
+        let errs = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(errs.contains(why), "{errs}");
+    };
+    wrong(
+        "type A { a: Int  require no more fields }",
+        "`require no other field` says that",
+    );
+    wrong(
+        "api s { url: \"https://a.example\"  tool t(a: Int) -> Int get \"/a\" \"A.\" require no other field }",
+        "is said of a type",
+    );
+}
+
+#[test]
+fn a_union_of_one_form_keeps_its_fields_beside_other_conditions() {
+    holds(
+        "one-form",
+        r#"{"type":"object","properties":{"e":{"type":"string"}},"unevaluatedProperties":false,
+          "anyOf":[{"type":"object","properties":{"k":{"enum":["one","two"]}},"required":["k"]}],
+          "dependentSchemas":{"e":{"properties":{"c":{"enum":[1,3]}}}}}"#,
+        &[r#"{"k":"one"}"#, r#"{"k":"two","e":"u","c":3}"#],
+        &[
+            (r#"{"e":"u"}"#, "no `k`"),
+            (
+                r#"{"k":"one","e":"u","c":2}"#,
+                "where `e` is there, `c` is not there or `c` is 1 or 3",
+            ),
+            (r#"{"k":"one","c":1}"#, "`c`"),
+        ],
+    );
+}
+
+#[test]
+fn a_field_named_by_a_word_of_the_language_is_read_and_what_it_is_held_to_is_told() {
+    let schema = r#"{"type":"object","properties":{"return":{"type":"string","minLength":2},"none":{"type":"string"},
+      "match":{"type":"string","minLength":2},"n":{"type":"integer","minimum":3}},"dependentRequired":{"match":["n"]}}"#;
+    let src = "use roles { owner }\ntype T from \"s.json\"\nworkflow w(x: T) -> Text {\n  access { run: [owner] }\n  return \"{x.return ?? \"-\"} {x.match ?? \"-\"}\"\n}\n";
+    let d = tree("words", &[("main.leash", src), ("s.json", schema)]);
+    let run = |v: &str| {
+        let x = format!("x={v}");
+        leash(
+            &d,
+            &["run", "main.leash", &x, "--as", "owner", "--quiet", "yes"],
+        )
+    };
+    let (ok, said) = run(r#"{"return":"a","match":"bc","n":3}"#);
+    assert!(ok && said.contains("a bc"), "{said}");
+    let (ok, said) = run(r#"{"match":"bc"}"#);
+    assert!(!ok && said.contains("where `match` is there"), "{said}");
+    let (_, said) = leash(&d, &["analyze", "main.leash"]);
+    assert!(
+        said.contains("that `return` has at least 2 characters: its name is a word"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the field \"none\", which is no name"),
+        "{said}"
+    );
+}
+
+#[test]
+fn types_that_share_types_on_and_on_are_no_work_without_end() {
+    // Each holds the next one three times: written out in full, that is 3^40.
+    let n = 40;
+    let types: String = (0..n)
+        .map(|i| {
+            let t = i + 1;
+            format!("type A{i} {{ a: A{t}?  b: A{t}?  c: List<A{t}> }}\n")
+        })
+        .collect();
+    let src = |last: &str| {
+        format!(
+            r#"use roles {{ owner }}
+{types}type A{n} {{ {last} }}
+agent maker {{ provider: anthropic  model: "claude-haiku-5-5" }}
+workflow w() -> Int {{
+  access {{ run: [owner] }}
+  task make -> x: A0 {{ by: maker  goal: "make one"  ensure x.c.len < 9 else "short" }}
+  return x.c.len
+}}
+test "made" {{
+  task make returns {{ c: [] }}
+  run w() as owner
+  expect result == 0
+}}
+"#
+        )
+    };
+    let p = Program::parse(&src("a: Text?")).unwrap();
+    assert!(p.test().iter().all(|r| r.failures.is_empty()));
+    // A change to the innermost is a change to what is built on it.
+    assert_ne!(p.plan, Program::parse(&src("a: Int?")).unwrap().plan);
+
+    // And a schema whose parts name one another so.
+    for (k, why) in [("allOf", "lead to one another so often"), ("anyOf", "")] {
+        let mut defs: Vec<String> = (0..9)
+            .map(|i| {
+                let to = format!("{{\"$ref\":\"#/$defs/x{}\"}}", i + 1);
+                format!("\"x{i}\":{{\"{k}\":[{}]}}", vec![to; 10].join(","))
+            })
+            .collect();
+        defs.push(r#""x9":{"type":"object","properties":{"a":{"type":"string"}}}"#.into());
+        let schema = format!(
+            "{{\"$ref\":\"#/$defs/x0\",\"$defs\":{{{}}}}}",
+            defs.join(",")
+        );
+        let errs = Program::parse(&format!("type T from r\"\"\"\n{schema}\n\"\"\"\n"));
+        let errs = errs.err().unwrap_or_default().join("\n");
+        assert!(errs.contains(why), "{k}: {errs}");
+    }
 }

@@ -1454,6 +1454,33 @@ impl<'s> Parser<'s> {
     fn guard(&mut self, when: &str, such: &str) -> PResult<Guard> {
         let line = self.line();
         self.expect_kw("require")?;
+        if self.is_kw("no") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            if !self.is_kw_at(1, "other")
+                || !matches!(self.peek_n(2), Tok::Ident(w) if matches!(w.as_str(), "field" | "fields"))
+            {
+                return self.stop("`require no other field` says that a value has the fields of its type and none beside; anything else after `require` is a condition over the fields");
+            }
+            if when == "a call" {
+                return self.stop("`require no other field` is said of a type: a call has the inputs its tool says, and is refused with any other");
+            }
+            for _ in 0..3 {
+                self.bump();
+            }
+            let says = match self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+                true => {
+                    self.bump();
+                    plain(&self.raw_string()?)
+                }
+                false => "it has no field beside those of its type".to_string(),
+            };
+            return Ok(Guard {
+                rule: String::new(),
+                src: Guard::NO_OTHER.into(),
+                says,
+                expr: None,
+                line,
+            });
+        }
         let (expr, src) = self.expr_src()?;
         if !(self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_))) {
             return Err(format!(
@@ -5438,6 +5465,8 @@ impl<'s> Parser<'s> {
                 {
                     return self.stop("a method beside `get`, `post`, `put`, `patch`, `delete`, `head` and `options` is named: `method \"PROPFIND\" \"/path\"`");
                 } else if self.resource(&mut t, api)? {
+                } else if api && self.is_kw("grpc") && matches!(self.peek_n(1), Tok::Str(_)) {
+                    return self.stop(habits::RPC.trim_end_matches(": "));
                 } else if api
                     && t.method.is_empty()
                     && matches!(self.peek(), Tok::Ident(w) if w != "header" && !named_method(w))

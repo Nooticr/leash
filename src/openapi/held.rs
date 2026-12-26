@@ -28,13 +28,29 @@ pub struct Read {
 }
 
 impl Read {
-    /// The line of the program that a line of the text is for.
-    pub fn line_of(&self, name: &str) -> Option<usize> {
-        self.of(name).map(|(_, line, _)| *line)
-    }
-
-    pub fn from_of(&self, name: &str) -> Option<String> {
-        self.of(name).map(|(.., from)| from.clone())
+    /// What was written out is where the program names it, `off` lines from
+    /// its start; gives what the types are looser in, and where.
+    pub fn put(&self, f: &mut crate::ast::File, off: usize) -> Vec<(usize, String)> {
+        let mut rules = HashMap::new();
+        for t in &mut f.types {
+            let Some((_, line, from)) = self.of(&t.name).filter(|_| t.line - off > self.lines)
+            else {
+                continue;
+            };
+            t.line = off + line;
+            t.from = Some(from.clone());
+            for g in &mut t.guards {
+                g.line = t.line;
+                rules.insert(g.rule.clone(), t.line);
+            }
+        }
+        for r in &mut f.rules {
+            if let Some(line) = rules.get(&r.name) {
+                r.line = *line;
+            }
+        }
+        let looser = self.looser.iter();
+        looser.map(|(n, m)| (off + n, m.clone())).collect()
     }
 
     fn of(&self, name: &str) -> Option<&(String, usize, String)> {
@@ -43,7 +59,8 @@ impl Read {
     }
 }
 
-/// `type Pet from "schemas/pet.json#/$defs/Pet"`, where it stands.
+/// `type Pet from "schemas/pet.json#/$defs/Pet"`, where it stands. What it is
+/// read from may be the schema itself, written in the program.
 struct Asked {
     name: String,
     public: bool,
@@ -53,10 +70,57 @@ struct Asked {
     line: usize,
 }
 
+impl Asked {
+    /// Whether it is the schema itself: no path begins with a brace or has
+    /// two lines.
+    fn is_the_schema(&self) -> bool {
+        self.from.trim_start().starts_with('{') || self.from.trim().contains('\n')
+    }
+
+    /// What is wrong in a schema that stands in the program, at the line of
+    /// the program it is on and not of the schema.
+    fn place(&self, src: &str, why: String) -> (usize, String) {
+        let at = regex::Regex::new(r"(?: at)?(?: byte \d+)? line (\d+) column \d+$");
+        let found = at.ok().filter(|_| self.is_the_schema());
+        let found = found.and_then(|at| {
+            let c = at.captures(&why)?;
+            let line: usize = c.get(1)?.as_str().parse().ok()?;
+            Some((line, why[..c.get(0)?.start()].to_string()))
+        });
+        match found {
+            Some((line, why)) => {
+                // `r"""` stands on a line of its own, before the schema.
+                let of = src[self.start..self.end].lines().next().unwrap_or("");
+                let first = usize::from(of.trim_end().ends_with("\"\"\""));
+                (self.line + first + line - 1, why)
+            }
+            None => (self.line, why),
+        }
+    }
+
+    /// What it is read from, as it is told.
+    fn shown(&self) -> String {
+        match self.is_the_schema() {
+            true => "the schema written there".into(),
+            false => self.from.clone(),
+        }
+    }
+}
+
 /// The program's file with every `type X from "..."` written out. `dir` is
 /// the file's own folder, and nothing outside `root` is read. The error says
 /// the line.
 pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, String)> {
+    written(src, dir, Some(root))
+}
+
+/// The same of a program that is one text with no folder: a type is read from
+/// the schema that stands in it, and one kept in a file is left as it is.
+pub fn written_here(src: &str) -> Result<Read, (usize, String)> {
+    written(src, Path::new("."), None)
+}
+
+fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, String)> {
     use crate::lexer::Tok;
     let mut out = Read {
         text: src.to_string(),
@@ -89,22 +153,30 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
             continue;
         };
         let public = i > 0 && word(i - 1) == Some("public");
-        asked.push(Asked {
+        let from = from.replace(crate::lexer::OPEN, "{");
+        let one = Asked {
             name: name.to_string(),
             public,
-            from: from.replace([crate::lexer::OPEN, crate::lexer::CLOSE], ""),
+            from: from.replace(crate::lexer::CLOSE, "}"),
             start: toks[i - usize::from(public)].start,
             end: toks[i + 3].end,
             line: toks[i].line,
-        });
+        };
+        if root.is_some() || one.is_the_schema() {
+            asked.push(one);
+        }
     }
     if asked.is_empty() {
         return Ok(out);
     }
     let said = |a: &Asked, why: String| {
+        let (line, why) = a.place(src, why);
         (
-            a.line,
-            format!("`type {} from {:?}`: {why}", a.name, a.from),
+            line,
+            match a.is_the_schema() {
+                true => format!("the schema of `type {}`: {why}", a.name),
+                false => format!("`type {} from {:?}`: {why}", a.name, a.from),
+            },
         )
     };
     let mut kept = Kept {
@@ -112,11 +184,17 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
         keys: HashMap::new(),
         docs: Map::new(),
         files: vec![],
+        old: false,
     };
     // Where each is in the files together, and what the program calls it: a
     // schema that names another of them is of that type.
     let mut refs = vec![];
     for a in &asked {
+        if a.is_the_schema() {
+            let key = kept.given(&a.from, dir).map_err(|why| said(a, why))?;
+            refs.push(format!("#/files/{key}"));
+            continue;
+        }
         let (file, at) = a.from.split_once('#').unwrap_or((&a.from, ""));
         let (key, at) = match file.ends_with(".proto") {
             true => kept.proto(file, dir, at).map_err(|why| said(a, why))?,
@@ -153,15 +231,28 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
         under: String::new(),
         exact: None,
         looser: vec![],
+        met: Default::default(),
+        read: Default::default(),
     };
     let mut text = String::new();
+    let mut met = HashSet::new();
     for (a, r) in asked.iter().zip(&refs) {
-        w.root(&a.name, r).map_err(|why| said(a, why))?;
+        let made = w.root(&a.name, r);
+        if w.enough() {
+            return Err(said(
+                a,
+                "its references lead to one another so often that it has no end that can be reached: write the type out".into(),
+            ));
+        }
+        made.map_err(|why| said(a, why))?;
+        if let Some(to) = to_nowhere(&doc, &json!({ "$ref": r }), &mut met) {
+            return Err(said(a, format!("`$ref: {to}`: there is nothing there")));
+        }
         for t in std::mem::take(&mut w.types).into_values() {
             for l in t.lines() {
                 if let Some(rest) = l.strip_prefix("type ") {
                     let name = rest.split(' ').next().unwrap_or("");
-                    out.types.push((name.to_string(), a.line, a.from.clone()));
+                    out.types.push((name.to_string(), a.line, a.shown()));
                     if a.public {
                         text.push_str("public ");
                     }
@@ -173,7 +264,7 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
         for l in std::mem::take(&mut w.looser) {
             out.looser.push((
                 a.line,
-                format!("`{}` is looser than {}: {l}", a.name, a.from),
+                format!("`{}` is looser than {}: {l}", a.name, a.shown()),
             ));
         }
     }
@@ -194,19 +285,104 @@ pub fn written_out(src: &str, dir: &Path, root: &Path) -> Result<Read, (usize, S
     Ok(out)
 }
 
+/// A reference, met on the way from a schema, that names nothing: as its file
+/// has it, `#/$defs/Line`.
+fn to_nowhere(doc: &Value, from: &Value, met: &mut HashSet<String>) -> Option<String> {
+    let mut left = vec![from];
+    while let Some(v) = left.pop() {
+        match v {
+            Value::Array(all) => left.extend(all),
+            Value::Object(all) => {
+                if let Some(r) = v["$ref"].as_str().filter(|r| r.starts_with("#/files/")) {
+                    if !met.insert(r.to_string()) {
+                        continue;
+                    }
+                    // (One that goes round is no type: that is said there.)
+                    let one = json!({ "$ref": r });
+                    match place(doc, &one) {
+                        Some(v) => left.push(v),
+                        None => {
+                            let rest = r.trim_start_matches("#/files/");
+                            let at = rest.find('/').map_or("", |i| &rest[i..]);
+                            return Some(format!("#{at}"));
+                        }
+                    }
+                }
+                // What is only shown, or listed, holds no reference.
+                let shown = ["example", "examples", "default", "enum", "const"];
+                let rest = all.iter().filter(|(k, _)| !shown.contains(&k.as_str()));
+                left.extend(rest.map(|(_, v)| v));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What stands where a reference points.
+fn place<'d>(doc: &'d Value, v: &Value) -> Option<&'d Value> {
+    let mut at = doc;
+    for part in v["$ref"]
+        .as_str()?
+        .trim_start_matches('#')
+        .split('/')
+        .skip(1)
+    {
+        let part = percent(part).replace("~1", "/").replace("~0", "~");
+        at = match at {
+            Value::Array(all) => all.get(part.parse::<usize>().ok()?)?,
+            _ => at.get(&part)?,
+        };
+    }
+    Some(at)
+}
+
 /// The files read, as one document, in which each has a name.
 struct Kept<'a> {
-    root: &'a Path,
+    /// The program's folder; `None` where it is one text.
+    root: Option<&'a Path>,
     keys: HashMap<PathBuf, String>,
     docs: Map<String, Value>,
     files: Vec<(PathBuf, String)>,
+    /// Whether the schema that is read is of the years in which what stands
+    /// beside a `$ref` is passed over: up to draft 7, and OpenAPI 3.0.
+    old: bool,
+}
+
+/// See `Kept::old`.
+fn is_old(doc: &Value) -> bool {
+    let of = |k: &str| doc[k].as_str().unwrap_or("").to_string();
+    of("$schema").contains("/draft-0")
+        || of("openapi").starts_with("3.0")
+        || doc["swagger"] != json!(null)
 }
 
 impl Kept<'_> {
+    /// A schema that stands in the program; gives the name it has.
+    fn given(&mut self, text: &str, dir: &Path) -> Result<String, String> {
+        let mut doc = value_of(text)?;
+        if !doc.is_object() {
+            return Err("a schema is an object, and this is none".into());
+        }
+        // (No file has a name with a space in it.)
+        let key = format!("written {}", self.docs.len());
+        self.docs.insert(key.clone(), Value::Null);
+        self.old = is_old(&doc);
+        self.point(&mut doc, &key, dir, 0)?;
+        self.docs.insert(key.clone(), doc);
+        Ok(key)
+    }
+
+    fn folder(&self) -> Result<&Path, String> {
+        self.root.ok_or_else(|| {
+            "that file is read with the program's folder, and this program was given as a text alone".to_string()
+        })
+    }
+
     /// Reads a `.proto`, with what it imports; gives the name it has, and
     /// where in it the message is that `at` names.
     fn proto(&mut self, file: &str, dir: &Path, at: &str) -> Result<(String, String), String> {
-        let read = crate::proto::read(file, dir, self.root)?;
+        let read = crate::proto::read(file, dir, self.folder()?)?;
         let mut doc = read.document();
         let place = read.place(&doc, at)?;
         let real = dir.join(file).canonicalize();
@@ -233,11 +409,12 @@ impl Kept<'_> {
         if let Some(address) = at.map(|i| &shown[i..]) {
             return Err(format!("a schema is a file beside the program, which is checked with it and goes where it goes: keep that one as a file (`curl -o schema.json {address}`), and write `from \"schema.json\"`"));
         }
+        let root = self.folder()?.to_path_buf();
         let real = path.canonicalize().map_err(|e| format!("{shown}: {e}"))?;
         if let Some(key) = self.keys.get(&real) {
             return Ok(key.clone());
         }
-        if !real.starts_with(self.root) {
+        if !real.starts_with(&root) {
             return Err(format!("{shown} is outside the program's directory"));
         }
         if self.keys.len() > 500 {
@@ -267,7 +444,9 @@ impl Kept<'_> {
         self.keys.insert(real.clone(), key.clone());
         self.docs.insert(key.clone(), Value::Null);
         self.files.push((real.clone(), text));
-        self.point(&mut doc, &key, real.parent().unwrap_or(self.root), 0)?;
+        let before = std::mem::replace(&mut self.old, is_old(&doc));
+        self.point(&mut doc, &key, real.parent().unwrap_or(&root), 0)?;
+        self.old = before;
         self.docs.insert(key.clone(), doc);
         Ok(key)
     }
@@ -284,6 +463,15 @@ impl Kept<'_> {
                 }
             }
             Value::Object(all) => {
+                // What stands beside a `$ref` holds too, since 2019.
+                let more = |k: &String| k != "$ref" && !between::TOLD.contains(&k.as_str());
+                if !self.old && all.contains_key("$ref") && all.keys().any(more) {
+                    let of = all.remove("$ref").unwrap_or_default();
+                    match all.get_mut("allOf").and_then(Value::as_array_mut) {
+                        Some(parts) => parts.push(json!({ "$ref": of })),
+                        None => drop(all.insert("allOf".into(), json!([{ "$ref": of }]))),
+                    }
+                }
                 if let Some(Value::String(r)) = all.get_mut("$ref") {
                     let (file, at) = r.split_once('#').unwrap_or((r.as_str(), ""));
                     if !at.is_empty() && !at.starts_with('/') {
@@ -335,6 +523,68 @@ const UNSAID: [&str; 15] = [
     "$dynamicRef",
 ];
 
+/// What `held_to` asks of a value by itself.
+pub(super) const HELD: [&str; 15] = [
+    "type",
+    "const",
+    "enum",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+];
+
+/// The `format` of a text, as the program asks for it of `x`, and as a
+/// person says it. `None` for one that is not asked.
+pub(super) fn format_of(format: &str, x: &str) -> Option<(String, &'static str)> {
+    let form = |p: &str| format!("{x}.matches(r\"{p}\")");
+    Some(match format {
+        "date" => (format!("{x}.is_date"), "is a day, like 2027-01-31"),
+        "date-time" => (
+            format!("{x}.is_moment"),
+            "is a moment, like 2027-01-31T08:30:00Z",
+        ),
+        "time" => (
+            form(r"^([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]\d\d:\d\d)$"),
+            "is a time of day, like 08:30:00Z",
+        ),
+        "duration" => (
+            form(r"^P(\d+W|(\d+Y)?(\d+M)?(\d+D)?(T(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)$")
+                + &format!(" && !{}", form("[PT]$")),
+            "is a length of time, like PT2H30M",
+        ),
+        "email" | "idn-email" => (format!("{x}.is_email"), "is an email address"),
+        "uri" | "iri" | "url" => (
+            form(r"^[A-Za-z][A-Za-z0-9+.-]*:\S+$"),
+            "is an address, like https://example.com/a",
+        ),
+        "uuid" => (
+            form("^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"),
+            "is a UUID",
+        ),
+        "ipv4" => (
+            form(r"^((25[0-5]|2[0-4]\d|1?\d?\d)(\.|$)){4}$")
+                + &format!(" && !{x}.ends_with(\".\")"),
+            "is an IPv4 address",
+        ),
+        "hostname" => (
+            form(
+                r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$",
+            ),
+            "is the name of a host",
+        ),
+        _ => return None,
+    })
+}
+
 impl Writer<'_> {
     /// The type a program names, from where its schema is.
     fn root(&mut self, name: &str, whole: &str) -> Result<(), String> {
@@ -359,8 +609,8 @@ impl Writer<'_> {
         // Why it is none, as near as can be said.
         let fields = v["properties"].as_object();
         let must = required(v);
-        if let Some(odd) =
-            (fields.into_iter().flatten()).find(|(k, _)| must.contains(k.as_str()) && !is_a_name(k))
+        if let Some(odd) = (fields.into_iter().flatten())
+            .find(|(k, _)| must.contains(k.as_str()) && !between::is_a_field(k))
         {
             return Err(format!(
                 "its field {:?} must be there, and that is no name a field can have here: read the value as `Json`",
@@ -386,8 +636,8 @@ impl Writer<'_> {
 
     /// The schemas that all hold for a value: one, what it is made of by
     /// `allOf`, and the one it is when it may also be null.
-    fn all_of<'v>(&'v self, v: &'v Value, deep: usize, out: &mut Vec<&'v Value>) {
-        let Some((v, _)) = follow(self.doc, v).filter(|_| deep < 12) else {
+    pub(super) fn all_of<'v>(&'v self, v: &'v Value, deep: usize, out: &mut Vec<&'v Value>) {
+        let Some((v, _)) = follow(self.doc, v).filter(|_| deep < 12 && !self.enough()) else {
             return;
         };
         out.push(v);
@@ -410,6 +660,14 @@ impl Writer<'_> {
         for why in looser {
             self.looser.push(format!("of `{k}`, {why}"));
         }
+        if !all.is_empty() && between::UNREAD.contains(&k) {
+            let why = "a word of the language, by which no condition reads a field";
+            let says: Vec<String> = all.into_iter().map(|(_, says)| says).collect();
+            let says = says.join(" and ");
+            self.looser
+                .push(format!("that `{k}` {says}: its name is {why}"));
+            return vec![];
+        }
         (all.into_iter())
             .map(|(cond, says)| {
                 let cond = match may_miss {
@@ -425,7 +683,7 @@ impl Writer<'_> {
     }
 
     /// Each condition on a value called `x`, and what it says of it.
-    fn held_to(
+    pub(super) fn held_to(
         &self,
         x: &str,
         v: &Value,
@@ -452,6 +710,10 @@ impl Writer<'_> {
                         format!("{x}.len <= {n}"),
                         format!("has at most {n} character{}", s(n)),
                     );
+                }
+                let form = v["format"].as_str().and_then(|f| format_of(f, x));
+                if let Some((cond, says)) = form {
+                    say(cond, says.into());
                 }
                 if let Some(p) = v["pattern"].as_str() {
                     match raw(p).filter(|_| regex::Regex::new(p).is_ok()) {
@@ -536,9 +798,45 @@ impl Writer<'_> {
                     }
                 }
             }
+            let of_map = ty
+                .strip_prefix("Map<Text, ")
+                .and_then(|t| t.strip_suffix('>'));
+            if let Some(value) = of_map {
+                if let Some(n) = count("minProperties").filter(|n| *n > 0) {
+                    say(
+                        format!("{x}.len >= {n}"),
+                        format!("has at least {n} key{}", s(n)),
+                    );
+                }
+                if let Some(n) = count("maxProperties") {
+                    say(
+                        format!("{x}.len <= {n}"),
+                        format!("has at most {n} key{}", s(n)),
+                    );
+                }
+                let it = ["i", "j", "k", "l"][deep.min(3)];
+                let it = if it == x { "it" } else { it };
+                let each = [
+                    ("propertyNames", "Text", "keys"),
+                    ("additionalProperties", value, "values"),
+                ];
+                for (k, ty, of) in each {
+                    if deep > 3 || !v[k].is_object() || ty.ends_with('?') {
+                        continue;
+                    }
+                    for (cond, says) in self.held_to(it, &v[k], ty, deep + 1, looser) {
+                        say(
+                            format!("{x}.{of}.all({it} => {cond})"),
+                            format!("has only {of} of which each {says}"),
+                        );
+                    }
+                }
+            }
+            // A record says it where it is written.
+            let record = v["properties"].is_object() || self.merged(v, 0).is_some();
             for k in UNSAID.iter().filter(|k| v.get(**k).is_some()) {
-                // A record says it where it is written.
-                if !v["properties"].is_object() {
+                let asked = ["minProperties", "maxProperties", "propertyNames"].contains(k);
+                if !record && !(asked && of_map.is_some()) {
                     looser.push(format!("what `{k}` says"));
                 }
             }
@@ -548,7 +846,15 @@ impl Writer<'_> {
                 .filter(|p| p["type"] != json!("null"))
                 .count()
                 > 1;
-            if several {
+            let more = v.as_object().into_iter().flatten().any(|(k, of)| {
+                let every = k == "type" && of.as_array().is_some_and(|t| t.len() > 6);
+                let of_parts = ["required", "properties", "items"].contains(&k.as_str());
+                (of_parts || HELD.contains(&k.as_str())) && k != "format" && !every
+            });
+            if ty == "Json" && more && !several {
+                looser.push("what kind of value it is: any JSON is taken".to_string());
+            }
+            if several && !record {
                 looser.push(match ty {
                     "Json" => "which of several forms it has: any JSON is taken".to_string(),
                     _ => "which of several forms it has".to_string(),
@@ -565,12 +871,10 @@ impl Writer<'_> {
     /// What is said of a record as a whole that it is not held to.
     pub(super) fn unsaid(&mut self, shape: &Value, name: &str) {
         for k in UNSAID.iter().filter(|k| shape.get(**k).is_some()) {
-            self.looser.push(format!("what `{k}` says of {name}"));
-        }
-        if shape["additionalProperties"] == json!(false) {
-            self.looser.push(format!(
-                "that {name} has no other fields (`additionalProperties: false`): one more is let through"
-            ));
+            let told = between::TOGETHER.contains(k);
+            if !told && !(*k == "unevaluatedProperties" && shape[*k].is_boolean()) {
+                self.looser.push(format!("what `{k}` says of {name}"));
+            }
         }
         let forms: Vec<String> = (shape["properties"].as_object().into_iter().flatten())
             .filter_map(|(k, v)| {
@@ -582,17 +886,14 @@ impl Writer<'_> {
                 let other = [
                     "binary", "password", "int32", "int64", "float", "double", "text", "textarea",
                 ];
-                (text && !other.contains(&of)).then(|| format!("`{k}` ({of})"))
+                let asked = other.contains(&of) || format_of(of, "x").is_some();
+                (text && !asked).then(|| format!("`{k}` ({of})"))
             })
             .collect();
         if !forms.is_empty() {
             let them = words(&forms.join(", "), 300);
             self.looser
                 .push(format!("the `format` of {them}: any text is taken there"));
-        }
-        if shape["anyOf"].is_array() || shape["oneOf"].is_array() {
-            self.looser
-                .push(format!("which of several forms {name} has"));
         }
     }
 }

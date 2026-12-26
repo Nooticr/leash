@@ -3352,10 +3352,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let v = h["value"].clone();
                     if let Err(why) = conform(&v, &n.ty, self.file) {
                         return Err(format!(
-                            "note `{prefix}{}` of `{holder}` holds {}, which is not a {} as the program now declares it ({why}): `leash notes <program> {holder} set {} '<value>'` writes one that is, `leash notes <program> {holder} clear {}` lets the note start again",
+                            "note `{prefix}{}` of `{holder}` holds {}, which is not {} as the program now declares it ({why}): `leash notes <program> {holder} set {} '<value>'` writes one that is, `leash notes <program> {holder} clear {}` lets the note start again",
                             n.name,
                             crate::expr::short(&v, 80),
-                            crate::expr::type_name(&n.ty),
+                            crate::expr::a_type(&n.ty),
                             n.name,
                             n.name
                         ));
@@ -3368,9 +3368,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .map_err(|m| format!("note `{prefix}{}`: its start: {m}", n.name))?;
                     conform(&v, &n.ty, self.file).map_err(|m| {
                         format!(
-                            "note `{prefix}{}`: its start is not a {}: {m}",
+                            "note `{prefix}{}`: its start is not {}: {m}",
                             n.name,
-                            crate::expr::type_name(&n.ty)
+                            crate::expr::a_type(&n.ty)
                         )
                     })?;
                     (v, 0)
@@ -3496,7 +3496,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     (t, _, _) => t.clone(),
                 };
                 conform(&v, &held, self.file)
-                    .map_err(|m| fail(format!("it is not a {}: {m}", expr::type_name(&held))))?;
+                    .map_err(|m| fail(format!("it is not {}: {m}", expr::a_type(&held))))?;
                 let start = self.eval(&decl.default).map_err(&fail)?;
                 // One write of the run at a time, until its line is on the
                 // journal: what branches write at the same moment is one
@@ -4071,10 +4071,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let v = self.ev(e)?;
             let want = q.evidence.clone().unwrap_or(crate::ast::Type::Text);
             conform(&v, &want, self.file).map_err(|m| {
-                Stop::Failed(format!(
-                    "the evidence is not a {}: {m}",
-                    expr::type_name(&want)
-                ))
+                Stop::Failed(format!("the evidence is not {}: {m}", expr::a_type(&want)))
             })?;
             out.insert("evidence".into(), v);
         }
@@ -12595,9 +12592,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             answered_unfit = true;
                             (
                                 format!(
-                                    "`{}` answered something that is not a {}, as its contract says. The answer is not shown.",
+                                    "`{}` answered something that is not {}, as its contract says. The answer is not shown.",
                                     call.name,
-                                    expr::type_name(ty)
+                                    expr::a_type(ty)
                                 ),
                                 true,
                             )
@@ -15027,9 +15024,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             return self.is_left_out(t, v).or_else(|| empty_text(t, v));
         }
         Some(format!(
-            "`{}` is not a {}: {}",
+            "`{}` is not {}: {}",
             t.out_name,
-            expr::type_name(&t.out_type),
+            expr::a_type(&t.out_type),
             faults.join("; ")
         ))
     }

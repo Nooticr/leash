@@ -2374,10 +2374,10 @@ impl<'a> Checker<'a> {
                     self.err(
                         m.line,
                         format!(
-                            "metric `{}` starts from {}, which is not a {}",
+                            "metric `{}` starts from {}, which is not {}",
                             m.name,
                             m.start,
-                            crate::expr::type_name(&m.ty)
+                            crate::expr::a_type(&m.ty)
                         ),
                     );
                 }
@@ -10038,7 +10038,8 @@ impl<'a> Checker<'a> {
         };
         (!d.choices.contains(&s)).then(|| {
             format!(
-                "{s:?} is not a {n}: it is one of {}",
+                "{s:?} is not {}: it is one of {}",
+                crate::expr::with_a(n),
                 crate::expr::one_of(&d.choices)
             )
         })

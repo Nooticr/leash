@@ -5898,6 +5898,25 @@ put it on the record inside. What a type requires goes with it to another
 program of the workspace (`use shop { Booking }`). (A field may still be
 called `require`: it is one where `:` follows.)
 
+**`require no other field`** closes the type. A field that a value from outside
+has and its type does not is let through otherwise, and the program cannot read
+it; with this line the value is refused, with the name of the field and the one
+that was likely meant:
+
+```
+type Item {
+  name: Text
+  count: Int?
+  require no other field else "an item has a name and a count"
+}
+```
+
+`{"name": "mug", "cuont": 2}` is then no `Item`: there is `cuont` (did you mean
+`count`?). It holds wherever a condition on the fields does, for the type it
+stands in and not for those of its fields, and a model is asked for a shape
+with no other fields. The `else` may be left out. What the program makes
+(`Item { … }`) has no other fields in any case.
+
 ### A type kept in a schema: `type Order from "schemas/order.json"`
 
 ```
@@ -5913,31 +5932,62 @@ other, as if it had been written out:
 
 - **The fields** with their types and what is said of each (`description`); one
   that is not in `required`, or may be `null`, is `T?`. A text of a few
-  (`enum`, `const`) is a choice type. `allOf` is one record of its parts.
+  (`enum`, `const`) is a choice type. A field that must be there and may be
+  `null` may also be left out: both are `none`.
 - **Everything the schema holds a value to becomes a `require`:** `minLength`,
   `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`,
   `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, an
-  `enum` or a `const` of numbers, and the same of each item of a list.
+  `enum` or a `const` of numbers, and the same of each item of a list and each
+  value of a map (`additionalProperties`), and of its keys (`propertyNames`).
+  The `format` of a text is held to where it is `date`, `date-time`, `time`,
+  `duration`, `email`, `uri`, `iri`, `uuid`, `ipv4` or `hostname`.
+- **So does what it says of the fields together:** `dependentRequired`,
+  `dependentSchemas`, `if` with `then` and `else`, `not`, `minProperties`,
+  `maxProperties`, and `additionalProperties: false` or
+  `unevaluatedProperties: false`, which is `require no other field`. Its words
+  are the type's: where `kind` is "card", `card` is there.
+- **A record in several forms is one type.** `allOf` is one record of its parts.
+  `oneOf` and `anyOf` are one record with the fields of all of them, where a
+  field that some form does without is `T?`, and a `require` says which of them
+  go together: one form and no other, or one at least. A field has one type,
+  whichever form names it.
 - **A record inside it** is a type of its own, named after both: the `line` of
   `$defs` in `Order` is `OrderLine`, the record in its field `address` is
   `OrderAddress`. One that the same file of the program reads under a name of
   its own (`type Customer from "schemas/customer.yaml"`) has that name
   wherever another schema refers to it (`"$ref": "customer.yaml"`).
   `leash doc` shows every one with its fields.
-- **What a type cannot hold a value to** (`not`, `if`, `patternProperties`, the `format` of a text,
-  a pattern with a look-ahead, a field whose name is no name here) is no
-  secret: `leash analyze` says of each that the type is looser than the
-  schema. A field that the schema does not have is let through, also where
-  it says `additionalProperties: false`, and the program cannot read it.
+- **What a type cannot hold a value to** (`patternProperties`, `contains`,
+  `prefixItems`, another `format`, a pattern with a look-ahead, a condition on
+  what is inside a field that is a record, a field whose name is no name here)
+  is no secret: `leash analyze` says of each that the type is looser than the
+  schema.
 - **What cannot be a type is refused by `leash check`**, with what to write
-  instead: a schema of a list (`List<T>`), one with several forms (`Json`), a
-  field that must be there and has a name with `-` in it.
+  instead: a schema of a list (`List<T>`), one that is a record in one form and
+  a list or a text in another (`Json`), a field that must be there and has a
+  name with `-` in it, a `$ref` to where there is nothing.
 
 **From a `.proto`**, `type Order from "protos/orders.proto#shop.v1.Order"` reads a message of a [gRPC service](#a-service-that-speaks-grpc-proto), by its whole name or as much of its end as tells
 it apart (`#Order`, `#Order.Line`).
 
+**The schema may stand in the program itself**, in JSON or YAML, between quotes
+as any text of several lines. What is wrong in it is said at its own line:
+
+```
+type Payment from r"""
+  type: object
+  required: [amount]
+  properties:
+    amount: { type: number, exclusiveMinimum: 0 }
+    mail: { type: string, format: email }
+  additionalProperties: false
+  """
+```
+
 A `$ref` names a place in the same file or a file beside it, inside the
-program's directory. One at an address (`https://…`) is refused: what a program
+program's directory. What stands beside a `$ref` holds too, except where the
+schema says that it is of draft 7 or an earlier one, or is a part of a document
+of OpenAPI 3.0 or Swagger: there it means nothing. A schema at an address (`https://…`) is refused: what a program
 holds values to does not change with a server. The schemas are part of the
 program: they are in its plan and in the versions that are kept, so that a
 run goes on with those it began with (§8), and a change to one is a change to

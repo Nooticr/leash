@@ -232,6 +232,9 @@
     "done" "failed" "blocked" "waiting" "cancelled" "refused" "stopped" "transient" "begun" "ok"))
 (requirement
   ["require" "else"] @keyword)
+(closing
+  ["require" "else"] @keyword)
+(closing word: (identifier) @keyword)
 (type_declaration
   (identifier) @keyword
   (#eq? @keyword "from"))

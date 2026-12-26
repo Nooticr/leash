@@ -6285,7 +6285,7 @@ fn what_the_compiler_refuses_of_a_team() {
         (
             "metric posts: Int = 0",
             "metric posts: Int = \"none\"",
-            "which is not a Int",
+            "which is not an Int",
         ),
         (
             "metric posts: Int = 0",
@@ -8094,7 +8094,7 @@ fn a_contracted_tool_is_described_called_and_answered_as_the_program_says() {
         host.told
     );
     // An answer that is not what the contract says is not shown to the agent.
-    assert!(host.told[2].contains("is not a Int"), "{:?}", host.told);
+    assert!(host.told[2].contains("is not an Int"), "{:?}", host.told);
     assert!(!host.told[2].contains("secret"), "{:?}", host.told);
     let k = kinds(&j);
     assert_eq!(k.iter().filter(|x| *x == "tool.denied").count(), 2);

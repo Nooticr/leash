@@ -1109,8 +1109,8 @@ pub(crate) fn eval_native(
             Val::from(match contract.and_then(|c| c.output.as_ref()) {
                 Some(ty) => conform_answer(&answer, ty, file).map_err(|why| {
                     format!(
-                        "`check {tool}`: what it answered is not a {}: {why}",
-                        type_name(ty)
+                        "`check {tool}`: what it answered is not {}: {why}",
+                        a_type(ty)
                     )
                 })?,
                 None => answer,
@@ -2241,7 +2241,28 @@ fn unmet(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Vec<Str
             })
             .collect()
     };
-    broken(of, &d.fields, &d.guards, f, &shown).collect()
+    let mut out: Vec<String> = broken(of, &d.fields, &d.guards, f, &shown).collect();
+    if let Some(g) = d.guards.iter().find(|g| g.no_other()) {
+        let known = |k: &str| d.fields.iter().any(|(n, _)| n == k);
+        let more: Vec<&String> = of.keys().filter(|k| !known(k)).collect();
+        if !more.is_empty() {
+            let names = d.fields.iter().map(|(n, _)| n.as_str());
+            let near = crate::check::near(more[0], names);
+            let shown: Vec<String> = (more.iter().take(5))
+                .map(|k| format!("`{}`", short(&Value::String(k.to_string()), 60)))
+                .collect();
+            let and = if more.len() > 5 { " and others" } else { "" };
+            let why = format!(
+                "{} (`require {}` does not hold: there is {}{and}{near})",
+                g.says,
+                g.src,
+                shown.join(", ")
+            );
+            // First: a name written wrong is why another field is not there.
+            out.insert(0, why);
+        }
+    }
+    out
 }
 
 /// Why no value of a type has these fields, every one of which is there.
@@ -2720,28 +2741,78 @@ fn schema_where(t: &Type, f: &File, a_file: fn(&Type) -> Option<Value>) -> Value
     out
 }
 
+/// How many parts a type is written out to for a model: some hundred pages.
+const PARTS: usize = 5_000;
+/// And how many declared types inside one another.
+const DEEP: usize = 24;
+
+/// The declared types around the one being described, how many of them there
+/// may be, and how many parts are left to write.
+struct Within {
+    types: Vec<String>,
+    deep: usize,
+    left: usize,
+}
+
 fn schema_with(t: &Type, f: &File, full: bool) -> Value {
-    schema_in(t, f, full, &mut vec![])
+    let to = |deep: usize| {
+        let (types, left) = (vec![], PARTS);
+        let mut inside = Within { types, deep, left };
+        let out = schema_in(t, f, full, &mut inside);
+        (inside.left > 0).then_some(out)
+    };
+    // Types that share types, on and on: as deep as there is room for, and
+    // those within told in a line.
+    to(DEEP).unwrap_or_else(|| {
+        let fits = (1..DEEP).map_while(to).last();
+        fits.unwrap_or_else(|| in_a_line(t, f))
+    })
+}
+
+/// A type told in words: the name of each of its fields, and its type.
+fn in_a_line(t: &Type, f: &File) -> Value {
+    let name = type_name(t);
+    let fields = match t {
+        Type::Named(n) => f.type_decl(n).map(|d| &d.fields[..]).unwrap_or(&[]),
+        _ => &[],
+    };
+    let each = fields.iter().take(100);
+    let each: Vec<String> = each
+        .map(|(n, t)| format!("{n}: {}", type_name(t)))
+        .collect();
+    let says = match each.is_empty() {
+        true => with_a(&name),
+        false => format!("{} (its fields: {})", with_a(&name), each.join(", ")),
+    };
+    serde_json::json!({ "description": says })
 }
 
 /// `inside` are the declared types this one is being described within: a
 /// type that holds itself is written out twice, then only named. What is
 /// handed in is held to the whole type whatever its depth.
-fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
     use serde_json::json;
+    if inside.left == 0 {
+        return Value::Null;
+    }
+    inside.left -= 1;
     if let Type::Named(name) = t {
-        if inside.iter().filter(|n| *n == name).count() >= 2 {
+        if inside.types.iter().filter(|n| *n == name).count() >= 2 {
             return json!({"description": format!("another {name}, of the same form")});
         }
-        inside.push(name.clone());
+        let short = f.type_decl(name).is_some_and(|d| !d.choices.is_empty());
+        if inside.types.len() >= inside.deep && !short {
+            return in_a_line(t, f);
+        }
+        inside.types.push(name.clone());
         let out = schema_named(t, f, full, inside);
-        inside.pop();
+        inside.types.pop();
         return out;
     }
     schema_named(t, f, full, inside)
 }
 
-fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Within) -> Value {
     use serde_json::json;
     match t {
         Type::Param(_) => json!({}),
@@ -2863,10 +2934,12 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         json!({"type": "object", "properties": props, "required": required});
                     // What it must hold to, in the words a value that does
                     // not is refused with.
-                    if !decl.guards.is_empty() {
-                        let says: Vec<String> = (decl.guards.iter())
-                            .map(|g| format!("\"{}\"", g.says))
-                            .collect();
+                    if decl.guards.iter().any(|g| g.no_other()) {
+                        shape["additionalProperties"] = json!(false);
+                    }
+                    let mut asked = decl.guards.iter().filter(|g| !g.no_other()).peekable();
+                    if asked.peek().is_some() {
+                        let says: Vec<String> = asked.map(|g| format!("\"{}\"", g.says)).collect();
                         shape["description"] = json!(format!(
                             "A value that breaks a rule of {name} is refused, with these words: {}.",
                             says.join("; ")
@@ -2878,6 +2951,20 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
             }
         }
     }
+}
+
+/// A type as it is told of a value that is none: `a Text`, `an Item`.
+pub fn a_type(t: &Type) -> String {
+    with_a(&type_name(t))
+}
+
+/// A name with `a` or `an` before it.
+pub fn with_a(name: &str) -> String {
+    // As it is said: `a Url`, `a User`, `a European`, `an Urgent`.
+    let you = ["Url", "Us", "Uni", "Ut", "Eu"];
+    let vowel =
+        name.starts_with(['A', 'E', 'I', 'O', 'U']) && !you.iter().any(|y| name.starts_with(y));
+    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 pub fn type_name(t: &Type) -> String {

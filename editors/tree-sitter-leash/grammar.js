@@ -168,7 +168,7 @@ module.exports = grammar({
       choice(
         field('body', $.field_declaration_list),
         seq('=', field('value', $.union_type)),
-        seq(alias('from', $.identifier), field('from', $.string)),
+        seq(alias('from', $.identifier), field('from', choice($.string, $.raw_string))),
       ),
     )),
 
@@ -176,9 +176,18 @@ module.exports = grammar({
 
     field_declaration_list: $ => seq(
       '{',
-      repeat(choice(',', $.field_declaration, $.requirement)),
+      repeat(choice(',', $.field_declaration, $.requirement, $.closing)),
       '}',
     ),
+
+    // `require no other field`
+    closing: $ => prec.right(seq(
+      'require',
+      field('word', $.identifier),
+      field('word', $.identifier),
+      field('word', $.identifier),
+      optional(seq('else', field('reason', $.string))),
+    )),
 
     // `require age >= 0 else "an age is 0 or more"`
     requirement: $ => seq(

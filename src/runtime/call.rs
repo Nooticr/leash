@@ -329,8 +329,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let value = match self.answer_as(&full, &answer, &c.out_type) {
                 Ok(v) => v,
                 Err(m) => {
-                    let of = expr::type_name(&c.out_type);
-                    let m = format!("what it answered when it was done is not a {of}: {m}");
+                    let of = expr::a_type(&c.out_type);
+                    let m = format!("what it answered when it was done is not {of}: {m}");
                     return Ok(Err(misshapen(&full, m)));
                 }
             };
@@ -605,8 +605,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let value = match self.answer_as(&full, &answer, &c.out_type) {
             Ok(v) => v,
             Err(m) => {
-                let of = expr::type_name(&c.out_type);
-                let m = format!("what it answered is not a {of}: {m}");
+                let of = expr::a_type(&c.out_type);
+                let m = format!("what it answered is not {of}: {m}");
                 return Ok(Err(misshapen(&full, m)));
             }
         };

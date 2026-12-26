@@ -1277,27 +1277,8 @@ fn merge_read(
             e.apis.iter_mut().for_each(|t| read.resolve(t));
         }
         // What was written out of a schema is where the program names it.
-        if let Some(read) = held.get(&p).filter(|r| !r.types.is_empty()) {
-            let line = |name: &str| read.line_of(name).map(|n| idx * FILE_SPAN + n);
-            let mut rules = std::collections::HashMap::new();
-            for t in &mut f.types {
-                let Some(line) = line(&t.name).filter(|_| t.line % FILE_SPAN > read.lines) else {
-                    continue;
-                };
-                t.line = line;
-                t.from = read.from_of(&t.name);
-                for g in &mut t.guards {
-                    g.line = line;
-                    rules.insert(g.rule.clone(), line);
-                }
-            }
-            for r in &mut f.rules {
-                if let Some(line) = rules.get(&r.name) {
-                    r.line = *line;
-                }
-            }
-            let looser = read.looser.iter();
-            (merged.looser).extend(looser.map(|(n, m)| (idx * FILE_SPAN + n, m.clone())));
+        if let Some(read) = held.get(&p) {
+            merged.looser.extend(read.put(&mut f, idx * FILE_SPAN));
         }
         let mut package_errs = package_errs.into_inner();
         // What the package keeps for itself may name what it likes: it is
@@ -2131,7 +2112,10 @@ impl Program {
         if let Some((line, why)) = marks::too_new(src) {
             return Err(vec![format!("line {line}: {why}")]);
         }
-        let mut file = parser::parse_file(src).map_err(|e| vec![e])?;
+        let schemas = openapi::held::written_here(src)
+            .map_err(|(line, why)| vec![format!("line {line}: {why}")])?;
+        let mut file = parser::parse_file(&schemas.text).map_err(|e| vec![e])?;
+        file.looser = schemas.put(&mut file, 0);
         if let Some(i) = file.imports.first() {
             return Err(vec![format!(
                 "line {}: `import` needs files: load the program from disk",

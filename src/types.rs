@@ -38,6 +38,9 @@ struct Typer<'a> {
     /// What a loop gave that ends only on a value: typed as one, though a
     /// program that still asks whether it is none is not refused for it.
     surely: HashSet<String>,
+    /// What is read was written out of a schema (`type Order from "..."`),
+    /// which may ask twice whether a value is there.
+    by_schema: bool,
     /// The expression typed last, when it is a text written out (or a list
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
@@ -475,6 +478,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         stands_in: vec![],
         yield_mix: vec![],
         surely: HashSet::new(),
+        by_schema: false,
         lit: None,
         few_ways: HashMap::new(),
         few: None,
@@ -593,6 +597,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.boolean(&got, *line, &format!("`target {src}`"));
         }
     }
+    let kept = f.types.iter().filter(|d| d.from.is_some());
+    let from_schemas: HashSet<&str> = (kept.flat_map(|d| &d.guards))
+        .map(|g| g.rule.as_str())
+        .collect();
     for r in &f.rules {
         let scopes: Scopes = vec![r
             .params
@@ -600,7 +608,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             .map(|p| (p.name.clone(), Some(p.ty.clone())))
             .collect()];
         t.origin = f.scoping.origin.get(&r.name).cloned();
+        t.by_schema = from_schemas.contains(r.name.as_str());
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
+        t.by_schema = false;
         t.origin = None;
         t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
     }
@@ -1248,12 +1258,7 @@ fn article(t: &Type) -> String {
     if t.is_nothing() {
         return "none".into();
     }
-    let n = type_name(t);
-    if n.starts_with(['A', 'E', 'I', 'O', 'U']) {
-        format!("an {n}")
-    } else {
-        format!("a {n}")
-    }
+    crate::expr::a_type(t)
 }
 
 /// A name and the fields read from it, as the program writes them:
@@ -2311,7 +2316,8 @@ impl<'a> Typer<'a> {
                             self.err(
                                 line,
                                 format!(
-                                    "{bad:?} is not a {name}: it is one of {}",
+                                    "{bad:?} is not {}: it is one of {}",
+                                    crate::expr::with_a(&name),
                                     crate::expr::one_of(&choices)
                                 ),
                             );
@@ -2668,8 +2674,8 @@ impl<'a> Typer<'a> {
                 self.err(
                     line,
                     format!(
-                        "{s:?} is not a {}: it is one of {}",
-                        type_name(t),
+                        "{s:?} is not {}: it is one of {}",
+                        article(t),
                         crate::expr::one_of(&choices)
                     ),
                 );
@@ -5255,7 +5261,7 @@ impl<'a> Typer<'a> {
     /// if it were there.
     fn never_none(&mut self, of: Option<&Expr>, line: usize, m: String) {
         let spared = matches!(of, Some(Expr::Var(n)) if self.surely.contains(n));
-        if !self.tests && !spared {
+        if !self.tests && !self.by_schema && !spared {
             self.err(line, m);
         }
     }
@@ -5496,8 +5502,8 @@ impl<'a> Typer<'a> {
                                 self.err(
                                     line,
                                     format!(
-                                        "{s:?} is not a {}: it is one of {}",
-                                        type_name(solid),
+                                        "{s:?} is not {}: it is one of {}",
+                                        article(solid),
                                         crate::expr::one_of(&choices)
                                     ),
                                 );

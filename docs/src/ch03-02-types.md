@@ -563,11 +563,78 @@ of `Order` is `OrderLine`. `leash doc` shows what was read, with its fields:
 ```
 
 The file may be YAML, may name a place in a larger one
-(`from "shop.json#/$defs/Order"`), and may refer to others beside it. A schema
-can say more than a type can hold to (`not`, `if`): `leash analyze` says what
-was left out. The schema is part of the program. When it changes, new runs are
-held to the new one, and a run that had begun goes on with the one it began
-with.
+(`from "shop.json#/$defs/Order"`), and may refer to others beside it. The
+schema is part of the program. When it changes, new runs are held to the new
+one, and a run that had begun goes on with the one it began with.
+
+A short schema can stand in the program itself. This one says more than its
+fields one by one: a payment has one of two forms, and no field beside those
+named.
+
+*Listing 3-57: a payment in two forms, its schema in the program (payment/main.leash)*
+
+```leash
+use roles { owner }
+
+type Payment from r"""
+  type: object
+  required: [amount, by]
+  properties:
+    amount: { type: number, exclusiveMinimum: 0 }
+    by: { enum: [card, bank] }
+    card: { type: string, pattern: "^[0-9]{4}$" }
+    iban: { type: string }
+    mail: { type: string, format: email }
+  oneOf:
+    - { properties: { by: { const: card } }, required: [card] }
+    - { properties: { by: { const: bank } }, required: [iban] }
+  unevaluatedProperties: false
+  """
+
+workflow pay(p: Payment) -> Text {
+  return "{p.amount} by {p.by}"
+}
+
+test "by card" {
+  run pay(p: Payment { amount: 12.5, by: "card", card: "4242" }) as owner
+  expect result == "12.5 by card"
+}
+
+test "by bank, with no account" {
+  run pay(p: Payment { amount: 12.5, by: "bank", card: "4242" }) as owner
+  expect refused "one of these and no other"
+}
+
+test "no address" {
+  run pay(p: Payment { amount: 1, by: "card", card: "4242", mail: "ana" }) as owner
+  expect refused "`mail` is an email address"
+}
+```
+
+```text
+ok    by card  (4 events)
+ok    by bank, with no account  (0 events)
+ok    no address  (0 events)
+3 test(s), 0 failed
+```
+
+The two forms are one type here, with the fields of both. A field that one form
+does without is `none` there, and the type is held to which fields go together.
+The last line closes the type, so a field with a slip in its name is refused
+rather than passed over:
+
+```bash
+leash run payment 'p={"amount":3,"by":"card","crad":"4242"}'
+```
+
+```text
+-- failed: input `p`: Payment: it has no field beside those of its type (`require no other field` does not hold: there is `crad` (did you mean `card`?))
+```
+
+A type of your own closes the same way, with the line `require no other field`.
+
+A few things a schema can say are not held to, such as `patternProperties` and
+the rarer `format`s. `leash analyze` names each of them.
 
 ## Choice types
 

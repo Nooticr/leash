@@ -695,6 +695,32 @@
     }
   },
   {
+    "type": "closing",
+    "named": true,
+    "fields": {
+      "reason": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "word": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "enum_declaration",
     "named": true,
     "fields": {
@@ -887,6 +913,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "closing",
+          "named": true
+        },
         {
           "type": "field_declaration",
           "named": true
@@ -2226,6 +2256,10 @@
         "multiple": false,
         "required": false,
         "types": [
+          {
+            "type": "raw_string",
+            "named": true
+          },
           {
             "type": "string",
             "named": true

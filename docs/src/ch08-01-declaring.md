@@ -377,7 +377,7 @@ two.leash:3:6: type `Order` is declared twice
 two.leash:11:8: tool `orders_of` is declared twice: a tool's name is the whole program's, whichever file or set holds it, so give one of them another name (`use: [orders_of as orders_orders_of]` keeps the name its server knows it by)
       11 |   tool orders_of(customer: Text, most: Int = 50) -> List<Order>
          |        ^^^^^^^^^
-two.leash:24:10: "OPEN" is not a OrderState: it is one of "STATE_UNSPECIFIED", "STATE_OPEN", "STATE_SENT", "STATE_CANCELLED"
+two.leash:24:10: "OPEN" is not an OrderState: it is one of "STATE_UNSPECIFIED", "STATE_OPEN", "STATE_SENT", "STATE_CANCELLED"
       24 |       if o.state != "OPEN" { return "Order {id} has left." }
          |          ^^^^^^^^^^^^^^^^^
 not checked until these are fixed: where each agent's failure goes, where text from outside goes

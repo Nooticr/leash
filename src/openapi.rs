@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::proto::document::RPC;
 
+mod between;
 pub mod called;
 pub mod held;
 
@@ -483,6 +484,10 @@ struct Input {
     says: String,
 }
 
+/// How many parts of a document are read, one met again by a reference
+/// counted again.
+const READ_AT_MOST: usize = 300_000;
+
 struct Writer<'a> {
     doc: &'a Value,
     set: String,
@@ -511,6 +516,11 @@ struct Writer<'a> {
     /// The type of the program that is being written: a shape under it with a
     /// name of the document's own is named after both, `PetTag`.
     under: String,
+    /// How many parts of its schema have been asked of the record that is
+    /// written.
+    met: std::cell::Cell<usize>,
+    /// How many have been read in all.
+    read: std::cell::Cell<usize>,
     /// The name the next type has, as the program gives it.
     exact: Option<String>,
     /// What a schema says that a type cannot hold a value to, by where.
@@ -536,8 +546,16 @@ impl<'a> Writer<'a> {
         name
     }
 
+    /// Whether more has been read of the document than any that is meant to
+    /// be read holds: what is made of it then is not to be used.
+    fn enough(&self) -> bool {
+        self.read.set(self.read.get() + 1);
+        self.read.get() > READ_AT_MOST
+    }
+
     /// The shape with what `allOf` brings together in one.
     fn joined(&self, shape: &Value, deep: usize) -> Value {
+        let deep = if self.enough() { 12 } else { deep };
         let Some(parts) = shape["allOf"].as_array().filter(|_| deep < 12) else {
             return shape.clone();
         };
@@ -642,6 +660,21 @@ impl<'a> Writer<'a> {
     fn shape(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> (String, bool) {
         let json = |null: bool| ("Json".to_string(), null);
         let mut null = shape["nullable"] == json!(true);
+        // A record of several forms is one, with the fields of them all.
+        if self.held && self.merged(shape, 0).is_some() {
+            let forms = ["anyOf", "oneOf"]
+                .iter()
+                .filter_map(|k| shape[*k].as_array());
+            null |= forms.flatten().any(|v| v["type"] == json!("null"));
+            null |= (shape["type"].as_array()).is_some_and(|t| t.contains(&json!("null")));
+            return (self.record(shape, near, whole), null);
+        }
+        if self.held {
+            // What stands beside the one shape it is made of holds too.
+            if let Some(all) = self.beside(shape) {
+                return (self.record(&all, near, whole), null || self.null_or(shape));
+            }
+        }
         // One shape under another name, or with a word more on it.
         for k in ["allOf", "oneOf", "anyOf"] {
             let Some(all) = shape[k].as_array() else {
@@ -774,8 +807,26 @@ impl<'a> Writer<'a> {
     }
 
     /// A record, written where it is first needed.
-    fn record(&mut self, shape: &Value, near: &str, whole: Option<&str>) -> String {
-        let shape = self.joined(shape, 0);
+    fn record(&mut self, given: &Value, near: &str, whole: Option<&str>) -> String {
+        let held = self.held;
+        let named = move |k: &str| match held {
+            true => between::is_a_field(k),
+            false => is_a_name(k),
+        };
+        let forms = self.held.then(|| self.merged(given, 0)).flatten();
+        let mut shape = forms.unwrap_or_else(|| self.joined(given, 0));
+        if self.held && shape["properties"].is_object() {
+            // One that must be there, of which nothing else is said.
+            let must = required(&shape);
+            let bare = must
+                .into_iter()
+                .filter(|k| shape["properties"].get(k).is_none());
+            let mut bare: Vec<String> = bare.filter(|k| named(k)).map(String::from).collect();
+            bare.sort();
+            for k in bare {
+                shape["properties"][k] = json!({});
+            }
+        }
         let fields = (shape["properties"].as_object()).filter(|f| !f.is_empty());
         let Some(fields) = fields else {
             return match &shape["additionalProperties"] {
@@ -792,7 +843,7 @@ impl<'a> Writer<'a> {
         let here: Vec<(&String, &Value)> = fields.iter().filter(|(_, v)| self.goes(v)).collect();
         let odd: Vec<&String> = (here.iter())
             .map(|(k, _)| *k)
-            .filter(|k| !is_a_name(k))
+            .filter(|k| !named(k))
             .collect();
         if odd.iter().any(|k| must.contains(k.as_str())) || odd.len() == here.len() {
             return "Json".into();
@@ -807,19 +858,27 @@ impl<'a> Writer<'a> {
         self.types.insert(place, String::new());
         let mut out = String::new();
         let mut rules = vec![];
+        let mut made = between::Fields::default();
         if let Some(says) = shape["description"].as_str().map(|s| words(s, 200)) {
             if !says.is_empty() {
                 out.push_str(&format!("/// {says}\n"));
             }
         }
         out.push_str(&format!("type {name} {{\n"));
-        for (k, v) in here.into_iter().filter(|(k, _)| is_a_name(k)) {
+        for (k, v) in here.into_iter().filter(|(k, _)| named(k)) {
             let (ty, null) = self.ty(v, &format!("{name} {k}"));
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
             let may_miss = null || !must.contains(k.as_str()) || ty == name || self.not_needed(v);
             let says = said_of(v, own, 160);
             if self.held {
                 rules.extend(self.rules(k, own, &ty, may_miss));
+                let schema = v.clone();
+                let of = between::Made {
+                    ty: ty.clone(),
+                    may_miss,
+                    schema,
+                };
+                made.of.insert(k.clone(), of);
             }
             if !says.is_empty() {
                 out.push_str(&format!("  /// {says}\n"));
@@ -839,6 +898,16 @@ impl<'a> Writer<'a> {
                 let at = format!("the field {}", quoted(all[0]));
                 self.looser
                     .push(format!("{at}, which is no name a field has"));
+            }
+        }
+        if self.held {
+            made.closed = odd.is_empty() && self.closed(given, 0);
+            rules.extend(self.together(given, &name, &made));
+            if made.closed || self.closed(given, 0) {
+                match odd.is_empty() {
+                    true => rules.push("require no other field".into()),
+                    false => self.looser.push(format!("that {name} has no other fields")),
+                }
             }
         }
         for r in rules {
@@ -1795,6 +1864,8 @@ fn written(
         under: String::new(),
         exact: None,
         looser: vec![],
+        met: Default::default(),
+        read: Default::default(),
     };
     let mut tools = vec![];
     for o in &ops {

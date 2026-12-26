@@ -762,8 +762,17 @@ fn signature(lines: &[String], line: usize, cut: Cut) -> String {
     let mut depth: i64 = 0;
     let mut brace: i64 = 0;
     let mut started = false;
-    'lines: for raw in lines.iter().skip(line.saturating_sub(1)) {
+    let from = line.saturating_sub(1);
+    'lines: for (n, raw) in lines.iter().enumerate().skip(from) {
         let code = code_part(raw);
+        // A schema that stands in the program is part of its type.
+        if n == from && code.contains(" from ") && code.matches("\"\"\"").count() == 1 {
+            let rest = &lines[n + 1..];
+            let end = rest.iter().position(|l| l.contains("\"\"\""));
+            out.push(code.trim_end().to_string());
+            out.extend(rest.iter().take(end.map_or(0, |e| e + 1)).cloned());
+            break 'lines;
+        }
         let b = code.as_bytes();
         let mut i = 0;
         let mut cut_at: Option<usize> = None;

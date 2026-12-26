@@ -1179,8 +1179,10 @@ main(site: Url = "https://nord.example/about", count: Int = 2, sure: Bool = true
 type <Name> { <field>: <type>, <field>: <type>? , ... }
 type <Name><<T>> { <field>: <type>, ... }
 type <Name> { <field>: <type> ...  require <condition> else "<why>" }
+type <Name> { <field>: <type> ...  require no other field }
 type <Name> from "<schema>.json"
 type <Name> from "<schema>.yaml#/<place>"
+type <Name> from r"""<the schema itself, JSON or YAML>"""
 type <Name> from "<file>.proto#<Message>"
 ```
 
@@ -1193,7 +1195,10 @@ itself), as long as a value can end.
 `require` is a condition on the fields that every value of the type holds to: an input that breaks it is refused, a model's answer goes back to the model with
 the reason, and a value the program makes fails there. A type with one needs no `ensure` on the task that gives it. Not in a type that takes a type.
 
-`from` reads the type from a JSON Schema beside the program, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length and pattern.
+`require no other field` refuses a value from outside with a field the type does not have, and names it; without it such a field is let through and cannot be read.
+
+`from` reads the type from a JSON Schema beside the program, or one that stands in it, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length, pattern and `format`,
+and for what is said of the fields together (`if`, `not`, `dependentRequired`, `oneOf`, `anyOf`, `additionalProperties: false`).
 A record inside `Order` is a type named after both, `OrderLine`. `leash doc` shows them, and `leash analyze` says what the type cannot hold a value to.
 
 **Example.**

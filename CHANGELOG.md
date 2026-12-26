@@ -173,6 +173,10 @@ makes fails there. `leash check` refuses one written out that can never hold. Th
 
 **A type kept in a JSON Schema: `type Order from "schemas/order.json"`.** ([A type that others read too](docs/src/ch03-02-types.md#a-type-that-others-read-too)) The fields, what is said of each, and a `require` for each
 bound, length and pattern are read from the file, in JSON or YAML, with the files it refers to beside it. `leash doc` shows what was read, and `leash analyze` says what a type cannot hold a value to.
+A value is held to the `format` of a text (`date`, `email`, `uri`, `uuid` and others), to what the schema says of its fields together (`if`, `not`, `dependentRequired`, `minProperties`), and to `additionalProperties: false`.
+A record in several forms (`oneOf`, `anyOf`) is one type with the fields of all of them, held to which of them go together. A short schema may stand in the program itself: `type Payment from r"""…"""`.
+
+**`require no other field` in a type.** ([SPEC §4](SPEC.md#4-workflow-and-task)) A value from outside with a field its type does not have is refused, with the name of the field and the one that was likely meant. Without it such a field is let through, as before.
 
 **Where a signal has been: `received(order).trail`.** ([Where a signal has been](docs/src/ch11-01-signals.md#where-a-signal-has-been-trail)) Every signal and queue item that led to this one, by name, id,
 workflow, run and moment, and what each came after. The engine keeps it through signals, waits, queues, `spawn`, runs by name, workflows used as tools, `begin again`, and from member to member of a
@@ -506,7 +510,7 @@ which `later` lets it go by. The lines of a scripted task go on from one go of a
 
 **Programs of this machine that are stopped** at the end of their time are told from what goes on: `docker run`, `kubectl` and the like only ask a service for something, and the message says how to stop it by its name.
 
-**Descriptions of services.** `leash tools add` reads a Swagger 2 answer of `type: file` as a `File`. `leash analyze` says what a `schema:` asks that is not held to: a `format`, a closed record.
+**Descriptions of services.** `leash tools add` reads a Swagger 2 answer of `type: file` as a `File`. `leash analyze` says what a `schema:` asks that is not held to.
 
 **Smaller.** A word told with `tell` reaches each agent of a talk once. A proxy variable that is empty names no proxy, and `NO_PROXY` holds for every request. An `expect list.at(1) == "x"` that fails shows what is there. An error in `on fail`,
 `wait for signal a and b`, `client:` or `backoff n * 1s`, a `within` on a whole workflow, the headers of an MCP server in an `api`, a schema at an address, and a name read outside the `try` it was made in are each answered with what to write.

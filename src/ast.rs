@@ -6686,6 +6686,16 @@ pub struct Guard {
     pub line: usize,
 }
 
+impl Guard {
+    /// `require no other field`: a value has the fields of its type and none
+    /// beside. It is no condition over them.
+    pub const NO_OTHER: &'static str = "no other field";
+
+    pub fn no_other(&self) -> bool {
+        self.rule.is_empty() && self.src == Guard::NO_OTHER
+    }
+}
+
 /// How a list is written in a form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repeats {
