@@ -1,0 +1,29 @@
+use roles { owner }
+use tools { run_shell, start_process, wait_process, process_output }
+tools machine { allow: [sh, python3, sleep, false] }
+tools box { image: "busybox:1.37" allow: [sh as bsh] }
+
+workflow all(script: Text) -> ProcessReply { call sh(args: ["-c", script]) -> r: ProcessReply  return r }
+workflow in_box(script: Text) -> ProcessReply { call bsh(args: ["-c", script]) -> r: ProcessReply  return r }
+workflow in_sandbox(script: Text) -> ProcessReply { call run_shell(script: script) -> r: ProcessReply  return r }
+workflow only_out(script: Text) -> Text { call sh(args: ["-c", script]) -> o: Text  return o }
+workflow only_out_sandbox(script: Text) -> Text { call run_shell(script: script) -> o: Text  return o }
+workflow only_err(script: Text) -> Text { call sh(args: ["-c", script]) -> r: ProcessReply  return r.errors }
+workflow only_code(script: Text) -> Int { call sh(args: ["-c", script]) -> r: ProcessReply  return r.code }
+workflow nothing(script: Text) -> Text { call sh(args: ["-c", script])  return "went on" }
+workflow size() -> Text { call python3(args: ["-c", "import sys; sys.stdout.write('x'*3000000); sys.stderr.write('e'*200000)"]) -> r: ProcessReply  return "{r.output.len} {r.errors.len}" }
+workflow no_wait() -> Text {
+  call start_process(program: "sh", args: ["-c", "sleep 1; echo done; echo err >&2; exit 4"]) -> id: Text
+  say "not waited for"
+  call wait_process(id: id, seconds: 10) -> end: Text
+  return end
+}
+workflow sub(n: Int) -> Int { return n + 1 }
+workflow of_a_workflow() -> Int { run sub(n: 1) -> r  return r }
+
+test "all of them" { tool sh returns ProcessReply { code: 3, output: "o", errors: "e" }  run all(script: "x") as owner  expect result == ProcessReply { code: 3, output: "o", errors: "e" } }
+test "its code" { tool sh returns ProcessReply { code: 3, output: "o", errors: "e" }  run only_code(script: "x") as owner  expect result == 3 }
+test "its error stream" { tool sh returns ProcessReply { code: 3, output: "o", errors: "e" }  run only_err(script: "x") as owner  expect result == "e" }
+test "its output, and the code is not looked at" { tool sh returns "o"  run only_out(script: "x") as owner  expect result == "o" }
+test "read as a text, a bad end is a failure" { tool sh fails "exit 3"  run only_out(script: "x") as owner  expect failed "exit 3" }
+test "nobody reads it" { tool sh returns "o"  run nothing(script: "x") as owner  expect result == "went on" }

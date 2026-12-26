@@ -1,0 +1,33 @@
+// O27 Set: data worked out and kept for the steps after it, for the workflows it plays, and after a stop.
+use roles { owner }
+
+type Order { id: Text, lines: List<Int>, note: Text? }
+type Summary { total: Int, label: Text, tags: Map<Text, Text> }
+
+notes case per run { colour: Text = "none", counts: Map<Text, Int> = Map {} }
+
+workflow reads_it() -> Text { access { run: [owner] } return "{case.colour} {case.counts.get("a7") ?? 0}" }
+
+workflow main(order: Order) -> Text {
+  access { run: [owner] }
+  // written out, worked out, and both together
+  let shape = "circle"
+  let sum = Summary { total: order.lines.sum, label: "{order.id}: {shape}", tags: Map { "{order.id}": "new" } }
+  let later = Summary { ...sum, label: sum.label.upper }
+  let all: Json = { order: order, sum: later }
+  let picked = all.jq(r"{ id: .order.id, first: .sum.total }") ?? {}
+  // a name is given once; what is set anew has a place of its own, which the workflows it plays read too
+  note case.colour = "red"
+  note case.counts = Map { "a7": sum.total }
+  note case.colour = "blue"
+  run reads_it() -> seen
+  wait 1s
+  return "{later.total} {later.label} {later.tags.get("a7") ?? "-"} {picked.to_json} {seen}"
+}
+
+test "all of it" {
+  run main(order: { id: "a7", lines: [2, 3], note: none }) as owner
+  expect result.starts_with("5 A7: CIRCLE new ")
+  expect result.contains("\"first\": 5")
+  expect result.ends_with(" blue 5")
+}

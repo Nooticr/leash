@@ -1,0 +1,9 @@
+use roles { owner }
+workflow a() -> Text { 
+  route post "/a" as owner { open: yes }
+  if true { fail "gone" as capability code "x-gone" title "Not here" }
+  return "" }
+workflow b() -> Text {
+  route post "/b" as owner { open: yes  reply: json }
+  fail Failure { kind: "validation", status: 409, code: "taken", title: "Taken", reason: "taken by Bo" }
+}

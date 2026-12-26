@@ -1,0 +1,15 @@
+use roles { owner }
+api shop { url: "http://127.0.0.1:22601" tries: 1 tool order(id: Int) -> Json get "/problem" "problem" }
+type E { kind: Text, status: Int?, code: Text?, title: Text?, tool: Text?, step: Text?, reason: Text }
+fn e_of(f: Failure?) -> E = match f { none => E { kind: "none", reason: "" }  x => E { kind: x.kind, status: x.status, code: x.code, title: x.title, tool: x.tool, step: x.step, reason: x.reason.first_chars(60) } }
+workflow deep(how: Text) -> Text {
+  if how == "ensure" { ensure 1 > 2 else "no" }
+  if how == "fail" { fail "said so" }
+  if how == "step" { fail Failure { kind: "other", reason: "r", step: "/do/3/pay", tool: "x.y" } }
+  if how == "type" { let n = Json.from_json("[1") }
+  if how == "slow" { try within 1s { wait 5s } on fail { abort } }
+  call order(id: 1) -> inner: Json
+  return "x"
+}
+workflow middle(how: Text) -> Text { run deep(how) -> m  return m }
+main(how: Text) -> E { run middle(how) -> top { on fail { skip } }  return e_of(work(top).failure) }

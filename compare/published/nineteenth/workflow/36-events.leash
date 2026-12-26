@@ -1,0 +1,55 @@
+// O36 Events as the CloudEvents specification has them: said with every attribute, and heard and chosen by every attribute.
+use roles { robot }
+
+type Item { breed: Text, quantity: Int }
+type Client { firstName: Text, lastName: Text }
+type Order { client: Client, items: List<Item> }
+type Temperature { celsius: Number }
+
+signal order_placed: Order
+signal label: Text
+signal temperature: Temperature
+
+events out {
+  url:    "http://127.0.0.1:22400/events"
+  key:    BUS_KEY
+  source: "https://default.example"
+  ids: own
+  send order_placed, label
+}
+webhook "/events" from cloudevents key EVENTS_KEY as robot {
+  on "com.fake-hospital.vitals.measurements.temperature" t: Temperature where t.celsius > 38 emit temperature(t)
+}
+
+// The page's example, and all the rest an event may say of itself.
+workflow emit_event(id: Text = "e-1") -> Text {
+  access { run: [robot] }
+  emit order_placed(Order { client: Client { firstName: "Cruella", lastName: "de Vil" }, items: [Item { breed: "dalmatian", quantity: 101 }] }) {
+    id: id
+    source: "https://petstore.com"
+    type: "com.petstore.order.placed.v1"
+    subject: "orders/{id}"
+    time: "2027-01-01T10:00:00Z"
+    attributes: Map { "dataschema": "https://petstore.com/schemas/order.json", "tenant": "north" }
+  }
+  emit label("<label no='1'/>") { id: "l-{id}"  type: "com.petstore.label.v1"  attributes: Map { "datacontenttype": "application/xml" } }
+  return "said"
+}
+
+workflow hear(t: Temperature) -> Text {
+  on signal temperature as robot skip x when (received(x).source ?? "") == "https://broken.example"
+  let r = received(t)
+  if r == none { return "by hand" }
+  return "{t.celsius} | {r.id} | {r.source ?? "-"} | {r.type ?? "-"} | {r.subject ?? "-"} | {r.time} | {r.attributes.get("ward") ?? "-"} | {r.attributes.get("dataschema") ?? "-"} | {r.attributes.get("datacontenttype") ?? "-"}"
+}
+
+test "said with its type, source and id" {
+  run emit_event() as robot
+  expect emitted order_placed 1 times
+  expect emitted label 1 times
+  expect result == "said"
+}
+test "heard" {
+  run hear from webhook "/events" "com.fake-hospital.vitals.measurements.temperature" { celsius: 39 }
+  expect result.starts_with("39 | ")
+}

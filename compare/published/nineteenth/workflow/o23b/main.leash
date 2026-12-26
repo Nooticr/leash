@@ -1,0 +1,11 @@
+// O23, the other half: a script whose address and key are known only to the run, taken as text and run.
+use roles { owner }
+use tools { run_python }
+sandbox { timeout: 20s }
+api scripts { url: "http://127.0.0.1:22203"  key: SCRIPTS_KEY  tool source(name: Text) -> Text reads get "/{name}" "A script." }
+workflow main(name: Text = "shout.py") -> Text {
+  access { run: [owner] }
+  call source(name: name) -> code: Text
+  call run_python(code: code, stdin: "hi", args: ["a"], env: Map { "PLACE": "roof" }) -> t: Text
+  return t
+}

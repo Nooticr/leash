@@ -1,0 +1,53 @@
+// O24: a shell command: arguments, a directory, an environment, an input. O26: what it gives back.
+use roles { owner }
+use tools { run_shell, start_process, wait_process, process_output }
+
+// the system's own shell, with what the engine may do
+tools os { allow: [sh, ls, tee]  root: "work"  env: { TOKEN: SHOP_TOKEN }  timeout: 10s }
+
+// the same, shut in: no network, no keys, one folder
+sandbox { root: "work"  timeout: 10s }
+
+workflow shell(name: Text = "a b; echo no") -> Text {
+  access { run: [owner] }
+  call sh(args: ["-c", "cd sub && pwd && echo \"$1 $PLACE $TOKEN\" && cat && echo made > made.txt", "sh", name],
+          stdin: "the input", env: Map { "PLACE": "attic" }) -> a: Text
+  call run_shell(script: "pwd; echo \"$1 $PLACE $TOKEN\"; cat; echo more >> made.txt", args: [name],
+          stdin: "the input", env: Map { "PLACE": "cellar" }, folder: "work/sub") -> b: Text
+  return "{a} || {b}"
+}
+
+// O26: its output, its error stream, its exit code, all, nothing
+workflow gives_back() -> List<Text> {
+  access { run: [owner] }
+  let script = "echo out; echo err >&2; exit 3"
+  call sh(args: ["-c", script]) -> all: ProcessReply
+  call sh(args: ["-c", "echo '  as it is  '; echo err >&2"]) -> out: Text           // stdout, the exit code must be 0
+  call sh(args: ["-c", "echo nobody reads this"])                                  // none
+  call sh(args: ["-c", script]) -> bad: Text? { on fail { skip } }                  // a bad end is a failure unless it is read
+  call run_shell(script: script) -> r: ProcessReply
+  return [all.output, all.errors, "{all.code}", out, work(bad).failed ?? "", "{r}"]
+}
+
+// await: false, in this run, and past its end
+workflow not_waited_for() -> Text {
+  access { run: [owner] }
+  call start_process(program: "sh", args: ["-c", "sleep 2; echo late > late.txt; echo said"]) -> p: Text
+  say "goes on"
+  call wait_process(id: p, seconds: 5) -> end: Text
+  spawn by_itself()
+  return end
+}
+workflow by_itself() -> Text {
+  access { run: [owner] }
+  call sh(args: ["-c", "sleep 3; echo later > later.txt"])
+  return "ok"
+}
+
+test "a bad end, read" {
+  run gives_back() as owner
+  tool sh when (args.at(2)).contains("exit") returns ProcessReply { code: 3, output: "out\n", errors: "err\n" }
+  tool sh returns "fine"
+  tool run_shell returns ProcessReply { code: 3, output: "out\n", errors: "err\n" }
+  expect result.at(3) == "3"
+}

@@ -1,0 +1,158 @@
+// O29 Try and catch: the page's example, then each part of it.
+use roles { owner, support }
+
+type Pet { id: Int, name: Text }
+type Trouble { pet: Int, error: Failure }
+signal pet_not_found: Trouble
+
+api store {
+  url: "http://127.0.0.1:22400"
+  tries: 1
+  tool get_pet(id: Int)  -> Pet  get "/pet/{id}"  "One pet."
+  tool buy_pet(id: Int)  -> Text put "/pet/{id}" "Sells it."
+  tool problem(status: Int, type: Text) -> Text get "/problem" "Fails with a problem document."
+}
+
+main(id: Int = 7) -> Text {
+  access { run: [owner] }
+  // caught: a 404 only; anything else goes on up
+  pet = try {
+    call get_pet(id: id) -> p: Pet
+    yield p
+  } on fail when failure_status == "404" { skip }
+  let error = work(pet).failure
+  match error {
+    none => { }
+    e => { emit pet_not_found(Trouble { pet: id, error: e }) { source: "https://petstore.swagger.io" type: "io.swagger.petstore.events.pets.not-found.v1" } }
+  }
+  if error == none { call buy_pet(id: id) -> _s: Text  return "sold" }
+  return "not sold: {error.status ?? 0} {error.kind} at {error.step ?? "?"} by {error.tool ?? "?"}"
+}
+
+test "the page's example: caught, told, and not bought" {
+  run main() as owner
+  tool get_pet fails "404 no such pet"
+  expect result == "not sold: 404 capability at p by store.get_pet"
+  expect emitted pet_not_found 1 times
+  expect !called buy_pet
+}
+test "nothing went wrong" {
+  run main() as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  tool buy_pet returns "ok"
+  expect result == "sold"
+  expect !emitted pet_not_found
+}
+test "an error that is not named goes on up" {
+  run main() as owner
+  tool get_pet fails "500 broken"
+  expect failed "500"
+  expect !emitted pet_not_found
+  expect !called buy_pet
+}
+
+// Each filter: by type, by title, by detail, by where it came from, a condition, all but one; and what matches none.
+workflow filtered(id: Int, tries: Int = 0) -> Text {
+  access { run: [owner] }
+  got = try { call problem(status: 409, type: "gone") -> found: Text  yield found }
+    on fail when failure_code == "https://petstore.example/errors/gone" && failure_status != "500" { notify support "by type"  skip }
+    on fail when failure_title == "Out of stock" { notify support "by title"  skip }
+    on fail when failure_reason.contains("no pet 7") { notify support "by detail"  skip }
+    on fail when failure_step == "found" && !failure_reason.contains("hands off") { notify support "all but one"  skip }
+  return "went on"
+}
+test "by type" { run filtered(id: 1) as owner  tool problem fails "409 \{\"type\": \"https://petstore.example/errors/gone\", \"title\": \"x\"\}"  expect notified support "by type"  expect result == "went on" }
+test "by title" { run filtered(id: 1) as owner  tool problem fails "409 \{\"type\": \"https://petstore.example/errors/else\", \"title\": \"Out of stock\"\}"  expect notified support "by title"  expect !notified support "by type" }
+test "by detail" { run filtered(id: 1) as owner  tool problem fails "404 there is no pet 7"  expect notified support "by detail" }
+test "by where it came from" { run filtered(id: 1) as owner  tool problem fails "404 whatever"  expect notified support "all but one" }
+test "all but" { run filtered(id: 1) as owner  tool problem fails "404 hands off"  expect failed "hands off"  expect !notified support }
+
+// A retry of all the steps together, then what to do instead, then where to go on.
+workflow retried(id: Int) -> Text {
+  access { run: [owner] }
+  end = stages {
+    first {
+      r = try {
+        call get_pet(id: id) -> p: Pet
+        call buy_pet(id: p.id) -> s: Text
+        yield s
+      } on fail transient { retry 2 backoff 1s }
+        on fail { skip }
+      if r != none { yield "sold" }
+      else {
+        say "caught {work(r).failure?.status ?? 0} after {work(r).attempts} tries"
+        go to instead(why: work(r).failure?.kind ?? "other")
+      }
+    }
+    instead(why: Text) { yield "instead: {why}" }
+  }
+  return end
+}
+test "the whole is tried again" {
+  run retried(id: 7) as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  tool buy_pet fails "503 busy" then fails "503 busy" then returns "ok"
+  expect result == "sold"
+  expect called get_pet 3 times
+}
+test "tried again in vain, then instead" {
+  run retried(id: 7) as owner
+  tool get_pet returns Pet { id: 7, name: "Rex" }
+  tool buy_pet fails "503 busy"
+  expect said "caught 503 after 3 tries"
+  expect result == "instead: transient"
+  expect called get_pet 3 times
+}
+
+// Which errors a try catches: not those of a service alone.
+type Small { n: Int  require n < 10 else "less than ten" }
+fn div(a: Int, b: Int) -> Int { a / b }
+workflow boom() -> Text { fail "it blew up" as validation code "boom" }
+workflow sorts(way: Text, zero: Int = 0) -> Text {
+  access { run: [owner] }
+  r = try within 1h {
+    if way == "divide" { let _q = div(1, zero) }
+    if way == "none there" { let _q = [1, 2].at(5 + zero) }
+    if way == "ensure" { ensure zero == 1 else "zero is not one" }
+    if way == "fail" { fail "on purpose" as quota code "mine" }
+    if way == "run" { run boom() -> _b }
+    if way == "time" { wait 2h }
+    if way == "type" { let _s = Small { n: 50 + zero } }
+    if way == "text" { let _t = "2027-02-30".add_days(1 + zero) }
+    yield "nothing went wrong"
+  } on fail { skip }
+  return r ?? "{work(r).failure?.kind ?? "other"}: {work(r).failure?.reason ?? ""}"
+}
+test "an item that is not there" { run sorts(way: "none there") as owner  expect result.contains("other: ") }
+test "a division by zero" { run sorts(way: "divide") as owner  expect result.contains("zero") }
+test "an ensure" { run sorts(way: "ensure") as owner  expect result.contains("zero is not one") }
+test "a fail" { run sorts(way: "fail") as owner  expect result == "quota: on purpose" }
+test "a workflow it runs" { run sorts(way: "run") as owner  expect result.contains("validation: ")  expect result.contains("it blew up") }
+test "a time that is over" { run sorts(way: "time") as owner  later 1h  expect result.contains("transient: ")  expect result.contains("within 1h") }
+test "a value that is not of its type" { run sorts(way: "type") as owner  expect result.contains("less than ten") }
+test "a date that is none" { run sorts(way: "text") as owner  expect result.contains("2027-02-30") }
+
+// A named retry policy on a try, and a try in a try.
+failures patient { on fail transient { retry 2 for 1h backoff 1s }  on fail { notify support "patient: {failure_status}"  skip } }
+workflow named_policy(id: Int) -> Text {
+  access { run: [owner] }
+  r = try {
+    inner = try { call buy_pet(id: id) -> s: Text  yield s } on fail when failure_status == "409" { skip }
+    call get_pet(id: id) -> p: Pet
+    yield "{inner ?? "had already"} {p.name}"
+  } on fail as patient
+  return r ?? "gave up"
+}
+test "the inner one takes what is its own, the outer one the rest" {
+  run named_policy(id: 7) as owner
+  tool buy_pet fails "409 sold"
+  tool get_pet fails "503 busy" then returns Pet { id: 7, name: "Rex" }
+  expect result == "had already Rex"
+}
+test "a policy with a name gives up" {
+  run named_policy(id: 7) as owner
+  tool buy_pet returns "ok"
+  tool get_pet fails "404 none"
+  expect result == "gave up"
+  expect notified support "patient: 404"
+}

@@ -1,0 +1,76 @@
+// O5: timeouts of a workflow and of each kind of task; named ones; worked out ones.
+use roles { owner, clerk }
+signal ping: Text
+
+api slow {
+  url: SLOW_URL
+  tries: 1
+  tool take() -> Json get "/slow" "Six seconds."
+}
+
+fn short() -> Duration = 2s
+
+// the whole workflow: everything it does or waits for, by the clock
+workflow whole(limit: Duration = 1h) -> Text {
+  done = try within limit {
+    wait 20m
+    ask clerk -> n: Int { label: "How many?" }
+    wait for signal ping timeout 10d -> p
+    yield "{n} {p ?? "-"}"
+  } on fail { notify owner "too late: {failure_reason}"  abort }
+  return done
+}
+
+// a run of another workflow, held from outside, its timeout caught
+workflow held() -> Text {
+  run whole(limit: 10d) -> w { within: 30m  on fail { skip } }
+  let f = work(w).failure
+  return "{w ?? "none"}: {f?.kind ?? "other"}, {f?.reason ?? ""}"
+}
+
+// one task, with a named timeout
+workflow one() -> Text {
+  call take() -> t: Json? { within: short()  on fail transient { skip } }
+  return work(t).failure?.reason ?? "in time"
+}
+// a loop, a race, a parallel: any step
+workflow looped() -> Text {
+  try within short() {
+    for i in range(1, 10) { wait 1s }
+  } on fail transient { notify owner "loop: {failure_reason}"  skip }
+  return "went on"
+}
+
+test "in time" {
+  run whole() as owner
+  later 20m
+  answer n with provide 3 as clerk
+  signal ping("x")
+  expect result == "3 x"
+}
+test "the workflow is over its time while a person thinks" {
+  run whole() as owner
+  later 20m
+  later 40m
+  expect failed "1h"
+  expect notified owner "too late"
+}
+test "a workflow held from outside, and what is known of it" {
+  run held() as owner
+  later 20m
+  later 10m
+  expect result.contains("transient")
+  expect result.contains("30m")
+}
+test "a call" {
+  run one() as owner
+  tool take takes 6s returns {}
+  later 1m
+  expect result.contains("2s")
+}
+test "a loop" {
+  run looped() as owner
+  later 1m
+  expect result == "went on"
+  expect notified owner "2s"
+}

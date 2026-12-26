@@ -1,0 +1,35 @@
+program default.raise_not_implemented { version: "0.1.0" }
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:22601"
+  tries: 1
+  tool order(id: Int) -> Json get "/problem" "A service that answers a problem document"
+  tool boom(id: Int) -> Json get "/problem500" "A service that answers a problem document"
+}
+type E { kind: Text, status: Int?, code: Text?, title: Text?, tool: Text?, step: Text?, reason: Text }
+fn e_of(f: Failure?) -> E = match f { none => E { kind: "none", reason: "" }  x => E { kind: x.kind, status: x.status, code: x.code, title: x.title, tool: x.tool, step: x.step, reason: x.reason } }
+fn not_implemented(why: Text) -> Failure = Failure { kind: "capability", status: 500, code: "https://open-workflow-specification.org/errors/not-implemented", title: "Not Implemented", reason: why }
+
+workflow raises() -> Text {
+  let me = this_run()
+  fail not_implemented("The workflow '{me.program ?? "-"}:{me.version ?? "-"}' is a work in progress and cannot be run yet")
+}
+workflow inline_raise() -> Text { fail "in place" as validation code "x.y" title "In place" }
+workflow catches() -> E { run raises() -> r { on fail { skip } }  return e_of(work(r).failure) }
+workflow catches_inline() -> E { run inline_raise() -> r { on fail { skip } }  return e_of(work(r).failure) }
+workflow by_type() -> Text {
+  run raises() -> r { on fail when failure_code == "https://open-workflow-specification.org/errors/not-implemented" && failure_status == "500" { skip }  on fail { abort } }
+  return "caught {work(r).failure?.title ?? "-"}"
+}
+workflow of_service() -> E { call order(id: 1) -> r: Json? { on fail { skip } }  return e_of(work(r).failure) }
+workflow of_service2() -> E { call boom(id: 1) -> r: Json? { on fail { skip } }  return e_of(work(r).failure) }
+
+test "raised as a thing, and caught as one" {
+  run catches() as owner
+  expect result.status == 500
+  expect result.title == "Not Implemented"
+  expect result.code == "https://open-workflow-specification.org/errors/not-implemented"
+  expect result.reason == "The workflow 'default.raise_not_implemented:0.1.0' is a work in progress and cannot be run yet"
+}
+test "caught by its type and status" { run by_type() as owner  expect result == "caught Not Implemented" }
+test "not caught, it fails the run" { run raises() as owner  expect failed "work in progress" }

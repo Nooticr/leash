@@ -126,6 +126,12 @@ fn the_sixth_raters_programs_still_pass() {
     rated("eighteenth", 81, 251);
 }
 
+/// The nineteenth's: the whole of the Open Workflow Specification once more, and the patterns called partly met.
+#[test]
+fn the_seventh_raters_programs_still_pass() {
+    rated("nineteenth", 89, 229);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [

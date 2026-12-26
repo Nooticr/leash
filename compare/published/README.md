@@ -1,17 +1,17 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In eighteen rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In nineteen rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 618 in which thirty-one others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 707 in which thirty-six others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
-Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 143 with direct support and 9 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
-publish, 50 and 2; of the 55 Enterprise Integration Patterns, 52 and 3. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
-Open Workflow Specification, the last to rate each found 13 in full, 24 in part, and 2 not at all. Some of it was added since, and that has not been rated by anybody.
+Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 148 with direct support and 4 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
+publish, 50 and 2; of the 55 Enterprise Integration Patterns, 54 and 1. None of these is without any. **What another language of this kind has is another matter:** of the 39 things in the
+Open Workflow Specification, the last to rate each found 29 in full, 10 in part, and none that it lacks. Some of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
 
@@ -570,6 +570,42 @@ They also found some fifteen faults and a good many unclear messages; those that
 **Since:** [`try within 2h`, and `within` on a `run`](../../docs/src/ch10-01-on-fail.md#so-long-and-no-longer-try-within) (5, 8, 30); the title of a failure and the step it came from, in a policy's condition too (21, 29, 35); an event's own id, type and kind of
 content, sent and read (6, 18, 20, 36); numbers worked out in `expires`, `due` and `limit`; what `leash analyze` had left unsaid of a schema (2, 39). The rest is as it was, some of it on purpose: Leash is one language, whose expressions the compiler checks, and a key goes to the one
 service it is for. Nobody has rated any of this again.
+
+### The nineteenth: the whole specification once more
+
+Five readers, who had the book and the compiler alone. Three rated all 39 things of the Open Workflow Specification, those that had been whole too; a fourth rated 13 of them again, drawn at random before anybody began;
+the fifth rated the 14 patterns that the last to rate them had called partly met. They were told nothing of what had been said of any. The criterion was the same. This time there were real message brokers on the machine, and a
+Docker, to try things with.
+
+| | Rated | `+` | `+/-` | `-` |
+|---|---|---|---|---|
+| Open Workflow Specification | 39 | 29 | 10 | 0 |
+| Of the initiative's, those partly met | 9 | 5 | 4 | 0 |
+| Enterprise Integration Patterns, those partly met | 3 | 2 | 1 | 0 |
+| Patterns for agents, those partly met | 2 | 0 | 2 | 0 |
+| **All** | **53** | **36** | **17** | **0** |
+
+**The second reader** gave another rating to one of the 13: how a failure is told (35), `+/-` for `+`.
+
+Their words are in [`workflow`, 1 to 13](nineteenth/workflow/RATINGS-01-13.md), [14 to 27](nineteenth/workflow/RATINGS-14-27.md) and [28 to 39](nineteenth/workflow/RATINGS-28-39.md), the
+[second reading](nineteenth/second/RATINGS.md), and the [patterns](nineteenth/control/RATINGS.md) of every kind, beside 89 programs. What they wrote to show what the compiler refuses, or a fault alone (`bugs`, `t`, `bad-…`, `bug-…` in their words), is not
+here, nor are the programs that read a package or a document from a folder or an address of theirs, and one schema after the other to see which are held to.
+
+What they found partly met, and why:
+
+- **The specification.** AsyncAPI over 4 of the 19 protocols it names (12). Of an Agent2Agent message, what it refers to, its extensions and its metadata cannot be said (13). The address and the headers of an MCP server are the same for
+  every call (14). A package brings no tools and no agents, so a function kept elsewhere that calls a service is declared again by each program (15, 25). A run cannot listen until several events have come (20). A sign-in cannot carry a value of the run, such as a
+  caller's token, and an `events` block signs in with a key alone (33). Of a failure of the engine's own, neither where it began nor a code (35, the second reader). `around` stands around no `let`, `if`, `match` or `fail` (37). A document at an address
+  is fetched with a key alone (38). Of a JSON Schema, what is not a record is not a type, and several rules are not held to (39).
+- **The initiative's.** Only a branch can be stopped by name, and not a step in the middle of a sequence (25). No branch goes to a place in another (38). A question put to a person takes no copy of what is kept, and gives none back (29). What a run wrote in notes and queues stays when it goes back (RBK).
+- **Integration patterns, and agents.** What an event has come through is not sent with it (51). A person can be neither a speaker nor the leader of a talk (Microsoft). Sound does not come and go while it is made (AWS, speech).
+
+They also found some fifteen faults, and some twenty-five messages or lines of the book that misled them. One was a wrong result: in a workspace, a run begun by two signals of two members had them the wrong way round. Another ended the compiler: a multiplication in a line that hears a broker. Those are mended.
+
+**Since:** [Redis, MQTT 5, AMQP 1.0, Amazon SQS and SNS, Google Pub/Sub, WebSockets](../../docs/src/ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others), and Avro and Protobuf messages (12); the rest of an Agent2Agent message (13); an address, headers and arguments that a run works out, for an MCP server too (14);
+packages that bring their tools and agents, where the program names them (15, 25); `until signal a and b` (20); a sign-in with a value of the run, and events and documents signed in to in every way (33, 38); where each failure began, and a code for the engine's own (35);
+`around` for every kind of step (37); a value held to the whole of a JSON Schema, and Avro types (39); people who speak in a talk and lead it; [`trail: shared`](../../docs/src/ch15-02-serving.md#from-one-program-to-the-next-trail-shared) (51); and
+[`undo` alone](../../docs/src/ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) for what is kept in notes, memories and queues (RBK). As they were: 25, 38 (the pattern), 29 and speech. Two programs counted the steps that an `around` leaves out, and count them otherwise since, each with a line that tells so.
 
 ## What it was worth
 

@@ -1,0 +1,58 @@
+use roles { owner, clerk }
+
+notes stock { taken: Int = 0 }
+notes case per run { stage: Text = "new", lines: List<Text> = [] }
+
+api shop {
+  url: "https://shop.example/api"
+  tool reserve(sku: Text) -> Text  post "/reservations" "Sets one aside."
+  tool release(id: Text)  -> Text  delete "/reservations/{id}" "Lets it go."
+  tool pay(id: Text) -> Text post "/payments" "Pays."
+}
+
+// The rollback point is where the `try` begins. What was done since is reversed, and the work begins again from there.
+main(sku: Text = "lamp") -> Text {
+  say "before the point"
+  receipt = try {
+    call reserve(sku: sku) -> held: Text
+    undo { call release(id: held) }
+    note stock.taken += 1
+    note case.stage = "reserved"
+    note case.lines += held
+    call pay(id: held) -> paid: Text
+    undo { say "nothing to pay back" }
+    yield paid
+  } on fail { retry 1  skip }
+  return "{receipt ?? "none"}: {stock.taken} {case.stage} {case.lines.join("+")}"
+}
+
+test "back to the point, and once more: the tool's effect is reversed by the `undo` the program wrote" {
+  run main() as owner
+  tool reserve returns "R1" then returns "R2"
+  tool pay when id == "R1" fails "503 busy"
+  tool pay when id == "R2" returns "P9"
+  tool release returns "gone"
+  expect called release(id: "R1") 1 times
+  expect !called release(id: "R2")
+  expect event said 1 times
+  expect result.starts_with("P9")
+}
+
+test "what the engine keeps itself is NOT put back as it was: counted twice" {
+  run main() as owner
+  tool reserve returns "R1" then returns "R2"
+  tool pay when id == "R1" fails "503 busy"
+  tool pay when id == "R2" returns "P9"
+  tool release returns "gone"
+  expect result == "P9: 2 reserved R1+R2"
+}
+
+test "gives up: the notes stay as the failed tries left them" {
+  run main() as owner
+  tool reserve returns "R1" then returns "R2"
+  tool pay fails "503 busy"
+  tool release returns "gone"
+  expect called release 2 times
+  expect stock.taken == 2
+  expect result == "none: 2 reserved R1+R2"
+}

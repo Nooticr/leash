@@ -1,0 +1,146 @@
+use roles { owner, guard, officer }
+
+type Word { post: Text, name: Text }
+signal arrived: Word          // the branches are triggered from outside, as often as it pleases
+signal screened: Word
+signal seated: Word
+
+// 28: the first of two lets `check` begin; the join resets when both have come and the check is over.
+workflow gate(post: Text, delegations: Int = 2) -> List<Text> {
+  checked = for n in range(1, delegations) {
+    parallel arrival {
+      wait for signal arrived where a.post == post timeout 5d -> a
+    } and security {
+      wait for signal screened where s.post == post timeout 5d -> s
+    } and check after 1 of arrival, security {
+      let first = a?.name ?? s?.name ?? "nobody"
+      ask officer -> ok: Bool { label: "Check the credentials"  show: "{n}: {first}" }
+    }
+    yield "{n}: {first} (then {a?.name ?? "-"} and {s?.name ?? "-"})"
+  }
+  return checked
+}
+
+test "28: the first one opens it, a second delegation is held back until it has reset" {
+  run gate(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  expect waiting
+  // a second trigger on the same branch before the join has reset: held back, not lost
+  signal arrived(Word { post: "north", name: "Bo" })
+  answer ok when n == 1 with provide true
+  expect waiting
+  signal screened(Word { post: "north", name: "Ana's bag" })
+  // now it has reset, and Bo opens the second round
+  answer ok when n == 2 with provide true
+  signal screened(Word { post: "north", name: "Bo's bag" })
+  expect result == ["1: Ana (then Ana and Ana's bag)", "2: Bo (then Bo and Bo's bag)"]
+}
+
+test "28: the reset waits for the check as well" {
+  run gate(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  signal screened(Word { post: "north", name: "Ana's bag" })
+  signal arrived(Word { post: "north", name: "Bo" })
+  expect event ask.waiting 1 times
+  expect waiting
+}
+
+// 31: two of three.
+workflow hall(post: Text, rounds: Int = 2) -> List<Text> {
+  checked = for n in range(1, rounds) {
+    parallel arrival {
+      wait for signal arrived where a.post == post timeout 5d -> a
+    } and security {
+      wait for signal screened where s.post == post timeout 5d -> s
+    } and seat {
+      wait for signal seated where t.post == post timeout 5d -> t
+    } and check after 2 of arrival, security, seat {
+      let there = [a?.name ?? "", s?.name ?? "", t?.name ?? ""].filter(x => x != "").join("+")
+      ask officer -> ok: Bool { label: "Check the credentials"  show: "{n}: {there}" }
+    }
+    yield "{n}: {there}"
+  }
+  return checked
+}
+
+test "31: one is not enough, one that comes twice is one, two are, the third resets it" {
+  run hall(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  signal arrived(Word { post: "north", name: "Bo" })
+  expect waiting
+  signal seated(Word { post: "north", name: "chair 1" })
+  answer ok when n == 1 with provide true
+  signal seated(Word { post: "north", name: "chair 2" })
+  // Bo and chair 2 are two of three for the second round, but the first has not reset
+  expect waiting
+  signal screened(Word { post: "north", name: "bag 1" })
+  answer ok when n == 2 with provide true
+  signal screened(Word { post: "north", name: "bag 2" })
+  expect result == ["1: Ana+chair 1", "2: Bo+chair 2"]
+}
+
+test "28: the second one stands before a shut door as long as the first round is not reset" {
+  run gate(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  signal arrived(Word { post: "north", name: "Bo" })
+  answer ok when n == 1 with provide true
+  expect event ask.waiting 1 times
+  expect waiting
+}
+
+test "31: one, twice: the check has not begun" {
+  run hall(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  signal arrived(Word { post: "north", name: "Bo" })
+  expect event ask.waiting 0 times
+  expect waiting
+}
+
+test "31: two are there for the second round, and are held back until the first has reset" {
+  run hall(post: "north") as owner
+  signal arrived(Word { post: "north", name: "Ana" })
+  signal arrived(Word { post: "north", name: "Bo" })
+  signal seated(Word { post: "north", name: "chair 1" })
+  answer ok when n == 1 with provide true
+  signal seated(Word { post: "north", name: "chair 2" })
+  expect event ask.waiting 1 times
+  expect waiting
+}
+
+// The same with threads of one case that come at the same join side by side: a lock is what blocks them.
+lock desk(run: Text)
+
+workflow several(delegations: List<Text>) -> List<Text> {
+  let me = run_id()
+  done = for d in delegations parallel 10 {
+    hold desk(me) {
+      parallel arrival { ask guard -> came: Text { label: "Who came?"  show: d } }
+      and security { ask guard -> clear: Bool { label: "Cleared?"  show: d } }
+      and check after 1 of arrival, security {
+        ask officer -> ok: Bool { label: "Check"  show: "{d}: {came ?? "?"}" }
+      }
+    }
+    yield d
+  }
+  return done
+}
+
+test "28: two threads, one check at a time" {
+  run several(delegations: ["Oslo", "Rome"]) as owner
+  answer came when d == "Oslo" with provide "Ana"
+  answer ok when d == "Oslo" with provide true
+  // Rome's branches have not even begun
+  expect event ask.waiting 3 times
+  expect waiting
+}
+
+test "28: and the second after the reset of the first" {
+  run several(delegations: ["Oslo", "Rome"]) as owner
+  answer came when d == "Oslo" with provide "Ana"
+  answer ok when d == "Oslo" with provide true
+  answer clear when d == "Oslo" with provide true
+  answer clear when d == "Rome" with provide true
+  answer ok when d == "Rome" with provide true
+  answer came when d == "Rome" with provide "Bo"
+  expect result == ["Oslo", "Rome"]
+}

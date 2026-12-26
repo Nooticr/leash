@@ -1,0 +1,17 @@
+use roles { owner }
+basic legacy { user: SHOP_USER  password: SHOP_PASSWORD }
+api shop { url: "http://127.0.0.1:22601" key: SHOP_KEY header: "X-Api-Key" headers { "X-Org": ORG_TOKEN } tool echo(q: Text) -> Json post "/echo/a" "Echo" }
+api old  { url: "http://127.0.0.1:22601" basic: legacy tool echo_old(q: Text) -> Json post "/echo/b" "Echo" }
+api old2 { url: "http://127.0.0.1:22601" basic: legacy tool echo_old2(q: Text) -> Json post "/echo/c" "Echo" }
+api qk { url: "http://127.0.0.1:22601" key: QUERY_KEY query: "api_key" tool echo_q(q: Text) -> Json get "/echo/d" "Echo" }
+tools machine { allow: [sh] env: { T: SCRIPT_TOKEN } }
+main() -> Json {
+  call echo(q: "1") -> a: Json
+  call echo_old(q: "1") -> b: Json
+  call echo_old2(q: "1") -> c: Json
+  call echo_q(q: "1") -> d: Json
+  call sh(args: ["-c", "echo token is $T"]) -> e: Text
+  let all: Json = { a: a.at("headers"), b: b.at("headers.authorization"), c: c.at("headers.authorization"), d: d.at("query"), e: e }
+  return all
+}
+test "no secret is needed in a test" { tool echo returns {} tool echo_old returns {} tool echo_old2 returns {} tool echo_q returns {} tool sh returns "x" run main() as owner expect done }

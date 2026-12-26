@@ -1,0 +1,51 @@
+// O7: values worked out at run time, in the language itself or in jq.
+program shop.orders { version: "1.2.0" metadata: { desk: 12 } }
+use roles { owner }
+
+type Line { sku: Text, qty: Int }
+type Order { id: Int, orderType: Text, lines: List<Line> }
+
+workflow jqs(o: Order, least: Int = 3) -> Json {
+  let me = this_run()
+  let moment = now()
+  let a = o.jq(r".lines | group_by(.sku) | map({ (.[0].sku): (map(.qty) | add) }) | add")
+  let b = o.jq_all(r".lines[] | select(.qty >= $least) | .sku", least: least)
+  let c = o.jq(r"""def f: if type == "object" then map_values(f) elif type == "number" then . + 1 else . end; f""")
+  let d = o.jq(r"""[paths(scalars)] | length""")
+  let e = o.jq(r"""reduce .lines[] as $l (0; . + $l.qty)""")
+  let f = o.jq(r"""try error("x") catch .""")
+  let g = o.jq(r"""{ id, wf: $w.workflow, v: $w.version, desk: $w.metadata.desk, at: $at }""", w: me, at: moment)
+  let h = o.jq(r"""(.lines[0] | to_entries | map("\(.key)=\(.value|tostring)") | join("&")) """)
+  let i = o.jq(r"""[limit(2; .lines[].sku)] + ["\(.id)" | ltrimstr("1")] | @csv""")
+  let j = o.jq(r"""("2027-01-04T00:00:00Z" | fromdateiso8601 | strftime("%A")) + " " + ([.. | numbers] | max | tostring)""")
+  return { a: a, b: b, c: c, d: d, e: e, f: f, g: g, h: h, i: i, j: j }
+}
+
+workflow native(o: Order) -> Text {
+  let doc: Json = o
+  let total = o.lines.map(l => l.qty).sum
+  let kind = match o.orderType { "electronic" => "e"  "physical" => "p"  _ => "?" }
+  return "{doc.at("lines.1.sku")?.text ?? "-"} {total} {kind} {if total > 3 && kind != "?" { "big" } else { "small" }}"
+}
+workflow stops(o: Order) -> Text {
+  let x = o.jq(r""".id | if . > 5 then error("id \(.) is too large") else . end""")
+  return "{x}"
+}
+
+test "jq" {
+  run jqs(o: { id: 17, orderType: "electronic", lines: [{ sku: "a", qty: 2 }, { sku: "b", qty: 5 }, { sku: "a", qty: 1 }] }) as owner
+  expect result.at("a")?.at("a")?.int == 3
+  expect result.at("b") == ["b"]
+  expect result.at("c.id")?.int == 18
+  expect result.at("d")?.int == 8
+  expect result.at("e")?.int == 8
+  expect result.at("f")?.text == "x"
+  expect result.at("g.wf")?.text == "jqs"
+  expect result.at("g.v")?.text == "1.2.0"
+  expect result.at("g.desk")?.int == 12
+  expect result.at("h")?.text == "sku=a&qty=2"
+  expect result.at("i")?.text == "\"a\",\"b\",\"7\""
+  expect result.at("j")?.text == "Monday 17"
+}
+test "its own" { run native(o: { id: 1, orderType: "physical", lines: [{ sku: "a", qty: 4 }] }) as owner  expect result == "a 4 p big" }
+test "an expression that fails, fails the step" { run stops(o: { id: 7, orderType: "", lines: [] }) as owner  expect failed "id 7 is too large" }

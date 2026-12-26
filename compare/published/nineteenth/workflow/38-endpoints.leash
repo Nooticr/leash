@@ -1,0 +1,29 @@
+// O38 Endpoints: an address with its sign-in, written here, in a variable, with parts to fill in, or worked out by the run.
+use roles { owner }
+policy { egress allow ["127.0.0.1", "http://127.0.0.1"] }
+
+basic by_name { user: "ana"  password: ANA_PASSWORD }
+
+// the page's `https://petstore.swagger.io/v2/pet/{petId}`
+api pets  { url: "http://127.0.0.1:22400/v2"  tool pet(petId: Int, status: Text? = none) -> Text get "/pet/{petId}" "One." }
+api segm  { url: "http://127.0.0.1:22400"  tool seg(a: Text, more: Text, tags: List<Text>, page: Int? = none) -> Text get "/x/{a}/{+more}" "Fills in." }
+api acct  { url: "http://127.0.0.1:22400/{account}"  key: PLAIN_TOKEN  tool acc(account: Text, id: Int) -> Text get "/of/{id}" "Of an account." }
+api named { url: PETS_URL  basic: by_name  tool bas() -> Text get "/basic" "Signed in." }
+// the address is a value of the run, and the key goes with it
+api anyw  { hosts: ["*.shops.example", "127.0.0.1"]  key: PLAIN_TOKEN  tool at(to: Url) -> Text get "{to}" "Whoever." }
+api anyb  { hosts: ["127.0.0.1"]  basic: by_name  tool atb(to: Url) -> Text get "{to}" "Whoever." }
+
+workflow filled() -> Text {
+  access { run: [owner] }
+  call pet(petId: 7, status: "sold") -> _p: Text
+  call seg(a: "b/../c d", more: "e/f", tags: ["1", "2"], page: 3) -> _s: Text
+  call acc(account: "north", id: 4) -> _a: Text
+  call bas() -> b: Text
+  return b
+}
+workflow worked_out(to: Text) -> Text {
+  access { run: [owner] }
+  call at(to: "{to}/whoami") -> w: Text
+  call atb(to: "{to}/basic") -> b: Text
+  return "{w}, {b}"
+}

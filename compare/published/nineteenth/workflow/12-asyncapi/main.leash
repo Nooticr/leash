@@ -1,0 +1,80 @@
+// O12: publish through a broker, and subscribe: for a time, a number, while or until something holds; do something with each.
+use roles { shop, carrier }
+
+type Order from "shop.yaml#/components/schemas/Order"
+type State = "out" | "in" | "lost"
+type Parcel { number: Text, state: State, weight: Int? }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  asyncapi: "shop.yaml"
+  server:   "test" { port: "21883" }
+  form:     plain
+  send order_placed o to "r1/orders/{o.city}"
+  hear "r1/parcels/+/moved" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+
+workflow sell(o: Order) -> Text {
+  access { run: [shop] }
+  emit order_placed(o)
+  return "sold"
+}
+
+// an amount, with a filter
+workflow three(least: Int = 0) -> List<Text> {
+  access { run: [shop, carrier] }
+  got = listen from now timeout 1h {
+    on parcel_moved where (p.weight ?? 0) >= least -> p {
+      say "{round}: {p.number}"
+      yield "{p.number} {p.state}"
+    }
+    until got.len >= 3
+  }
+  return got
+}
+// for a time
+workflow for_a_time(d: Duration = 4s) -> List<Text> {
+  access { run: [shop, carrier] }
+  got = listen from now timeout d { on parcel_moved -> p { yield p.number } }
+  return got
+}
+// while something holds (asked after each), or until (asked before each is dealt with)
+workflow while_out() -> List<Text> {
+  access { run: [shop, carrier] }
+  got = listen from now timeout 1h {
+    on parcel_moved -> p {
+      yield p.number
+      if p.state != "out" { break }
+    }
+  }
+  return got
+}
+
+test "three of some weight" {
+  run three(least: 5) as shop
+  events desk "r1/parcels/1/moved" Parcel { number: "P1", state: "out", weight: 9 }
+  events desk "r1/parcels/2/moved" Parcel { number: "P2", state: "out", weight: 1 }
+  events desk "r1/parcels/3/moved" Parcel { number: "P3", state: "in", weight: 5 }
+  expect waiting
+  events desk "r1/parcels/4/moved" Parcel { number: "P4", state: "lost", weight: 5 }
+  expect result == ["P1 out", "P3 in", "P4 lost"]
+  expect said "2: P3"
+}
+test "for a time" {
+  run for_a_time(d: 1h) as shop
+  events desk "r1/parcels/1/moved" Parcel { number: "P1", state: "out" }
+  later 1h
+  expect result == ["P1"]
+}
+test "while they are out" {
+  run while_out() as shop
+  events desk "r1/parcels/1/moved" Parcel { number: "P1", state: "out" }
+  events desk "r1/parcels/1/moved" Parcel { number: "P1", state: "in" }
+  expect result == ["P1", "P1"]
+}
+test "an order is told" {
+  run sell(o: Order { id: "A7", city: "lyon", total: 3 }) as shop
+  expect emitted order_placed
+}

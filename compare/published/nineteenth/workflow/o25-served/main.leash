@@ -1,0 +1,17 @@
+// A workflow with a service of its own, served by another Leash server.
+use roles { owner, other }
+program customers { version: "0.3.0" }
+type Pet { id: Int, name: Text }
+type Registered { id: Text, pet: Text, version: Text }
+api store { url: "http://127.0.0.1:22201"  tool get_pet(id: Int) -> Pet get "/pet/{id}" "One pet." }
+
+workflow register(name: Text, pet: Int) -> Registered {
+  access { run: [other, owner] decide: [owner] }
+  expose "/v0-3/register" as other { key: DOOR_KEY  wait: 20s }
+  route post "/v0-3/register-now" as other { key: DOOR_KEY  wait: 20s }
+  require name != "" else "a customer has a name"
+  call get_pet(id: pet) -> p: Pet
+  wait 1s
+  let me = this_run()
+  return { id: name.lower, pet: p.name, version: me.version ?? "?" }
+}

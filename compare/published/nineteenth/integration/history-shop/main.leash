@@ -1,0 +1,42 @@
+use roles { shop, bus }
+type Order { id: Text, what: Text }
+type Pay { id: Text }
+type Bill { id: Text, text: Text }
+signal placed: Order
+signal checked: Order
+signal paid: Pay
+signal billed: Bill
+signal told: Bill
+
+events net {
+  url:    "nats://127.0.0.1:24222"
+  source: "https://shop.example"
+  send billed as "billed" to "r5.hist.billed"
+  hear "r5.hist.told" as bus { on any b: Bill emit told(b) }
+}
+
+workflow check(o: Order) -> Text {
+  on signal placed as shop
+  emit checked(o) { id: "c-{o.id}" }
+  return o.id
+}
+// an aggregator: one message out of two; it goes out of the program with its history in a header, by hand
+workflow bill(o: Order, p: Pay) -> Text {
+  on signal checked and paid where o.id == p.id as shop
+  let past = (received(o)?.trail ?? []) + (received(p)?.trail ?? [])
+  emit billed(Bill { id: o.id, text: "{o.what}, paid" }) { id: "b-{o.id}"  attributes: Map { "history": past.map(h => "{h.name}/{h.by}").join(">") } }
+  return "billed"
+}
+workflow archive(b: Bill) -> Text {
+  on signal billed as shop
+  return (received(b)?.trail ?? []).map(h => "{h.name} by {h.by} after {h.after.join("+")}").join(" | ")
+}
+workflow back(b: Bill) -> Text {
+  on signal told as bus
+  return "{received(b)?.trail?.map(h => "{h.name} by {h.by}")?.join(" | ") ?? ""} ;; {received(b)?.attributes?.get("history") ?? "-"}"
+}
+
+test "a tree: the bill comes of two" {
+  run archive from signal billed(Bill { id: "1", text: "x" })
+  expect result.contains("billed")
+}

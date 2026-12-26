@@ -1,0 +1,11 @@
+syntax = "proto3";
+package GreeterApi;
+service Greeter {
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  rpc SayMany (HelloRequest) returns (stream HelloReply);
+  rpc SayAll (stream HelloRequest) returns (HelloReply);
+}
+enum Tone { TONE_UNSPECIFIED = 0; TONE_WARM = 1; }
+message HelloRequest { string name = 1; Tone tone = 2; repeated string titles = 3; optional int64 age = 4; Inner inner = 5; map<string, int32> marks = 6; }
+message Inner { double x = 1; }
+message HelloReply { string message = 1; int32 count = 2; }

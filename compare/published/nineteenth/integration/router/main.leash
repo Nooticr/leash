@@ -1,0 +1,66 @@
+use roles { bus, owner }
+
+type Order { id: Text, kind: Text, weight: Int }
+// What a participant says of itself: where it takes messages, and under which conditions.
+// `untrusted` on one field says that the bus is believed for the others.
+type Offer { place: Text, kinds: List<Text>, least: Int, most: Int, rank: Int, note: Text? untrusted }
+type Leave { place: Text, why: Text? untrusted }
+type Routed { to: Text, order: Order }
+
+memory rules: Offer by place { keep 7d }        // the rule base; one that is silent for a week is dropped
+
+signal offered: Offer
+signal left: Leave
+signal came: Order
+signal routed: Routed
+signal unrouted: Order
+
+events net {
+  url:    "nats://127.0.0.1:24222"
+  source: "https://router.example"
+  form:   plain
+  hear "r5.control.offer" as bus { on any f: Offer emit offered(f) }
+  hear "r5.control.leave" as bus { on any l: Leave emit left(l) }
+  hear "r5.in" as bus { on any o: Order emit came(o) }
+  send routed r to "r5.to.{r.to}"
+  send unrouted to "r5.nobody"
+}
+
+workflow learn(f: Offer) -> Text {
+  on signal offered as bus
+  remember rules(f.place) { kinds: f.kinds, least: f.least, most: f.most, rank: f.rank }
+  return f.place
+}
+
+workflow unlearn(l: Leave) -> Text {
+  on signal left as bus
+  forget rules(l.place)
+  return l.place
+}
+
+workflow route_it(o: Order) -> Text {
+  on signal came as bus
+  recall rules where rules.kinds.contains(o.kind) && o.weight >= rules.least && o.weight <= rules.most top 100 -> able
+  let to = able.sort_by(r => r.rank).first
+  if to == none { emit unrouted(o)  return "nobody" }
+  emit routed(Routed { to: to.place, order: o })
+  return to.place
+}
+
+test "to the one whose conditions hold" {
+  given rules("small") = Offer { place: "small", kinds: ["mug", "tea"], least: 0, most: 10, rank: 1 }
+  given rules("big") = Offer { place: "big", kinds: ["mug", "sofa"], least: 11, most: 900, rank: 1 }
+  run route_it from events net "r5.in" Order { id: "A", kind: "mug", weight: 40 }
+  expect emitted routed(to: "big")
+  expect result == "big"
+}
+test "a new one needs no change here; one that left gets nothing" {
+  given rules("small") = Offer { place: "small", kinds: ["mug"], least: 0, most: 10, rank: 1 }
+  run learn from events net "r5.control.offer" Offer { place: "plants", kinds: ["fern"], least: 0, most: 5, rank: 1 }
+  run unlearn from events net "r5.control.leave" Leave { place: "small" }
+  run route_it(o: Order { id: "B", kind: "fern", weight: 1 }) as bus
+  expect result == "plants"
+  run route_it(o: Order { id: "C", kind: "mug", weight: 1 }) as bus
+  expect result == "nobody"
+  expect emitted unrouted
+}

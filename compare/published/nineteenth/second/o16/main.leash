@@ -1,0 +1,59 @@
+use roles { owner }
+api shop {
+  url: "http://127.0.0.1:22601"
+  tool inventory(sku: Text) -> Int get "/inventory" "How many"
+  tool pack(sku: Text, n: Int) -> Text once post "/pack" "Pack"
+  tool ship(parcel: Text) -> Text once post "/ship" "Ship"
+}
+// do, named, with its own input and output
+workflow physical(sku: Text) -> Text {
+  call inventory(sku: sku) -> n: Int
+  call pack(sku: sku, n: n) -> parcel: Text
+  call ship(parcel: parcel) -> track: Text
+  return track
+}
+// do, in place: a condition, a time for the whole, an output of its own
+main(sku: Text = "lamp", gift: Bool = false) -> Text {
+  let first = "a"
+  done = try within 10s {
+    call inventory(sku: sku) -> n: Int
+    call pack(sku: sku, n: n) -> parcel: Text
+    yield "{first}:{parcel}"
+  } on fail { abort }
+  if gift {
+    say "wrapping"
+    call ship(parcel: done) -> t: Text
+    say "shipped {t}"
+  }
+  return done
+}
+test "one after the other, each with what the one before gave" {
+  tool inventory returns 3  tool pack returns "P1"  tool ship returns "T9"
+  run physical(sku: "lamp") as owner
+  expect result == "T9"
+  expect called inventory then pack(n: 3) then ship(parcel: "P1")
+}
+test "the second fails: the third is not done" {
+  tool inventory returns 3  tool pack fails "422 no box"  tool ship returns "T9"
+  run physical(sku: "lamp") as owner
+  expect failed "no box"
+  expect called ship 0 times
+}
+test "the block has a time of its own" {
+  tool inventory takes 7s returns 3  tool pack takes 7s returns "P1"
+  run main() as owner
+  later 7s
+  later 4s
+  expect failed "10s"
+}
+test "and a condition" {
+  tool inventory returns 3  tool pack returns "P1"  tool ship returns "T9"
+  run main(gift: true) as owner
+  expect result == "a:P1"
+  expect said "shipped T9"
+}
+test "or not" {
+  tool inventory returns 3  tool pack returns "P1"
+  run main() as owner
+  expect called ship 0 times
+}

@@ -1,0 +1,65 @@
+use roles { owner }
+
+type Envelope from "order.json"
+type Pick { pet: Text, qty: Int  require qty <= 5 else "at most five in one go" }
+
+api store {
+  url: STORE_URL
+  tool reserve(pet: Text, qty: Int) -> Text once post "/reserve" "Reserves"
+    require qty <= 4 else "a reservation is of four at most"
+}
+
+// input.schema on the workflow: Envelope. input.from: the first let.
+workflow buy(input: Envelope) -> Text {
+  let order = input.order
+  run pick(line: Pick.from_json(order.jq(r"{ pet: .petId, qty: (.qty + 1) }") ?? {})) -> done
+  return done
+}
+
+// the input of a task/step: held to Pick, filtered on the way in
+workflow pick(line: Pick) -> Text {
+  call reserve(pet: line.pet.lower, qty: line.qty) -> r: Text
+  return r
+}
+
+workflow tolerant(input: Json) -> Text {
+  run pick(line: Pick.from_json(input)) -> r { on fail validation { skip }  on fail { skip } }
+  return r ?? "not taken: {work(r).failure?.kind ?? "other"}: {work(r).failure?.reason ?? "-"}"
+}
+
+test "held to its schema, then changed on the way in" {
+  tool reserve returns "ok"
+  run buy(input: { order: { petId: "P-7", qty: 1 } }) as owner
+  expect result == "ok"
+  expect called reserve(pet: "p-7", qty: 2)
+}
+test "refused before anything runs" {
+  run buy(input: { order: { petId: "7", qty: 1 } }) as owner
+  expect refused "has the form"
+}
+test "too many" {
+  run buy(input: { order: { petId: "P-7", qty: 10 } }) as owner
+  expect refused "at most 9"
+}
+test "another field" {
+  run buy(input: { order: { petId: "P-7", qty: 1, x: 3 } }) as owner
+  expect refused "no field beside"
+}
+test "a step's own input breaks its schema: the step fails" {
+  run buy(input: { order: { petId: "P-7", qty: 6 } }) as owner
+  expect failed "at most five"
+}
+test "a tool's input breaks its rule" {
+  tool reserve returns "ok"
+  run buy(input: { order: { petId: "P-7", qty: 4 } }) as owner
+  expect failed "four at most"
+}
+test "caught (its kind is `other`, not `validation`)" {
+  run tolerant(input: { pet: "a", qty: 8 }) as owner
+  expect result.contains("other: ")
+  expect result.contains("at most five")
+}
+test "caught, wrong type (kind `other` too)" {
+  run tolerant(input: { pet: "a", qty: "many" }) as owner
+  expect result.contains("other: `Pick.from_json`: Pick.qty: expected Int")
+}

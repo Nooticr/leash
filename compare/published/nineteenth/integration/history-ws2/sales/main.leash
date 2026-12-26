@@ -1,0 +1,5 @@
+use roles { sales }
+public type Order { id: Text, what: Text }
+public signal placed: Order
+public signal sold: Order
+workflow sell(o: Order) -> Text { on signal placed as sales  emit sold(o) { id: "s-{o.id}" }  return "sold" }

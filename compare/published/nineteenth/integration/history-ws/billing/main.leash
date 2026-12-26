@@ -1,0 +1,9 @@
+use roles { billing }
+use sales { Order, sold }
+use stock { packed }
+public signal billed: Order
+workflow bill(o: Order, p: Order) -> Text { on signal sold and packed where o.id == p.id as billing  emit billed(o) { id: "b-{o.id}" }  return "billed" }
+workflow keep(b: Order) -> Text {
+  on signal billed as billing
+  return (received(b)?.trail ?? []).map(h => "{h.id}:{h.name} by {h.by} after {h.after.join("+")}").join(" | ")
+}

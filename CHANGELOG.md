@@ -680,6 +680,9 @@ which `later` lets it go by. The lines of a scripted task go on from one go of a
 **Smaller.** A word told with `tell` reaches each agent of a talk once. A proxy variable that is empty names no proxy, and `NO_PROXY` holds for every request. An `expect list.at(1) == "x"` that fails shows what is there. An error in `on fail`,
 `wait for signal a and b`, `client:` or `backoff n * 1s`, a `within` on a whole workflow, the headers of an MCP server in an `api`, a schema at an address, and a name read outside the `try` it was made in are each answered with what to write.
 
+**What the nineteenth readers met.** Five more rated all 39 things of the Open Workflow Specification, and the 14 patterns that were still called partly met. Of the 39, 29 in full, 10 in part, and none that Leash lacks; of the 14, 7 and 7
+([their words and programs](compare/published/README.md#the-nineteenth-the-whole-specification-once-more)). Most of what the ten and the seven lacked is above; nobody outside has rated it since.
+
 **What the eighteenth readers met.** Five more rated 53 things: 41 that the seventeenth had not called whole, and 12 that they had. 20 in full, 31 in part, and 2 not at all, gRPC and AsyncAPI
 ([their words and programs](compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was)). Two of the twelve were not whole to them. Most of what is above came of it; nobody outside has rated it since.
 

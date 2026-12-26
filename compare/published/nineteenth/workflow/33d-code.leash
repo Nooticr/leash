@@ -1,0 +1,16 @@
+// authorization_code: each person signs in; then their token is taken back.
+use roles { owner }
+api cal {
+  url: "http://127.0.0.1:22400"
+  oauth { account: per person  issuer: "http://127.0.0.1:22400"  client: CID  secret: CSEC  scopes: ["events"] }
+  tool who() -> Text get "/whoami" "Who."
+}
+main(user: Text) -> Text { access { run: [owner] } connect cal for user "To look" timeout 1d  call who() -> r: Text  return r }
+test "somebody who signs in later" {
+  given cal for "u-7" not connected
+  tool who returns "u-7"
+  run main(user: "u-7") as owner
+  expect waiting
+  connect cal for "u-7"
+  expect result == "u-7"
+}

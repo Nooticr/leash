@@ -1,0 +1,22 @@
+use roles { clerk }
+
+notes stock { taken: Int = 0 }                        // shared, on the board
+notes case per run { stage: Text = "new" }            // the case's own
+type Job { id: Text, what: Text }
+queue jobs: Job by id
+
+workflow put(line: Text) -> Text { say line  return line }
+
+workflow order(id: Text) -> Text {
+  one per id
+  run put("reserve") -> reserved
+  undo { run put("give back") -> _ }
+  ask clerk -> address: Text { label: "Where to?" }
+  note stock.taken += 1
+  note case.stage = "labelled"
+  add jobs Job { id: id, what: address }
+  run put("label for {address}") -> labelled
+  undo { run put("void the label for {address}") -> _ }
+  ask clerk -> sent: Bool { label: "Is it on its way?"  show: case.stage }
+  return "{address}: {sent}"
+}

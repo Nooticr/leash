@@ -1,0 +1,2 @@
+type Order from "o.avsc"
+main(o: Order) -> Text { return "x" }

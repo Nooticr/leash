@@ -1,0 +1,11 @@
+api s {
+  openapi: "svc.yaml"
+  tool styles(csv: Text, pipe: Text, a: Text as "filter[a]", b: Int as "filter[b]", x: Text, ses: Text) -> Json operation "styles" "s"
+  tool xmlin(id: Text) -> Json operation "xmlin" "x"
+}
+main() -> Text {
+  let tags = ["a,1", "b"]
+  call styles(csv: tags.join(","), pipe: ["c", "d"].join("|"), a: "1", b: 2, x: "y", ses: "s1") -> r: Json
+  call xmlin(id: "A1") -> x: Json
+  return "{r.at("q")} {x.at("body")} {x.at("ct")}"
+}

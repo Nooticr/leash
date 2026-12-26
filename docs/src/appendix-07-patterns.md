@@ -20,16 +20,15 @@ leash test examples/patterns
 The tables below are ours: 41 of the forty-three are called *yes*, written as they are described, and 2 *another
 way*, where the work comes out the same but the program is not a drawing of the pattern.
 
-**Somebody else rates it lower.** Four times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
-(without this page) and the compiler. The last of them to rate these gave direct support to 36 of these forty-three and partial support to 7: the multi-merge (8), arbitrary cycles (10), cancelling
-a region (25), what is begun again while it is still under way (28, 31, 33) and the general synchronizing merge (38). [`go to`](ch11-02-waiting.md#going-from-one-state-to-another-stages), which writes 10, came after them. In the first of the three rounds it had been 23, 19, and
-one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
+**Somebody else rates it by a stricter measure.** Several times in December 2026, readers who had never seen Leash rated it by the initiative's own criteria, with this book
+(without this page) and the compiler. The last of them to rate each gave direct support to 41 of these forty-three and partial support to 2: cancelling a region (25), where only a branch can be stopped by its name, and the general synchronizing merge (38), where no branch goes to a place in another.
+In the first of the rounds it had been 23, 19, and one with none. The page [*Published workflows*](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-fifteenth-the-same-list-a-third-time)
 has their verdicts and their programs, and where to be careful with them: they are AI agents, and not people.
 [In the fourth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-sixteenth-the-patterns-that-others-publish-for-agents) they rated what
 Google Cloud, Microsoft and AWS publish for agents too, and Camunda's processes: 47 of those 52 with direct support, 5 with partial support, and
 [in a fifth](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-seventeenth-messages-between-systems-and-a-whole-other-language) 49 and 3. There they rated the Enterprise Integration
-Patterns too, and the Open Workflow Specification, a language of its own. After [a sixth round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was), 52 of the 55
-integration patterns have direct support and 3 partial support; of the 39 things of the specification, 13 are met in full, 24 in part, 2 not at all.
+Patterns too, and the Open Workflow Specification, a language of its own. After [the last round](https://github.com/nooticr/leash/blob/main/compare/published/README.md#the-nineteenth-the-whole-specification-once-more), 54 of the 55
+integration patterns have direct support and 1 partial support; of the 39 things of the specification, 29 are met in full and 10 in part. Most of what the ten lacked was added after they had looked, and nobody has rated that yet.
 
 ## Splitting, choosing and coming together
 
@@ -131,7 +130,7 @@ agents that talk.
 | Group chat, or debate | [`speakers: [writer, critic] up to 6`](ch08-05-together.md#agents-that-talk-speakers): one leads, gives the floor, and decides. A role among them is a person, and [`led by moderator`](ch08-05-together.md#people-in-a-talk) lets one lead |
 | Circuit breaker | [`rest: 10m after 5 failures`](ch10-02-kinds.md#a-service-that-is-down-rest) in the agent, the `api` or the set of `tools`, over all the runs; [`isolated as lost trip 5`](appendix-01-reference.md#for) in a loop |
 | Hedged call | `race isolated as lost { … } or { … } or { wait 60s … }` |
-| Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped |
+| Saga, or compensation | [`undo { … }`](ch10-03-undo.md) next to each step that did something: played, the last first, when the workflow fails or is stopped. Notes, memories and queue items are put back by [`undo` alone](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) |
 | Entity, or actor | [`one per user`](ch11-07-one-for-each.md) with `on signal`: one run at a time for each, with notes of its own. One that stays waits for the signals that concern it and ends with [`begin again(...)`](ch11-06-long-lives.md) |
 | Query, and update | `show` in the run, [`account.status(user)`](ch11-07-one-for-each.md) in the one that asks: answered while the run is busy. A signal changes it |
 | Cancel or hurry a child | [`cancel report(id) "why"`, `tell report(id) "..."`](ch11-07-one-for-each.md) |
@@ -188,17 +187,17 @@ each with a test.
 ## What this does not show
 
 These patterns are about the order work is done in. The same authors list
-patterns of data, of who does the work and of exceptions, and the readers rated Leash by those as well. The last round:
+patterns of data, of who does the work and of exceptions, and the readers rated Leash by those as well. What the last to rate each found:
 
 | | Patterns | Direct support | Partial | None |
 |---|---|---|---|---|
-| Control | 43 | 36 | 7 | 0 |
-| Data | 40 | 36 | 4 | 0 |
-| Who does the work | 43 | 33 | 10 | 0 |
-| Exceptions | 26 | 23 | 3 | 0 |
+| Control | 43 | 41 | 2 | 0 |
+| Data | 40 | 39 | 1 | 0 |
+| Who does the work | 43 | 43 | 0 | 0 |
+| Exceptions | 26 | 25 | 1 | 0 |
 
-Who does the work is where Leash had the least, and most of what they found partly met there was added after they had looked
-([Work given to people](ch11-08-people.md)): nobody has rated that yet.
+The one of data is a question put to a person, which takes no copy of what is kept and gives none back; the one of exceptions, going back to where a run was with what it had
+kept as it was then. For the second, [`undo` alone](ch10-03-undo.md#what-leash-keeps-it-puts-back-undo-alone) was added after they had looked: nobody has rated that yet.
 
 That a pattern can be written does not make it the right one,
 either: most programs need the first seven, and an agent with one good task often

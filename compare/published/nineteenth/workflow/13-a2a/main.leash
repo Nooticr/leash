@@ -1,0 +1,79 @@
+// O13: another agent, over Agent2Agent: each call of the protocol, in its two versions.
+use roles { owner, bureau }
+
+signal told: RemoteTask
+webhook "/bureau" from a2a key TOLD_KEY as bureau {
+  on "completed", "failed", "rejected", "input-required" t: RemoteTask emit told(t)
+}
+type Push { id: Text, task: Text, url: Text }
+
+api desk {
+  url: DESK_URL
+  key: DESK_KEY
+  a2a: yes
+  call_back: "/bureau"
+  timeout: 10s
+  tool send(text: Text, task: Text? = none, context: Text? = none) -> RemoteTask rpc "SendMessage" "Begins."
+  tool send_more(text: Text, context: Text, into: Text, history: Int, accepts: List<Text>, metadata: Json, doc: Json) -> Json rpc "SendMessage" "With all there is; the answer whole."
+  tool translate(text: Text) -> Text rpc "SendMessage" "And waits for what it gives."
+  tool stream(text: Text) -> RemoteTask rpc "SendStreamingMessage" "By stream."
+  tool stream_all(text: Text) -> Json rpc "SendStreamingMessage" "By stream, whole."
+  tool look(task: Text, history: Int? = none) -> RemoteTask rpc "GetTask" "How it stands."
+  tool follow_it(task: Text) -> RemoteTask rpc "SubscribeToTask" "Until it is over."
+  tool stop(task: Text) -> RemoteTask rpc "CancelTask" "Stops it."
+  tool set_push(task: Text, url: Url, token: Text) -> Push rpc "CreateTaskPushNotificationConfig" "Where to call."
+  tool get_push(task: Text, id: Text) -> Push rpc "GetTaskPushNotificationConfig" "One."
+  tool list_push(task: Text) -> List<Push> rpc "ListTaskPushNotificationConfigs" "All."
+  tool drop_push(task: Text, id: Text) rpc "DeleteTaskPushNotificationConfig" "Gone."
+  tool card() -> Json rpc "GetExtendedAgentCard" "The whole card."
+}
+
+workflow all_of_it() -> List<Text> {
+  call send(text: "hello") -> a: RemoteTask
+  call send(text: "ask me", context: "c7") -> b: RemoteTask
+  call send(text: "two", task: b.id) -> b2: RemoteTask
+  call send(text: "just say") -> w: RemoteTask
+  call send_more(text: "x", context: "c8", into: "fr", history: 3, accepts: ["text/plain"], metadata: { k: 1 }, doc: { a: [1] }) -> m: Json
+  call translate(text: "long one") -> t: Text
+  call stream(text: "s") -> s: RemoteTask
+  call stream_all(text: "s") -> s2: Json
+  call look(task: a.id, history: 2) -> l: RemoteTask
+  call send(text: "long two") -> lo: RemoteTask
+  call follow_it(task: lo.id) -> fo: RemoteTask
+  call send(text: "long three") -> l3: RemoteTask
+  call stop(task: l3.id) -> st: RemoteTask
+  call stop(task: a.id) -> no: RemoteTask? { on fail { skip } }
+  call look(task: "nope") -> none_there: RemoteTask? { on fail { skip } }
+  call set_push(task: a.id, url: "https://x.example/cb", token: "tk") -> p: Push
+  call get_push(task: a.id, id: p.id) -> gp: Push
+  call list_push(task: a.id) -> lp: List<Push>
+  call drop_push(task: a.id, id: p.id)
+  call card() -> c: Json
+  return [
+    "{a.state}: {a.text}", "{b.state} {b.context ?? "-"}: {b.text}", "{b2.state}: {b2.text}", "<{w.id}> {w.state}: {w.text}", "{m}", t, "{s.state}: {s.text}", "{s2}", l.text,
+    "{lo.state} then {fo.state}: {fo.text}", st.state, "{work(no).failure?.status ?? 0} {work(no).failure?.reason ?? ""}", "{work(none_there).failure?.status ?? 0}",
+    "{gp} {lp.len}", "{c.at("name")?.text ?? "-"}",
+  ]
+}
+
+workflow called_back() -> Text {
+  call send(text: "long night") -> b: RemoteTask
+  wait for signal told where t.id == b.id timeout 1m -> t
+  if t == none { return "never" }
+  call look(task: t.id) -> done: RemoteTask
+  return "{b.state}, then {done.state}: {done.text}"
+}
+
+test "called back" {
+  run called_back() as owner
+  tool send returns RemoteTask { id: "t1", state: "working", text: "", data: [], files: [] }
+  webhook "/bureau" "completed" { id: "t1" }
+  tool look returns RemoteTask { id: "t1", state: "completed", text: "Bonjour", data: [], files: [] }
+  expect result == "working, then completed: Bonjour"
+}
+test "never called back" {
+  run called_back() as owner
+  tool send returns RemoteTask { id: "t1", state: "working", text: "", data: [], files: [] }
+  later 1m
+  expect result == "never"
+}

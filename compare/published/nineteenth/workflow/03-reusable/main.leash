@@ -1,0 +1,83 @@
+// O3: authentications, errors, functions, retries, secrets, timeouts, kept once and named; extensions; a catalogue.
+use roles { owner }
+
+// authentications: a sign-in with a name, used by two services. The secret is a variable, never written.
+basic petshop { user: PETS_USER  password: PETS_PASSWORD }
+
+// errors: one definition, raised in two places
+fn not_found(what: Text) -> Failure =
+  Failure { kind: "validation", code: "https://petshop.example/errors/not-found", title: "Not found", status: 404, reason: "there is no {what}" }
+
+// retries
+failures patient {
+  on fail transient { retry 3 backoff 1s }
+}
+
+// timeouts
+fn short() -> Duration = 30s
+
+// an extension: before and after every call, in every workflow
+around call when step.name != "pets.audit" {
+  say "before {step.name}"
+  proceed
+  say "after {step.name}"
+}
+
+api pets {
+  url: PETS_URL
+  basic: petshop
+  tries: 1
+  tool pet(id: Int) -> Text? get "/pets/{id}" "One pet."
+}
+api owners {
+  url: OWNERS_URL
+  basic: petshop
+  tries: 1
+  tool person(id: Int) -> Text? get "/owners/{id}" "One owner."
+}
+
+// a function of the workflow: a task kept once
+workflow pet_of(id: Int) -> Text {
+  call pet(id: id) -> p: Text? { within: short()  on fail as patient }
+  if p == none { fail not_found("pet {id}") }
+  return p
+}
+
+workflow owner_of(id: Int) -> Text {
+  call person(id: id) -> p: Text? { within: short()  on fail as patient }
+  if p == none { fail not_found("owner {id}") }
+  return p
+}
+
+workflow both(id: Int) -> Text {
+  run pet_of(id) -> p
+  run owner_of(id) -> o { on fail validation { skip } }
+  return "{p} of {o ?? work(o).failure?.title ?? "?"} {work(o).failure?.code ?? ""} {work(o).failure?.status ?? 0}"
+}
+
+test "the functions are used, and the retry policy" {
+  run both(id: 7) as owner
+  tool pet fails "503 busy" then returns "Rex"
+  tool person returns "Ana"
+  expect result == "Rex of Ana  0"
+  expect event wait.started 1 times
+  expect said "before pets.pet"
+  expect said "after owners.person"
+}
+test "the one error, from two places" {
+  run both(id: 7) as owner
+  tool pet returns "Rex"
+  tool person returns none
+  expect result == "Rex of Not found https://petshop.example/errors/not-found 404"
+}
+test "the same error elsewhere" {
+  run both(id: 7) as owner
+  tool pet returns none
+  expect failed "there is no pet 7"
+}
+test "the timeout" {
+  run pet_of(id: 7) as owner
+  tool pet takes 40s returns "Rex"
+  later 10m
+  expect failed "30s"
+}

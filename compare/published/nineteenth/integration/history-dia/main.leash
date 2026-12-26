@@ -1,0 +1,13 @@
+use roles { sales }
+type Order { id: Text, what: Text }
+signal placed: Order
+signal sold: Order
+signal packed: Order
+signal billed: Order
+workflow sell(o: Order) -> Text { on signal placed as sales  emit sold(o) { id: "s-{o.id}" }  return "sold" }
+workflow pack(o: Order) -> Text { on signal placed as sales  emit packed(o) { id: "k-{o.id}" }  return "packed" }
+workflow bill(o: Order, p: Order) -> Text { on signal sold and packed where o.id == p.id as sales  emit billed(o) { id: "b-{o.id}" }  return "billed" }
+workflow keep(b: Order) -> Text {
+  on signal billed as sales
+  return (received(b)?.trail ?? []).map(h => "{h.id}:{h.name} by {h.by} after {h.after.join("+")}").join(" | ")
+}
