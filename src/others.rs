@@ -70,6 +70,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     }
     let mut wrong = vec![];
     let plain = |name: &str| TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: name.to_string(),
@@ -90,6 +91,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             t.line, asked[0]
         )),
         None => file.types.push(TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             choices: STATES.iter().map(|s| s.to_string()).collect(),
@@ -142,6 +144,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
             fields.insert(3, ("shown", maybe(t.clone()), "what it last showed"));
         }
         file.types.push(TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             docs: fields

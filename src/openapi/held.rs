@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::coded::Wire;
+use crate::schema::Schema;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,6 +30,10 @@ pub struct Read {
     pub files: Vec<(PathBuf, String)>,
     /// How the values of a type go as bytes, where its file says that.
     pub wires: Vec<(String, Arc<Wire>)>,
+    /// The schema of each type the program names, whole.
+    pub schemas: Vec<(String, Arc<Schema>)>,
+    /// The fields of a type that must be there, be it as `null`.
+    pub musts: Vec<(String, String)>,
 }
 
 impl Read {
@@ -47,6 +52,11 @@ impl Read {
             if let Some((_, w)) = self.wires.iter().find(|(n, _)| n == own) {
                 f.wires.insert(t.name.clone(), w.clone());
             }
+            t.held.whole = (self.schemas.iter())
+                .find(|(n, _)| n == own)
+                .map(|(_, s)| Arc::clone(s));
+            let musts = self.musts.iter().filter(|(n, _)| n == own);
+            t.held.must = musts.map(|(_, k)| k.clone()).collect();
             for g in &mut t.guards {
                 g.line = t.line;
                 rules.insert(g.rule.clone(), t.line);
@@ -191,6 +201,8 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         root,
         keys: HashMap::new(),
         docs: Map::new(),
+        names: Names::default(),
+        given: vec![],
         files: vec![],
         old: false,
         base: None,
@@ -215,7 +227,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         let at = at.as_str();
         refs.push(format!("#/files/{key}{}", percent(at)));
     }
-    let doc = json!({ "files": kept.docs });
+    let doc = Arc::new(kept.whole());
     let door = Door {
         lines: vec![],
         keys: vec![],
@@ -241,6 +253,7 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         under: String::new(),
         exact: None,
         looser: vec![],
+        musts: vec![],
         met: Default::default(),
         read: Default::default(),
     };
@@ -271,7 +284,17 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
                 text.push('\n');
             }
         }
-        for l in std::mem::take(&mut w.looser) {
+        // Its schema is asked besides, of every value: what the type does not
+        // say is held all the same.
+        let mut looser = std::mem::take(&mut w.looser);
+        if !out.wires.iter().any(|(n, _)| *n == a.name) {
+            let whole = Schema::new(Arc::clone(&doc), r);
+            looser.retain(|l| l.starts_with("that a value may be null"));
+            looser.extend(whole.unread.iter().cloned());
+            out.schemas.push((a.name.clone(), Arc::new(whole)));
+        }
+        out.musts.append(&mut w.musts);
+        for l in looser {
             out.looser.push((
                 a.line,
                 format!("`{}` is looser than {}: {l}", a.name, a.shown()),
@@ -358,12 +381,72 @@ struct Kept<'a> {
     root: Option<&'a Path>,
     keys: HashMap<PathBuf, String>,
     docs: Map<String, Value>,
+    names: Names,
+    /// Documents at hand by their address, beside the files.
+    given: Vec<(String, String)>,
     files: Vec<(PathBuf, String)>,
     /// Whether the schema that is read is of the years in which what stands
     /// beside a `$ref` is passed over: up to draft 7, and OpenAPI 3.0.
     old: bool,
     /// Where the one that is being read is from, when that is an address.
     base: Option<String>,
+}
+
+/// What schemas call themselves and their parts, by which a `$ref` may name
+/// them: where each is.
+#[derive(Default)]
+struct Names {
+    /// By `$id`, whole and with no `#...`.
+    ids: HashMap<String, String>,
+    /// By the schema with an `$id` that an anchor is in, and its name.
+    anchors: HashMap<(String, String), String>,
+    /// Those of `$dynamicAnchor`: by name, in which schema, and where.
+    dynamic: Map<String, Value>,
+    /// Where each schema is that has an `$id`, or a file, of its own.
+    homes: Vec<Value>,
+}
+
+/// The schema with an `$id` that a part is in: where it is, and its address.
+#[derive(Clone)]
+struct Home {
+    at: String,
+    base: Option<url::Url>,
+}
+
+impl Home {
+    /// The one a part begins that says its `$id`.
+    fn of(&self, v: &Value, at: &str, old: bool) -> Home {
+        // (Once, what stood beside a `$ref` was not read.)
+        if old && v["$ref"].is_string() {
+            return self.clone();
+        }
+        let id = v["$id"]
+            .as_str()
+            .or(v["id"].as_str().filter(|i| i.contains("://")));
+        let Some(id) = id.filter(|i| !i.starts_with('#')) else {
+            return self.clone();
+        };
+        let base = match &self.base {
+            Some(b) => b.join(id).ok(),
+            None => url::Url::parse(id).ok(),
+        };
+        match base {
+            Some(mut b) => {
+                b.set_fragment(None);
+                Home {
+                    at: at.to_string(),
+                    base: Some(b),
+                }
+            }
+            None => self.clone(),
+        }
+    }
+}
+
+/// The path of a part, from that of what it is in.
+fn part(at: &str, k: &str) -> String {
+    let k = k.replace('~', "~0").replace('/', "~1").replace('%', "%25");
+    format!("{at}/{k}")
 }
 
 /// The name a file has in the document, where in it the type is, and how its
@@ -388,14 +471,15 @@ impl Kept<'_> {
             let key = format!("written {}", self.docs.len());
             return self.avro(&doc, key, "", None);
         }
-        if !doc.is_object() {
+        if !doc.is_object() && !doc.is_boolean() {
             return Err("a schema is an object, and this is none".into());
         }
         // (No file has a name with a space in it.)
         let key = format!("written {}", self.docs.len());
         self.docs.insert(key.clone(), Value::Null);
         self.old = is_old(&doc);
-        self.point(&mut doc, &key, dir, 0)?;
+        let base = url::Url::parse(&format!("leash:/{}", key.replace(' ', "/"))).ok();
+        self.pointed(&mut doc, &key, dir, base)?;
         self.docs.insert(key.clone(), doc);
         Ok((key, String::new(), None))
     }
@@ -477,9 +561,18 @@ impl Kept<'_> {
             Some(k) => format!("/$defs/{k}"),
             None => return Err("it is no record and no enum".into()),
         };
-        self.point(&mut doc, &key, Path::new("."), 0)?;
+        self.pointed(&mut doc, &key, Path::new("."), None)?;
         self.docs.insert(key.clone(), doc);
         Ok((key, place, Some(Wire::Avro(one))))
+    }
+
+    /// The files together, and what is known of the names in them.
+    fn whole(&mut self) -> Value {
+        json!({
+            "files": std::mem::take(&mut self.docs),
+            "resources": std::mem::take(&mut self.names.homes),
+            "dynamic": std::mem::take(&mut self.names.dynamic),
+        })
     }
 
     fn folder(&self) -> Result<&Path, String> {
@@ -503,7 +596,7 @@ impl Kept<'_> {
         }
         let key = format!("proto{}", self.keys.len());
         self.keys.insert(real, key.clone());
-        self.point(&mut doc, &key, dir, 0)?;
+        self.pointed(&mut doc, &key, dir, None)?;
         self.docs.insert(key.clone(), doc);
         for f in &read.files {
             if !self.files.iter().any(|(p, _)| p == &f.0) {
@@ -570,7 +663,11 @@ impl Kept<'_> {
         self.files.push((real.clone(), text));
         let before = std::mem::replace(&mut self.old, is_old(&doc));
         let base = std::mem::replace(&mut self.base, crate::documents::base_of(&real));
-        self.point(&mut doc, &key, real.parent().unwrap_or(&root), 0)?;
+        let own = match &address {
+            Some(a) => url::Url::parse(a).ok(),
+            None => url::Url::from_file_path(&real).ok(),
+        };
+        self.pointed(&mut doc, &key, real.parent().unwrap_or(&root), own)?;
         self.old = before;
         self.base = base;
         self.docs.insert(key.clone(), doc);
@@ -578,53 +675,275 @@ impl Kept<'_> {
     }
 
     /// Every `$ref` of a file, as the files together have it.
-    fn point(&mut self, v: &mut Value, key: &str, dir: &Path, deep: usize) -> Result<(), String> {
+    fn pointed(
+        &mut self,
+        doc: &mut Value,
+        key: &str,
+        dir: &Path,
+        base: Option<url::Url>,
+    ) -> Result<(), String> {
+        let at = format!("#/files/{}", percent_out(key));
+        let home = Home {
+            at: at.clone(),
+            base,
+        };
+        self.names.homes.push(json!(at));
+        if let Some(b) = &home.base {
+            self.names.ids.insert(b.to_string(), at.clone());
+        }
+        self.name(doc, &at, &home, false, 0);
+        self.point(doc, &at, &home, dir, false, 0)
+    }
+
+    /// What a schema and its parts are called.
+    fn name(&mut self, v: &Value, at: &str, home: &Home, named: bool, deep: usize) {
         if deep > 100 {
-            return Err("it is nested more than 100 deep".into());
+            return;
         }
         match v {
             Value::Array(all) => {
-                for v in all {
-                    self.point(v, key, dir, deep + 1)?;
+                for (i, v) in all.iter().enumerate() {
+                    self.name(v, &part(at, &i.to_string()), home, false, deep + 1);
                 }
             }
             Value::Object(all) => {
+                let own = match named {
+                    true => home.clone(),
+                    false => home.of(v, at, self.old),
+                };
+                if !named {
+                    if own.at == at && home.at != at {
+                        self.names.homes.push(json!(at));
+                    }
+                    if let Some(b) = own.base.as_ref().filter(|_| own.at == at) {
+                        self.names.ids.insert(b.to_string(), at.to_string());
+                    }
+                    let old = v["$id"].as_str().or(v["id"].as_str());
+                    let old = old.and_then(|i| i.strip_prefix('#'));
+                    let word = v["$anchor"].as_str().or(old);
+                    let moves = v["$dynamicAnchor"].as_str();
+                    let turns = (v["$recursiveAnchor"] == json!(true)).then_some("");
+                    for w in word.into_iter().chain(moves).filter(|w| !w.is_empty()) {
+                        let of = (own.at.clone(), w.to_string());
+                        self.names.anchors.insert(of, at.to_string());
+                    }
+                    for w in moves.into_iter().chain(turns) {
+                        let all = self.names.dynamic.entry(w).or_insert_with(|| json!({}));
+                        all[own.at.as_str()] = json!(at);
+                    }
+                }
+                for (k, v) in all {
+                    if named || !crate::schema::DATA.contains(&k.as_str()) {
+                        let names = !named && crate::schema::NAMES.contains(&k.as_str());
+                        self.name(v, &part(at, k), &own, names, deep + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Where a reference leads that stands in the schema `home`.
+    fn leads(&mut self, r: &str, home: &Home, dir: &Path) -> Result<(String, String), String> {
+        let (file, at) = r.split_once('#').unwrap_or((r, ""));
+        let known = |k: &Kept| {
+            let base = match &home.base {
+                Some(b) => b.join(file).ok(),
+                None => url::Url::parse(file).ok(),
+            };
+            base.and_then(|b| k.names.ids.get(b.as_str()).cloned())
+        };
+        let to = match file {
+            "" => home.at.clone(),
+            file => match known(self) {
+                Some(at) => at,
+                None if self.given_at(file, home).is_some() => {
+                    let (name, text) = self.given_at(file, home).unwrap_or_default();
+                    self.add(&name, &text, dir)?
+                }
+                None if file.starts_with("urn:") => {
+                    return Err(format!(
+                        "`$ref: {r}` is a name, and says no place where the schema is: keep it beside this one, and name the file"
+                    ))
+                }
+                None => {
+                    let found = self.at(file, dir, true).or_else(|why| self.beside(file, dir).ok_or(why));
+                    let key = found.and_then(|to| self.read(&to));
+                    let key = key.map_err(|why| format!("`$ref: {r}`: {why}"))?;
+                    format!("#/files/{}", percent_out(&key))
+                }
+            },
+        };
+        if at.is_empty() || at.starts_with('/') {
+            return Ok((format!("{to}{}", percent_out(&percent(at))), at.to_string()));
+        }
+        let word = percent(at);
+        match self.names.anchors.get(&(to, word)) {
+            Some(place) => Ok((place.clone(), at.to_string())),
+            None => Err(format!(
+                "`$ref: {r}` names a place by a word (an anchor), and nothing there says `\"$anchor\": {at:?}`"
+            )),
+        }
+    }
+
+    /// A document that was given with the schema, by its address.
+    fn given_at(&self, file: &str, home: &Home) -> Option<(String, String)> {
+        let at = match &home.base {
+            Some(b) => b.join(file).ok()?.to_string(),
+            None => file.to_string(),
+        };
+        self.given.iter().find(|(a, _)| *a == at).cloned()
+    }
+
+    fn add(&mut self, name: &str, text: &str, dir: &Path) -> Result<String, String> {
+        let mut doc = value_of(text)?;
+        let key = format!("given {}", self.docs.len());
+        self.docs.insert(key.clone(), Value::Null);
+        let old = is_old(&doc) || (self.old && doc["$schema"].is_null());
+        let before = std::mem::replace(&mut self.old, old);
+        self.pointed(&mut doc, &key, dir, url::Url::parse(name).ok())?;
+        self.old = before;
+        self.docs.insert(key.clone(), doc);
+        Ok(format!("#/files/{key}"))
+    }
+
+    /// The file beside this one whose schema says that it has an address.
+    fn beside(&self, address: &str, dir: &Path) -> Option<PathBuf> {
+        let mut all: Vec<PathBuf> = (std::fs::read_dir(dir).ok()?.flatten())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e == "json" || e == "yaml" || e == "yml")
+            })
+            .take(300)
+            .collect();
+        all.sort();
+        let wanted = address.trim_end_matches('#');
+        all.into_iter().find(|p| {
+            let small = p
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() < 1_000_000);
+            let text = small.then(|| std::fs::read_to_string(p).ok()).flatten();
+            // (Read only where the address stands in it at all.)
+            let doc = text
+                .filter(|t| t.contains(wanted))
+                .and_then(|t| value_of(&t).ok());
+            doc.is_some_and(|d| {
+                let id = d["$id"].as_str().or(d["id"].as_str());
+                id.is_some_and(|i| i.trim_end_matches('#') == wanted)
+            })
+        })
+    }
+
+    fn point(
+        &mut self,
+        v: &mut Value,
+        at: &str,
+        home: &Home,
+        dir: &Path,
+        named: bool,
+        deep: usize,
+    ) -> Result<(), String> {
+        if deep > 100 {
+            return Err("it is nested more than 100 deep".into());
+        }
+        let own = match named {
+            true => home.clone(),
+            false => home.of(v, at, self.old),
+        };
+        match v {
+            Value::Array(all) => {
+                for (i, v) in all.iter_mut().enumerate() {
+                    self.point(v, &part(at, &i.to_string()), home, dir, false, deep + 1)?;
+                }
+            }
+            Value::Object(all) if named => {
+                for (k, v) in all {
+                    self.point(v, &part(at, k), home, dir, false, deep + 1)?;
+                }
+            }
+            Value::Object(all) => {
+                if own.at == at && home.at != at {
+                    all.insert(crate::schema::HOME.into(), json!(at));
+                }
+                for (k, v) in all.iter_mut() {
+                    if !crate::schema::DATA.contains(&k.as_str()) {
+                        let names = crate::schema::NAMES.contains(&k.as_str());
+                        self.point(v, &part(at, k), &own, dir, names, deep + 1)?;
+                    }
+                }
+                // A reference that is settled where the value is held to it.
+                for k in ["$dynamicRef", "$recursiveRef"] {
+                    let Some(r) = all.get(k).and_then(Value::as_str).map(String::from) else {
+                        continue;
+                    };
+                    let (to, word) = self.leads(&r, &own, dir)?;
+                    let moves = self.names.dynamic.get(&word).and_then(Value::as_object);
+                    let moves = moves.is_some_and(|m| m.values().any(|p| p == to.as_str()));
+                    all.remove(k);
+                    match moves {
+                        true => drop(
+                            all.insert("$dynamicRef".into(), json!({ "name": word, "else": to })),
+                        ),
+                        false => one_more(all, json!({ "$ref": to })),
+                    }
+                }
+                let Some(r) = all.get("$ref").and_then(Value::as_str).map(String::from) else {
+                    return Ok(());
+                };
+                let to = json!(self.leads(&r, &own, dir)?.0);
                 // What stands beside a `$ref` holds too, since 2019.
                 let more = |k: &String| k != "$ref" && !between::TOLD.contains(&k.as_str());
-                if !self.old && all.contains_key("$ref") && all.keys().any(more) {
-                    let of = all.remove("$ref").unwrap_or_default();
-                    match all.get_mut("allOf").and_then(Value::as_array_mut) {
-                        Some(parts) => parts.push(json!({ "$ref": of })),
-                        None => drop(all.insert("allOf".into(), json!([{ "$ref": of }]))),
+                match !self.old && all.keys().any(more) {
+                    true => {
+                        all.remove("$ref");
+                        one_more(all, json!({ "$ref": to }));
                     }
-                }
-                if let Some(Value::String(r)) = all.get_mut("$ref") {
-                    let (file, at) = r.split_once('#').unwrap_or((r.as_str(), ""));
-                    if !at.is_empty() && !at.starts_with('/') {
-                        return Err(format!(
-                            "`$ref: {r}` names a place by a word (an anchor): name it by its path, `#/$defs/...`"
-                        ));
-                    }
-                    if file.starts_with("urn:") {
-                        return Err(format!(
-                            "`$ref: {r}` is a name, and says no place where the schema is: keep it beside this one, and name the file"
-                        ));
-                    }
-                    let key = match file {
-                        "" => key.to_string(),
-                        file => (self.at(file, dir, true).and_then(|to| self.read(&to)))
-                            .map_err(|why| format!("`$ref: {r}`: {why}"))?,
-                    };
-                    *r = format!("#/files/{key}{}", percent(at));
-                }
-                for v in all.values_mut() {
-                    self.point(v, key, dir, deep + 1)?;
+                    false => drop(all.insert("$ref".into(), to)),
                 }
             }
             _ => {}
         }
         Ok(())
     }
+}
+
+/// One more schema that has to hold beside the others.
+fn one_more(all: &mut Map<String, Value>, of: Value) {
+    match all.get_mut("allOf").and_then(Value::as_array_mut) {
+        Some(parts) => parts.push(of),
+        None => drop(all.insert("allOf".into(), json!([of]))),
+    }
+}
+
+/// As it stands between quotes.
+pub(super) fn in_quotes(says: &str) -> String {
+    let says = says.replace('\\', "\\\\").replace('"', "\\\"");
+    says.replace('{', "\\{").replace('}', "\\}")
+}
+
+/// A path as it is written in a reference.
+fn percent_out(path: &str) -> String {
+    path.replace('%', "%25")
+}
+
+/// A schema that is one text, with the files it names, to be asked of values.
+/// `others` are documents it may name, by their address.
+pub fn schema_of(text: &str, others: Vec<(String, String)>) -> Result<Schema, String> {
+    let mut kept = Kept {
+        root: None,
+        keys: HashMap::new(),
+        docs: Map::new(),
+        names: Names::default(),
+        given: vec![],
+        files: vec![],
+        old: false,
+        base: None,
+    };
+    kept.given = others;
+    let (key, at, _) = kept.given(text, Path::new("."))?;
+    let doc = Arc::new(kept.whole());
+    Ok(Schema::new(doc, &format!("#/files/{key}{at}")))
 }
 
 /// Each file that was read, and what is in it.
@@ -642,6 +961,8 @@ pub(crate) fn joined(
         root: Some(&root),
         keys: HashMap::new(),
         docs: Map::new(),
+        names: Names::default(),
+        given: vec![],
         files: vec![],
         old: false,
         base: None,
@@ -732,7 +1053,8 @@ pub(super) fn format_of(format: &str, x: &str) -> Option<(String, &'static str)>
 }
 
 impl Writer<'_> {
-    /// The type a program names, from where its schema is.
+    /// The type a program names, from where its schema is: a record, one of a
+    /// few texts, or what else its values are, held to what it says.
     fn root(&mut self, name: &str, whole: &str) -> Result<(), String> {
         let at = json!({ "$ref": whole });
         let doc = self.doc;
@@ -747,37 +1069,41 @@ impl Writer<'_> {
         };
         self.under = name.to_string();
         self.exact = Some(name.to_string());
-        let (ty, _) = self.shape(v, name, Some(whole));
+        let (ty, null) = self.shape(v, name, Some(whole));
         self.exact = None;
+        if null {
+            self.looser.push(format!(
+                "that a value may be null: write `{name}?` where it may be"
+            ));
+        }
         if ty == name {
             return Ok(());
         }
-        // Why it is none, as near as can be said.
-        let fields = v["properties"].as_object();
-        let must = required(v);
-        if let Some(odd) = (fields.into_iter().flatten())
-            .find(|(k, _)| must.contains(k.as_str()) && !between::is_a_field(k))
-        {
-            return Err(format!(
-                "its field {:?} must be there, and that is no name a field can have here: read the value as `Json`",
-                odd.0
+        // A list of its own kind has no end that can be written.
+        let own = ty
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == name);
+        let ty = if own { "Json".to_string() } else { ty };
+        let mut looser = vec![];
+        let rules = self.held_to("it", v, &ty, 0, &mut looser);
+        self.looser.extend(looser);
+        let mut out = String::new();
+        if let Some(says) = v["description"].as_str().map(|s| words(s, 200)) {
+            if !says.is_empty() {
+                out.push_str(&format!("/// {says}\n"));
+            }
+        }
+        out.push_str(&format!("type {name} = {ty} {{\n"));
+        for (cond, says) in rules {
+            out.push_str(&format!(
+                "  require {cond} else \"it {}\"\n",
+                in_quotes(&says)
             ));
         }
-        Err(match ty.as_str() {
-            "Json" => "it is not one record, nor one of a few texts: where a value may have several forms, read it as `Json`".to_string(),
-            ty => {
-                let mut besides = self.held_to("x", v, ty, 0, &mut vec![]).into_iter();
-                let besides: Vec<String> = besides.by_ref().map(|(_, says)| says).collect();
-                let besides = match besides.is_empty() {
-                    true => String::new(),
-                    false => format!(
-                        "; what it is held to besides ({}) goes in a `require` of the record it stands in, or an `ensure` where it comes in",
-                        besides.join(", ")
-                    ),
-                };
-                format!("it is no record and not one of a few texts: write `{ty}` where `{name}` is meant{besides}")
-            }
-        })
+        out.push_str("}\n");
+        self.types.insert(self.next, out);
+        self.next += 1;
+        Ok(())
     }
 
     /// The schemas that all hold for a value: one, what it is made of by
@@ -801,29 +1127,30 @@ impl Writer<'_> {
 
     /// The `require`s of a field: what its schema holds it to beside its type.
     pub(super) fn rules(&mut self, k: &str, v: &Value, ty: &str, may_miss: bool) -> Vec<String> {
+        // By its name, or by the value it is of where that is no name that
+        // a condition reads: `it."first-name"`.
+        let plain = between::is_a_field(k) && !between::UNREAD.contains(&k);
+        let x = match plain {
+            true => k.to_string(),
+            false => format!("it.\"{}\"", in_quotes(k)),
+        };
         let mut looser = vec![];
-        let all = self.held_to(k, v, ty, 0, &mut looser);
+        let all = self.held_to(&x, v, ty, 0, &mut looser);
         for why in looser {
             self.looser.push(format!("of `{k}`, {why}"));
-        }
-        if !all.is_empty() && between::UNREAD.contains(&k) {
-            let why = "a word of the language, by which no condition reads a field";
-            let says: Vec<String> = all.into_iter().map(|(_, says)| says).collect();
-            let says = says.join(" and ");
-            self.looser
-                .push(format!("that `{k}` {says}: its name is {why}"));
-            return vec![];
         }
         (all.into_iter())
             .map(|(cond, says)| {
                 let cond = match may_miss {
-                    true if cond.contains("||") => format!("{k} == none || ({cond})"),
-                    true => format!("{k} == none || {cond}"),
+                    true if cond.contains("||") => format!("{x} == none || ({cond})"),
+                    true => format!("{x} == none || {cond}"),
                     false => cond,
                 };
-                let says = says.replace('\\', "\\\\").replace('"', "\\\"");
-                let says = says.replace('{', "\\{").replace('}', "\\}");
-                format!("require {cond} else \"`{k}` {says}\"")
+                format!(
+                    "require {cond} else \"`{}` {}\"",
+                    in_quotes(k),
+                    in_quotes(&says)
+                )
             })
             .collect()
     }

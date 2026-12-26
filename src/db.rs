@@ -390,7 +390,7 @@ enum Bound {
 
 /// The types an input of a query may have: a value the database binds.
 pub fn bindable(ty: &Type, f: &File) -> bool {
-    match ty {
+    match f.under(ty) {
         Type::Text | Type::Int | Type::Number | Type::Bool | Type::Url | Type::Duration => true,
         Type::Optional(t) => !matches!(**t, Type::Optional(_)) && bindable(t, f),
         Type::Named(n) => f
@@ -476,7 +476,7 @@ pub fn query(
                         .ok_or_else(|| {
                             format!("`{}`: `{{{n}}}` is not one of its inputs", tool.name)
                         })?;
-                    bind(n, ty, args.get(n), &tool.name)?
+                    bind(n, &f.bare(ty), args.get(n), &tool.name)?
                 };
                 let k = match names.iter().position(|m| m == n) {
                     Some(k) => k,
@@ -548,7 +548,7 @@ fn shape(rows: Vec<Map<String, Value>>, out: &Type, f: &File) -> Result<Value, S
 }
 
 fn record<'a>(ty: &Type, f: &'a File) -> Option<&'a crate::ast::TypeDecl> {
-    match ty {
+    match f.under(ty) {
         Type::Named(n) => f
             .types
             .iter()
@@ -558,15 +558,12 @@ fn record<'a>(ty: &Type, f: &'a File) -> Option<&'a crate::ast::TypeDecl> {
 }
 
 fn row(r: Map<String, Value>, ty: &Type, f: &File) -> Result<Value, String> {
-    let bare = match ty {
-        Type::Optional(t) => &**t,
-        t => t,
-    };
+    let bare = f.solid(ty);
     if let Some(decl) = record(bare, f) {
         let mut out = Map::new();
         for (k, v) in r {
             let v = match decl.fields.iter().find(|(n, _)| n == &k) {
-                Some((_, t)) => fit(v, t),
+                Some((_, t)) => fit(v, &f.bare(t)),
                 None => v,
             };
             out.insert(k, v);
@@ -591,7 +588,7 @@ fn row(r: Map<String, Value>, ty: &Type, f: &File) -> Result<Value, String> {
     }
     Ok(fit(
         r.into_iter().next().map(|(_, v)| v).unwrap_or(Value::Null),
-        ty,
+        &f.bare(ty),
     ))
 }
 

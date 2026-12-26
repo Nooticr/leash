@@ -243,6 +243,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
         ("leash", Type::Text, "the version of Leash that plays it"),
     ];
     file.types.push(TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: THIS.to_string(),

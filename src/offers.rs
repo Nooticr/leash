@@ -430,7 +430,7 @@ fn plain(t: &Type) -> &Type {
 /// What reading `.name` of a value of a type gives, when that can be told
 /// without the compiler.
 fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
-    let t = plain(t);
+    let t = f.solid(plain(t));
     if let Type::Named(n) = t {
         if let Some(d) = f.type_decl(n) {
             if let Some((_, ty)) = d.fields.iter().find(|(field, _)| field == name) {
@@ -580,6 +580,10 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 methods_of(f, &d.name, out);
             }
             Some(d) if !d.choices.is_empty() => text(out),
+            Some(d) if d.held.is.is_some() => {
+                members(f, f.under(t), out);
+                methods_of(f, &d.name, out);
+            }
             Some(d) => {
                 for (name, ty) in &d.fields {
                     out.add(name, FIELD, &type_name(ty));
@@ -610,7 +614,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("unique", "the list"),
                 ("sort", "the list"),
             ];
-            if matches!(**inner, Type::Int | Type::Number) {
+            if matches!(f.under(inner), Type::Int | Type::Number) {
                 fields.push(("sum", item.as_str()));
             }
             own(

@@ -323,7 +323,7 @@ pub fn fields(text: &str) -> Vec<(String, String)> {
 /// Whether a value of this type can be written in an address: one word or
 /// number, not a record nor a list.
 pub fn in_an_address(ty: &Type, file: &File) -> bool {
-    match ty.solid() {
+    match file.solid(ty) {
         Type::Text
         | Type::Int
         | Type::Number
@@ -351,7 +351,7 @@ pub fn from_text(text: &str, ty: &Type, file: &File) -> Result<Value, String> {
             .ok()
             .filter(Value::is_number)
     };
-    Ok(match ty.solid() {
+    Ok(match file.solid(ty) {
         Type::Text | Type::Url | Type::Money | Type::Duration => json!(text),
         Type::Int => text
             .trim()
@@ -386,7 +386,7 @@ fn field_of(
     file: &File,
 ) -> Result<Option<Value>, String> {
     let mut its = all.iter().filter(|(n, _)| n == name).map(|(_, t)| t);
-    let v = match ty.solid() {
+    let v = match file.solid(ty) {
         Type::List(inner) => its
             .map(|t| from_text(t, inner, file))
             .collect::<Result<Vec<_>, _>>()
@@ -494,7 +494,7 @@ fn said_of(
             }
             had.push(name);
             // A field left empty of an input that has a value of its own.
-            if text.is_empty() && p.default.is_some() && !matches!(p.ty.solid(), Type::Text) {
+            if text.is_empty() && p.default.is_some() && !matches!(file.solid(&p.ty), Type::Text) {
                 continue;
             }
             if let Some(v) = field_of(&all, name, &p.ty, file)? {
@@ -523,7 +523,7 @@ fn said_of(
         None => text().map(fields),
     };
     if let Some(p) = r.body.as_deref().and_then(input) {
-        let v = match p.ty.solid() {
+        let v = match file.solid(&p.ty) {
             Type::Text => json!(text()?),
             // A form as one value: each field of a record as its type, or
             // every one as a text, of a `Json`.
@@ -660,6 +660,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     let field = |n: &str, t: Type| (n.to_string(), t);
     let doc = |n: &str, d: &str| (n.to_string(), d.to_string());
     file.types.push(TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: REPLY.to_string(),
@@ -946,7 +947,7 @@ pub fn known_inputs(file: &File, wf: &Workflow, e: &Expose) -> Result<Map<String
         let Some(p) = wf.params.iter().find(|p| p.name == *name) else {
             continue;
         };
-        let list = matches!(p.ty.solid(), Type::List(_));
+        let list = matches!(file.solid(&p.ty), Type::List(_));
         let v = crate::signed::given(crate::signed::claim(&who.claims, claim), list);
         if v.is_null() {
             match (&p.ty, &p.default) {

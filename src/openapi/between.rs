@@ -274,6 +274,12 @@ fn forms_of<'v>(v: &'v Value, k: &str) -> Vec<&'v Value> {
     all.filter(|p| p["type"] != json!("null")).collect()
 }
 
+/// That of a field that is one thing in one form, and another in the next:
+/// any JSON to the program, and held to by the whole schema.
+fn any_kind() -> Value {
+    json!({"type": ["array", "boolean", "null", "number", "object", "string"]})
+}
+
 /// Whether a schema says nothing of a value.
 fn any_value(v: &Value) -> bool {
     *v == json!(true)
@@ -355,7 +361,7 @@ impl Writer<'_> {
         let mut from_forms: HashSet<String> = HashSet::new();
         let mut put = |k: &String, v: Value| -> Option<()> {
             let v = match fields.get(k) {
-                Some(there) if from_forms.contains(k) => self.either(there, &v)?,
+                Some(there) if from_forms.contains(k) => self.either(there, &v),
                 _ => v,
             };
             from_forms.insert(k.clone());
@@ -405,7 +411,7 @@ impl Writer<'_> {
                     // Else its type is one, and each form asks its own of it.
                     let mut one = self.bare(all[0], true);
                     for v in &all[1..] {
-                        one = self.either(&one, &self.bare(v, true))?;
+                        one = self.either(&one, &self.bare(v, true));
                     }
                     put(n, one)?;
                 }
@@ -504,7 +510,26 @@ impl Writer<'_> {
     }
 
     /// What a field is that has this schema in one form and that in another.
-    fn either(&self, a: &Value, b: &Value) -> Option<Value> {
+    fn either(&self, a: &Value, b: &Value) -> Value {
+        let null = |v: &Value| v["type"] == json!("null");
+        match (null(a), null(b)) {
+            (true, true) => a.clone(),
+            (false, false) => self.one_of_two(a, b).unwrap_or_else(any_kind),
+            (left, _) => {
+                let mut of = self.bare(if left { b } else { a }, true);
+                match of["type"].as_str().map(String::from) {
+                    Some(t) => of["type"] = json!([t, "null"]),
+                    None => return any_kind(),
+                }
+                of
+            }
+        }
+    }
+
+    fn one_of_two(&self, a: &Value, b: &Value) -> Option<Value> {
+        if *a == any_kind() || *b == any_kind() {
+            return None;
+        }
         if a == b || any_value(b) {
             return Some(a.clone());
         }
@@ -815,7 +840,7 @@ impl Writer<'_> {
         if !m.may_miss {
             return Some(Yes);
         }
-        if UNREAD.contains(&k) {
+        if UNREAD.contains(&k) || !is_a_field(k) {
             return None;
         }
         // Where it may be there and be null, whether it is there is not told.
@@ -916,7 +941,7 @@ impl Writer<'_> {
         if any_value(of) || (*of == m.schema && m.ty.trim_end_matches('?') != "Json") {
             return Some(Yes);
         }
-        if UNREAD.contains(&k) {
+        if UNREAD.contains(&k) || !is_a_field(k) {
             return None;
         }
         let (v, _) = follow(self.doc, of)?;

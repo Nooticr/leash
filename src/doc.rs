@@ -313,7 +313,10 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         let lines = &sources[i].lines;
         let it = &mut items[at];
         if t.variants.is_empty() {
-            it.parts_title = "Fields";
+            it.parts_title = match t.held.is {
+                Some(_) => "Held to",
+                None => "Fields",
+            };
             for (n, ty) in &t.fields {
                 named_in(ty, &mut it.uses);
                 let mut notes = vec![];
@@ -321,10 +324,18 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                     notes.push("untrusted".to_string());
                 }
                 it.parts.push(Part {
-                    head: format!("{n}: {}", crate::expr::type_name(ty)),
+                    head: format!(
+                        "{}: {}",
+                        crate::names::as_written(n),
+                        crate::expr::type_name(ty)
+                    ),
                     notes,
                     doc: t.docs.iter().find(|(d, _)| d == n).map(|(_, d)| d.clone()),
                 });
+            }
+            if let Some(is) = &t.held.is {
+                named_in(is, &mut it.uses);
+                it.facts.push(("is".into(), crate::expr::type_name(is)));
             }
             for g in &t.guards {
                 it.parts.push(Part {

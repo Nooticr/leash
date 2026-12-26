@@ -156,6 +156,7 @@ pub mod runs;
 pub mod runtime;
 pub mod sampling;
 pub mod schedule;
+pub mod schema;
 pub mod scoring;
 pub mod seals;
 pub mod seen;

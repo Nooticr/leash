@@ -1051,7 +1051,7 @@ fn choice_places(
     if depth > 3 {
         return;
     }
-    match t {
+    match file.under(t) {
         Type::Named(n) => {
             if let Some(d) = file.type_decl(n) {
                 if !d.choices.is_empty() {
@@ -8270,7 +8270,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // An agent the compiler could not name (it was handed over as a
         // value) holds the task to its house rules now.
         let whole: &'a Task = t;
-        let t: &'a Task = crate::house::held(t, &first.agent);
+        let t: &'a Task = crate::house::held(t, &first.agent, self.file);
         // What happens when it fails: what the task says, else what its
         // agent says, else what the workflows around it say, innermost first.
         let file: &'a File = self.file;
@@ -8704,7 +8704,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let made = || Box::new(crate::desks::floor(whole));
                     d.hands.floor.get_or_init(made)
                 }
-                Some(d) if !d.hands.led => crate::house::held(whole, agent),
+                Some(d) if !d.hands.led => crate::house::held(whole, agent, self.file),
                 _ => t,
             };
             self.know_own(t, &agent.name, &a, &p)?;
@@ -14509,7 +14509,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !t.fixes.is_empty() {
             return schema;
         }
-        let is_text = matches!(t.out_type, Type::Text);
+        let is_text = *self.file.under(&t.out_type) == Type::Text;
         if is_text && !t.allow_empty {
             schema["minLength"] = json!(1);
         }
@@ -14562,7 +14562,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .map(|d| {
                     d.fields
                         .iter()
-                        .filter(|(_, ty)| *ty == Type::Int)
+                        .filter(|(_, ty)| *self.file.under(ty) == Type::Int)
                         .map(|(f, _)| f.clone())
                         .collect()
                 })
@@ -14640,7 +14640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        let is_int = matches!(t.out_type, Type::Int);
+        let is_int = *self.file.under(&t.out_type) == Type::Int;
         if is_text || is_int {
             for en in &t.ensures {
                 if let Ensure::Expr(e, _, _) = en {
@@ -15308,7 +15308,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => None,
             }
         }
-        matches!(of(self.file, t, e), Some(Type::Text))
+        of(self.file, t, e).is_some_and(|t| *self.file.under(&t) == Type::Text)
     }
 
     /// Whether what a failed check says is that a text is too long.
@@ -15912,7 +15912,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether a type is a text (`Some(None)`), or a record of one text and
     /// the name of its field.
     fn a_text(&self, t: &Type) -> Option<Option<String>> {
-        match t {
+        match self.file.under(t) {
             Type::Text => Some(None),
             Type::Named(n) => match self.file.type_decl(n)?.fields.as_slice() {
                 [(name, Type::Text)] => Some(Some(name.clone())),
@@ -16889,7 +16889,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Type::Optional(t) => (&**t, true),
             t => (t, false),
         };
-        match plain {
+        match self.file.under(plain) {
             Type::Named(n) => {
                 if let Some(d) = self.file.type_decl(n).filter(|d| !d.choices.is_empty()) {
                     context["options"] = json!(d.choices);

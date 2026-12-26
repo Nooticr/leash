@@ -110,11 +110,13 @@ fn cut(name: &str, text: &str, whole: bool) -> Option<Vec<String>> {
 fn item_type(t: &Type, path: &[&str], f: &File) -> Option<Type> {
     let mut t = t.clone();
     for name in path {
-        let Type::Named(n) = &t else { return None };
+        let Type::Named(n) = f.under(&t) else {
+            return None;
+        };
         let field = f.type_decl(n)?.fields.iter().find(|(k, _)| k == name)?;
         t = field.1.clone();
     }
-    match t {
+    match f.under(&t).clone() {
         Type::List(inner) => Some(*inner),
         _ => None,
     }

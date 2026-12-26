@@ -7,9 +7,9 @@ use serde_json::Value;
 
 /// The type a result's forms are those of: itself, or what it is a list of,
 /// or may be.
-fn inner(t: &Type) -> &Type {
-    match t {
-        Type::List(i) | Type::Optional(i) => inner(i),
+fn inner<'a>(t: &'a Type, f: &'a File) -> &'a Type {
+    match f.under(t) {
+        Type::List(i) | Type::Optional(i) => inner(i, f),
         t => t,
     }
 }
@@ -17,7 +17,7 @@ fn inner(t: &Type) -> &Type {
 /// The forms a value of this type has: the shapes of an `enum`, or the few
 /// texts of a choice. `None` for a type that has no such forms.
 pub fn forms(t: &Type, f: &File) -> Option<Vec<String>> {
-    let Type::Named(name) = inner(t) else {
+    let Type::Named(name) = inner(t, f) else {
         return None;
     };
     let d = f.type_decl(name)?;

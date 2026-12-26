@@ -431,7 +431,7 @@ impl Element {
 
     fn value(&self, ty: &Type, f: &File) -> Result<Value, String> {
         let name = &self.name;
-        match ty {
+        match f.under(ty) {
             Type::Optional(_) if self.is_none() || self.is_empty() => Ok(Value::Null),
             Type::Optional(t) => self.value(t, f),
             Type::Json => Ok(self.json()),
@@ -511,7 +511,7 @@ impl Element {
     fn field(&self, field: &str, ty: &Type, f: &File) -> Result<Value, String> {
         let name = &self.name;
         let its = of_field(field, &self.inside, |e| &e.name);
-        if let Type::List(t) = ty.solid() {
+        if let Type::List(t) = f.solid(ty) {
             if its.is_empty() {
                 return Ok(match ty {
                     Type::Optional(_) => Value::Null,

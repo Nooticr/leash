@@ -270,9 +270,11 @@
 ; Keys, fields, parameters
 (field name: (field_name (_) @variable.other.member))
 (field_declaration name: (field_name (_) @variable.other.member))
+(field_declaration name: (string) @variable.other.member)
 (named_argument name: (field_name (_) @variable.parameter))
 (field_pattern name: (identifier) @variable.other.member)
 (field_expression field: (field_identifier) @variable.other.member)
+(field_expression field: (string) @variable.other.member)
 (parameter name: (identifier) @variable.parameter)
 (lambda parameters: (identifier) @variable.parameter)
 (lambda_parameters (identifier) @variable.parameter)

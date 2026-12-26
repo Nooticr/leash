@@ -562,3 +562,41 @@ type Note from r"""
     (type_identifier)
     (identifier)
     (raw_string)))
+
+================================================================================
+A type that is another held to more, and names in quotes
+================================================================================
+
+type Percent = Int { require it <= 100 else "at most 100" }
+type Person { "first-name": Text  require it."first-name" != "" else "a name" }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (union_type
+      (type_identifier))
+    (requirement_list
+      (requirement
+        (binary_expression
+          (identifier)
+          (integer))
+        (string
+          (string_content)))))
+  (type_declaration
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (string
+          (string_content))
+        (type_identifier))
+      (requirement
+        (binary_expression
+          (field_expression
+            (identifier)
+            (string
+              (string_content)))
+          (string))
+        (string
+          (string_content))))))

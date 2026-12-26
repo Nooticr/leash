@@ -238,10 +238,7 @@ impl Trace<'_> {
     }
 
     fn kind(&self, ty: &Type, path: &[String]) -> Kind {
-        let ty = match ty {
-            Type::Optional(t) => t,
-            t => t,
-        };
+        let ty = self.file.solid(ty);
         if let (Type::Named(n), Some((field, rest))) = (ty, path.split_first()) {
             let of = self.file.type_decl(n);
             if let Some((_, t)) = of.and_then(|d| d.fields.iter().find(|(f, _)| f == field)) {

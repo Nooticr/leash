@@ -274,9 +274,11 @@
 ; Keys, fields, parameters
 (field name: (field_name (_) @property))
 (field_declaration name: (field_name (_) @property))
+(field_declaration name: (string) @property)
 (named_argument name: (field_name (_) @variable.parameter))
 (field_pattern name: (identifier) @property)
 (field_expression field: (field_identifier) @property)
+(field_expression field: (string) @property)
 (parameter name: (identifier) @variable.parameter)
 (lambda parameters: (identifier) @variable.parameter)
 (lambda_parameters (identifier) @variable.parameter)

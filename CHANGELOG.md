@@ -171,10 +171,21 @@ itself](docs/src/ch11-01-signals.md#what-a-signal-says-of-itself)). The server d
 to](docs/src/ch03-02-types.md#what-every-value-holds-to)) An input that breaks it is refused before a run begins, a model's answer goes back to it with the reason, and a value the program
 makes fails there. `leash check` refuses one written out that can never hold. The rules go with the type to another program of the workspace.
 
+**A type that is another held to more: `type Percent = Int { require it <= 100 else "at most 100" }`.** ([What every value holds to](docs/src/ch03-02-types.md#what-every-value-holds-to))
+After `=` stands the type its values are, and `it` is the value. A `Percent` is an `Int` in everything the program does with it, and is held to its condition wherever
+a value is said to be one: an input, a field, a `let` with a type, what a task, a tool or an `fn` gives.
+
+- It may be of any type but a file, an agent or an approval: a `Text` with a form, a `List<Sku>` with something in it, a map, a tuple, a record.
+- A model that hands in a wrong one is given the reason and tries again, so its task needs no `ensure`.
+
+**A field may have any name, in quotes: `"first-name": Text`.** ([Names that are none here](docs/src/ch03-02-types.md#names-that-are-none-here))
+It is written so in the type, in a value (`Person { "first-name": "Ana" }`) and where it is read (`p."first-name"`). In a `require`, `it` is the whole of the value.
+
 **A type kept in a JSON Schema: `type Order from "schemas/order.json"`.** ([A type that others read too](docs/src/ch03-02-types.md#a-type-that-others-read-too)) The fields, what is said of each, and a `require` for each
 bound, length and pattern are read from the file, in JSON or YAML, with the files it refers to beside it. `leash doc` shows what was read, and `leash analyze` says what a type cannot hold a value to.
 A value is held to the `format` of a text (`date`, `email`, `uri`, `uuid` and others), to what the schema says of its fields together (`if`, `not`, `dependentRequired`, `minProperties`), and to `additionalProperties: false`.
 A record in several forms (`oneOf`, `anyOf`) is one type with the fields of all of them, held to which of them go together. A short schema may stand in the program itself: `type Payment from r"""…"""`.
+Besides, every value is checked against the schema itself, whole (`patternProperties`, `prefixItems`, `contains`, a look-ahead in a pattern, `$dynamicRef`; drafts 4 to 2020-12), and a schema of a list, a map, a number or a text gives a type that is one.
 
 **`require no other field` in a type.** ([SPEC §4](SPEC.md#4-workflow-and-task)) A value from outside with a field its type does not have is refused, with the name of the field and the one that was likely meant. Without it such a field is let through, as before.
 

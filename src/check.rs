@@ -492,7 +492,30 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for t in &f.types {
-        let bare = t.fields.is_empty() && t.choices.is_empty();
+        if t.held.is.is_some() && !t.asks() && t.from.is_none() {
+            let is = t
+                .held
+                .is
+                .as_ref()
+                .map(crate::expr::type_name)
+                .unwrap_or_default();
+            c.err(t.line, format!("`type {0} = {is}` says nothing that its values are held to: write what, `type {0} = {is} {{ require it ... else \"...\" }}`, or `{is}` where `{0}` is meant", t.name));
+        }
+        // What a caller may name a file of this machine by is told by its
+        // type, and no condition looks into a file.
+        fn of_the_engine(t: &Type) -> bool {
+            match t {
+                Type::List(i) | Type::Map(i) | Type::Optional(i) => of_the_engine(i),
+                Type::Tuple(parts) => parts.iter().any(of_the_engine),
+                Type::Agent | Type::Approval => true,
+                t => crate::sent::is_file(t),
+            }
+        }
+        if let Some(is) = t.held.is.as_ref().filter(|t| of_the_engine(t)) {
+            let is = crate::expr::type_name(is);
+            c.err(t.line, format!("`type {0} = {is}`: a file, an agent and an approval are held to nothing here. In a record they are, `type {0} {{ all: {is}  require ... }}`", t.name));
+        }
+        let bare = t.fields.is_empty() && t.choices.is_empty() && t.held.is.is_none();
         if let Some(from) = t.from.as_ref().filter(|_| bare) {
             c.err(t.line, format!("`type {} from {from:?}`: the file is read with the program's folder, and this program was given as a text alone", t.name));
         }
@@ -1365,7 +1388,7 @@ impl<'a> Checker<'a> {
                     // which is there in every call.
                     for name in path {
                         let Some(ty) = of else { break };
-                        let d = match ty {
+                        let d = match self.f.under(ty) {
                             Type::Named(n) => self.f.type_decl(n),
                             _ => None,
                         };
@@ -1530,7 +1553,7 @@ impl<'a> Checker<'a> {
         if t.bodiless() || t.only_asks() {
             return Some(format!("{how}: a `{}` has no body", t.method));
         }
-        let a_text = |ty: &Type| matches!(ty.solid(), Type::Text | Type::Url);
+        let a_text = |ty: &Type| matches!(self.f.solid(ty), Type::Text | Type::Url);
         if let Some(root) = &t.xml {
             let holds_a_file = |(n, ty): &&(String, Type)| {
                 crate::sent::holds_a_file(ty, self.f) && t.whole.as_ref().is_none_or(|b| b == n)
@@ -1786,7 +1809,7 @@ impl<'a> Checker<'a> {
     fn asked(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
         let (name, what) = (&t.name, &t.method);
         let f = self.f;
-        let words = |ty: &Type| matches!(ty, Type::Named(d) if f.type_decl(d).is_some_and(|d| !d.choices.is_empty()));
+        let words = |ty: &Type| matches!(f.under(ty), Type::Named(d) if f.type_decl(d).is_some_and(|d| !d.choices.is_empty()));
         let mut no = |why: String| self.err(t.line, format!("tool `{name}`: {why}"));
         if t.once || t.acts {
             let word = if t.once { "once" } else { "acts" };
@@ -4475,6 +4498,8 @@ impl<'a> Checker<'a> {
                     true
                 } else if !t.variants.is_empty() {
                     t.variants.iter().any(|v| all(&v.fields))
+                } else if let Some(is) = &t.held.is {
+                    ends(is, &done, self.f)
                 } else {
                     all(&t.fields)
                 };
@@ -4512,6 +4537,13 @@ impl<'a> Checker<'a> {
                 .filter(|(_, ty)| own(ty))
                 .map(|(f, _)| f.as_str())
                 .collect();
+            if t.held.is.is_some() {
+                self.errs.push(format!(
+                    "line {}: type `{}` is said by itself: what stands after the `=` is a type that is known without it",
+                    t.line, t.name
+                ));
+                continue;
+            }
             let way = if t.variants.is_empty() {
                 format!(
                     "let `{}` be none (`?`) or a list",
@@ -6682,7 +6714,7 @@ impl<'a> Checker<'a> {
         }
         let mut ty = Some(&t.out_type);
         for (i, name) in names.iter().enumerate() {
-            let field = match ty {
+            let field = match ty.map(|t| self.f.under(t)) {
                 Some(Type::Named(n)) => self
                     .f
                     .type_decl(n)
@@ -6690,7 +6722,11 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             let cut = matches!(*name, "sentences" | "lines" | "paragraphs");
-            if field.is_none() && !(cut && i + 1 == names.len() && ty == Some(&Type::Text)) {
+            if field.is_none()
+                && !(cut
+                    && i + 1 == names.len()
+                    && ty.map(|t| self.f.under(t)) == Some(&Type::Text))
+            {
                 // Of `.sentences.sort`, the second.
                 let name = names.get(i + 1).filter(|_| cut).unwrap_or(name);
                 self.err(f.line, format!("`.{name}` is worked out of the whole of `{of}`, and `as it comes` begins while it is being written: go through `.sentences`, `.lines` or `.paragraphs` of a text, or a list that is the answer or a field of it"));
@@ -10398,7 +10434,7 @@ impl<'a> Checker<'a> {
     fn has_rules(&self, t: &Type) -> bool {
         match t.solid() {
             Type::List(x) => self.has_rules(x),
-            Type::Named(n) => self.f.type_decl(n).is_some_and(|d| !d.guards.is_empty()),
+            Type::Named(n) => self.f.type_decl(n).is_some_and(|d| d.asks()),
             _ => false,
         }
     }
@@ -10410,7 +10446,7 @@ impl<'a> Checker<'a> {
         if depth > 6 {
             return false;
         }
-        match t {
+        match self.f.under(t) {
             Type::Bool => true,
             Type::Optional(x) | Type::List(x) => self.closed(x, depth + 1),
             // Its keys are texts anyone may have written.
@@ -10958,6 +10994,15 @@ impl<'a> Checker<'a> {
                             ": `{n}` is the task, and what it hands in is `{}`",
                             t.out_name
                         );
+                    }
+                    // A field whose name is written in quotes is read from
+                    // the whole of the value.
+                    if let Some(k) = hint
+                        .strip_prefix(" (did you mean `")
+                        .and_then(|h| h.strip_suffix("`?)"))
+                        .filter(|k| crate::names::as_written(k) != *k)
+                    {
+                        hint = format!(" (did you mean `it.{}`?)", crate::names::as_written(k));
                     }
                     // One of that very name, elsewhere in the workflow, is
                     // meant before one that is spelled nearly so.

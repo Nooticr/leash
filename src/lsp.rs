@@ -283,6 +283,10 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
                             .collect::<Vec<_>>()
                             .join(" | ")
                     )
+                } else if let Some(is) = &t.held.is {
+                    let held = t.guards.iter().map(|g| format!("require {}", g.src));
+                    let held = held.collect::<Vec<_>>().join("  ");
+                    format!("type {} = {} {{ {held} }}", t.name, type_name(is))
                 } else {
                     format!("type {} {{ {} }}", t.name, parts(&t.fields))
                 };

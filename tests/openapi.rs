@@ -170,7 +170,8 @@ fn a_document_is_an_api_of_the_program() {
             "  more: Json?,\n",
             "  /// Who ordered: \"Ana\"\n  name: Text,\n",
             "  id: Int,\n",
-            "// The service also has: x-rate",
+            // One whose name is no name of the language's, in quotes.
+            "  \"x-rate\": Number?,\n",
             "  next: Text?,\n",
             // What has no request the engine makes, and why.
             "// - POST /xml: its body is application/x-protobuf",

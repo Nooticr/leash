@@ -1182,6 +1182,8 @@ type <Name> { <field>: <type>, <field>: <type>? , ... }
 type <Name><<T>> { <field>: <type>, ... }
 type <Name> { <field>: <type> ...  require <condition> else "<why>" }
 type <Name> { <field>: <type> ...  require no other field }
+type <Name> { "<a name of any kind>": <type> ... }
+type <Name> = <type> { require <condition on `it`> else "<why>" }
 type <Name> from "<schema>.json"
 type <Name> from "<schema>.yaml#/<place>"
 type <Name> from r"""<the schema itself, JSON or YAML>"""
@@ -1200,10 +1202,18 @@ the reason, and a value the program makes fails there. A type with one needs no 
 
 `require no other field` refuses a value from outside with a field the type does not have, and names it; without it such a field is let through and cannot be read.
 
+`type Percent = Int { require it >= 0 && it <= 100 else "from 0 to 100" }` is a type whose values are of another type and held to more; `it` is the value. A
+`Percent` is an `Int` in everything that is done with it, and is held to its conditions wherever a value is said to be one: an input, a field, a `let` with a type,
+what a task, a tool or an `fn` gives. `type Percent = Int` alone is refused.
+
+A field whose name is none of the language's stands in quotes, where it is declared, written and read: `"first-name": Text`, `Person { "first-name": "Ana" }`,
+`p."first-name"`, and `it."first-name"` in a condition.
+
 `from` reads the type from a JSON Schema beside the program, one [kept at an address](ch13-04-documents.md) (`leash fetch` reads it), or one that stands in it, in JSON or YAML: its fields, their descriptions, and a `require` for each bound, length, pattern and `format`,
 and for what is said of the fields together (`if`, `not`, `dependentRequired`, `oneOf`, `anyOf`, `additionalProperties: false`).
 A `.proto` gives the type of a message, `"orders.proto#Order"`, and a schema of Avro that of a record or an enum, `"parcel.avsc"`.
-A record inside `Order` is a type named after both, `OrderLine`. `leash doc` shows them, and `leash analyze` says what the type cannot hold a value to.
+A record inside `Order` is a type named after both, `OrderLine`. Every value is also checked against the whole of the schema itself, and a schema of a list, a map,
+a number or a text gives a type that is that. `leash doc` shows them, and `leash analyze` says what no value is held to.
 
 **Example.**
 

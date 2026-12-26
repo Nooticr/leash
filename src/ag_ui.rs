@@ -21,7 +21,7 @@ pub fn wrong(file: &File, wf: &Workflow, e: &Expose) -> Option<String> {
     let known = crate::endpoint::caller_inputs(file, wf, e);
     let hears = known
         .iter()
-        .any(|p| is_talk(&p.ty, file) || p.ty.solid() == &Type::Text || p.name == "state");
+        .any(|p| is_talk(&p.ty, file) || file.solid(&p.ty) == &Type::Text || p.name == "state");
     (!hears).then(|| {
         format!(
             "`ag_ui: yes`: a page sends what was said to it, and `{}` has no input that takes it: a `Text` for what the person says, a list of `role` and `text` for what was said before, or `state`",
@@ -62,13 +62,14 @@ impl Hears {
         let known = crate::endpoint::caller_inputs(file, wf, e);
         let texts = || {
             known.iter().filter(|p| {
-                p.ty.solid() == &Type::Text
+                file.solid(&p.ty) == &Type::Text
                     && !["state", "context", "thread"].contains(&p.name.as_str())
             })
         };
         let must = texts().find(|p| p.default.is_none() && !matches!(p.ty, Type::Optional(_)));
         let talk = known.iter().find(|p| is_talk(&p.ty, file));
-        let thread = (known.iter()).find(|p| p.name == "thread" && p.ty.solid() == &Type::Text);
+        let thread =
+            (known.iter()).find(|p| p.name == "thread" && file.solid(&p.ty) == &Type::Text);
         Hears {
             message: must.or_else(|| texts().next()).map(|p| p.name.clone()),
             thread: thread.map(|p| p.name.clone()),
@@ -85,17 +86,17 @@ impl Hears {
 
 /// Whether a list of turns is one of records with a `role`.
 fn by_role(ty: &Type, file: &File) -> bool {
-    let Type::List(item) = ty.solid() else {
+    let Type::List(item) = file.solid(ty) else {
         return false;
     };
-    let Type::Named(n) = &**item else {
+    let Type::Named(n) = file.under(item) else {
         return false;
     };
     (file.type_decl(n)).is_some_and(|d| d.fields.iter().any(|(f, _)| f == "role"))
 }
 
 fn is_talk(ty: &Type, file: &File) -> bool {
-    crate::history::problem(ty.solid(), file).is_none()
+    crate::history::problem(file.solid(ty), file).is_none()
 }
 
 /// The text of a message: its words, or those among its parts.
@@ -181,11 +182,11 @@ pub fn inputs(file: &File, wf: &Workflow, e: &Expose, body: &Value) -> Result<Va
     for p in &known {
         let v = match p.name.as_str() {
             "state" if !(empty(&body["state"]) && may_wait(p)) => body["state"].clone(),
-            "context" if body["context"].is_array() => match p.ty.solid() {
+            "context" if body["context"].is_array() => match file.solid(&p.ty) {
                 Type::Text => json!(told(&body["context"])),
                 _ => body["context"].clone(),
             },
-            "thread" if p.ty.solid() == &Type::Text => body["threadId"].clone(),
+            "thread" if file.solid(&p.ty) == &Type::Text => body["threadId"].clone(),
             _ => continue,
         };
         given.entry(p.name.clone()).or_insert(v);
@@ -193,7 +194,7 @@ pub fn inputs(file: &File, wf: &Workflow, e: &Expose, body: &Value) -> Result<Va
     let said: Vec<Value> = body["messages"].as_array().cloned().unwrap_or_default();
     let last = said.iter().rposition(|m| m["role"] == "user");
     let free = |p: &&&Param, given: &Map<String, Value>| {
-        p.ty.solid() == &Type::Text && !given.contains_key(&p.name)
+        file.solid(&p.ty) == &Type::Text && !given.contains_key(&p.name)
     };
     let takes = known
         .iter()

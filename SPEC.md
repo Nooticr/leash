@@ -6253,6 +6253,49 @@ stands in and not for those of its fields, and a model is asked for a shape
 with no other fields. The `else` may be left out. What the program makes
 (`Item { … }`) has no other fields in any case.
 
+### A field with a name of any kind: `"first-name": Text`
+
+```
+type Person {
+  "@id": Int
+  "first-name": Text untrusted
+  require it."first-name" != "" else "a person has a first name"
+}
+```
+
+A name that is none of the language's stands in quotes: in the type, in a value
+(`Person { "@id": 7, "first-name": "Ana" }`), and after the point where it is
+read (`p."first-name"`, `p?."first-name"`). In every other way it is a field
+like any other. In a `require` the fields are read by their names, and one in
+quotes of `it`, the whole of the value. A name that begins with `json:`,
+`map:`, `time:` or `number:` is refused.
+
+### A type that is another held to more: `type Percent = Int { ... }`
+
+```
+type Percent = Int { require it >= 0 && it <= 100 else "a percentage is from 0 to 100" }
+type Slug = Text { require it.matches("^[a-z-]+$") else "a slug is small letters and dashes" }
+type Tags = List<Slug> { require it.len <= 3 else "at most three tags" }
+type Span = (Int, Int) { require it.0 < it.1 else "it begins before it ends" }
+```
+
+After `=` stands the type that every value of it is, and in braces what each is
+held to: one `require` or more, in which `it` is the value. It may be a type of
+the language, one the program declares, or another such type.
+
+- **To the compiler a `Percent` is an `Int`.** It is worked with as one, and an
+  `Int` may stand where a `Percent` is asked for: `off + 1` is an `Int`.
+- **It is held to when the program runs**, wherever a value is said to be a
+  `Percent`: an input of a workflow, a task, an `fn` or a tool, what one of
+  them gives, a field, an item of a list, a signal, what is remembered, a `let`
+  with a type (`let p: Percent = n + 1`). One that a caller sends is refused and
+  no run begins, one that a model hands in goes back to it with the reason, and
+  one that the program works out fails there. So a task that gives a `Percent`
+  needs no `ensure`.
+- One that may be none is written `Percent?`; what follows `=` is a type whose
+  values are there, not `Int?`.
+- `type Percent = Int` alone is refused: a type has no second name.
+
 ### A type kept in a schema: `type Order from "schemas/order.json"`
 
 ```
@@ -6287,22 +6330,35 @@ other, as if it had been written out:
   `oneOf` and `anyOf` are one record with the fields of all of them, where a
   field that some form does without is `T?`, and a `require` says which of them
   go together: one form and no other, or one at least. A field has one type,
-  whichever form names it.
+  whichever form names it; where two forms give it types that are not one (a
+  text in this, a number in that) it is a `Json`, held to what its form says.
 - **A record inside it** is a type of its own, named after both: the `line` of
   `$defs` in `Order` is `OrderLine`, the record in its field `address` is
   `OrderAddress`. One that the same file of the program reads under a name of
   its own (`type Customer from "schemas/customer.yaml"`) has that name
   wherever another schema refers to it (`"$ref": "customer.yaml"`).
   `leash doc` shows every one with its fields.
-- **What a type cannot hold a value to** (`patternProperties`, `contains`,
-  `prefixItems`, another `format`, a pattern with a look-ahead, a condition on
-  what is inside a field that is a record, a field whose name is no name here)
-  is no secret: `leash analyze` says of each that the type is looser than the
-  schema.
+- **The schema itself is asked too**, of every value and as a whole, once the
+  type and its `require`s hold: `patternProperties`, `contains`,
+  `prefixItems`, a pattern with a look-ahead, a condition on what is inside a
+  field, `$dynamicRef`, whatever drafts 4 to 2020-12 say. What does not hold is
+  told by where it is (``Order: `lines[2].sku` must …``, counted from 1). A field
+  that may be left out and is `none` is left out of what the schema is asked of;
+  one that must be there and may be `null` must be there, and a value the
+  program makes has it as `null`.
+- **A schema of another form than a record** gives a type that is a `List`, a
+  `Map`, a `Text`, an `Int`, a `Number` or a `Bool`, held to what the schema
+  says ([as one written here is](#a-type-that-is-another-held-to-more-type-percent--int---)). One that is a
+  record in one form and a list or a text in another is a `Json` held to it.
+  One that may be `null` is what it is besides: write `Order?` where it may be
+  none, as `leash analyze` says.
+- **A field whose name is no name here** has it in quotes, `order."line-items"`.
+- **What is not held to** is no secret: a `format` that JSON Schema does not
+  define, and a pattern that cannot be read. `leash analyze` says of each that
+  the type is looser than the schema. (Every other `format` is held to, in each
+  draft.)
 - **What cannot be a type is refused by `leash check`**, with what to write
-  instead: a schema of a list (`List<T>`), one that is a record in one form and
-  a list or a text in another (`Json`), a field that must be there and has a
-  name with `-` in it, a `$ref` to where there is nothing.
+  instead: a `$ref` to where there is nothing, a schema that is `false`, which nothing meets.
 
 **From a `.proto`**, `type Order from "protos/orders.proto#shop.v1.Order"` reads a message of a [gRPC service](#a-service-that-speaks-grpc-proto), by its whole name or as much of its end as tells
 it apart (`#Order`, `#Order.Line`).

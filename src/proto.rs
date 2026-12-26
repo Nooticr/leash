@@ -496,7 +496,7 @@ impl Fits<'_> {
     }
 
     fn one(&mut self, ty: &Type, kind: &Kind) -> Result<(), String> {
-        let ty = ty.solid();
+        let ty = self.f.solid(ty);
         let words = match ty {
             Type::Named(n) => self.f.type_decl(n).filter(|d| !d.choices.is_empty()),
             _ => None,

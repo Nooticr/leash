@@ -856,7 +856,7 @@ impl<'f> Taint<'f> {
         if depth > DEEP {
             return false;
         }
-        match t {
+        match self.f.under(t) {
             Type::Bool | Type::Approval | Type::Agent => true,
             Type::List(i) | Type::Optional(i) => self.closed(i, depth + 1),
             // Its keys are texts: what came in may be one.
@@ -885,7 +885,7 @@ impl<'f> Taint<'f> {
     /// `seen`: the types looked at already, each once however deep it is, and
     /// though it holds itself.
     fn marks_of(&self, t: &Type, seen: &mut Vec<String>) -> Option<(String, u8, Option<Spot>)> {
-        match t {
+        match self.f.under(t) {
             Type::List(i) | Type::Map(i) | Type::Optional(i) => self.marks_of(i, seen),
             Type::Tuple(parts) => {
                 let mut found: Option<(String, u8, Option<Spot>)> = None;
@@ -941,7 +941,7 @@ impl<'f> Taint<'f> {
         if t.is_hole() {
             return Some(Type::hole());
         }
-        match t.solid() {
+        match self.f.solid(t) {
             Type::Named(n) => {
                 let d = self.f.type_decl(n)?;
                 d.fields
@@ -1007,7 +1007,7 @@ impl<'f> Taint<'f> {
                 None => T::default(),
             };
         }
-        match t {
+        match self.f.under(t) {
             Type::List(i) | Type::Map(i) | Type::Optional(i) => self.spelled_in(i, within),
             Type::Tuple(parts) => {
                 let mut out = T::default();
@@ -1164,7 +1164,7 @@ impl<'f> Taint<'f> {
         if let Some(w) = &t.whole {
             return Some(w.to_string());
         }
-        match ty {
+        match self.f.under(ty) {
             Type::List(i) | Type::Map(i) | Type::Optional(i) => self.past(t, i),
             Type::Named(n) => {
                 let Some(d) = self.f.type_decl(n) else {
@@ -1654,7 +1654,7 @@ impl<'f> Taint<'f> {
         if ty.is_hole() {
             return Some(true);
         }
-        match ty.solid() {
+        match self.f.solid(ty) {
             Type::Named(n) => {
                 let d = self.f.type_decl(n);
                 let has = d.is_some_and(|d| d.fields.iter().any(|(f, _)| f == name));
@@ -1670,7 +1670,7 @@ impl<'f> Taint<'f> {
         let ty = v.ty.as_ref().and_then(|t| self.field_type(t, name));
         match &v.ty {
             Some(ty) => {
-                if let Type::Named(n) = ty.solid() {
+                if let Type::Named(n) = self.f.solid(ty) {
                     let src = self
                         .f
                         .type_decl(n)
@@ -2679,7 +2679,7 @@ impl<'f> Taint<'f> {
         if depth > DEEP {
             return;
         }
-        match ty.solid() {
+        match self.f.solid(ty) {
             Type::List(i) => {
                 let mut p = path;
                 p.push("*".into());

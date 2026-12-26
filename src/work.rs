@@ -304,6 +304,7 @@ pub fn declare(
                 t.line
             )),
             None => file.types.push(TypeDecl {
+                held: Default::default(),
                 guards: vec![],
                 from: None,
                 name: name.to_string(),

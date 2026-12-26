@@ -41,7 +41,7 @@ pub fn holds_a_file(t: &Type, f: &File) -> bool {
 /// of the type `Claim`, `q.photo` and its `Image`.
 pub fn files_of(name: &str, t: &Type, f: &File) -> Vec<(String, Type)> {
     fn go(at: &str, t: &Type, f: &File, seen: &mut Vec<String>, out: &mut Vec<(String, Type)>) {
-        match t {
+        match f.under(t) {
             t if is_file(t) => out.push((at.to_string(), t.clone())),
             Type::List(i) | Type::Map(i) | Type::Optional(i) => go(at, i, f, seen, out),
             Type::Named(n) if !seen.contains(n) => {
@@ -67,7 +67,7 @@ pub fn each_file(
     f: &File,
     each: &mut dyn FnMut(&Value, &Type) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    Ok(match (t, v) {
+    Ok(match (f.under(t), v) {
         (_, Value::Null) => Value::Null,
         (t, v) if is_file(t) => each(v, t)?,
         (Type::List(i), Value::Array(all)) => Value::Array(

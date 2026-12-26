@@ -73,6 +73,7 @@ pub fn item_types(file: &mut File) {
     // What the name of shared notes reads as: a record of its notes.
     for s in &file.shared_notes {
         made.push(TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             name: s.type_name(),
@@ -116,6 +117,7 @@ pub fn item_types(file: &mut File) {
 fn status_types() -> Vec<TypeDecl> {
     use crate::ast::Type;
     let blank = |name: &str| TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: name.into(),
@@ -282,6 +284,7 @@ fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
         }
     }
     TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: q.item_type(),
@@ -2434,7 +2437,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                             q.name, q.by
                         ),
                     )),
-                    Some((_, ty)) if !matches!(ty, Type::Text | Type::Int) => out.push((
+                    Some((_, ty)) if !matches!(f.under(ty), Type::Text | Type::Int) => out.push((
                         q.line,
                         format!(
                             "queue `{}`: `{base}.{}` names an item, so it is a Text or an Int",

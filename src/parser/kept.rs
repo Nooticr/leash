@@ -685,6 +685,7 @@ impl<'s> Parser<'s> {
         self.expect_sym("}")?;
         // The profile is a record: its type is declared under its name.
         f.types.push(TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             name: name.clone(),

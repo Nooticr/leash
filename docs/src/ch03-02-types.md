@@ -483,6 +483,92 @@ that a model hands in goes back to it with the reason, as with an
 that can never hold (`Booking { guests: 0, nights: 3 }`) is refused by `leash
 check`.
 
+A value that is no record is held to something in the same way. After `=` stands
+the type it is, and in the conditions `it` is the value:
+
+*Listing 3-58: a percentage, and a list with something in it (sale/main.leash)*
+
+```leash
+use roles { owner }
+
+type Percent = Int {
+  require it >= 0 && it <= 100 else "a percentage is from 0 to 100"
+}
+
+type Skus = List<Text> {
+  require it.len >= 1 else "a sale is of one thing at least"
+}
+
+fn after(price: Int, off: Percent) -> Int {
+  price - price * off / 100
+}
+
+workflow sale(skus: Skus, off: Percent) -> Text {
+  let more: Percent = off + 10
+  return "{skus.len} at {after(200, off)}, then {after(200, more)}"
+}
+
+test "a tenth off" {
+  run sale(skus: ["mug"], off: 10) as owner
+  expect result == "1 at 180, then 160"
+}
+
+test "of nothing" {
+  run sale(skus: [], off: 10) as owner
+  expect refused "a sale is of one thing at least"
+}
+
+test "more than the whole price" {
+  run sale(skus: ["mug"], off: 95) as owner
+  expect failed "a percentage is from 0 to 100"
+}
+```
+
+```text
+ok    a tenth off  (4 events)
+ok    of nothing  (0 events)
+ok    more than the whole price  (3 events)
+3 test(s), 0 failed
+```
+
+A `Percent` is an `Int` in everything the program does with it: `off + 10` is a
+whole number like any other. It is held to its condition again where the program
+says that a value is a `Percent`: an input, a field, a `let` with a type, what a
+task, a tool or an `fn` gives.
+
+### Names that are none here
+
+JSON from elsewhere has fields such as `first-name` or `@id`. Such a name stands
+in quotes, where the field is declared, written and read:
+
+*Listing 3-59: fields with names of any kind (names/main.leash)*
+
+```leash
+use roles { owner }
+
+type Person {
+  "@id": Int
+  "first-name": Text
+  require it."first-name" != "" else "a person has a first name"
+}
+
+workflow greet(p: Person) -> Text {
+  return "{p."@id"}: {p."first-name"}"
+}
+
+test "by name" {
+  run greet(p: Person { "@id": 7, "first-name": "Ana" }) as owner
+  expect result == "7: Ana"
+}
+```
+
+```text
+ok    by name  (4 events)
+1 test(s), 0 failed
+```
+
+In a condition, `it` is the whole record, and a field in quotes is read from it.
+
 ### A type that others read too
 
 The form of an order is often written down already, for the shop's site and the
@@ -620,6 +706,7 @@ ok    no address  (0 events)
 
 The two forms are one type here, with the fields of both. A field that one form
 does without is `none` there, and the type is held to which fields go together.
+A field that is a text in one form and a number in another is a `Json`.
 The last line closes the type, so a field with a slip in its name is refused
 rather than passed over:
 
@@ -633,8 +720,11 @@ leash run payment 'p={"amount":3,"by":"card","crad":"4242"}'
 
 A type of your own closes the same way, with the line `require no other field`.
 
-A few things a schema can say are not held to, such as `patternProperties` and
-the rarer `format`s. `leash analyze` names them.
+What a type of Leash has no words for, such as `patternProperties` or
+`prefixItems`, is held to as well: every value is also checked against the
+schema itself, whole. A schema need not be of a record. One of a list, a map, a
+number or a text gives a type that is that and more, as `Skus` is in Listing
+3-58, and one that may be a text or a record gives a `Json` that is held to it.
 
 ## Choice types
 

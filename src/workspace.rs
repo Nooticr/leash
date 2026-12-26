@@ -2462,6 +2462,9 @@ impl Workspace {
                 {
                     collect_names(ty, &mut refs);
                 }
+                if let Some(is) = &t.held.is {
+                    collect_names(is, &mut refs);
+                }
                 made_of(f, &mut refs);
                 for n in refs {
                     if n != t.name

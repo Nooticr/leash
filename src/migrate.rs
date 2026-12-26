@@ -35,6 +35,9 @@ fn spelled(t: &Type, file: &File) -> String {
         for (_, ty) in d.fields.iter().chain(shapes) {
             named_by(ty, &mut names);
         }
+        if let Some(is) = &d.held.is {
+            named_by(is, &mut names);
+        }
         let mut whole = Inside {
             around: names.clone(),
             left: PARTS,
@@ -92,6 +95,10 @@ fn spelled_named(t: &Type, file: &File, inside: &mut Inside) -> String {
         Type::Optional(inner) => format!("{}?", spelled_in(inner, file, inside)),
         Type::Named(n) => match file.type_decl(n) {
             Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),
+            Some(d) if d.held.is.is_some() => {
+                let is = d.held.is.as_ref().unwrap_or(&Type::Json);
+                format!("{n}={}", spelled_in(is, file, inside))
+            }
             Some(d) if !d.variants.is_empty() => {
                 let shapes: Vec<String> = d
                     .variants

@@ -54,6 +54,38 @@ pub const NOT_A_VALUE: [&str; 17] = [
 /// caller sends is named by its own words, `task` more often than any.
 pub const A_VALUE_TOO: [&str; 3] = ["task", "agent", "workflow"];
 
+/// A field's name as a program writes it: in quotes where it is no name of
+/// the language's.
+pub fn as_written(name: &str) -> String {
+    let mut c = name.chars();
+    let plain = c.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && c.all(|c| c.is_alphanumeric() || c == '_');
+    match plain {
+        true => name.to_string(),
+        false => crate::recorded::quoted(name),
+    }
+}
+
+/// Fields one after another, as a program writes them.
+pub fn all_as_written<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    names.map(as_written).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether a field may have this name, written in quotes where it is no name
+/// of the language's: one the engine reads as a method of its own may not.
+pub fn may_be_quoted(name: &str) -> bool {
+    let engines = [
+        crate::json::MARK,
+        crate::maps::MARK,
+        crate::span::MARK,
+        "number:",
+    ];
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.contains(char::is_control)
+        && !engines.iter().any(|m| name.starts_with(m))
+}
+
 /// A stretch of one line of a file: where a name is written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
@@ -1216,10 +1248,7 @@ impl Names {
         let Some(f) = &self.report.file else { return };
         let toks = &self.traces[file][0].toks;
         let at = &self.at[file];
-        let ty = match ty {
-            Type::Optional(inner) => inner,
-            other => other,
-        };
+        let ty = f.solid(ty);
         let inside = |j: usize| j < toks.len() && at[j].open != at[i].open;
         if is(toks, i, "{") {
             let name = type_name(ty);
@@ -1513,10 +1542,7 @@ impl Names {
             return None;
         }
         for idx in chain.iter().rev().skip(1) {
-            let inner = match &t {
-                Type::Optional(inner) => (**inner).clone(),
-                other => other.clone(),
-            };
+            let inner = f.solid(&t).clone();
             let d = f.type_decl(&type_name(&inner))?;
             t = d
                 .fields

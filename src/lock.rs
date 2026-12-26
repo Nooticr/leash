@@ -830,7 +830,7 @@ pub fn open_waits(events: &[Value]) -> Vec<Value> {
 
 /// The types a key may be made of: what is written the same each time.
 fn keyed(f: &File, t: &Type) -> bool {
-    match t {
+    match f.under(t) {
         Type::Text | Type::Int | Type::Agent => true,
         Type::Named(n) => f.type_decl(n).is_some_and(|d| !d.choices.is_empty()),
         _ => false,

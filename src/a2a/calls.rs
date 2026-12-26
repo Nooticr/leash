@@ -185,7 +185,7 @@ fn called<'t>(t: &'t ApiTool, name: &'t str) -> &'t str {
 }
 
 fn is_text(f: &File, ty: &Type) -> bool {
-    match ty.solid() {
+    match f.solid(ty) {
         Type::Text | Type::Url => true,
         Type::Named(n) => f.type_decl(n).is_some_and(|d| !d.choices.is_empty()),
         _ => false,
@@ -195,9 +195,9 @@ fn is_text(f: &File, ty: &Type) -> bool {
 fn fits(f: &File, kind: Kind, ty: &Type) -> bool {
     match kind {
         Kind::Any => true,
-        Kind::Int => ty.solid() == &Type::Int,
+        Kind::Int => f.solid(ty) == &Type::Int,
         Kind::Text => is_text(f, ty),
-        Kind::Texts => matches!(ty.solid(), Type::List(of) if is_text(f, of)),
+        Kind::Texts => matches!(f.solid(ty), Type::List(of) if is_text(f, of)),
     }
 }
 
@@ -896,6 +896,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     ];
     let own = |file: &File, name: &str| file.types.iter().any(|t| t.name == name);
     let made = |name: &str| TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: name.to_string(),
@@ -914,11 +915,13 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     }
     if !own(file, STATE) {
         file.types.push(TypeDecl {
+            held: Default::default(),
             choices: states(),
             ..made(STATE)
         });
     }
     file.types.push(TypeDecl {
+        held: Default::default(),
         docs: (fields.iter())
             .map(|(n, _, d)| (n.to_string(), d.to_string()))
             .collect(),

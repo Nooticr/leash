@@ -160,17 +160,18 @@ module.exports = grammar({
       )),
     )),
 
-    type_declaration: $ => prec.dynamic(10, seq(
+    type_declaration: $ => prec.dynamic(10, prec.right(seq(
       optional($.visibility),
       'type',
       field('name', $._type_name),
       optional(field('type_parameters', $.type_parameters)),
       choice(
         field('body', $.field_declaration_list),
-        seq('=', field('value', $.union_type)),
+        // `type Percent = Int { require it <= 100 else "..." }`
+        seq('=', field('value', $.union_type), optional(field('body', $.requirement_list))),
         seq(alias('from', $.identifier), field('from', choice($.string, $.raw_string))),
       ),
-    )),
+    ))),
 
     union_type: $ => prec.left(seq($._type, repeat(seq('|', $._type)))),
 
@@ -179,6 +180,8 @@ module.exports = grammar({
       repeat(choice(',', $.field_declaration, $.requirement, $.closing)),
       '}',
     ),
+
+    requirement_list: $ => seq('{', repeat(choice(',', $.requirement)), '}'),
 
     // `require no other field`
     closing: $ => prec.right(seq(
@@ -199,7 +202,8 @@ module.exports = grammar({
 
     // `body: Text untrusted pii(email)`
     field_declaration: $ => seq(
-      field('name', choice($.field_name, alias('require', $.field_name))),
+      // `"first-name": Text`
+      field('name', choice($.field_name, alias('require', $.field_name), $.string)),
       ':',
       field('type', $._type),
       repeat(field('mark', $._mark)),
@@ -433,6 +437,8 @@ module.exports = grammar({
         alias($.integer, $.field_identifier),
         alias($.decimal, $.field_identifier),
         alias('*', $.field_identifier),
+        // `person."first-name"`
+        $.string,
       )),
     )),
 

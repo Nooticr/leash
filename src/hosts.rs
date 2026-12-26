@@ -206,7 +206,7 @@ pub fn decide<'a>(f: &File, e: &'a Endpoint, t: &'a ApiTool) -> Vec<&'a str> {
     }
     let few = |name: &str| {
         let ty = t.inputs.iter().find(|(n, _)| n == name).map(|(_, ty)| ty);
-        match ty.map(Type::solid) {
+        match ty.map(|t| f.solid(t)) {
             Some(Type::Named(n)) => f.type_decl(n).is_some_and(|d| !d.choices.is_empty()),
             _ => false,
         }
@@ -261,7 +261,7 @@ pub fn problems(f: &File, e: &Endpoint) -> Vec<(usize, String)> {
     for t in &e.apis {
         for n in &names {
             let ty = t.inputs.iter().find(|(x, _)| x == n).map(|(_, ty)| ty);
-            let few = |ty: &Type| match ty {
+            let few = |ty: &Type| match f.under(ty) {
                 Type::Named(d) => f.type_decl(d).is_some_and(|d| !d.choices.is_empty()),
                 Type::Text => true,
                 Type::Int => !of_host.contains(n),

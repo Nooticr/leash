@@ -912,11 +912,14 @@ fn fits<'a>(v: &'a Val, t: &'a Type, f: &'a File) -> bool {
             }
             (Type::Named(name), _) => match (f.type_decl(name), v) {
                 (None, _) => true,
+                (Some(d), _) if d.held.is.is_some() => v
+                    .out()
+                    .is_ok_and(|v| crate::expr::conform(&v, t, f).is_ok()),
                 (Some(d), Val::Text(s)) if d.variants.is_empty() => {
                     d.choices.iter().any(|c| *c == **s)
                 }
                 // What it must hold to is asked where `conform` is.
-                (Some(d), _) if !d.guards.is_empty() => v
+                (Some(d), _) if d.asks() => v
                     .out()
                     .is_ok_and(|v| crate::expr::conform(&v, t, f).is_ok()),
                 (Some(_), Val::Object(o)) if o.held.has(t) => true,

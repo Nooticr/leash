@@ -197,7 +197,7 @@ pub fn command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, S
 /// Whether a value of this type holds the path of a file: the file is the
 /// run's, and may be gone when another run is given its path.
 pub(crate) fn holds_file(f: &File, t: &Type, seen: &mut Vec<String>) -> bool {
-    match t {
+    match f.under(t) {
         Type::Image | Type::Audio | Type::Video | Type::Document | Type::Model3D | Type::File => {
             true
         }

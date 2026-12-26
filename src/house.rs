@@ -297,12 +297,14 @@ fn disclosure(out: &str, text: &str) -> Expr {
 /// Writes the house rules of an agent into a task whose result is a text:
 /// its fixes (then the disclosure, last: nothing changes the words after
 /// it), its checks, and the check on the persona's language. Once.
-pub fn write_into(t: &mut Task, h: &HouseRules) {
+/// (`text`: whether its result is one, by a type that is a text held to more
+/// too.)
+pub fn write_into(t: &mut Task, h: &HouseRules, text: bool) {
     if t.house {
         return;
     }
     t.house = true;
-    if t.out_type != Type::Text {
+    if !text {
         return;
     }
     let out = t.out_name.clone();
@@ -349,7 +351,7 @@ pub fn binds(h: &HouseRules) -> bool {
 /// The task of a run, with the house rules of the agent that does it, when
 /// the compiler could not know the agent (it was handed over as a value).
 /// Made once for each task and agent, and kept for the life of the process.
-pub fn held<'a>(t: &'a Task, agent: &AgentDecl) -> &'a Task {
+pub fn held<'a>(t: &'a Task, agent: &AgentDecl, file: &File) -> &'a Task {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     if t.house || !binds(&agent.house) {
@@ -365,7 +367,8 @@ pub fn held<'a>(t: &'a Task, agent: &AgentDecl) -> &'a Task {
         return k;
     }
     let mut own = t.clone();
-    write_into(&mut own, &agent.house);
+    let text = *file.under(&t.out_type) == Type::Text;
+    write_into(&mut own, &agent.house, text);
     let leaked: &'static Task = Box::leak(Box::new(own));
     made.insert(key, leaked);
     leaked
@@ -595,9 +598,19 @@ struct Writing<'a> {
     seen: HashMap<String, (usize, usize)>,
     /// A task whose agent is not known gives a text.
     open_text: bool,
+    /// The types that are a text held to more.
+    texts: std::collections::HashSet<String>,
 }
 
 impl Writing<'_> {
+    fn gives_text(&self, t: &Task) -> bool {
+        match &t.out_type {
+            Type::Text => true,
+            Type::Named(n) => self.texts.contains(n),
+            _ => false,
+        }
+    }
+
     fn doer(&self, r: &AgentRef) -> Doer {
         (!r.handed && r.path.is_empty() && self.houses.contains_key(&r.name))
             .then(|| r.name.clone())
@@ -611,6 +624,7 @@ impl Writing<'_> {
                         t.by.as_ref()
                             .map(|r| self.doer(r))
                             .unwrap_or_else(|| first.clone());
+                    let text = self.gives_text(t);
                     // Whoever has it in the end hands it in, and holds it to
                     // its own rules (`held`, as it runs).
                     let to = t.hands.iter().filter(|h| !h.led).flat_map(|h| &h.to);
@@ -620,7 +634,7 @@ impl Writing<'_> {
                         for name in others {
                             let e = self.seen.entry(name).or_default();
                             e.0 += 1;
-                            e.1 += usize::from(t.out_type == Type::Text);
+                            e.1 += usize::from(text);
                         }
                         continue;
                     }
@@ -628,12 +642,12 @@ impl Writing<'_> {
                         Some(name) => {
                             let e = self.seen.entry(name.clone()).or_default();
                             e.0 += 1;
-                            if t.out_type == Type::Text {
+                            if text {
                                 e.1 += 1;
                             }
-                            write_into(t, &self.houses[&name]);
+                            write_into(t, &self.houses[&name], text);
                         }
-                        None => self.open_text |= t.out_type == Type::Text,
+                        None => self.open_text |= text,
                     }
                 }
                 Step::Workflow(w) => {
@@ -677,6 +691,11 @@ pub fn apply(file: &mut File) -> Vec<String> {
         houses: &houses,
         seen: HashMap::new(),
         open_text: false,
+        texts: (file.types.iter())
+            .filter(|t| t.held.is.is_some())
+            .filter(|t| *file.under(&Type::Named(t.name.clone())) == Type::Text)
+            .map(|t| t.name.clone())
+            .collect(),
     };
     for wf in &mut file.workflows {
         let first = wf.body.agents.first().and_then(|r| w.doer(r));

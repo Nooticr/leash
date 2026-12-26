@@ -413,7 +413,7 @@ impl Desk<'_> {
             .output
             .as_ref()
             .filter(|_| self.wants_the_value())?;
-        match ty.solid() {
+        match self.host.file.solid(ty) {
             Type::Text => Some(json!(["text/plain"])),
             t if crate::sent::holds_a_file(t, &self.host.file) => None,
             _ => Some(json!(["application/json", "text/plain"])),

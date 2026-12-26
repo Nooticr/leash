@@ -214,7 +214,7 @@ impl Head {
 /// not JSON read and written anew; one text sent as JSON is that text.
 fn value_of(text: String, kind: &str, tool: &ApiTool, f: &File) -> Result<Value, String> {
     let output = tool.output.as_ref();
-    if output.map(Type::solid) != Some(&Type::Text) {
+    if output.map(|t| f.solid(t)) != Some(&Type::Text) {
         return Ok(match (serde_json::from_str(&text), output) {
             (Ok(v), _) => v,
             // XML, for a tool that says what of it is wanted.
@@ -230,7 +230,9 @@ fn value_of(text: String, kind: &str, tool: &ApiTool, f: &File) -> Result<Value,
     Ok(match serde_json::from_str(&text) {
         Ok(Value::String(only)) if kind.contains("json") => Value::String(only),
         // "There is none", of a tool that may give nothing.
-        Ok(Value::Null) if matches!(output, Some(Type::Optional(_))) => Value::Null,
+        Ok(Value::Null) if output.is_some_and(|t| matches!(f.under(t), Type::Optional(_))) => {
+            Value::Null
+        }
         _ => Value::String(text),
     })
 }
@@ -785,7 +787,11 @@ impl LiveHost {
         };
         // A text goes as a text, and any other value as the JSON it is.
         let of = |name: &String| tool.inputs.iter().find(|(n, _)| n == name);
-        let ty = tool.whole.as_ref().and_then(of).map(|(_, ty)| ty);
+        let ty = tool
+            .whole
+            .as_ref()
+            .and_then(of)
+            .map(|(_, ty)| self.file.under(ty));
         let as_text = matches!(ty, Some(crate::ast::Type::Text | crate::ast::Type::Url));
         // A file is sent itself: its path is one of this machine's.
         let alone = match (&whole, ty) {
@@ -932,7 +938,7 @@ impl LiveHost {
                 .any(|h| h.name.eq_ignore_ascii_case("accept"))
             {
                 // A page is read as the text it is.
-                let any = match tool.output.as_ref().map(Type::solid) {
+                let any = match tool.output.as_ref().map(|t| self.file.solid(t)) {
                     Some(t) if crate::sent::is_file(t) => true,
                     Some(Type::Text) => given.is_some(),
                     _ => false,
@@ -1060,7 +1066,7 @@ impl LiveHost {
                         }
                         // Words, whatever their sender calls them; a picture
                         // is none, and its path here would say nothing.
-                        if tool.output.as_ref().map(Type::solid) == Some(&Type::Text) {
+                        if tool.output.as_ref().map(|t| self.file.solid(t)) == Some(&Type::Text) {
                             let words = String::from_utf8(bytes).ok().filter(|t| !t.contains('\0'));
                             return words.map(Value::String).ok_or_else(|| {
                                 format!("{shown}: answered {ctype}, and `{}` answers a Text: say `-> Image`, `-> Document` or `-> File` to keep what it answers", tool.name)
@@ -3669,13 +3675,13 @@ impl LiveHost {
         }
         let words =
             |all: &[Value]| -> Vec<Value> { all.iter().map(|m| m["text"].clone()).collect() };
-        Ok(match tool.output.as_ref().map(Type::solid) {
+        Ok(match tool.output.as_ref().map(|t| self.file.solid(t)) {
             None | Some(Type::Text) => {
                 let words = words(&all);
                 let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
                 json!(words.join("\n\n"))
             }
-            Some(Type::List(of)) if *of.solid() == Type::Text => json!(words(&all)),
+            Some(Type::List(of)) if *self.file.solid(of) == Type::Text => json!(words(&all)),
             Some(Type::List(_)) => Value::Array(all),
             _ => json!({"description": r["description"], "messages": all}),
         })

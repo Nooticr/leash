@@ -5174,7 +5174,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // Each input is read as what the workflow says it is: `name=42` is the
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {
-        let ty = wf.params.iter().find(|p| p.name == k).map(|p| p.ty.solid());
+        let ty = (wf.params.iter())
+            .find(|p| p.name == k)
+            .map(|p| program.file.solid(&p.ty));
         let text = matches!(
             ty,
             Some(

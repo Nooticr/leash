@@ -327,7 +327,7 @@ pub fn blank(ty: &Type, f: &File, depth: usize) -> Option<Value> {
     if depth > 4 {
         return None;
     }
-    match ty {
+    match f.under(ty) {
         Type::Text => Some(json!("")),
         Type::Int | Type::Number => Some(json!(0)),
         Type::Bool => Some(json!(false)),
@@ -355,7 +355,7 @@ pub fn start(m: &MemoryDecl, f: &File, key: &str) -> Option<Value> {
     let mut v = blank(&m.ty, f, 0)?;
     let by_int = matches!(
         &m.ty,
-        Type::Named(n) if f.type_decl(n).is_some_and(|d| d.fields.iter().any(|(x, t)| *x == m.by && *t == Type::Int))
+        Type::Named(n) if f.type_decl(n).is_some_and(|d| d.fields.iter().any(|(x, t)| *x == m.by && *f.under(t) == Type::Int))
     );
     v[m.by.as_str()] = if by_int {
         key.parse::<i64>().map(Value::from).unwrap_or(json!(0))
@@ -390,6 +390,7 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
     if s.lessons {
         let fields = ["refused", "reason", "source", "better"];
         return crate::ast::TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             name: s.turn_type(),
@@ -418,6 +419,7 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
         };
     }
     let mut turn = crate::ast::TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: s.turn_type(),
@@ -628,6 +630,14 @@ fn blank_why(ty: &Type, f: &File, depth: usize) -> Option<String> {
         | Type::Map(_)
         | Type::Optional(_) => None,
         Type::Named(n) => match f.type_decl(n) {
+            // A blank that its own type would refuse is no blank.
+            Some(d) if d.held.is.is_some() => match blank(ty, f, 0) {
+                Some(v) if crate::expr::conform(&v, ty, f).is_ok() => None,
+                Some(_) => Some(format!(
+                    "`{n}` is held to more than a blank is: make it `{n}?`"
+                )),
+                None => blank_why(f.under(ty), f, depth + 1),
+            },
             Some(d) if !d.choices.is_empty() => Some(format!(
                 "`{n}` is one of a few texts, which has no value before one is written: make it `{n}?`"
             )),
@@ -733,7 +743,7 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                         m.line,
                         format!("memory `{}` names its subjects by `{}`, and `{base}` has no such field", m.name, m.by),
                     )),
-                    Some((_, ty)) if !matches!(ty, Type::Text | Type::Int) => out.push((
+                    Some((_, ty)) if !matches!(f.under(ty), Type::Text | Type::Int) => out.push((
                         m.line,
                         format!("memory `{}`: `{base}.{}` names a subject, so it is a Text or an Int", m.name, m.by),
                     )),

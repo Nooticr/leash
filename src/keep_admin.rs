@@ -991,13 +991,16 @@ pub fn free_lock(
             )
         });
     }
-    let key = key.iter().zip(&l.params).map(|(k, (p, ty))| match ty {
-        crate::ast::Type::Int => k
-            .parse::<i64>()
-            .map(Value::from)
-            .map_err(|_| format!("`{p}` of `{name}` is a number, not {k}")),
-        _ => Ok(Value::from(k.as_str())),
-    });
+    let key = key
+        .iter()
+        .zip(&l.params)
+        .map(|(k, (p, ty))| match file.under(ty) {
+            crate::ast::Type::Int => k
+                .parse::<i64>()
+                .map(Value::from)
+                .map_err(|_| format!("`{p}` of `{name}` is a number, not {k}")),
+            _ => Ok(Value::from(k.as_str())),
+        });
     let slot = crate::lock::slot(&l.named(), &key.collect::<Result<Vec<_>, _>>()?);
     let free = crate::lock::Lop::Free { slot };
     match (&l.of, meet) {

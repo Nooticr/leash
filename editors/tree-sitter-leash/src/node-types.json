@@ -890,6 +890,10 @@
           {
             "type": "field_name",
             "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       },
@@ -938,6 +942,10 @@
         "types": [
           {
             "type": "field_identifier",
+            "named": true
+          },
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -1848,6 +1856,21 @@
     }
   },
   {
+    "type": "requirement_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "requirement",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "scoped_identifier",
     "named": true,
     "fields": {},
@@ -2248,6 +2271,10 @@
         "types": [
           {
             "type": "field_declaration_list",
+            "named": true
+          },
+          {
+            "type": "requirement_list",
             "named": true
           }
         ]

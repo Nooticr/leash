@@ -626,7 +626,7 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<Str
     // What the agent holds every text it writes to, said rule by rule with
     // the set or the agent each comes from.
     if let Some(a) = by.and_then(|n| file.agent(n)) {
-        if t.out_type == crate::ast::Type::Text && crate::house::binds(&a.house) {
+        if *file.under(&t.out_type) == crate::ast::Type::Text && crate::house::binds(&a.house) {
             lines.push(format!("held to the house rules of agent `{}`:", a.name));
             for l in crate::house::describe(&a.house) {
                 lines.push(format!("    {l}"));

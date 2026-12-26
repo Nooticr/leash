@@ -553,6 +553,7 @@ pub fn hop_declared() -> TypeDecl {
     ];
     let own = |n: &&str| n.to_string();
     TypeDecl {
+        held: Default::default(),
         name: HOP.into(),
         docs: fields.iter().map(|(n, _, d)| (own(n), own(d))).collect(),
         fields: fields.into_iter().map(|(n, t, _)| (own(&n), t)).collect(),
@@ -620,6 +621,7 @@ pub fn declared(trail: bool) -> TypeDecl {
     }
     let own = |n: &&str| n.to_string();
     TypeDecl {
+        held: Default::default(),
         guards: vec![],
         from: None,
         name: crate::ast::RECEIVED.into(),

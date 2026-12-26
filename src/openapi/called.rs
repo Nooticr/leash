@@ -363,7 +363,7 @@ pub fn misfits(f: &File, t: &ApiTool) -> Vec<String> {
                 .and_then(|(_, says)| says.split_once("Several, with "))
                 .and_then(|(_, by)| by.split_once(" between them"))
                 .map(|(by, _)| by)
-                .filter(|_| matches!(ty.solid(), Type::List(_)) && *doc.solid() == Type::Text);
+                .filter(|_| matches!(f.solid(&ty), Type::List(_)) && *doc.solid() == Type::Text);
             out.push(match joined {
                 Some(by) => format!(
                     "`{n}`: in the document it is one text, with {by} between the values: write it `{n}: Text`, and give it `{n}.join(\"{}\")`",
@@ -443,14 +443,14 @@ struct Fits<'a> {
 }
 
 fn decl<'a>(f: &'a File, ty: &Type) -> Option<&'a TypeDecl> {
-    match ty {
+    match f.under(ty) {
         Type::Named(n) => f.type_decl(n),
         _ => None,
     }
 }
 
 fn is_record(d: &TypeDecl) -> bool {
-    d.choices.is_empty() && d.variants.is_empty()
+    d.choices.is_empty() && d.variants.is_empty() && d.held.is.is_none()
 }
 
 fn list_of(all: &[String]) -> String {
@@ -482,7 +482,7 @@ impl Fits<'_> {
     }
 
     fn one(&mut self, ty: &Type, doc: &Type) -> Result<(), String> {
-        let (ty, doc) = (ty.solid(), doc.solid());
+        let (ty, doc) = (self.f.solid(ty), self.made.solid(doc));
         if *ty == Type::Json || *doc == Type::Json {
             return Ok(());
         }

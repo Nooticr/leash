@@ -468,6 +468,15 @@ fn quoted(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_default()
 }
 
+/// A field's name as it is written: in quotes where it is no name of the
+/// language's.
+fn field_named(k: &str) -> String {
+    match between::is_a_field(k) {
+        true => k.to_string(),
+        false => format!("\"{}\"", held::in_quotes(k)),
+    }
+}
+
 /// One tool, as it is written.
 struct Tool {
     name: String,
@@ -525,6 +534,8 @@ struct Writer<'a> {
     exact: Option<String>,
     /// What a schema says that a type cannot hold a value to, by where.
     looser: Vec<String>,
+    /// The fields that must be there and may be `null`, by their type.
+    musts: Vec<(String, String)>,
 }
 
 impl<'a> Writer<'a> {
@@ -808,11 +819,7 @@ impl<'a> Writer<'a> {
 
     /// A record, written where it is first needed.
     fn record(&mut self, given: &Value, near: &str, whole: Option<&str>) -> String {
-        let held = self.held;
-        let named = move |k: &str| match held {
-            true => between::is_a_field(k),
-            false => is_a_name(k),
-        };
+        let named = crate::names::may_be_quoted;
         let forms = self.held.then(|| self.merged(given, 0)).flatten();
         let mut shape = forms.unwrap_or_else(|| self.joined(given, 0));
         if self.held && shape["properties"].is_object() {
@@ -869,6 +876,9 @@ impl<'a> Writer<'a> {
             let (ty, null) = self.ty(v, &format!("{name} {k}"));
             let own = follow(self.doc, v).map_or(v, |(v, _)| v);
             let may_miss = null || !must.contains(k.as_str()) || ty == name || self.not_needed(v);
+            if null && must.contains(k.as_str()) {
+                self.musts.push((name.clone(), k.clone()));
+            }
             let says = said_of(v, own, 160);
             if self.held {
                 rules.extend(self.rules(k, own, &ty, may_miss));
@@ -883,6 +893,7 @@ impl<'a> Writer<'a> {
             if !says.is_empty() {
                 out.push_str(&format!("  /// {says}\n"));
             }
+            let k = field_named(k);
             out.push_str(&format!(
                 "  {k}: {ty}{},\n",
                 if may_miss { "?" } else { "" }
@@ -2132,6 +2143,7 @@ fn written(
         under: String::new(),
         exact: None,
         looser: vec![],
+        musts: vec![],
         met: Default::default(),
         read: Default::default(),
     };

@@ -381,7 +381,7 @@ pub fn result_problem(f: &File, ty: &Type) -> Option<String> {
         if depth > 6 {
             return None;
         }
-        match ty.solid() {
+        match f.solid(ty) {
             Type::Bool
             | Type::Int
             | Type::Number

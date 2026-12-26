@@ -1238,22 +1238,25 @@ impl<'s> Parser<'s> {
     /// quotes as JSON writes it (`{ "for": "applicants" }`), which is then
     /// followed by its value.
     fn field_name(&mut self) -> PResult<String> {
-        if let (Tok::Str(name), Tok::Sym(":")) = (self.peek().clone(), self.peek_n(1).clone()) {
-            let line = self.line();
-            let ok = name
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphabetic() || c == '_')
-                && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-            if !ok {
-                return Err(format!(
-                    "line {line}: `\"{name}\"`: a field's name is letters, digits and `_`, the first a letter. With names of any kind it is a map: `Map {{ \"{name}\": ... }}`"
-                ));
-            }
-            self.bump();
-            return Ok(name);
+        match (self.peek(), self.peek_n(1)) {
+            (Tok::Str(_), Tok::Sym(":")) => self.quoted_name(),
+            _ => self.ident(),
         }
-        self.ident()
+    }
+
+    /// `"first-name"`: a field whose name is no name of the language's.
+    fn quoted_name(&mut self) -> PResult<String> {
+        let line = self.line();
+        let name = self.label()?;
+        if name.is_empty() {
+            return Err(format!("line {line}: a field's name is not empty"));
+        }
+        if !crate::names::may_be_quoted(&name) {
+            return Err(format!(
+                "line {line}: `\"{name}\"`: a name that begins so is the engine's own. A `Json` holds a field of any name, `x.at(\"{name}\")`"
+            ));
+        }
+        Ok(name)
     }
 
     /// A name a program gives to something of its own (a value, an input,
@@ -2276,7 +2279,28 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("type") {
                 let mut t = self.type_decl()?;
                 let own = t.name.clone();
-                Self::rules_of(&own, &t.fields, &mut t.guards, &mut f.rules);
+                match &t.held.is {
+                    Some(is) => {
+                        let it = [(Held::IT.to_string(), is.clone())];
+                        Self::rules_of(&own, &it, &mut t.guards, &mut f.rules)
+                    }
+                    None => {
+                        let mut fields = t.fields.clone();
+                        // `it`, the whole of the value: `it."first-name"`.
+                        let reads = |g: &Guard| {
+                            let mut read = vec![];
+                            if let Some(e) = &g.expr {
+                                crate::expr::reads(e, &mut vec![], &mut read);
+                            }
+                            read.iter().any(|n| n == Held::IT)
+                        };
+                        if t.guards.iter().any(reads) && !fields.iter().any(|(n, _)| n == Held::IT)
+                        {
+                            fields.push((Held::IT.into(), Type::Named(own.clone())));
+                        }
+                        Self::rules_of(&own, &fields, &mut t.guards, &mut f.rules)
+                    }
+                }
                 f.types.push(t);
             } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.types.push(self.enum_decl()?);
@@ -7965,7 +7989,7 @@ impl<'s> Parser<'s> {
                     "line {line}: `{name}` is one of a few texts: it takes no type"
                 ));
             }
-            match self.peek() {
+            match self.peek().clone() {
                 Tok::Sym("{") => {
                     return self.stop(&format!(
                         "a record is written with no `=`: `type {name} {{ ... }}`"
@@ -7977,9 +8001,20 @@ impl<'s> Parser<'s> {
                     ))
                 }
                 Tok::Ident(other) => {
-                    return self.stop(&format!(
-                        "a type has no second name: write `{other}` where `{name}` is meant. After `=` stand the texts it may be, `type {name} = \"a\" | \"b\"`"
-                    ))
+                    let from = self.pos;
+                    let is = self.ty()?;
+                    if !self.is_sym("{") {
+                        self.pos = from;
+                        return self.stop(&format!(
+                            "a type has no second name: write `{other}` where `{name}` is meant. One that is held to more says to what, `type {name} = {} {{ require ... else \"...\" }}`, and one of a few texts has them in quotes, `type {name} = \"a\" | \"b\"`",
+                            crate::expr::type_name(&is)
+                        ));
+                    }
+                    return self.narrowed(name, is, line);
+                }
+                Tok::Sym("(") => {
+                    let is = self.ty()?;
+                    return self.narrowed(name, is, line);
                 }
                 _ => {}
             }
@@ -7988,6 +8023,7 @@ impl<'s> Parser<'s> {
                 choices.push(self.string()?);
             }
             return Ok(TypeDecl {
+                held: Default::default(),
                 guards: vec![],
                 from: None,
                 name,
@@ -8013,6 +8049,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             return Ok(TypeDecl {
+                held: Default::default(),
                 guards: vec![],
                 from: Some(from),
                 name,
@@ -8045,7 +8082,7 @@ impl<'s> Parser<'s> {
                 self.eat_sym(",");
                 continue;
             }
-            let f = self.ident()?;
+            let f = self.field_name()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
             if self.is_sym("=") {
@@ -8071,6 +8108,7 @@ impl<'s> Parser<'s> {
         self.type_params.clear();
         self.expect_sym("}")?;
         Ok(TypeDecl {
+            held: Default::default(),
             guards,
             from: None,
             name,
@@ -8080,6 +8118,52 @@ impl<'s> Parser<'s> {
             docs,
             untrusted,
             labels: said_labels,
+            choices: vec![],
+            variants: vec![],
+            line,
+        })
+    }
+
+    /// `type Percent = Int { require it >= 0 && it <= 100 else "..." }`: a
+    /// type whose values are of another and held to more. `it` is the value.
+    fn narrowed(&mut self, name: String, is: Type, line: usize) -> PResult<TypeDecl> {
+        if let Type::Optional(of) = &is {
+            return Err(format!(
+                "line {line}: `{name}` says what a value is when there is one: `type {name} = {} {{ ... }}`, and `{name}?` where it may be none",
+                crate::expr::type_name(of)
+            ));
+        }
+        self.expect_sym("{")?;
+        let mut guards = vec![];
+        while !self.is_sym("}") {
+            if !self.is_kw("require") {
+                return self.stop(&format!(
+                    "`{name}` is {}, and within its braces stands what each is held to: `require it ... else \"...\"`",
+                    crate::expr::a_type(&is)
+                ));
+            }
+            if self.is_kw_at(1, "no") && self.is_kw_at(2, "other") {
+                return self
+                    .stop("`require no other field` is said of a type with fields of its own");
+            }
+            guards.push(self.guard("a value", "a percentage is from 0 to 100")?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(TypeDecl {
+            held: Held {
+                is: Some(is),
+                ..Default::default()
+            },
+            guards,
+            from: None,
+            name,
+            params: vec![],
+            origin: None,
+            fields: vec![],
+            docs: vec![],
+            untrusted: vec![],
+            labels: vec![],
             choices: vec![],
             variants: vec![],
             line,
@@ -8199,6 +8283,7 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(TypeDecl {
+            held: Default::default(),
             guards: vec![],
             from: None,
             name,
@@ -18161,6 +18246,12 @@ impl<'s> Parser<'s> {
                         .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) =>
                 {
                     Some(d.split('.').map(String::from).collect())
+                }
+                // `person."first-name"`: a field by its name in quotes.
+                Tok::Str(_) => {
+                    let name = self.quoted_name()?;
+                    self.pos -= 1;
+                    Some(vec![name])
                 }
                 _ => None,
             };

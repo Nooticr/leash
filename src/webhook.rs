@@ -581,7 +581,7 @@ pub fn proof(word: &str, query: &str) -> Option<Result<String, &'static str>> {
 /// speaks of what one of the body's fields holds. Slack sends its event under
 /// `event`, Stripe under `data`; the type is of the whole body.
 fn wrapped(file: &File, t: &crate::ast::Type, body: &Value) -> String {
-    let crate::ast::Type::Named(n) = t else {
+    let crate::ast::Type::Named(n) = file.under(t) else {
         return String::new();
     };
     let (Some(d), Some(body)) = (file.type_decl(n), body.as_object()) else {

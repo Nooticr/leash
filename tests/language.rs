@@ -13898,10 +13898,11 @@ workflow main() -> Text {
         "workflow main() -> Int {\n  let n = 3\n  return n ?? 0\n}",
         "never none",
     );
-    // A quoted name is still a name.
+    // A field may have any name in quotes, but none that is the engine's own.
+    accepted("workflow main() -> Text {\n  let w = { \"a b\": 1 }\n  return \"{w.\"a b\"}\"\n}");
     refused(
-        "workflow main() -> Text {\n  let w = { \"a b\": 1 }\n  return \"x\"\n}",
-        "a field's name is letters, digits and `_`",
+        "workflow main() -> Text {\n  let w = { \"json:at\": 1 }\n  return \"x\"\n}",
+        "a name that begins so is the engine's own",
     );
 }
 

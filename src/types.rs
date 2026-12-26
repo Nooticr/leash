@@ -351,6 +351,8 @@ thread_local! {
     /// writes, and those worked out along the way (`Ok(3)` is a
     /// `Result<Int, _>`).
     static MADE: std::cell::RefCell<Applied> = Default::default();
+    /// The types that are another held to more, and what each is.
+    static NARROWED: std::cell::RefCell<HashMap<String, Type>> = Default::default();
 }
 
 /// Which declared type a type was made from, and given what.
@@ -460,6 +462,12 @@ pub fn check(f: &File) -> Vec<String> {
 /// types they are used with. `next` is the last number a call was given.
 pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     MADE.with(|m| *m.borrow_mut() = f.applied.clone());
+    NARROWED.with(|n| {
+        *n.borrow_mut() = (f.types.iter())
+            .filter(|t| t.held.is.is_some())
+            .map(|t| (t.name.clone(), f.bare(&Type::Named(t.name.clone()))))
+            .collect()
+    });
     CHOICES.with(|c| {
         *c.borrow_mut() = f
             .types
@@ -612,7 +620,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
         t.by_schema = false;
         t.origin = None;
-        t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
+        let what = match of_require(&r.name) {
+            Some(of) => format!("a `require` of `{of}`"),
+            None => format!("the rule `{}`", r.name),
+        };
+        t.boolean(&got, r.line, &what);
     }
     // An `fn` gives a value of the type it says, from inputs of the types
     // it says.
@@ -1171,8 +1183,43 @@ fn widest(types: &[&Type]) -> Option<Type> {
     })
 }
 
+/// A type as it is worked with: `Int` for a `Percent`, wherever in it.
+fn bare(t: &Type) -> Type {
+    NARROWED.with(|n| {
+        let n = n.borrow();
+        if n.is_empty() {
+            return t.clone();
+        }
+        fn go(t: &Type, all: &HashMap<String, Type>) -> Type {
+            let inner = |t: &Type| Box::new(go(t, all));
+            match t {
+                Type::Named(n) => all.get(n).unwrap_or(t).clone(),
+                Type::List(i) => Type::List(inner(i)),
+                Type::Map(i) => Type::Map(inner(i)),
+                Type::Optional(i) => Type::Optional(inner(i)),
+                Type::Tuple(parts) => Type::Tuple(parts.iter().map(|t| go(t, all)).collect()),
+                other => other.clone(),
+            }
+        }
+        go(t, &n)
+    })
+}
+
+/// `Percent` for `Percent_require_1`, the rule that a `require` of it is.
+fn of_require(rule: &str) -> Option<&str> {
+    let (of, n) = rule.rsplit_once("_require_")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(of)
+}
+
 /// Can a value of this type stand where that one is expected?
 fn compatible(a: &Type, b: &Type) -> bool {
+    if NARROWED.with(|n| n.borrow().is_empty()) {
+        return may_stand(a, b);
+    }
+    may_stand(&bare(a), &bare(b))
+}
+
+fn may_stand(a: &Type, b: &Type) -> bool {
     // What nothing has said yet stands anywhere, and so does a record
     // written with no type.
     if a.is_hole() || b.is_hole() || loose(a) || loose(b) {
@@ -2274,6 +2321,7 @@ impl<'a> Typer<'a> {
     }
 
     fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
+        let want = &bare(want);
         if let Some(g) = got {
             match (g, want) {
                 // Into what may be none goes none, or a value held to the
@@ -3597,13 +3645,11 @@ impl<'a> Typer<'a> {
                     return (!ty.is_hole()).then(|| ty.clone());
                 }
                 if name != "exists" && crate::members::typed(name, t, 0).is_none() {
-                    let known: Vec<&str> = fields.iter().map(|(f, _)| f.as_str()).collect();
+                    let known =
+                        crate::names::all_as_written(fields.iter().map(|(f, _)| f.as_str()));
                     self.err(
                         line,
-                        format!(
-                            "this record has no field `{name}` (it has: {})",
-                            known.join(", ")
-                        ),
+                        format!("this record has no field `{name}` (it has: {known})"),
                     );
                     return None;
                 }
@@ -3620,7 +3666,8 @@ impl<'a> Typer<'a> {
                     return Some(ty.clone());
                 }
                 if name != "exists" && crate::members::typed(name, t, 0).is_none() {
-                    let known: Vec<&str> = decl.fields.iter().map(|(f, _)| f.as_str()).collect();
+                    let known =
+                        crate::names::all_as_written(decl.fields.iter().map(|(f, _)| f.as_str()));
                     let its = decl.line == 0 && n == crate::ast::RECEIVED;
                     let past = [
                         "history", "hops", "path", "route", "lineage", "causes", "cause",
@@ -3646,10 +3693,7 @@ impl<'a> Typer<'a> {
                     };
                     self.err(
                         line,
-                        format!(
-                            "{n} has no field `{name}` (it has: {}){how}",
-                            known.join(", ")
-                        ),
+                        format!("{n} has no field `{name}` (it has: {known}){how}"),
                     );
                     return None;
                 }
@@ -3779,7 +3823,7 @@ impl<'a> Typer<'a> {
         line: usize,
     ) -> Ty {
         let before = self.errs.len();
-        let mut t = self.typed(e, scopes, locals, line);
+        let mut t = self.typed(e, scopes, locals, line).map(|t| bare(&t));
         for said in self.errs.iter().skip(before) {
             crate::about::note(said, e);
         }
@@ -4840,6 +4884,16 @@ impl<'a> Typer<'a> {
         // its fields are given.
         let (holder, shown);
         let (decl, name): (Option<&TypeDecl>, &String) = match self.f.type_decl(name) {
+            Some(d) if d.held.is.is_some() => {
+                self.err(
+                    line,
+                    format!(
+                        "`{name}` is {}, and has no fields to be made with: write the value itself",
+                        d.held.is.as_ref().map(article).unwrap_or_default()
+                    ),
+                );
+                return None;
+            }
             Some(d) if !d.params.is_empty() => {
                 let (mut found, mut clash) = (vec![], vec![]);
                 for it in items {
@@ -4958,14 +5012,12 @@ impl<'a> Typer<'a> {
                                 self.fits(&got, want, line, &format!("`{fname}` of {name}"))
                             }
                             None => {
-                                let known: Vec<&str> =
-                                    d.fields.iter().map(|(f, _)| f.as_str()).collect();
+                                let known = crate::names::all_as_written(
+                                    d.fields.iter().map(|(f, _)| f.as_str()),
+                                );
                                 self.err(
                                     line,
-                                    format!(
-                                        "{name} has no field `{fname}` (it has: {})",
-                                        known.join(", ")
-                                    ),
+                                    format!("{name} has no field `{fname}` (it has: {known})"),
                                 );
                             }
                         }

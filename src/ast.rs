@@ -5709,6 +5709,30 @@ pub fn yields_each_round(steps: &[Step]) -> bool {
     })
 }
 
+/// What a type is held to beside its fields.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    /// `type Percent = Int { require it >= 0 && it <= 100 else "..." }`: the
+    /// type every value of it is of.
+    pub is: Option<Type>,
+    /// The schema it is read from, where that is one of JSON Schema.
+    pub whole: Option<std::sync::Arc<crate::schema::Schema>>,
+    /// Its fields that may be none and must be there all the same, as `null`.
+    pub must: Vec<String>,
+}
+
+impl Held {
+    /// What the conditions of such a type call the value.
+    pub const IT: &'static str = "it";
+}
+
+impl TypeDecl {
+    /// Whether a value of its form may still be refused.
+    pub fn asks(&self) -> bool {
+        !self.guards.is_empty() || self.held.whole.is_some()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TypeDecl {
     pub name: String,
@@ -5737,6 +5761,8 @@ pub struct TypeDecl {
     /// of a value must hold to, beside being of their types. Each is a `rule`
     /// that takes the fields.
     pub guards: Vec<Guard>,
+    /// What it is besides: another type, or one that a schema holds.
+    pub held: Held,
     /// `type Pet from "schemas/pet.json"`: the file it is read from. A program
     /// read from its folder has the type written out here instead.
     pub from: Option<String>,
@@ -7607,6 +7633,9 @@ pub struct Score {
     pub at_least: Option<f64>,
 }
 
+/// How many types may stand for one another in a row.
+pub const NARROWED: usize = 20;
+
 #[derive(Debug, Clone, Default)]
 pub struct File {
     /// Where the file says something of itself that is no part of its plan
@@ -7897,6 +7926,62 @@ impl File {
 
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
+    }
+
+    /// Whether a value of this type, or one of those in its list, map or
+    /// tuple, is held to what a type of another says (`type Percent = Int { ... }`).
+    pub fn narrows(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Named(n) => self.type_decl(n).is_some_and(|d| d.held.is.is_some()),
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => self.narrows(i),
+            Type::Tuple(parts) => parts.iter().any(|t| self.narrows(t)),
+            _ => false,
+        }
+    }
+
+    /// The type that a type is, where it is another held to more: `Int` for
+    /// a `Percent`. What stands inside it is as it is written.
+    pub fn under<'a>(&'a self, t: &'a Type) -> &'a Type {
+        let mut t = t;
+        for _ in 0..NARROWED {
+            let Type::Named(n) = t else { return t };
+            match self.type_decl(n).and_then(|d| d.held.is.as_ref()) {
+                Some(is) => t = is,
+                None => return t,
+            }
+        }
+        t
+    }
+
+    /// A type as `Type::solid` gives it, seen through what narrows it.
+    pub fn solid<'a>(&'a self, t: &'a Type) -> &'a Type {
+        let one = self.under(t.solid());
+        self.under(one.solid())
+    }
+
+    /// The same all the way in: `List<Int>` for a `List<Percent>`.
+    pub fn bare(&self, t: &Type) -> Type {
+        self.bare_to(t, NARROWED)
+    }
+
+    /// (One that stands for itself, which `check` refuses, has no end.)
+    fn bare_to(&self, t: &Type, left: usize) -> Type {
+        let Some(less) = left.checked_sub(1) else {
+            return Type::Json;
+        };
+        let inner = |t: &Type| Box::new(self.bare_to(t, less));
+        match self.under(t) {
+            Type::List(i) => Type::List(inner(i)),
+            Type::Map(i) => Type::Map(inner(i)),
+            Type::Optional(i) => match self.bare_to(i, less) {
+                one @ Type::Optional(_) => one,
+                one => Type::Optional(Box::new(one)),
+            },
+            Type::Tuple(parts) => {
+                Type::Tuple(parts.iter().map(|t| self.bare_to(t, less)).collect())
+            }
+            other => other.clone(),
+        }
     }
     pub fn func(&self, name: &str) -> Option<&FnDecl> {
         self.fns.iter().find(|x| x.name == name)

@@ -657,7 +657,7 @@ impl Tape {
         };
         // A tool that answers with a record says it as one.
         if let Some(ty) = file.contract(name).and_then(|c| c.output.as_ref()) {
-            if *ty != Type::Text {
+            if *file.under(ty) != Type::Text {
                 if let Ok(v) = expr::conform_answer(&Value::String(said.clone()), ty, file) {
                     return Says::Returns(v);
                 }
@@ -1234,6 +1234,7 @@ pub(crate) fn lit(
             close.trim_start()
         )
     };
+    let ty = ty.map(|t| file.under(t));
     match (ty, v) {
         (_, Value::Null) => Ok("none".into()),
         (Some(Type::Optional(inner)), v) => lit(v, Some(inner), file, indent),
@@ -1305,7 +1306,8 @@ pub(crate) fn lit(
                     false => list(&format!("{}(", shape.name), parts, ")"),
                 });
             }
-            if let Some(k) = o.keys().find(|k| !plain_name(k)) {
+            let own = |k: &String| decl.is_some_and(|d| d.fields.iter().any(|(n, _)| n == k));
+            if let Some(k) = o.keys().find(|k| !plain_name(k) && !own(k)) {
                 if o.values().all(Value::is_object) || o.values().all(|x| !x.is_object()) {
                     return lit(v, Some(&Type::Map(Box::new(Type::nothing()))), file, indent);
                 }
@@ -1316,6 +1318,10 @@ pub(crate) fn lit(
             let mut parts = vec![];
             for (k, x) in o {
                 let of = decl.and_then(|d| d.fields.iter().find(|(n, _)| n == k));
+                let k = match plain_name(k) {
+                    true => k.clone(),
+                    false => quoted(k),
+                };
                 parts.push(format!(
                     "{k}: {}",
                     lit(x, of.map(|(_, t)| t), file, indent + 2)?
@@ -2152,7 +2158,7 @@ fn beginning(file: &File, events: &[Value], w: &mut Writer) -> Result<Vec<String
                     it["id"]
                 ));
                 for (f, t) in own.iter().filter(|(f, _)| blank.contains(f)) {
-                    fields.insert(f.clone(), empty(t));
+                    fields.insert(f.clone(), empty(file.under(t)));
                 }
             }
             for k in ["priority", "stage", "next"] {
