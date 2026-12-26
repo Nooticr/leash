@@ -283,6 +283,49 @@ fn runs_at_once_each_count() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// What a process killed at a bad moment leaves beside a run (its mark, and
+/// that it was adding a line) keeps nobody waiting: it says whose it is.
+#[test]
+fn a_run_is_taken_up_at_once_from_a_process_that_was_killed() {
+    let dir = folder("left", COUNTED);
+    std::fs::create_dir_all(dir.join("r")).unwrap();
+    let mut gone = Command::new("true").spawn().unwrap();
+    let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let left = format!("{}\n{}\n", gone.id(), host.trim());
+    gone.wait().unwrap();
+    for ext in ["playing", "answering"] {
+        std::fs::write(dir.join(format!("r/k.jsonl.{ext}")), &left).unwrap();
+    }
+    let began = std::time::Instant::now();
+    // Several see it at once, and one plays the run.
+    let args = ["run", ".", "many", "id=k", "--journal", "r/k.jsonl"];
+    let all: Vec<_> = (0..4)
+        .map(|_| {
+            let mut c = leash(&dir, &args);
+            c.stdout(Stdio::piped()).stderr(Stdio::piped());
+            c.spawn().unwrap()
+        })
+        .collect();
+    let mut played = 0;
+    for c in all {
+        let o = c.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&o.stderr).to_string();
+        match o.status.success() {
+            true => played += 1,
+            false => assert!(said.contains("being played by another process"), "{said}"),
+        }
+    }
+    assert!(played > 0);
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+    let show = ends(&dir, &["run", ".", "show", "id=k", "--runs", "r"]);
+    assert_eq!(show, "\"60 0 60 of 60\"");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Killed at any moment and gone on with, a run writes each thing once.
 #[test]
 fn a_run_killed_between_its_writes_writes_each_once() {

@@ -21,8 +21,9 @@ fn good() -> Text = "\{\"id\":\"A1\",\"kind\":\"physical\",\"lines\":[\{\"sku\":
 test "a text that fits" { run said(text: good()) as owner  expect result == "A1 fits" }
 test "a pattern not met" { run said(text: good().replace("A1", "B1")) as owner  expect result == "refused" }
 test "a limit of the other file not met" { run said(text: good().replace("1}]", "100}]")) as owner  expect result == "refused" }
-// two words of JSON Schema that are read and not held to, and `leash analyze` does not say so
-test "additionalProperties: false lets one more field through" { run said(text: good().replace("\{\"id", "\{\"x\":1,\"id")) as owner  expect result == "A1 fits" }
+// Two words of JSON Schema that this reader found read and not held to, with nobody told. A type is held to both since then,
+// and the two tests say so: they expected "A1 fits".
+test "additionalProperties: false lets no other field through" { run said(text: good().replace("\{\"id", "\{\"x\":1,\"id")) as owner  expect result == "refused" }
 test "none of the enum" { run said(text: good().replace("physical", "other")) as owner  expect result == "refused" }
 test "no line at all" { run said(text: "\{\"id\":\"A1\",\"kind\":\"physical\",\"lines\":[]\}") as owner  expect result == "refused" }
-test "format: email lets anything through" { run said(text: good().replace("\"kind", "\"email\":\"no\",\"kind")) as owner  expect result == "A1 fits" }
+test "format: email is held to" { run said(text: good().replace("\"kind", "\"email\":\"no\",\"kind")) as owner  expect result == "refused" }

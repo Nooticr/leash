@@ -1378,6 +1378,8 @@ at their moment, where they could be half a minute late. A run that only waits c
 
 **Fixed.** All of these are in 2.8.0.
 
+- A process killed in the instant it was adding a line to a run, or taking over a run whose process had died, kept the next one waiting for 10 seconds, or had it refused with "its mark keeps
+  changing hands". What it leaves now says whose it was, and is cleared at once.
 - **What had failed was tried again when its run woke up.** A payment that was refused, and set
   aside by an `isolated` loop, was sent once more each time the run was played again: after an
   answer, a signal, a restart. A `call` or a check that failed is on the record, and stays failed.

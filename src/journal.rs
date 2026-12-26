@@ -7,6 +7,8 @@ use crate::people::{Person, Told};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// A tool call a person was asked about, under the policy.
 #[derive(Debug, Clone)]
@@ -203,55 +205,91 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        OURS.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|p| *p != self.0);
+        // The file first: one of ours that is not listed is anybody's to
+        // clear, and what comes after it has a mark of its own.
         let _ = std::fs::remove_file(&self.0);
+        let mut ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = ours.iter().position(|p| *p == self.0) {
+            ours.swap_remove(i);
+        }
+    }
+}
+
+/// How long a mark that says nobody's name may be just made: it is written a
+/// moment after it is there.
+const YOUNG: Duration = Duration::from_secs(2);
+
+/// The file at `path` made as this process's mark, where there is none.
+fn mark(path: &Path) -> std::io::Result<Option<Held>> {
+    let new = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path);
+    match new {
+        Ok(mut f) => {
+            let mut ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
+            ours.push(path.to_path_buf());
+            drop(ours);
+            let held = Held(path.to_path_buf());
+            let _ = f.write_all(format!("{}\n{}\n", std::process::id(), machine()).as_bytes());
+            Ok(Some(held))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        // (What is being removed there is neither there nor gone.)
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Clears the mark at `path` where whoever made it is gone, killed before it
+/// could: at once where it says who, and after `most` where it does not. Of
+/// those who see that, one clears it, under the system's lock on that very
+/// file; the next finds another there, or none.
+fn clear_left(path: &Path, most: Duration) {
+    let left = || {
+        let text = std::fs::read_to_string(path).ok()?;
+        let named = text
+            .lines()
+            .next()
+            .is_some_and(|l| l.parse::<u32>().is_ok());
+        let gone = match named {
+            true => held_by_another(path).is_none(),
+            false => (std::fs::metadata(path).and_then(|m| m.modified()).ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > most),
+        };
+        gone.then_some(text)
+    };
+    let Some(before) = left() else { return };
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    if file.lock().is_ok() && left().is_some_and(|now| now == before) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
 /// The turn to add a line to a run from outside its player: an answer, or
 /// the cut `play` makes of a half-written last line. One at a time, so an
 /// answer is never written into what is being cut off.
-pub struct Turn(std::path::PathBuf);
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
+pub struct Turn(#[allow(dead_code)] Held);
 
 pub fn take_turn(journal: &str) -> Result<Turn, String> {
-    let turn = std::path::PathBuf::from(format!("{journal}.answering"));
-    let began = std::time::Instant::now();
+    let turn = PathBuf::from(format!("{journal}.answering"));
+    let began = Instant::now();
     loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&turn)
-        {
-            Ok(_) => return Ok(Turn(turn)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                // Held for a few milliseconds at most: one left by a process
-                // that died does not block for ever.
-                let stale = std::fs::metadata(&turn)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
-                if stale {
-                    let _ = std::fs::remove_file(&turn);
-                } else if began.elapsed() > std::time::Duration::from_secs(15) {
-                    return Err(format!("{journal}: someone else is answering; try again"));
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
+        match mark(&turn) {
+            Ok(Some(held)) => return Ok(Turn(held)),
+            // Held for a few milliseconds at most.
+            Ok(None) if began.elapsed() > Duration::from_secs(15) => {
+                return Err(format!("{journal}: someone else is answering; try again"));
+            }
+            Ok(None) => {
+                clear_left(&turn, Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(10));
             }
             // The folder is not there: neither is the run.
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    && !std::path::Path::new(journal).exists() =>
-            {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !Path::new(journal).exists() => {
                 return Err(format!("{journal}: no such run"))
             }
             Err(e) => return Err(format!("{}: {e}", turn.display())),
@@ -660,87 +698,26 @@ impl Journal {
         let Some(p) = path else {
             return Journal::open(None, plan, print);
         };
-        let mark = std::path::PathBuf::from(format!("{p}.playing"));
-        let taking = std::path::PathBuf::from(format!("{p}.taking"));
-        let mine = format!("{}\n{}\n", std::process::id(), machine());
-        let mut tries = 0;
+        let at = PathBuf::from(format!("{p}.playing"));
+        let began = Instant::now();
         let held = loop {
-            tries += 1;
-            if tries > 200 {
+            if let Some(held) = mark(&at).map_err(|e| format!("{}: {e}", at.display()))? {
+                break held;
+            }
+            if let Some(who) = held_by_another(&at) {
+                return Err(format!(
+                    "{p}: this run is being played by another process ({who}). \
+                     One process plays a run at a time; `leash status` shows where it is."
+                ));
+            }
+            if began.elapsed() > Duration::from_secs(15) {
                 return Err(format!(
                     "{p}: could not take this run: its mark keeps changing hands"
                 ));
             }
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&mark)
-            {
-                Ok(mut f) => {
-                    OURS.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(mark.clone());
-                    let _ = f.write_all(mine.as_bytes());
-                    break Held(mark);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // A mark just created is empty for an instant.
-                    let empty = std::fs::metadata(&mark).is_ok_and(|m| m.len() == 0);
-                    let young = std::fs::metadata(&mark)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age < std::time::Duration::from_secs(2));
-                    if empty && young {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                        continue;
-                    }
-                    if let Some(who) = held_by_another(&mark) {
-                        return Err(format!(
-                            "{p}: this run is being played by another process ({who}). \
-                             One process plays a run at a time; `leash status` shows where it is."
-                        ));
-                    }
-                    // Left by a process that is gone. Only one of those who
-                    // see that takes it away: the one that gets `.taking`.
-                    match std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&taking)
-                    {
-                        Ok(_) => {
-                            // Looked at again, now that the turn is ours:
-                            // another taker may have put its own mark there
-                            // meanwhile, still empty for an instant.
-                            let fresh = std::fs::metadata(&mark).is_ok_and(|m| {
-                                m.len() == 0
-                                    && m.modified()
-                                        .ok()
-                                        .and_then(|t| t.elapsed().ok())
-                                        .is_some_and(|age| age < std::time::Duration::from_secs(2))
-                            });
-                            if !fresh && held_by_another(&mark).is_none() {
-                                let _ = std::fs::remove_file(&mark);
-                            }
-                            let _ = std::fs::remove_file(&taking);
-                        }
-                        Err(_) => {
-                            // Someone else is taking it; a `.taking` left by
-                            // a crash does not block for ever.
-                            let stale = std::fs::metadata(&taking)
-                                .and_then(|m| m.modified())
-                                .ok()
-                                .and_then(|t| t.elapsed().ok())
-                                .is_some_and(|age| age > std::time::Duration::from_secs(5));
-                            if stale {
-                                let _ = std::fs::remove_file(&taking);
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(20));
-                        }
-                    }
-                }
-                Err(e) => return Err(format!("{}: {e}", mark.display())),
-            }
+            // Left by a process that is gone, or just made and still empty.
+            clear_left(&at, YOUNG);
+            std::thread::sleep(Duration::from_millis(5));
         };
         // Under the mark, and only there: what a crash left half written is
         // cut off, so the next line is not glued to it. In the turn that
