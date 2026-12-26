@@ -2397,6 +2397,7 @@ fn broken<'a>(
     guards.iter().filter_map(move |g| {
         let rule = f.rule(&g.rule)?;
         let mut locals: Vec<(String, Value)> = (fields.iter())
+            .filter(|(n, _)| n != "none")
             .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
             .collect();
         let it = crate::ast::Held::IT;

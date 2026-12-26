@@ -1570,7 +1570,9 @@ impl<'s> Parser<'s> {
         if guards.is_empty() {
             return;
         }
-        let params: Vec<Param> = (fields.iter())
+        // `none` is the word there: a field of that name is `it."none"`.
+        let named = fields.iter().filter(|(n, _)| n != "none");
+        let params: Vec<Param> = named
             .map(|(n, ty)| Param {
                 name: n.clone(),
                 ty: ty.clone(),

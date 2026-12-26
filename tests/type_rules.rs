@@ -297,21 +297,39 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
     let d = with(
         "looser",
         "s.json",
-        r#"{"type":"object","required":["a"],"minProperties":2,"additionalProperties":false,"properties":{"a":{"type":"string","pattern":"(?=x)y","format":"idn-hostname"},"any":{"minLength":3},"b-c":{"type":"string"},"n":{"type":"integer","format":"int64"}}}"#,
+        r#"{"type":"object","properties":{"a":{"type":"string","pattern":"[a"},"b":{"type":"string","format":"colour"}}}"#,
     );
     let (ok, said) = leash(&d, &["analyze", "main.leash"]);
     assert!(ok, "{said}");
     for w in [
         "looser-than-schema",
-        "of `a`, the pattern (?=x)y is not one that can be read here",
-        "the field \"b-c\", which is no name a field has",
-        "what `minProperties` says of T",
-        "that T has no other fields",
-        "the `format` of `a` (idn-hostname): any text is taken there",
-        "of `any`, what kind of value it is: any JSON is taken",
+        "the pattern [a is not one that can be read here",
+        "the `format` `colour`: any text is taken there",
         "main.leash:2:",
     ] {
         assert!(said.contains(w), "no `{w}` in: {said}");
+    }
+    // All else is held to, whatever a type of the language can say of it.
+    let d = with(
+        "whole",
+        "s.json",
+        r#"{"type":"object","required":["a"],"minProperties":2,"additionalProperties":false,"properties":{"a":{"type":"string","pattern":"(?=x)..","format":"idn-hostname"},"any":{"minLength":3},"b-c":{"type":"string"},"n":{"type":"integer","format":"int64"}}}"#,
+    );
+    let (_, said) = leash(&d, &["analyze", "main.leash"]);
+    assert!(!said.contains("looser-than-schema"), "{said}");
+    for (v, wrong) in [
+        (r#"{"a":"xy","n":1}"#, ""),
+        (r#"{"a":"xy","any":"abc","b-c":"1"}"#, ""),
+        (r#"{"a":"xy"}"#, "at least 2 fields"),
+        (r#"{"a":"yx","n":1}"#, "the form (?=x).."),
+        (r#"{"a":"xy","any":"ab"}"#, "`any`"),
+        (r#"{"a":"xy","b-c":1}"#, "b-c"),
+        (r#"{"a":"xy","z":1}"#, "there is `z`"),
+    ] {
+        let x = format!("x={v}");
+        let (ok, said) = leash(&d, &["run", "main.leash", &x, "--as", "owner"]);
+        assert_eq!(ok, wrong.is_empty(), "{v}: {said}");
+        assert!(said.contains(wrong), "no `{wrong}` in: {said}");
     }
     for (name, says, schema, why) in [
         (
@@ -333,30 +351,6 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
             r#"{"$defs":{}}"#,
             "there is nothing at `/$defs/No`",
         ),
-        (
-            "short",
-            "s.json",
-            r#"{"type":"string","maxLength":5}"#,
-            "write `Text` where `T` is meant; what it is held to besides (has at most 5 characters) goes in a `require`",
-        ),
-        (
-            "list",
-            "s.json",
-            r#"{"type":"array","items":{"type":"string"}}"#,
-            "write `List<Text>` where `T` is meant",
-        ),
-        (
-            "forms",
-            "s.json",
-            r#"{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"array","items":{"type":"string"}}]}"#,
-            "read it as `Json`",
-        ),
-        (
-            "field",
-            "s.json",
-            r#"{"type":"object","required":["a-b"],"properties":{"a-b":{"type":"string"}}}"#,
-            "its field \"a-b\" must be there",
-        ),
         ("broken", "s.json", "{\"type\": ", "not JSON"),
     ] {
         refused(
@@ -364,6 +358,42 @@ fn what_a_type_cannot_hold_to_is_told_and_what_it_cannot_be_is_refused() {
             "main.leash",
             &[why, "main.leash:2"],
         );
+    }
+    // Whatever its top is, it is a type.
+    for (name, schema, right, wrong) in [
+        (
+            "short",
+            r#"{"type":"string","maxLength":5}"#,
+            "\"abcde\"",
+            "\"abcdef\"",
+        ),
+        (
+            "list",
+            r#"{"type":"array","items":{"type":"string"}}"#,
+            r#"["a"]"#,
+            "[1]",
+        ),
+        (
+            "forms",
+            r#"{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"array","items":{"type":"string"}}]}"#,
+            r#"{"a":"b"}"#,
+            r#"{"a":1}"#,
+        ),
+        (
+            "field",
+            r#"{"type":"object","required":["a-b"],"properties":{"a-b":{"type":"string"}}}"#,
+            r#"{"a-b":"c"}"#,
+            "{}",
+        ),
+    ] {
+        let d = with(name, "s.json", schema);
+        let run = |v: &str| {
+            let v = format!("{{\"x\":{v}}}");
+            leash(&d, &["run", "main.leash", "--input", &v, "--as", "owner"])
+        };
+        let (ok, said) = run(right);
+        assert!(ok, "{name}: {said}");
+        assert!(!run(wrong).0, "{name}: {wrong}");
     }
     let errs = Program::parse("type T from \"s.json\"\n")
         .err()
@@ -796,19 +826,16 @@ fn a_field_named_by_a_word_of_the_language_is_read_and_what_it_is_held_to_is_tol
             &["run", "main.leash", &x, "--as", "owner", "--quiet", "yes"],
         )
     };
-    let (ok, said) = run(r#"{"return":"a","match":"bc","n":3}"#);
-    assert!(ok && said.contains("a bc"), "{said}");
+    let (ok, said) = run(r#"{"return":"ab","match":"bc","n":3}"#);
+    assert!(ok && said.contains("ab bc"), "{said}");
     let (ok, said) = run(r#"{"match":"bc"}"#);
     assert!(!ok && said.contains("where `match` is there"), "{said}");
+    let (ok, said) = run(r#"{"return":"a"}"#);
+    assert!(!ok && said.contains("`return`"), "{said}");
+    let (ok, said) = run(r#"{"none":"a"}"#);
+    assert!(ok && said.contains("- -"), "{said}");
     let (_, said) = leash(&d, &["analyze", "main.leash"]);
-    assert!(
-        said.contains("that `return` has at least 2 characters: its name is a word"),
-        "{said}"
-    );
-    assert!(
-        said.contains("the field \"none\", which is no name"),
-        "{said}"
-    );
+    assert!(!said.contains("looser-than-schema"), "{said}");
 }
 
 #[test]
