@@ -44,6 +44,12 @@ impl LiveHost {
         let does = Does::named(&tool.path)
             .ok_or_else(|| format!("\"{}\" is no call of Agent2Agent", tool.path))?;
         let mut left = args.as_object().cloned().unwrap_or_default();
+        let mut here = std::borrow::Cow::Borrowed(ep);
+        if ep.url.as_deref().is_some_and(|u| u.contains('{')) {
+            let at = crate::hosts::filled(ep, tool, &mut left)?;
+            here.to_mut().url = Some(at);
+        }
+        let ep = &*here;
         let beside: Vec<_> = (tool.inputs.iter())
             .filter(|(n, _)| matches!(tool.sent(n), Some((Place::Header, _))))
             .cloned()

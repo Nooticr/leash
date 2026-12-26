@@ -260,6 +260,8 @@ pub fn misfits(f: &File, e: &Endpoint, t: &ApiTool) -> Vec<String> {
     for (name, ty) in &t.inputs {
         match t.sent(name) {
             Some((Place::Header, _)) => continue,
+            // It says at which address the agent is.
+            _ if crate::hosts::aside(e, t, name) => continue,
             // It is all that the call is given.
             _ if whole.is_some() => continue,
             Some((Place::Query | Place::Queries | Place::Headers | Place::Cookie, _)) => {

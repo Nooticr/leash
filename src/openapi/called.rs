@@ -134,7 +134,8 @@ impl Goes {
 fn goes(t: &ApiTool, name: &str) -> Goes {
     let in_path = t.holes().unwrap_or_default();
     match t.sent(name) {
-        _ if in_path.iter().any(|(n, _)| *n == name) => Goes::Path,
+        _ if in_path.iter().any(|h| h.name == name && h.in_query()) => Goes::Query,
+        _ if in_path.iter().any(|h| h.name == name) => Goes::Path,
         Some((Place::Header | Place::Headers, _)) => Goes::Header,
         Some((Place::Query | Place::Queries, _)) => Goes::Query,
         Some((Place::Cookie, _)) => Goes::Cookie,
@@ -156,10 +157,10 @@ fn may_miss(t: &ApiTool, name: &str) -> bool {
 
 impl Read {
     /// Makes of a tool that names an operation the request it stands for.
-    /// `url`: where the program says the service is, whose parts are none of
-    /// the operation's.
-    pub fn resolve(&self, t: &mut ApiTool, url: Option<&str>) {
-        let of_url = crate::hosts::parts(url.unwrap_or(""));
+    /// `where_to`: what the addresses of the service and of its sign-in are
+    /// filled in with, which is none of the operation's.
+    pub fn resolve(&self, t: &mut ApiTool, where_to: &[String]) {
+        let of_url = |n: &String| where_to.contains(n) && t.sent(n).is_none();
         if t.method != Operation::WORD {
             return;
         }
@@ -209,9 +210,7 @@ impl Read {
         };
         for way in 0..3 {
             for (n, _) in &t.inputs {
-                if t.whole.as_ref() == Some(n)
-                    || of_url.contains(&n.as_str())
-                    || op.pairs.iter().any(|(x, _)| x == n)
+                if t.whole.as_ref() == Some(n) || of_url(n) || op.pairs.iter().any(|(x, _)| x == n)
                 {
                     continue;
                 }
@@ -225,10 +224,7 @@ impl Read {
         }
         let mut lost: Vec<&str> = vec![];
         for (n, _) in &t.inputs {
-            if t.whole.as_ref() == Some(n)
-                || of_url.contains(&n.as_str())
-                || op.pairs.iter().any(|(x, _)| x == n)
-            {
+            if t.whole.as_ref() == Some(n) || of_url(n) || op.pairs.iter().any(|(x, _)| x == n) {
                 continue;
             }
             let of = its.inputs.iter().map(|(m, _)| m.as_str());

@@ -263,7 +263,14 @@ impl Read {
 
     /// Whether what a tool takes and answers is what the call does. Each
     /// reason why not is one line.
-    pub fn fits(&self, f: &File, t: &crate::ast::ApiTool) -> Vec<String> {
+    /// `aside`: whether an input is none of the message's: it says where the
+    /// call is signed in to.
+    pub fn fits(
+        &self,
+        f: &File,
+        t: &crate::ast::ApiTool,
+        aside: &dyn Fn(&str) -> bool,
+    ) -> Vec<String> {
         let Some(m) = self.method(&t.path) else {
             return vec![format!("rpc \"{}\": {}", t.path, self.none_such(&t.path))];
         };
@@ -300,6 +307,7 @@ impl Read {
                     let called = match t.sent(n) {
                         Some((crate::ast::Place::Own, c)) => c,
                         Some(_) => continue,
+                        None if aside(n) => continue,
                         None => n,
                     };
                     let Some(field) = takes.get_field_by_name(called) else {

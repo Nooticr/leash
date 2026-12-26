@@ -1732,7 +1732,7 @@ impl<'a> Checker<'a> {
         // Where each input is written, and the name it has there.
         let mut there = HashSet::new();
         for (name, ty) in &t.inputs {
-            let own = t.whole.as_ref() == Some(name) || in_path.iter().any(|(n, _)| n == name);
+            let own = t.whole.as_ref() == Some(name) || in_path.iter().any(|h| h.name == name);
             let said = t.sent(name);
             let (place, called) = said.unwrap_or((Place::Own, name));
             let is_a_query = place == Place::Query || (place == Place::Own && !bodied);
@@ -1759,7 +1759,13 @@ impl<'a> Checker<'a> {
             };
             let secret = *ty.solid() == Type::Secret;
             let one_line = || secret || crate::endpoint::in_an_address(ty.solid(), self.f);
+            // `{?page_size}`, which the service calls `pageSize`.
+            let mut its = in_path.iter().filter(|h| h.name == name).peekable();
+            let named_there = matches!(place, Place::Query | Place::Own)
+                && its.peek().is_some()
+                && its.all(|h| h.in_query());
             let why = match place {
+                _ if said.is_some() && own && named_there => continue,
                 _ if said.is_some() && own => {
                     "is in the path, or is the whole body: that is where it goes".to_string()
                 }
@@ -1846,12 +1852,11 @@ impl<'a> Checker<'a> {
         }
         let Some(body) = &t.whole else { return };
         let of = t.inputs.iter().find(|(n, _)| n == body).map(|(_, ty)| ty);
-        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
         let beside = t
             .inputs
             .iter()
             .map(|(n, _)| n)
-            .find(|n| *n != body && t.sent(n).is_none() && !parts.contains(&n.as_str()));
+            .find(|n| *n != body && t.sent(n).is_none() && !crate::hosts::aside(e, t, n));
         let fields = match of.map(|ty| self.f.under(ty)) {
             Some(Type::Json | Type::Map(_)) => true,
             Some(Type::Named(d)) => self.f.type_decl(d).is_some_and(|d| d.choices.is_empty()),
@@ -1886,14 +1891,17 @@ impl<'a> Checker<'a> {
     /// What a path (or an address) leaves open must be something the tool is
     /// given, and something that can stand there.
     fn holes(&mut self, t: &'a ApiTool, what: &str) {
-        let Some(holes) = t.holes() else {
-            self.err(
-                t.line,
-                format!("tool `{}`: unclosed `{{` in its {what}", t.name),
-            );
-            return;
+        let read = crate::uri_template::read(&t.path);
+        let wrong = match &read {
+            Err(why) => Some(why.clone()),
+            Ok(all) => crate::uri_template::misplaced(all),
         };
-        for (name, _) in holes {
+        if let Some(why) = wrong {
+            self.err(t.line, format!("tool `{}`: its {what}: {why}", t.name));
+            return;
+        }
+        for hole in t.holes().unwrap_or_default() {
+            let name = hole.name;
             match t.inputs.iter().find(|(n, _)| n == name) {
                 None => self.err(
                     t.line,
@@ -1904,18 +1912,64 @@ impl<'a> Checker<'a> {
                     ),
                 ),
                 // Some services take the key there: `/bot{token}/send`.
-                Some((_, Type::Secret)) if what == "path" => {}
-                Some((_, ty))
-                    if matches!(ty, Type::Optional(_) | Type::Bool | Type::Number | Type::Money)
-                        || !crate::endpoint::in_an_address(ty, self.f) =>
-                {
-                    self.err(
-                        t.line,
-                        format!("tool `{}`: `{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words", t.name),
-                    )
+                Some((_, Type::Secret)) if what == "path" && hole.is_plain() => {}
+                Some((_, ty)) => {
+                    if let Some(why) = self.no_hole(&hole, ty, what) {
+                        self.err(t.line, format!("tool `{}`: {why}", t.name));
+                    }
                 }
-                Some(_) => {}
             }
+        }
+    }
+
+    /// Why a value of this type cannot stand in an address there.
+    fn no_hole(&self, h: &crate::uri_template::Hole, ty: &Type, what: &str) -> Option<String> {
+        use crate::uri_template::Op;
+        let name = h.name;
+        if h.op == Op::Fragment && what == "path" {
+            return Some(format!(
+                "`{{#{name}}}` is what stands after a `#`, which no request sends"
+            ));
+        }
+        let ty = match ty {
+            Type::Optional(of) if h.op.leaves_out() => of,
+            // A default stands for it, and none is no word of an address.
+            Type::Optional(of) if h.is_plain() => {
+                let maybe =
+                    "or, where it may be left out, one of `{/x}`, `{?x}`, `{&x}`, `{.x}`, `{;x}`";
+                let fits = crate::endpoint::in_an_address(of, self.f);
+                return Some(format!(
+                    "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words{}",
+                    if fits { format!(", {maybe}") } else { String::new() }
+                ));
+            }
+            ty => ty,
+        };
+        let of = match self.f.solid(ty) {
+            Type::List(of) => Some((of, "list")),
+            Type::Map(of) => Some((of, "map")),
+            _ => None,
+        };
+        let one = |ty: &Type| {
+            let more = matches!(ty.solid(), Type::Bool | Type::Number | Type::Money);
+            crate::endpoint::in_an_address(ty, self.f) && (h.in_query() || !more)
+        };
+        match of {
+            Some((_, a)) if h.first.is_some() => Some(format!(
+                "`{{{name}:{}}}` is the beginning of a text, and `{name}` is a {a}",
+                h.first.unwrap_or(0)
+            )),
+            Some((of, _)) if one(of) => None,
+            Some((_, a)) => Some(format!(
+                "`{name}` goes in the {what}, so it is a {a} of texts, of whole numbers or of one of a few words"
+            )),
+            None if h.each => Some(format!(
+                "`{{{name}*}}` is each item of a list, or of a map, and `{name}` is neither: `{{{name}}}`"
+            )),
+            None if one(ty) => None,
+            None => Some(format!(
+                "`{{{name}}}` goes in the {what}, so it is a Text, an Int or one of a few words"
+            )),
         }
     }
 
@@ -1934,11 +1988,10 @@ impl<'a> Checker<'a> {
             );
         }
         self.holes(t, "address");
-        let holes = t.holes().unwrap_or_default();
-        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
+        let Some(holes) = t.holes() else { return };
         for (name, _) in &t.inputs {
-            if !holes.iter().any(|(h, _)| h == name)
-                && !parts.contains(&name.as_str())
+            if !holes.iter().any(|h| h.name == name)
+                && !crate::hosts::aside(e, t, name)
                 && t.sent(name).is_none()
             {
                 self.err(
@@ -1993,9 +2046,8 @@ impl<'a> Checker<'a> {
         let out = t.output.as_ref().map(Type::solid);
         // One that says where the request goes, or is a header of it, is not
         // for the server's prompt.
-        let parts = crate::hosts::parts(e.url.as_deref().unwrap_or(""));
         let aside = |n: &String| {
-            parts.contains(&n.as_str())
+            crate::hosts::aside(e, t, n)
                 || matches!(t.sent(n), Some((p, _)) if p != Place::Own)
                 || t.whole.as_ref() == Some(n)
         };
@@ -2079,9 +2131,6 @@ impl<'a> Checker<'a> {
         }
         if e.login.as_ref().is_some_and(|l| l.digest) {
             no("an agent does not ask for a `digest`: `key`, `basic { ... }` or `oauth { ... }` say who calls");
-        }
-        if !e.hosts.is_empty() || e.url.as_deref().is_some_and(|u| u.contains('{')) {
-            no("an agent is at one address, its `url`: another agent is an api of its own");
         }
         let Some(path) = &a.call_back else { return };
         match crate::webhook::find(f, path) {
@@ -2173,7 +2222,7 @@ impl<'a> Checker<'a> {
             if crate::endpoint::gives_reply(t.output.as_ref()) {
                 why.push("a call answers a message, and no `HttpReply`".into());
             } else {
-                why.extend(read.fits(self.f, t));
+                why.extend(read.fits(self.f, t, &|n| crate::hosts::aside(e, t, n)));
             }
             if let Some(b) = t.whole.as_ref().filter(|b| !seen.contains(b)) {
                 let near = near(b, t.inputs.iter().map(|(n, _)| n.as_str()));
@@ -2357,7 +2406,11 @@ impl<'a> Checker<'a> {
                             format!("tool `{}`: `{{{to}}}` is the whole address of its request, so `{to}` is a `Url`", t.name),
                         );
                     }
-                } else if !t.path.is_empty() && !t.path.starts_with(['/', '?']) {
+                } else if !t.path.is_empty()
+                    && !(t.path.starts_with(['/', '?'])
+                        || t.path.starts_with("{/")
+                        || t.path.starts_with("{?"))
+                {
                     self.err(
                         t.line,
                         format!("tool `{}`: the path starts with `/`, or with `?` when nothing but a query follows the `url` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
@@ -2385,7 +2438,7 @@ impl<'a> Checker<'a> {
                             };
                             format!("it has no input `{body}`{hint}")
                         }
-                        _ if in_path.iter().any(|(n, _)| n == body) => {
+                        _ if in_path.iter().any(|h| h.name == body) => {
                             format!("`{body}` is in its path already")
                         }
                         Some((_, Type::Optional(_))) => {
@@ -2450,7 +2503,7 @@ impl<'a> Checker<'a> {
                         Type::List(i) => crate::sent::is_file(i),
                         t => crate::sent::is_file(t),
                     };
-                    let named = in_path.iter().any(|(n, _)| n == name);
+                    let named = in_path.iter().any(|h| h.name == name);
                     if named || !crate::sent::holds_a_file(ty, self.f) {
                         continue;
                     }
@@ -3828,6 +3881,9 @@ impl<'a> Checker<'a> {
         }
         if door.oauth.as_ref().is_some_and(|o| o.each) {
             self.err(line, format!("{what}: `account: per person`: what a run says is sent in the program's name, whoever it ran for. A `tool` of an `api` acts on a person's own account"));
+        }
+        if let Some(n) = crate::hosts::of_sign_in(door).first() {
+            self.err(line, format!("{what}: `{{{n}}}`, in the address where it signs in: that is one place, the same for all that is sent, or each tenant's own (`token: SIGN_IN_URL per tenant`)"));
         }
         let at = d.url.as_deref().unwrap_or("");
         if word == "digest" && crate::broker::kind_of(at) == Some(crate::broker::Kind::Ws) {
@@ -10252,9 +10308,9 @@ impl<'a> Checker<'a> {
                 }
                 self.err(
                     t.line,
-                    format!("task `{}` offers `{tool}`, whose `{n}` says to which host the key of its api goes: the program gives it, `tools: [{tool}({n}: ...)]`, and no agent, {}", t.name, match c.addressed_by() {
-                        Some(_) => "unless `hosts` names each host in full",
-                        None => "unless its type is one of a few words (`type Region = \"eu\" | \"us\"`)",
+                    format!("task `{}` offers `{tool}`, whose `{n}` says {}: the program gives it, `tools: [{tool}({n}: ...)]`, and no agent, {}", t.name, crate::hosts::says(self.f, tool, n), match crate::hosts::given_whole(self.f, tool) {
+                        true => "unless `hosts` names each host in full",
+                        false => "unless its type is one of a few words (`type Region = \"eu\" | \"us\"`)",
                     }),
                 );
             }

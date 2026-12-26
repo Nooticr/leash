@@ -223,14 +223,20 @@ fn reader(given: &Value) -> Option<String> {
     };
     let mut takes = vec![];
     if given["uri"].is_null() {
-        for (n, _) in tool.holes()? {
-            let name = !n.is_empty()
-                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !n.starts_with(|c: char| c.is_ascii_digit());
-            if !name {
+        let mut seen = vec![];
+        for h in tool.holes()? {
+            if h.name.starts_with(|c: char| c.is_ascii_digit()) {
                 return None;
             }
-            takes.push(format!("{n}: Text"));
+            if seen.contains(&h.name) {
+                continue;
+            }
+            seen.push(h.name);
+            let ty = if h.each { "List<Text>" } else { "Text" };
+            takes.push(match h.op.leaves_out() {
+                true => format!("{}: {ty}? = none", h.name),
+                false => format!("{}: {ty}", h.name),
+            });
         }
     } else if uri.contains('{') {
         return None;

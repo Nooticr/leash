@@ -103,7 +103,9 @@ impl Asked {
     fn is_the_schema(&self) -> bool {
         let from = self.from.trim();
         // (A `.proto` on one line is no file's name either.)
-        from.starts_with('{') || from.contains('\n') || from.contains(';')
+        (from.starts_with('{') && !crate::documents::is_address(from))
+            || from.contains('\n')
+            || from.contains(';')
     }
 
     /// What is wrong in a schema that stands in the program, at the line of
@@ -173,13 +175,14 @@ fn written(src: &str, dir: &Path, root: Option<&Path>) -> Result<Read, (usize, S
         if let (Some("type" | "enum" | "trait"), Some(name)) = (word(i), word(i + 1)) {
             names.insert(name.to_string());
         }
-        let (Some("type"), Some(name), Some("from"), Some(Tok::Str(from))) = (
-            word(i),
-            word(i + 1),
-            word(i + 2),
-            toks.get(i + 3).map(|t| &t.tok),
-        ) else {
+        let (Some("type"), Some(name), Some("from")) = (word(i), word(i + 1), word(i + 2)) else {
             continue;
+        };
+        let from = match toks.get(i + 3).map(|t| &t.tok) {
+            Some(Tok::Str(from)) => from.clone(),
+            // `from ORDER_SCHEMA`: the address that this variable holds.
+            Some(Tok::Ident(v)) if crate::ast::is_variable(v) => format!("{{{v}}}"),
+            _ => continue,
         };
         let public = i > 0 && word(i - 1) == Some("public");
         let from = from.replace(crate::lexer::OPEN, "{");

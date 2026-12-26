@@ -1393,6 +1393,17 @@ impl<'s> Parser<'s> {
     fn string(&mut self) -> PResult<String> {
         self.raw_string().map(|s| plain(&s))
     }
+    /// A document of the program: its file, its address, or the NAME of a
+    /// variable that holds the address (`"{NAME}"`).
+    fn document(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Ident(v) if crate::ast::is_variable(&v) => {
+                self.bump();
+                Ok(format!("{{{v}}}"))
+            }
+            _ => self.string(),
+        }
+    }
     fn int(&mut self) -> PResult<i64> {
         match self.peek().clone() {
             Tok::Int(n) => {
@@ -3517,7 +3528,9 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let at = self.place(what)?;
         if let Some(said) = &at.0 {
-            if said.contains('{') && !parts || !(said.contains("://") || said.is_empty()) {
+            let whole = parts && crate::hosts::whole(said).is_some();
+            let is_one = said.contains("://") || said.is_empty() || whole;
+            if said.contains('{') && !parts || !is_one {
                 return Err(format!(
                     "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one: \"{said}\" is neither. {}",
                     match (a_server, parts) {
@@ -3527,7 +3540,8 @@ impl<'s> Parser<'s> {
                     }
                 ));
             }
-            let scheme = said.split("://").next().unwrap_or("").to_ascii_lowercase();
+            let scheme = said.split_once("://").map_or("", |(s, _)| s);
+            let scheme = scheme.to_ascii_lowercase();
             if matches!(scheme.as_str(), "ws" | "wss") {
                 return Err(format!(
                     "line {line}: {what}: \"{said}\" is a web socket, which stays open and speaks both ways: a service is asked, and answers, over https (`url: \"https://...\"`). What speaks on a socket of its own is put behind a small server, or gives its news as signals"
@@ -3544,6 +3558,24 @@ impl<'s> Parser<'s> {
             }
         }
         Ok(at)
+    }
+
+    /// `hosts: ["*.partner.example"]`: where the addresses may be that come
+    /// with a call.
+    fn hosts(&mut self, what: &str, line: usize, into: &mut Vec<String>) -> PResult<()> {
+        if !into.is_empty() {
+            return Err(format!("line {line}: {what} has two `hosts`"));
+        }
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            into.push(self.string()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        match into.is_empty() {
+            true => Err(format!("line {line}: {what}: `hosts` names the hosts its addresses may be at: `hosts: [\"*.partner.example\"]`")),
+            false => Ok(()),
+        }
     }
 
     /// An address: written out, or the NAME of a variable that holds it.
@@ -4696,18 +4728,7 @@ impl<'s> Parser<'s> {
                 let what = format!("api `{}`", e.name);
                 (e.url, e.url_var) = self.address_of(&what, true, false)?;
             } else if self.setting("hosts")? {
-                if !e.hosts.is_empty() {
-                    return Err(format!("line {line}: api `{}` has two `hosts`", e.name));
-                }
-                self.expect_sym("[")?;
-                while !self.is_sym("]") {
-                    e.hosts.push(self.string()?);
-                    self.eat_sym(",");
-                }
-                self.expect_sym("]")?;
-                if e.hosts.is_empty() {
-                    return Err(format!("line {line}: api `{}`: `hosts` names the hosts its addresses may be at: `hosts: [\"*.partner.example\"]`", e.name));
-                }
+                self.hosts(&format!("api `{}`", e.name), line, &mut e.hosts)?;
             } else if self.setting("key")? {
                 e.key = Some(self.key_or_the_runs()?);
                 e.key_per_tenant = self.per_tenant();
@@ -4728,7 +4749,7 @@ impl<'s> Parser<'s> {
                     return Err(format!("line {line}: api `{}` has two `proto`", e.name));
                 }
                 e.proto = Some(Proto {
-                    path: self.string()?,
+                    path: self.document()?,
                     line,
                     ..Default::default()
                 });
@@ -4749,7 +4770,7 @@ impl<'s> Parser<'s> {
                     return Err(format!("line {line}: api `{}` has two `openapi`", e.name));
                 }
                 e.document = Some(Document {
-                    path: self.string()?,
+                    path: self.document()?,
                     line,
                     ..Default::default()
                 });
@@ -5205,6 +5226,9 @@ impl<'s> Parser<'s> {
                 _ if door.per_run() => "per run",
                 _ if door.oauth.as_ref().is_some_and(|o| o.each) => "account: per person",
                 _ if o.chain(l).any(|k| k.per_tenant) => "per tenant",
+                _ if (door.oauth.as_ref()).is_some_and(|o| matches!(o.at(), Told::Own(_))) => {
+                    "per tenant"
+                }
                 _ => return Ok(s),
             };
             return Err(format!(
@@ -5332,10 +5356,11 @@ impl<'s> Parser<'s> {
             };
             let address = |p: &mut Self| -> PResult<String> {
                 let u = p.string()?;
+                // `https://{shop}.example/token`: filled in by each call.
                 if u.contains(['{', '}']) {
-                    return Err(format!(
-                        "line {at}: `{key}: \"{u}\"` is one address, the same for every call, and nothing is filled in: write it out, with the name that stands for the part between braces"
-                    ));
+                    if let Some(why) = crate::hosts::wrong(&u) {
+                        return Err(format!("line {at}: `{key}: \"{u}\"`: {why}"));
+                    }
                 }
                 if u.starts_with("https://") || u.starts_with("http://") && crate::net::is_local(&u)
                 {
@@ -5353,7 +5378,11 @@ impl<'s> Parser<'s> {
                 if key == "token" && crate::net::names_a_secret(&v) {
                     return p.stop("`token` is the address of the sign-in service: `token: \"https://auth.example.com/oauth/token\"`, or a variable that holds that address (`token: SIGN_IN_URL`). A token you already hold is a key: `key: THE_VARIABLE`, and no `oauth`");
                 }
-                Ok(Told::Var(p.key_name()?))
+                let var = p.key_name()?;
+                Ok(match p.per_tenant() {
+                    true => Told::Own(var),
+                    false => Told::Var(var),
+                })
             };
             let texts = |p: &mut Self| -> PResult<Vec<String>> {
                 let mut all = vec![];
@@ -5560,7 +5589,28 @@ impl<'s> Parser<'s> {
             ));
         }
         let named = o.issuer.is_some() || o.discovers;
+        let all = [
+            Some(&o.token),
+            o.issuer.as_ref(),
+            o.authorize.as_ref(),
+            o.revoke.as_ref(),
+        ];
+        let all = || all.into_iter().flatten();
+        let filled = o.written().any(|u| u.contains('{'))
+            || all().any(|t| matches!(t, Told::Text(u) if u.contains('{')));
         for (wrong, what) in [
+            (
+                o.each && filled,
+                "has an `account: per person` and an address with a part that a call fills in: a person signs in once, before there is a call, at one place",
+            ),
+            (
+                o.each && all().any(|t| matches!(t, Told::Own(_))),
+                "has an `account: per person` and an address `per tenant`: people sign in at one place, the same for every tenant",
+            ),
+            (
+                filled && documents.as_deref().is_some_and(|d| !d.is_empty()),
+                "has `documents` and an address with a part that a call fills in: `leash fetch` reads them before there is a call. Say a sign-in for them alone",
+            ),
             (
                 o.discovers && !o.each,
                 "has an `issuer: discover` and no `account: per person`: who signs people in is what a server says of itself; where the program signs in by itself is the program's to say (`issuer: \"https://...\"`)",
@@ -6375,6 +6425,10 @@ impl<'s> Parser<'s> {
                     let what = format!("`{}`", e.name);
                     (e.url, e.url_var) = self.address_of(&what, !handlers, true)?;
                 }
+                "hosts" if !handlers => {
+                    let what = format!("tools `{}`", e.name);
+                    self.hosts(&what, key_line, &mut e.hosts)?
+                }
                 "ucp" if !handlers => {
                     let p = self.string()?;
                     if !(p.starts_with("https://") || p.starts_with("http://") && crate::net::is_local(&p)) {
@@ -6624,7 +6678,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `tries`, `metadata`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `hosts`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `tries`, `metadata`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -8661,9 +8715,14 @@ impl<'s> Parser<'s> {
         }
         // `type Pet from "schemas/pet.json"`: written out by the program's
         // folder, which has the file.
-        if self.is_kw("from") && matches!(self.peek_n(1), Tok::Str(_)) {
+        let a_document = match self.peek_n(1) {
+            Tok::Str(_) => true,
+            Tok::Ident(v) => crate::ast::is_variable(v),
+            _ => false,
+        };
+        if self.is_kw("from") && a_document {
             self.bump();
-            let from = self.string()?;
+            let from = self.document()?;
             if self.is_kw("with") && self.is_kw_at(1, "defaults") {
                 self.bump();
                 self.bump();
@@ -11407,15 +11466,17 @@ impl<'s> Parser<'s> {
                     return Err(format!("line {l}: {what} has two `asyncapi`"));
                 }
                 let of = d.document.get_or_insert_with(Default::default);
-                of.path = self.string()?;
+                of.path = self.document()?;
                 of.line = l;
-                fixed(
-                    &what,
-                    "asyncapi",
-                    &of.path,
-                    l,
-                    "it names a file of the program, or an address",
-                )?;
+                if !crate::documents::is_address(&of.path) {
+                    fixed(
+                        &what,
+                        "asyncapi",
+                        &of.path,
+                        l,
+                        "it names a file of the program, or an address",
+                    )?;
+                }
             } else if self.setting("server")? {
                 let name = self.string()?;
                 let mut vars = vec![];

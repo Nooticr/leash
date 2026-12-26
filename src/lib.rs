@@ -75,7 +75,7 @@ pub mod guards;
 pub mod hardening;
 pub mod history;
 pub mod host;
-mod hosts;
+pub mod hosts;
 pub mod house;
 pub mod hub;
 pub mod inbox;
@@ -204,6 +204,7 @@ pub mod unchecked;
 pub mod unrecorded;
 pub mod unsaid;
 pub mod until;
+mod uri_template;
 pub mod usual;
 pub mod uuid;
 mod vectors;
@@ -1392,14 +1393,17 @@ fn merge_read(
             }
         }
         for e in &mut f.tools {
+            let signs: Vec<String> = hosts::of_sign_in(e).into_iter().map(String::from).collect();
             let Some(of) = &mut e.document else { continue };
             of.read = documents.get(&(p.clone(), e.name.clone())).cloned();
             let Some(read) = &of.read else { continue };
             if e.url.is_none() && e.url_var.is_none() {
                 e.url = read.address.clone();
             }
-            let url = e.url.clone();
-            (e.apis.iter_mut()).for_each(|t| read.resolve(t, url.as_deref()));
+            let of_url = hosts::parts(e.url.as_deref().unwrap_or(""));
+            let of_url = of_url.into_iter().map(String::from);
+            let where_to: Vec<String> = of_url.chain(signs).collect();
+            (e.apis.iter_mut()).for_each(|t| read.resolve(t, &where_to));
         }
         for d in &mut f.events {
             let Some(of) = &mut d.document else { continue };

@@ -4681,13 +4681,13 @@ impl LiveHost {
         Ok(crate::oauth::Asks {
             at: match &o.issuer {
                 Some(_) => {
-                    let issuer = crate::oauth::address(o.at(), &ep.name)?;
+                    let issuer = self.signs_in_at(ep, o.at())?;
                     self.may_lead(ep, &issuer)?;
                     let at = self.sign_in_of(&issuer)?;
                     self.may_lead(ep, &at)?;
                     at
                 }
-                None => crate::oauth::address(&o.token, &ep.name)?,
+                None => self.signs_in_at(ep, &o.token)?,
             },
             // The name it was given there is kept with each account.
             client: match o.registers {
@@ -4718,6 +4718,38 @@ impl LiveHost {
                 .clone()
                 .or_else(|| ep.url.clone().filter(|_| ep.apis.is_empty())),
         })
+    }
+
+    /// The address of a sign-in, as the program or its variable says it, or
+    /// the tenant this copy of the engine works for.
+    fn signs_in_at(&self, ep: &Endpoint, told: &crate::ast::Told) -> Result<String, String> {
+        let crate::ast::Told::Own(var) = told else {
+            return crate::oauth::address(told, &ep.name);
+        };
+        let at = self.held(
+            ep,
+            &KeyVar {
+                var: var.clone(),
+                per_tenant: true,
+            },
+        )?;
+        let at = crate::oauth::address_in(at.trim(), var, &ep.name)?;
+        // No policy has read it before.
+        let rules = crate::egress::rules(&self.file, None);
+        let looked = || {
+            let look = rules
+                .deny_private
+                .then(|| crate::egress::resolve_public(&at));
+            look.and_then(Result::err)
+        };
+        match rules.refuses_below(&at).or_else(looked) {
+            Some(why) => Err(format!(
+                "`{}` signs in at {}: {why}",
+                ep.name,
+                crate::net::hide(&at)
+            )),
+            None => Ok(at),
+        }
     }
 
     /// Where a place that one signs in at says that its sign-in is. The
@@ -5082,6 +5114,11 @@ impl LiveHost {
                 .find(|t| t.name == name)
                 .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
             let mut args = args.clone();
+            let here = match &mut args {
+                Value::Object(args) => crate::hosts::signed_in(ep, tool, args)?,
+                _ => None,
+            };
+            let ep = here.as_ref().unwrap_or(ep);
             let purse = self.purse(ep, &mut args)?;
             return self.request(ep, tool, &args, key, purse.as_ref());
         }
@@ -5119,11 +5156,21 @@ impl LiveHost {
         };
         let lined = |p: Place| matches!(p, Place::Header | Place::Headers);
         let any = tool.sent_as.iter().any(|(_, p, _)| lined(*p));
-        if !any && !url.contains('{') {
+        let signs = crate::hosts::signed_in(ep, tool, args)?;
+        if !any && !url.contains('{') && signs.is_none() {
             return Ok(None);
         }
-        let mut here = ep.clone();
+        let door = signs
+            .as_ref()
+            .and_then(|e| e.oauth.as_ref())
+            .map(|o| o.place());
+        let mut here = signs.unwrap_or_else(|| ep.clone());
         let url = crate::hosts::filled(ep, tool, args)?;
+        // Who signed in elsewhere is somebody else to the server.
+        let at = match door {
+            Some(door) => format!("{url} {door}"),
+            None => url.clone(),
+        };
         let (mut said, mut maps) = (vec![], vec![]);
         for (input, place, name) in tool.sent_as.iter().filter(|(_, p, _)| lined(*p)) {
             match args.remove(input) {
@@ -5140,12 +5187,12 @@ impl LiveHost {
             let var = None;
             crate::ast::Header { name, text, var }
         }));
-        here.url = Some(url.clone());
+        here.url = Some(url);
         // Each address is a server of its own, with a session of its own: the
         // one at hand stands under the name of the set, the others beside it.
-        let was = self.stands_at.insert(set.to_string(), url.clone());
-        if let Some(was) = was.filter(|was| *was != url) {
-            let of = |url: &str| format!("{set} {url}");
+        let was = self.stands_at.insert(set.to_string(), at.clone());
+        if let Some(was) = was.filter(|was| *was != at) {
+            let of = |at: &str| format!("{set} {at}");
             let beside = |k: &String| k.strip_prefix(set).is_some_and(|k| k.starts_with(' '));
             if self.sessions.keys().filter(|k| beside(k)).count() > 100 {
                 self.sessions.retain(|k, _| !beside(k));
@@ -5157,10 +5204,10 @@ impl LiveHost {
             if let Some(t) = self.talks.remove(set) {
                 self.talks.insert(of(&was), t);
             }
-            if let Some(s) = self.sessions.remove(&of(&url)) {
+            if let Some(s) = self.sessions.remove(&of(&at)) {
                 self.sessions.insert(set.to_string(), s);
             }
-            if let Some(t) = self.talks.remove(&of(&url)) {
+            if let Some(t) = self.talks.remove(&of(&at)) {
                 self.talks.insert(set.to_string(), t);
             }
         }
@@ -5992,45 +6039,37 @@ fn filled(tool: &ApiTool, args: &mut serde_json::Map<String, Value>) -> Result<S
         let of = args.remove(name).unwrap_or_default();
         return address_as_given(tool, name, &of);
     }
-    let mut path = String::new();
-    let mut rest = tool.path.as_str();
-    for (name, whole) in tool.holes().unwrap_or_default() {
-        let i = rest.find('{').unwrap_or(rest.len());
-        let j = rest.find('}').unwrap_or(rest.len());
-        path.push_str(&rest[..i]);
-        let v = args
-            .remove(name)
-            .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
-        // `none` is no word of an address: nothing after the `?`, and
-        // nowhere to ask before it.
-        let given = match (&v, path.contains('?')) {
-            (Value::Null, true) => String::new(),
-            (Value::Null, false) => {
-                return Err(format!(
-                    "`{}`: `{name}` is none, and the path `{}` needs it",
-                    tool.name, tool.path
-                ))
-            }
-            _ => crate::expr::text(&v),
-        };
-        let parts: Vec<&str> = match whole {
-            true => given.split(['/', '\\']).collect(),
-            false => vec![&given],
-        };
-        // `..` is a way out of the path the program wrote: the server
-        // (or a proxy before it) folds it into the path, and the call
-        // lands on a route the program never named.
-        if parts.iter().any(|p| crate::net::climbs(p)) {
-            return Err(format!(
-                "`{}`: `{name}` is `{given}`, which climbs out of the path `{}`",
-                tool.name, tool.path
-            ));
+    use crate::uri_template::{self as template, No};
+    let pieces = template::read(&tool.path).map_err(|why| format!("`{}`: {why}", tool.name))?;
+    let holes = tool.holes().unwrap_or_default();
+    if let Some(h) = holes.iter().find(|h| !args.contains_key(h.name)) {
+        if !h.op.leaves_out() {
+            return Err(format!("`{}` needs `{}`", tool.name, h.name));
         }
-        let parts: Vec<String> = parts.iter().map(|p| encoded(p)).collect();
-        path.push_str(&parts.join("/"));
-        rest = &rest[(j + 1).min(rest.len())..];
     }
-    path.push_str(rest);
+    let value = |name: &str| args.get(name).cloned().unwrap_or_default();
+    let called = |name: &str| match tool.sent(name) {
+        Some((crate::ast::Place::Query | crate::ast::Place::Own, called)) => encoded(called),
+        _ => name.to_string(),
+    };
+    let path = template::fill(&pieces, value, called).map_err(|no| match no {
+        No::None(name) => format!(
+            "`{}`: `{name}` is {}, and the path `{}` needs it",
+            tool.name,
+            match value(name).is_null() {
+                true => "none",
+                false => "empty",
+            },
+            tool.path
+        ),
+        No::Climbs(name, given) => format!(
+            "`{}`: `{name}` is `{given}`, which climbs out of the path `{}`",
+            tool.name, tool.path
+        ),
+    })?;
+    for h in &holes {
+        args.remove(h.name);
+    }
     Ok(path)
 }
 

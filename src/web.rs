@@ -111,10 +111,16 @@ pub(crate) fn reads_the_web(full: &str) -> bool {
     is_web(full) && !full.ends_with(".download_file")
 }
 
-/// Whether the address of a call comes with it: a web tool's, or that of a
-/// `get "{page}"`.
+/// Whether the address of a call comes with it: a web tool's, that of a
+/// `get "{page}"`, or of a set at `url: "{at}"`.
 pub fn by_address(f: &File, full: &str) -> bool {
-    is_web(full) || f.contract(full).is_some_and(|t| t.addressed_by().is_some())
+    let given = || {
+        let (set, name) = full.split_once('.')?;
+        let e = f.tools.iter().find(|e| e.name == set)?;
+        let mut all = e.apis.iter().chain(&e.contracts);
+        crate::hosts::given_by(e, all.find(|t| t.name == name)?)
+    };
+    is_web(full) || given().is_some()
 }
 
 /// The rules of this call: those its fence held, or the program's.
@@ -133,8 +139,8 @@ pub fn first_refusal(f: &File, full: &str, args: &Value, rules: &Rules) -> Optio
         false => {
             let (set, name) = full.split_once('.')?;
             let set = f.tools.iter().find(|e| e.name == set)?;
-            let tool = set.apis.iter().find(|t| t.name == name)?;
-            let input = tool.addressed_by()?;
+            let mut all = set.apis.iter().chain(&set.contracts);
+            let input = crate::hosts::given_by(set, all.find(|t| t.name == name)?)?;
             let of = args[input]
                 .as_str()
                 .and_then(|u| crate::hosts::refusal(set, u));

@@ -214,7 +214,10 @@ pub(crate) fn signs_with(door: &Endpoint) -> Vec<&str> {
     let o = door.oauth.iter().flat_map(|o| o.vars());
     let l = (door.login.iter()).flat_map(|l| [&l.user, &l.password]);
     let shared = o.chain(l).filter(|k| !k.per_tenant && !k.var.is_empty());
-    let at = door.oauth.iter().flat_map(|o| o.address_vars());
+    let at = door.oauth.iter().filter_map(|o| match o.at() {
+        crate::ast::Told::Var(v) => Some(v.as_str()),
+        _ => None,
+    });
     shared.map(|k| k.var.as_str()).chain(at).collect()
 }
 

@@ -455,9 +455,14 @@ pub fn address(told: &Told, of: &str) -> Result<String, String> {
     let at = at.ok_or_else(|| {
         format!("`{of}` signs in at the address that {v} holds, which is not set")
     })?;
-    let good = at.starts_with("https://") || at.starts_with("http://") && crate::net::is_local(&at);
+    address_in(&at, v, of)
+}
+
+/// The address that a variable holds, held to being one.
+pub fn address_in(at: &str, v: &str, of: &str) -> Result<String, String> {
+    let good = at.starts_with("https://") || at.starts_with("http://") && crate::net::is_local(at);
     match good && !at.contains(['{', '}']) && !at.contains(char::is_whitespace) {
-        true => Ok(at),
+        true => Ok(at.to_string()),
         false => Err(format!(
             "`{of}` signs in at the address that {v} holds, and what it holds is not one address on https://: a secret goes there"
         )),

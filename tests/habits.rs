@@ -586,11 +586,6 @@ fn a_file_that_declares_as_another_language_does_is_answered_too() {
             "`export` is written `public`",
         ),
         (
-            "a-field-with-a-value",
-            "type Lead { name: Text, age: Int §=§ 3 }",
-            "`age: Int?` may be left out",
-        ),
-        (
             "does-a-text",
             "agent a { provider: http url: \"http://a.invalid\" does: §\"bills\"§ }",
             "what the agent is for is said in its `system: \"...\"`",

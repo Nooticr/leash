@@ -479,7 +479,10 @@ workflow weigh(i: Item) -> Int { return i.weight }
             "runs/two.jsonl",
         ],
     );
-    assert!(code == 0 && said.contains("10"), "{said}");
+    assert_eq!(code, 0, "{said}");
+    let on = ["run", ".", "--journal", "runs/two.jsonl", "--as", "owner"];
+    let (code, said) = leash(&d, &on);
+    assert!(code == 0 && said.ends_with("\n10\n"), "{said}");
     let (code, said) = leash(&d, &["doc", ".", "--out", "docs"]);
     assert_eq!(code, 0, "{said}");
     let page = std::fs::read_to_string(d.join("docs/program.md")).unwrap_or_default();

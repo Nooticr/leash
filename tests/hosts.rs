@@ -110,7 +110,7 @@ fn what_is_no_place_for_a_key_is_refused() {
         (format!("hosts: [\"*.example\"]\nkey: K\n{any}"), "is every host of `.example`"),
         (format!("hosts: [\"http://a.example\"]\nkey: K\n{any}"), "asked over https"),
         (format!("hosts: []\nkey: K\n{any}"), "`hosts` names the hosts"),
-        (format!("url: \"https://a.example\"\nhosts: [\"a.example\"]\n{}", tool.replace("shop: Text", "")), "it has no such tool"),
+        (format!("url: \"https://a.example\"\nhosts: [\"a.example\"]\n{}", tool.replace("shop: Text", "")), "its `url` says where its requests go"),
         (format!("key: K\n{any}"), "Say at which hosts it may be"),
     ] {
         let got = api(&body);

@@ -177,7 +177,7 @@ impl Reach {
             None => r.url(e.url.as_ref()),
         }
         // A host that differs from call to call: `{shop}.shops.example`.
-        for h in &mut r.hosts {
+        fn widened(h: &mut String) {
             if h.contains('{') {
                 let rest = h.rsplit('}').next().unwrap_or("");
                 *h = match rest.strip_prefix('.').filter(|r| r.contains('.')) {
@@ -186,6 +186,10 @@ impl Reach {
                 };
             }
         }
+        // (One that is given whole is at one of the `hosts`.)
+        let whole = crate::hosts::whole(e.url.as_deref().unwrap_or("")).is_some();
+        r.hosts.retain(|_| !whole || e.hosts.is_empty());
+        r.hosts.iter_mut().for_each(widened);
         r.hosts.extend(e.hosts.iter().cloned());
         // An address that comes with each call, held to no host.
         if e.hosts.is_empty() && e.apis.iter().any(|t| t.addressed_by().is_some()) {
@@ -201,6 +205,7 @@ impl Reach {
                     r.url(at.now().as_ref());
                 }
             }
+            r.hosts.iter_mut().for_each(widened);
             r.env.extend(o.address_vars().into_iter().map(String::from));
         }
         r.env.extend(e.keys().into_iter().map(String::from));

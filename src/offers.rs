@@ -1366,6 +1366,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "timeout",
                     "quiet",
                     "rest",
+                    "hosts",
                 ]);
                 return out.0;
             }

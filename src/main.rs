@@ -3540,7 +3540,10 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
                 e.command.as_deref().unwrap_or(""),
                 e.args.join(" ")
             ),
-            (Some(u), _) => u.clone(),
+            (Some(u), _) => match leash::hosts::at_one_of(e) {
+                Some(at) => format!("each call says its address, at {at}"),
+                None => u.clone(),
+            },
             (None, Some(v)) => format!("${v}"),
             // The folder and the commands of this machine.
             (None, None) if e.cli => match &e.image {

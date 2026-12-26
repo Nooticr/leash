@@ -452,7 +452,7 @@ pub fn request(
             .timeout(Duration::from_secs(10));
         match far {
             true => crate::net::proxied(client),
-            false => client,
+            false => client.resolver(crate::net::found),
         }
     };
     let far = crate::net::by_proxy(url).is_some();

@@ -781,7 +781,7 @@ impl Fence {
             let mut urls: Vec<String> = vec![];
             urls.extend(crate::egress::tool_url_for(f, full, args));
             urls.extend(
-                crate::egress::side_urls(f, full)
+                crate::egress::side_urls(f, full, args)
                     .into_iter()
                     .map(|(_, u)| u),
             );

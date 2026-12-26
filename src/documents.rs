@@ -16,6 +16,12 @@
 //! A host that wants to know who asks is given a key (`--key HOST=VARIABLE`),
 //! or signed in to as the program says (`oauth erp { ...
 //! documents: ["schemas.example.com"] }`).
+//!
+//! An address that is not the same everywhere is written with the NAME of a
+//! variable: `openapi: SHOP_DOC`, which is `"{SHOP_DOC}"`, or
+//! `"https://shop.example.com/{SHOP_VERSION}/openapi.yaml"`. `leash fetch`
+//! alone reads the variable. The lock and every other command know the
+//! document by what the program says.
 
 use crate::ast::Endpoint;
 use crate::lexer::{lex, Tok};
@@ -76,7 +82,60 @@ pub fn of(root: &Path) -> Result<Reading, String> {
 
 /// Whether what a program names is at an address, and no file of its own.
 pub fn is_address(path: &str) -> bool {
-    path.starts_with("https://") || path.starts_with("http://")
+    path.starts_with("https://") || path.starts_with("http://") || in_a_variable(path)
+}
+
+/// `"{SHOP_DOC}"`, maybe with a `#...`: an address that a variable holds.
+fn in_a_variable(path: &str) -> bool {
+    let path = path.split('#').next().unwrap_or("");
+    let name = path.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
+    name.is_some_and(crate::ast::is_variable)
+}
+
+/// The variables that an address is written with.
+fn variables(address: &str) -> Result<Vec<&str>, String> {
+    use crate::uri_template::{read, Op, Piece};
+    let mut all = vec![];
+    for p in read(address).map_err(|why| format!("{address}: {why}"))? {
+        for h in match p {
+            Piece::Holes(h) => h,
+            Piece::Text(_) => continue,
+        } {
+            let plain = h.op == Op::Plain && h.is_plain();
+            if !plain || !crate::ast::is_variable(h.name) {
+                return Err(format!(
+                    "{address}: a document is read before the program runs, so what its address leaves open is the NAME of a variable that `leash fetch` reads: `{{{}}}`",
+                    h.name.to_ascii_uppercase()
+                ));
+            }
+            all.push(h.name);
+        }
+    }
+    Ok(all)
+}
+
+/// The address that is asked: with what the variables hold in it.
+fn filled_in(address: &str) -> Result<String, String> {
+    let names = variables(address)?;
+    let mut at = address.to_string();
+    for name in names {
+        let held = std::env::var(name).unwrap_or_default();
+        let held = held.trim();
+        if held.is_empty() {
+            return Err(format!("{name} is not set, and the address has it"));
+        }
+        let fits = |c: char| c.is_ascii_alphanumeric() || "-._~".contains(c);
+        if !in_a_variable(address) && (!held.chars().all(fits) || crate::net::climbs(held)) {
+            return Err(format!(
+                "{name} holds what is no part of an address: letters, digits, `-`, `.`, `_` and `~` alone"
+            ));
+        }
+        at = at.replace(&format!("{{{name}}}"), held);
+    }
+    match in_a_variable(address) && !(at.starts_with("https://") || at.starts_with("http://")) {
+        true => Err("the variable holds no address on `https://`".into()),
+        false => plain(&at),
+    }
 }
 
 fn sha(bytes: &[u8]) -> String {
@@ -111,6 +170,16 @@ fn file_of(address: &str) -> String {
 
 /// Written one way: with no `#...`, and as a server reads it.
 fn plain(address: &str) -> Result<String, String> {
+    if address.contains('{') {
+        let address = address.split('#').next().unwrap_or("");
+        let names = variables(address)?;
+        // Read as an address, with a word in the place of each.
+        if !in_a_variable(address) {
+            let one = |at: String, n: &&str| at.replace(&format!("{{{n}}}"), "x");
+            plain(&names.iter().fold(address.to_string(), one))?;
+        }
+        return Ok(address.to_string());
+    }
     let mut u = url::Url::parse(address).map_err(|e| format!("{address}: no address: {e}"))?;
     u.set_fragment(None);
     if !u.username().is_empty() || u.password().is_some() {
@@ -305,8 +374,12 @@ pub fn names(src: &str) -> Vec<(usize, Kind, String)> {
     };
     let mut out = vec![];
     for i in 0..toks.len() {
-        let Tok::Str(s) = &toks[i].tok else { continue };
-        let s = s.replace(crate::lexer::OPEN, "{");
+        let s = match &toks[i].tok {
+            Tok::Str(s) => s.replace(crate::lexer::OPEN, "{"),
+            // `openapi: SHOP_DOC`.
+            Tok::Ident(v) if crate::ast::is_variable(v) => format!("{{{v}}}"),
+            _ => continue,
+        };
         let s = s.replace(crate::lexer::CLOSE, "}");
         let colon = i > 1 && toks[i - 1].tok == Tok::Sym(":");
         let kind = match i {
@@ -315,7 +388,12 @@ pub fn names(src: &str) -> Vec<(usize, Kind, String)> {
                 match file.ends_with(".proto") {
                     true => Kind::Proto,
                     // The schema itself stands there.
-                    false if file.trim_start().starts_with('{') || file.contains('\n') => continue,
+                    false
+                        if !in_a_variable(file)
+                            && (file.trim_start().starts_with('{') || file.contains('\n')) =>
+                    {
+                        continue
+                    }
                     false => Kind::Schema,
                 }
             }
@@ -684,7 +762,11 @@ pub fn fetch(
             Some((bytes, l)) => (bytes, l, "(fetched before)"),
             None => {
                 let got = n.wrong().map_or(Ok(()), |w| Err(w.to_string()));
-                let got = got.and_then(|()| get(&n.address, &asks));
+                let own = n.must && n.address.contains('{');
+                let got = got.and_then(|()| match own {
+                    true => get(&filled_in(&n.address)?, &asks),
+                    false => get(&n.address, &asks),
+                });
                 let got = got.and_then(|g| {
                     let text = std::str::from_utf8(&g.bytes);
                     let text = text.map_err(|_| "it is no text in UTF-8".to_string())?;
@@ -705,9 +787,15 @@ pub fn fetch(
                         continue;
                     }
                 };
+                // What a variable says after a `?` may be a key: the lock is
+                // for others to read.
+                let from = match own {
+                    true => got.from.split('?').next().unwrap_or("").to_string(),
+                    false => got.from,
+                };
                 let one = Locked {
                     sha256: sha(&got.bytes),
-                    from: Some(got.from).filter(|f| *f != n.address),
+                    from: Some(from).filter(|f| *f != n.address),
                 };
                 if let Some(l) = pinned.filter(|l| l.sha256 != one.sha256) {
                     return Err(format!(
@@ -757,7 +845,12 @@ pub fn fetch(
             });
         }
     }
-    let asked: Vec<String> = lock.keys().cloned().collect();
+    // (By where it was: one with a variable in it has no host yet.)
+    let asked = lock.iter().map(|(a, l)| match (&l.from, a.contains('{')) {
+        (Some(f), true) => f.clone(),
+        _ => a.clone(),
+    });
+    let asked: Vec<String> = asked.collect();
     lines.extend(asks.idle(&asked));
     if alone {
         for (a, l) in prior {
@@ -872,6 +965,35 @@ mod tests {
                 (7, Text)
             ]
         );
+    }
+
+    #[test]
+    fn an_address_may_have_a_variable_in_it() {
+        let src = "type A from A_SCHEMA\ntype B from \"{B_SCHEMA}#/$defs/B\"\ntype C from \"{\\\"type\\\": \\\"object\\\"}\"\napi s { url: SHOP_URL  openapi: SHOP_DOC }\napi t { url: SHOP_URL  proto: \"https://{HOST}/a.proto\" }\n";
+        let all: Vec<(Kind, String)> = names(src).into_iter().map(|(_, k, s)| (k, s)).collect();
+        let is = |k: Kind, s: &str| (k, s.to_string());
+        assert_eq!(
+            all,
+            [
+                is(Kind::Schema, "{A_SCHEMA}"),
+                is(Kind::Schema, "{B_SCHEMA}#/$defs/B"),
+                is(Kind::Service, "{SHOP_DOC}"),
+                is(Kind::Proto, "https://{HOST}/a.proto"),
+            ]
+        );
+        assert!(is_address("{A_SCHEMA}") && is_address("{A_SCHEMA}#/x"));
+        assert!(!is_address("{a_schema}") && !is_address("{A}/b.json"));
+        assert_eq!(
+            plain("https://a.example/{V}/s.json#/x").as_deref(),
+            Ok("https://a.example/{V}/s.json")
+        );
+        for bad in [
+            "https://a.example/{v}/s.json",
+            "https://a.example/{?V}",
+            "https://a.example/{V",
+        ] {
+            assert!(plain(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

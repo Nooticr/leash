@@ -807,7 +807,11 @@ pub fn tool_url_for(f: &File, full: &str, args: &Value) -> Option<String> {
     let url = tool_url(f, full)?;
     let set = full.split('.').next()?;
     let e = f.tools.iter().find(|e| e.name == set)?;
-    Some(crate::hosts::shown(e, url, full, args))
+    let whole = crate::hosts::whole(&url).is_some();
+    let at = crate::hosts::shown(e, url, full, args);
+    // An address that is none, or at none of its `hosts`: the call fails by
+    // itself, before it goes anywhere.
+    (!whole || crate::hosts::whole(&at).is_none()).then_some(at)
 }
 
 /// The tool of an `api` that is one request, with a path of its own.
@@ -865,15 +869,13 @@ fn written_refusal(r: &Rules, url: &str, tool: &ApiTool) -> Option<String> {
 
 /// The other addresses a tool's set has the engine speak to, and what for:
 /// where it signs in, where a shop's keys are read.
-pub fn side_urls(f: &File, full: &str) -> Vec<(&'static str, String)> {
+pub fn side_urls(f: &File, full: &str, args: &Value) -> Vec<(&'static str, String)> {
     let set = full.split('.').next().unwrap_or("");
     let Some(e) = f.tools.iter().find(|e| e.name == set) else {
         return vec![];
     };
-    let signs_in = e
-        .oauth
-        .iter()
-        .filter_map(|o| Some(("signs in", o.at().now()?)));
+    let signs_in = crate::hosts::signs_in_at(e, full, args);
+    let signs_in = signs_in.into_iter().map(|at| ("signs in", at));
     let keys = e
         .mandate
         .iter()
@@ -937,7 +939,7 @@ pub fn tool_refusal(f: &File, agent: Option<&str>, full: &str, args: &Value) -> 
     if let Some((url, why)) = call_refusal(&r, f, full, args) {
         return Some(format!("`{full}` is at {}: {why}", crate::net::hide(&url)));
     }
-    for (does, url) in side_urls(f, full) {
+    for (does, url) in side_urls(f, full, args) {
         if let Some(why) = r.refuses_below(&url) {
             return Some(format!(
                 "`{full}` {does} at {}: {why}",
@@ -1076,9 +1078,11 @@ pub fn report(f: &File) -> Vec<String> {
                 Some(why) => format!("  REFUSED: {why}"),
             }
         };
-        let shown = match &d.var {
-            Some(v) => format!("{host} (${v})"),
-            None => host,
+        let mut sets = f.tools.iter().filter(|e| e.url.as_ref() == Some(&d.url));
+        let shown = match (&d.var, sets.find_map(crate::hosts::at_one_of)) {
+            (Some(v), _) => format!("{host} (${v})"),
+            (None, Some(at)) => at,
+            (None, None) => host,
         };
         out.push(format!("host {:<34} {}{state}", shown, d.what));
     }

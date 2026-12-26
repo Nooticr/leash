@@ -1662,6 +1662,9 @@ impl Introspect {
 pub enum Told {
     Text(String),
     Var(String),
+    /// `SIGN_IN_URL per tenant`: what each tenant says of its own. Here, what
+    /// the variable holds is that of the program itself.
+    Own(String),
 }
 
 impl Default for Told {
@@ -1673,7 +1676,7 @@ impl Default for Told {
 impl Told {
     pub fn var(&self) -> Option<&str> {
         match self {
-            Told::Var(v) => Some(v),
+            Told::Var(v) | Told::Own(v) => Some(v),
             Told::Text(_) => None,
         }
     }
@@ -1682,7 +1685,7 @@ impl Told {
     pub fn now(&self) -> Option<String> {
         match self {
             Told::Text(t) => Some(t.clone()),
-            Told::Var(v) => std::env::var(v)
+            Told::Var(v) | Told::Own(v) => std::env::var(v)
                 .ok()
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty()),
@@ -6599,6 +6602,17 @@ impl OAuth {
             .chain(self.revoke.as_ref());
         all.filter_map(Told::var).collect()
     }
+
+    /// The addresses that a call may fill in some of, as they are written
+    /// (`https://{shop}.example/token`): where it signs in, and what for.
+    pub fn written(&self) -> impl Iterator<Item = &str> {
+        let told = [Some(&self.token), self.issuer.as_ref()].into_iter();
+        let told = told.flatten().filter_map(|t| match t {
+            Told::Text(t) => Some(t.as_str()),
+            _ => None,
+        });
+        told.chain(self.resource.as_deref())
+    }
 }
 
 /// `oauth erp { ... }`, `basic legacy { ... }`, `digest old { ... }` at the
@@ -7231,7 +7245,7 @@ impl ApiTool {
             _ => {
                 let in_path = self.holes().unwrap_or_default();
                 let left = |n: &str| {
-                    !in_path.iter().any(|(p, _)| *p == n)
+                    !in_path.iter().any(|h| h.name == n)
                         && matches!(self.sent(n), None | Some((Place::Own, _)))
                 };
                 !said && !self.inputs.iter().any(|(n, _)| left(n))
@@ -7268,15 +7282,15 @@ impl ApiTool {
     /// `post "{to}"`: the input that is the whole address of its request,
     /// when that comes with each call and not with the api.
     pub fn addressed_by(&self) -> Option<&str> {
-        let name = self.path.strip_prefix('{')?.strip_suffix('}')?;
-        (!self.is_asked() && !name.contains(['{', '}', '+'])).then_some(name)
+        let name = crate::uri_template::alone(&self.path, crate::uri_template::Op::Plain)?;
+        (!self.is_asked()).then_some(name)
     }
 
     /// `resource "{+uri}"`: the input that is the whole address of what is
     /// read, as the server lists it.
     pub fn whole_address(&self) -> Option<&str> {
-        let name = self.path.strip_prefix("{+")?.strip_suffix('}')?;
-        (self.is_resource() && !name.contains(['{', '}'])).then_some(name)
+        let name = crate::uri_template::alone(&self.path, crate::uri_template::Op::Whole)?;
+        self.is_resource().then_some(name)
     }
 
     /// Where an input goes and what the service calls it, if it says so.
@@ -7285,21 +7299,14 @@ impl ApiTool {
         Some((said.1, &said.2))
     }
 
-    /// The inputs its path takes, in order: each with whether it keeps its
-    /// slashes (`{+path}`). None when a `{` is not closed.
-    pub fn holes(&self) -> Option<Vec<(&str, bool)>> {
-        let mut all = vec![];
-        let mut rest = self.path.as_str();
-        while let Some(i) = rest.find('{') {
-            let j = i + rest[i..].find('}')?;
-            let name = &rest[i + 1..j];
-            all.push(match name.strip_prefix('+') {
-                Some(n) => (n, true),
-                None => (name, false),
-            });
-            rest = &rest[j + 1..];
-        }
-        Some(all)
+    /// What its path leaves open, in order. None when it cannot be read.
+    pub fn holes(&self) -> Option<Vec<crate::uri_template::Hole<'_>>> {
+        let all = crate::uri_template::read(&self.path).ok()?;
+        let holes = all.into_iter().filter_map(|p| match p {
+            crate::uri_template::Piece::Holes(h) => Some(h),
+            crate::uri_template::Piece::Text(_) => None,
+        });
+        Some(holes.flatten().collect())
     }
 }
 

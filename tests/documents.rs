@@ -509,3 +509,133 @@ fn a_package_brings_its_documents() {
     let kept = versions.flatten().next().unwrap().path();
     assert_eq!(of(&kept.join("tree/.leash/documents")), 1);
 }
+
+/// An address that is not the same everywhere: a variable holds it, or a part
+/// of it. `leash fetch` alone reads the variable; what was read is known by
+/// what the program says.
+#[test]
+fn a_variable_says_where_a_document_is() {
+    let web = shop();
+    let schema = r#"{"type": "object", "properties": {"id": {"type": "string"}, "for": {"$ref": "who.json"}}, "required": ["id", "for"]}"#;
+    web.put("/v7/ticket.json", schema);
+    web.put(
+        "/v7/who.json",
+        r#"{"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}"#,
+    );
+    web.put("/v7/tone.md?key=s3cret", "Be kind.");
+    let f = Folder::new("variables");
+    let main = |at: &str| {
+        format!(
+            r#"use roles {{ owner }}
+type Ticket from "{at}/{{TICKETS_VERSION}}/ticket.json"
+type Who from WHO_SCHEMA
+import "{{TONE_URL}}" as tone
+main(t: Ticket, w: Who) -> Text {{
+  access {{ run: [owner] }}
+  return t.for.name + w.name + tone
+}}
+test "reads" {{
+  run main(t: {{ id: "a", for: {{ name: "x" }} }}, w: {{ name: "y" }}) as owner
+  expect result == "xyBe kind."
+}}
+"#
+        )
+    };
+    f.put("main.leash", &main(&web.at));
+    let said = f.no(&["check", "."]);
+    assert!(
+        said.contains("/{TICKETS_VERSION}/ticket.json is not fetched"),
+        "{said}"
+    );
+    let said = f.no(&["fetch", "."]);
+    assert!(said.contains("TICKETS_VERSION is not set"), "{said}");
+    let fetch = |version: &str, more: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+            .args(["fetch", "."])
+            .args(more)
+            .current_dir(&f.0)
+            .env("TICKETS_VERSION", version)
+            .env("WHO_SCHEMA", format!("{}/v7/who.json", web.at))
+            .env("TONE_URL", format!("{}/v7/tone.md?key=s3cret", web.at))
+            .output()
+            .unwrap();
+        let said = [&out.stdout[..], &out.stderr[..]].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    let (ok, said) = fetch("v7/../v8", &[]);
+    assert!(
+        !ok && said.contains("TICKETS_VERSION holds what is no part"),
+        "{said}"
+    );
+    let (ok, said) = fetch("v7", &[]);
+    assert!(ok, "{said}");
+    assert!(said.contains("{WHO_SCHEMA}  "), "{said}");
+    // Without the variables, everything reads what was fetched.
+    f.ok(&["check", "."]);
+    let said = f.ok(&["test", "."]);
+    assert!(said.contains("1 test(s), 0 failed"), "{said}");
+    let lock = std::fs::read_to_string(f.0.join("packages.lock")).unwrap();
+    assert!(!lock.contains("s3cret"), "{lock}");
+    assert!(lock.contains("/v7/who.json"), "{lock}");
+    web.asked();
+    // It is what was locked, wherever the variable leads now.
+    let (ok, said) = fetch("v9", &[]);
+    assert!(ok && said.contains("(fetched before)"), "{said}");
+    assert!(web.asked().is_empty());
+    let (ok, said) = fetch("v9", &["--update", "yes"]);
+    assert!(!ok && said.contains("it answered 404"), "{said}");
+    // What the call would say is no part of it.
+    f.put(
+        "main.leash",
+        &main(&web.at).replace("TICKETS_VERSION", "version"),
+    );
+    let said = f.no(&["check", "."]);
+    assert!(
+        said.contains("is the NAME of a variable that `leash fetch` reads: `{VERSION}`"),
+        "{said}"
+    );
+}
+
+/// The same for the documents of a service, and of a broker.
+#[test]
+fn a_service_and_a_broker_have_theirs_in_a_variable() {
+    let f = Folder::new("service-variable");
+    let web = Web::new(&[(
+        "/shop.yaml",
+        "openapi: 3.0.0\ninfo: {title: s, version: '1'}\npaths:\n  /orders/{id}:\n    get:\n      operationId: getOrder\n      parameters: [{name: id, in: path, required: true, schema: {type: string}}]\n      responses: {'200': {description: ok, content: {application/json: {schema: {type: string}}}}}\n",
+    )]);
+    f.put(
+        "main.leash",
+        r#"use roles { owner }
+api shop {
+  url: SHOP_URL
+  openapi: SHOP_DOC
+  tool get_order(id: Text) -> Text reads operation "getOrder" "One order."
+}
+main() -> Text { access { run: [owner] }
+  call get_order(id: "a") -> t: Text
+  return t
+}
+"#,
+    );
+    let said = f.no(&["check", "."]);
+    assert!(said.contains("{SHOP_DOC} is not fetched"), "{said}");
+    let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["fetch", "."])
+        .current_dir(&f.0)
+        .env("SHOP_DOC", format!("{}/shop.yaml", web.at))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{said}");
+    f.ok(&["check", "."]);
+    assert_eq!(
+        f.ok(&["fmt", "main.leash", "--check", "yes"])
+            .lines()
+            .count(),
+        1
+    );
+}

@@ -1086,7 +1086,7 @@ fn a_resource_is_held_to_its_address_when_the_program_is_checked() {
         ),
         (
             r#"tool a(name: Text) -> Text resource "docs://{name" "Read.""#,
-            "unclosed `{` in its address",
+            "its address: unclosed `{`",
         ),
         (
             r#"tool a(name: Text, lang: Text) -> Text resource "docs://{name}" "Read.""#,
