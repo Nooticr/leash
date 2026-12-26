@@ -160,8 +160,8 @@ fn a_document_is_an_api_of_the_program() {
             "/// How many. Default: 20\n    page_size: Int? as \"page[size]\" = none",
             "\"Orders, newest first. A page at a time.\"",
             "-> OrdersListAnswer\n",
-            "tool post_photos(file: File, note: Text? = none) -> Text\n  post \"/photos\" as parts \"POST /photos\"",
-            "tool note(body: Text) -> Json\n  post \"/notes\" as form",
+            "tool post_photos(file: File, note: Text? = none) -> Text\n    post \"/photos\" as parts \"POST /photos\"",
+            "tool note(body: Text) -> Json\n    post \"/notes\" as form",
             "type Status = \"open\" | \"on hold\" | \"closed\"\n",
             // A shape may hold itself, and one under the name of a type of
             // the language is the program's own.
@@ -598,7 +598,7 @@ paths:
         &[
             "tool drop(path: Text, sha: Text, dry: Bool? as query \"dry\" = none)",
             "delete \"/contents/{path}\" as json",
-            "tool drop_rows(payload: List<Int>) -> Json\n  delete \"/rows\" body payload",
+            "tool drop_rows(payload: List<Int>) -> Json\n    delete \"/rows\" body payload",
             "tool ask_rows(q: Text) -> Json\n  method \"QUERY\" \"/rows\"",
             "tool purge_rows() -> Json\n  method \"PURGE\" \"/rows\"",
         ],

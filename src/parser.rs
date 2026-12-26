@@ -5328,7 +5328,7 @@ impl<'s> Parser<'s> {
             ];
             if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, and `pkce: required` where that must say it proves who asks"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, and `pkce: required` where that must say it proves who asks"
                 ));
             }
             self.bump();
@@ -5337,6 +5337,10 @@ impl<'s> Parser<'s> {
                 "token" => {
                     held = Some(self.pos);
                     o.token = place(self)?;
+                }
+                "issuer" if self.is_kw("discover") => {
+                    self.bump();
+                    o.discovers = true;
                 }
                 "issuer" => o.issuer = Some(place(self)?),
                 "documents" => self.document_hosts(who, at, documents.as_deref_mut())?,
@@ -5490,9 +5494,30 @@ impl<'s> Parser<'s> {
                 "has both `{a}` and `{b}`: each is a way of asking, and it asks in one"
             ));
         }
+        let named = o.issuer.is_some() || o.discovers;
         for (wrong, what) in [
             (
-                no_token && o.issuer.is_none(),
+                o.discovers && !o.each,
+                "has an `issuer: discover` and no `account: per person`: who signs people in is what a server says of itself; where the program signs in by itself is the program's to say (`issuer: \"https://...\"`)",
+            ),
+            (
+                o.discovers && (o.secret.is_some() || o.signs.is_some() || o.given.is_some()),
+                "has an `issuer: discover` and a `secret`, `signs` or an `assertion`: that goes to a place the program names, and never to one a server says: write `issuer: \"https://...\"`",
+            ),
+            (
+                o.discovers && (!no_token || o.issuer.is_some() || o.authorize.is_some() || o.revoke.is_some()),
+                "has an `issuer: discover` and an address of its own (`issuer`, `token`, `authorize`, `revoke`): the server says them all, or the program does",
+            ),
+            (
+                o.discovers && o.resource.is_some(),
+                "has an `issuer: discover` and a `resource`: the server says what its tokens are good for",
+            ),
+            (
+                no_token && !named && o.each && o.authorize.is_none(),
+                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for an MCP server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
+            ),
+            (
+                no_token && !named,
                 "has no `token: \"https://...\"`",
             ),
             (
@@ -5512,7 +5537,7 @@ impl<'s> Parser<'s> {
                 "has a `client: register` and no `account: per person`: a sign-in that gives a name to whoever asks gives nothing to a program alone",
             ),
             (
-                o.registers && o.issuer.is_none(),
+                o.registers && !named,
                 "has a `client: register` and no `issuer`: that is what says where a name is asked for",
             ),
             (
@@ -5532,12 +5557,12 @@ impl<'s> Parser<'s> {
                 "has a `pkce: required` and no `account: per person`: the proof goes with a person's sign-in",
             ),
             (
-                o.pkce && o.issuer.is_none(),
+                o.pkce && !named,
                 "has a `pkce: required` and no `issuer`: that is what says whether the proof is checked",
             ),
             (
-                o.each && o.issuer.is_none() && o.authorize.is_none(),
-                "has an `account: per person` and does not say where people sign in: `authorize: \"https://...\"` beside `token`, or an `issuer` that says both",
+                o.each && !named && o.authorize.is_none(),
+                "has an `account: per person` and does not say where people sign in: `authorize: \"https://...\"` beside `token`, or an `issuer` that says both (`issuer: discover` for an MCP server that says who it is)",
             ),
             (
                 o.each && (!on_behalf.is_empty() || o.user.is_some() || o.actor.is_some()),

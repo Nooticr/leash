@@ -2565,7 +2565,7 @@ api <name> {
               | grant: assertion [user: <VARIABLE>]]
              [scopes: ["<scope>", ...]] [audience: "<service>" | ["<service>", ...]] [resource: "<address>"]
              [body: json] [issued_by: ["<address>", ...]] }
-   | oauth { account: per person  issuer: "<address>" | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
+   | oauth { account: per person  issuer: "<address>" | issuer: discover | token: "<sign-in address>" authorize: "<address>" [revoke: "<address>"]
              client: <VARIABLE> | register  [secret: <VARIABLE>] [scopes: ["<scope>", ...]] [pkce: required] }]
   [x402 { wallet: <VARIABLE> network: "<network>" asset: "<token>" currency: <CODE> }]
   [header: "<header name>" | query: "<name>" | cookie: "<name>"]

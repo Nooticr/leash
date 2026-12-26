@@ -110,6 +110,7 @@ service gives you a name for the program (`client:`) and, most often, a secret (
 | The service | Write |
 |---|---|
 | says itself where its sign-in is | `issuer: "https://login.example.com"` |
+| is an MCP server, and says who signs people in to it | `issuer: discover` ([below](#a-server-that-says-where-people-sign-in-issuer-discover)) |
 | tells you two addresses | `token: "https://…/token"  authorize: "https://…/authorize"` |
 | gives no secret (a public client) | leave `secret:` out |
 | lets a program register itself, as many MCP servers do | `client: register`, and no variable at all |
@@ -119,6 +120,50 @@ A code that somebody else caught on its way back is worthless to them if the ser
 check it is refused: nobody is sent there. Many say nothing of it, and are taken as they are; with `pkce: required` they are refused too.
 
 `scopes:` is what the program asks to be allowed. A person who signed in before you asked for more is asked again.
+
+### A server that says where people sign in: `issuer: discover`
+
+Most MCP servers that need an account say themselves who signs people in. Then you need to know the server's address and nothing else:
+
+```leash
+use roles { member }
+
+tools notes {
+  url: "https://mcp.notes.example.com/mcp"
+  oauth {
+    account: per person
+    issuer: discover
+    client: register
+  }
+  tool add_note(title: Text, text: Text) -> Text once "Writes a note down."
+}
+
+main(user: Text, text: Text) -> Text {
+  access { run: [member] }
+  connect notes for user "To keep your notes" timeout 2d
+  call add_note(title: "From today", text: text) -> id: Text
+  return id
+}
+
+test "a note, once they are signed in" {
+  given notes for "u-7" not connected
+  tool add_note returns "n-1"
+  run main(user: "u-7", text: "Call Ben") as member
+  connect notes for "u-7"
+  expect result == "n-1"
+  expect called add_note(title: "From today") 1 times
+}
+```
+
+<span class="caption">Listing 8-30b: a server that says itself where people sign in (main.leash)</span>
+
+Leash asks the server without a token. The server refuses, and names a document that says where people sign in and what to ask for. Write `scopes:` if you want to
+ask for something else.
+
+What a server says is the word of whoever runs it, so Leash holds it to a few rules. The document has to be about that server. The addresses in it have to be on `https://`, outside
+your private network, and allowed by your [`egress` rules](ch08-03-data.md#where-the-engine-may-go-egress). And no secret goes there: `issuer: discover` beside a `secret:` is refused by `leash check`.
+
+A call may need more than the person allowed. It fails with the kind `auth` and names what was missing. The next `connect` asks them for that too.
 
 ## Where people sign in
 

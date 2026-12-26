@@ -2067,7 +2067,7 @@ api calendar {
   url: "https://api.calendar.example.com/v1"
   oauth {
     account: per person
-    issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"
+    issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"; an MCP server: issuer: discover
     client: CALENDAR_ID  secret: CALENDAR_SECRET      // no secret: a public client; client: register: the service names it
     scopes: ["events"]
     pkce: required                                    // refuses a place that does not say it checks the proof
@@ -2105,6 +2105,16 @@ their own browser.
   opens for the person who began the run alone, and is given only where `for` is their `sub`, or a claim that the endpoint's `claims` reads.
   A link that names no session is a key to that one place: send it to the person it is for, and over HTTPS.
 - **With no server**: `leash connect <program> calendar --for u-7` prints the address to open in a browser of this machine, and waits until they are back at `http://localhost:7700/connected` (`--port`).
+- **The server says who signs people in**: `issuer: discover`, for an MCP server (`tools` with a `url`), as the protocol's authorization has it. The server is asked once without a token; the document that its refusal names
+  (`resource_metadata`, or `/.well-known/oauth-protected-resource`; RFC 9728) names the `issuer`, what the token is for, and the scopes, where the program has no `scopes:` of its own (`offline_access` is added where the
+  issuer lists it). What it says is the word of whoever runs the server, and is held to this:
+  - the document is about that server; every address is on `https://`, not in a private network (unless the server is in one itself), and one that `egress` allows;
+  - nothing of the program's own goes there: with a `secret`, `signs`, `assertion`, `token`, `authorize`, `revoke` or `resource` beside it, `leash check` refuses it. So does an address that comes with each call;
+  - an account that is kept is good for that server, and is renewed and taken back where it was made, wherever the server points today;
+  - a call answered with 403 and `insufficient_scope` fails (kind `auth`) and names the scopes; the next `connect` asks the person for them too.
+- **`client: register`** gives the service the program's own address as its name, where it reads who somebody is there (`client_id_metadata_document_supported`) and the server is at an `https://` address: `GET /connect/client.json` says it.
+  Elsewhere the service is asked for a name once (RFC 7591), and it is kept.
+- **Who answers**: an answer that says it is from another place than the one the person was sent to is not taken (`iss`, RFC 9207), nor one that says nothing where the place always does.
 - **What is kept**: a file for each person and set in `accounts/`, in the folder of the runs (a tenant's in its own), for the server's user alone; under a key in `LEASH_ACCOUNTS_KEY` (32 bytes, in base64 or hexadecimal) it is sealed (AES-256-GCM).
   A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out, once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
   ends it: that call fails with kind `auth`, and the next `connect` asks again.
@@ -6463,6 +6473,18 @@ shape. And before or after an input of a workflow it says what is given
 there: to the agent that has the workflow as a tool, to whoever reads the card
 of an exposed one, and beside its box on a page (`page: yes`, §12). `//` is a
 comment for people and is told to no one.
+
+### On its way out: `Deprecated:`
+
+```
+/// Books a table.
+/// Deprecated: use `reserve`, which takes the hour.
+workflow book(guests: Int) -> Text { ... }
+```
+
+A sentence that begins `Deprecated:`, in the `///` lines above a workflow, a type, an `enum`, an `fn`, a rule, an agent, a signal or a set of tools, says that it is to go, and to the end of its paragraph what to use instead. Of one
+tool, its words say it (`"Deprecated: use search"`); a call that an OpenAPI document marks `deprecated` has it. Nothing changes in how it runs. `leash analyze` gives `warning[deprecated]` wherever the program still names it, but for its
+own declaration and what is in a `test` or an `eval`; an editor strikes it through; the OpenAPI document of an `expose` marks its operation. It holds over the files of a program, by the name its module gives it.
 
 ### What every value of a type holds to: `require`
 
@@ -15952,7 +15974,8 @@ characters of the line it is about.
 | warning | `open-input` | what comes in where anyone may call (`open: yes`) reaches a tool that acts, a note or whose memory is read, and the input is not marked `untrusted`: marked, the compiler holds it (§3) |
 | warning | `idle-script` | a `<script>` written in a page: a browser runs only those the route names (`scripts: [...]`, §12) |
 | warning | `unchecked` | a task that writes no check: whatever comes back is its result, and the run says so at its end (§5). `unchecked: ok` in the task says it is meant |
-| hint | `undescribed` | an endpoint with no `describe` |
+| warning | `deprecated` | what says of itself `Deprecated: …` in its `///` lines, still used |
+| hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
 | hint | `unbounded` | a `repeat until` with no `up to`, or `stages` that can come back to one another with no `at most`, that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |

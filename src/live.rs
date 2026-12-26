@@ -30,6 +30,8 @@ pub struct LiveHost {
     payment: std::cell::RefCell<Option<Value>>,
     /// How often the last call was sent, if more than once.
     sent_again: std::cell::RefCell<Option<Value>>,
+    /// The scopes that the last refusal said were lacking.
+    lacks: std::cell::RefCell<Vec<String>>,
     /// Who said yes to the call about to be made (`agreed`), what the call
     /// just made signed for (`signed_for`), and the proof of each call that
     /// is signed for, by its key, with the checkout it is of: a call sent
@@ -327,6 +329,8 @@ struct Turned {
     code: u16,
     text: String,
     wait: Option<u64>,
+    /// The scopes that the token it was sent lacks (`insufficient_scope`).
+    lacks: Vec<String>,
 }
 
 impl Turned {
@@ -336,8 +340,12 @@ impl Turned {
             .map(|w| format!(" (retry after {w}s)"))
             .unwrap_or_default();
         let short = cut(&self.text);
+        let lacks = match self.lacks.as_slice() {
+            [] => String::new(),
+            all => format!(" (it is not allowed `{}`)", all.join("`, `")),
+        };
         crate::redact::text(&format!(
-            "HTTP {} from {}: {short}{after}",
+            "HTTP {} from {}: {short}{lacks}{after}",
             self.code,
             crate::net::hide(url)
         ))
@@ -605,6 +613,7 @@ impl LiveHost {
         };
         LiveHost {
             payment: Default::default(),
+            lacks: Default::default(),
             sent_again: Default::default(),
             yes: Value::Null,
             signed: None,
@@ -1473,10 +1482,19 @@ impl LiveHost {
                         self.goes_again(tries, &format!("HTTP {code}"));
                         wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
+                        let asks = r.all("www-authenticate");
+                        let asks: Vec<String> = asks.into_iter().map(String::from).collect();
+                        let asked = crate::accounts::leads::challenge(&asks);
+                        let lacks = match asked.too_little && code == 403 {
+                            true => asked.scopes,
+                            false => vec![],
+                        };
+                        *self.lacks.borrow_mut() = lacks.clone();
                         return Ok(Err(Turned {
                             code,
                             text: r.into_string().unwrap_or_default(),
                             wait,
+                            lacks,
                         }));
                     }
                 }
@@ -3975,6 +3993,13 @@ impl LiveHost {
                     _ => Err(e),
                 }
             }
+            Err(e) if e.contains("HTTP 403 ") => {
+                let lacks = std::mem::take(&mut *self.lacks.borrow_mut());
+                if let Some(ep) = self.tools.get(set) {
+                    self.wants_more(ep, &lacks);
+                }
+                Err(e)
+            }
             other => other,
         }
     }
@@ -4363,6 +4388,11 @@ impl LiveHost {
         }
         if let Some(o) = ep.oauth.as_ref().filter(|o| o.each) {
             let (runs, whose) = self.account_of(ep)?;
+            if let Some(token) = crate::accounts::fresh(runs, ep.account(), whose) {
+                crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
+                return Ok(Some(token));
+            }
+            let o = &*self.kept_at(ep, o, whose, runs)?;
             let asks = self.sign_in(ep, o)?;
             let at = asks.at.clone();
             let token = crate::accounts::token(asks, runs, ep.account(), whose, |form, basic| {
@@ -4650,7 +4680,13 @@ impl LiveHost {
         };
         Ok(crate::oauth::Asks {
             at: match &o.issuer {
-                Some(_) => self.sign_in_of(&crate::oauth::address(o.at(), &ep.name)?)?,
+                Some(_) => {
+                    let issuer = crate::oauth::address(o.at(), &ep.name)?;
+                    self.may_lead(ep, &issuer)?;
+                    let at = self.sign_in_of(&issuer)?;
+                    self.may_lead(ep, &at)?;
+                    at
+                }
                 None => crate::oauth::address(&o.token, &ep.name)?,
             },
             // The name it was given there is kept with each account.

@@ -6480,6 +6480,9 @@ pub struct OAuth {
     /// The place where one signs in, which says itself where its sign-in
     /// address is (OpenID Connect Discovery, RFC 8414).
     pub issuer: Option<Told>,
+    /// `issuer: discover`: the server of the set says itself who signs people
+    /// in to it (RFC 9728). Until it has, there is no `issuer`.
+    pub discovers: bool,
     pub client: KeyVar,
     /// None: a client that keeps none, given a refresh token.
     pub secret: Option<KeyVar>,

@@ -1087,6 +1087,10 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
         },
         "security": security,
     });
+    let marked = |d: &Option<String>| d.as_ref().is_some_and(|d| crate::doc::going(d).is_some());
+    if marked(&wf.doc) || marked(&e.describe) {
+        doc["paths"][p.as_str()]["post"]["deprecated"] = json!(true);
+    }
     if let Some(at) = signs_in_at(e) {
         doc["components"]["securitySchemes"] =
             json!({"token": {"type": "openIdConnect", "openIdConnectUrl": at}});

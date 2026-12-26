@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod leads;
+
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// Where they are, beside the runs.
@@ -30,6 +32,9 @@ pub const FOLDER: &str = "accounts";
 pub const KEY: &str = "LEASH_ACCOUNTS_KEY";
 /// Where a person comes back to, at the address of the server.
 pub const BACK: &str = "/connected";
+/// Where the server says who this program is, for a sign-in that reads it
+/// there (a client id metadata document).
+pub const WHO: &str = "/connect/client.json";
 /// What the server answers at itself in a program where people sign in: to
 /// them, and to the operator.
 const OWN: [&str; 3] = ["accounts", "connect", "connected"];
@@ -179,12 +184,27 @@ pub fn read(runs: &Path, set: &str, whose: &str) -> Option<Value> {
 
 /// Whether what is known of a connection is one that the program can go on
 /// with: to the sign-in it names today, for all that it asks for today.
-pub fn good(o: &OAuth, v: &Value) -> bool {
-    let has = |s: &String| {
+pub fn good(ep: &Endpoint, o: &OAuth, v: &Value) -> bool {
+    let has = |s: &str| {
         let all = v["scopes"].as_array();
         all.is_some_and(|all| all.iter().any(|h| h == s))
     };
-    v["gone"].is_null() && v["by"] == o.place() && o.scopes.iter().all(has)
+    let there = match o.discovers {
+        // Whoever its server says that is.
+        true => leads::server(ep).is_some_and(|s| v["of"] == s),
+        false => v["by"] == o.place(),
+    };
+    let mut wants = v["wants"].as_array().into_iter().flatten();
+    v["gone"].is_null()
+        && there
+        && o.scopes.iter().all(|s| has(s))
+        && wants.all(|s| s.as_str().is_some_and(has))
+}
+
+/// The scopes that a list holds.
+pub(crate) fn listed(v: &Value) -> Vec<String> {
+    let all = v.as_array().into_iter().flatten();
+    all.filter_map(|s| s.as_str().map(String::from)).collect()
 }
 
 fn held(runs: &Path, set: &str, whose: &str) -> Result<Option<(Value, Held)>, String> {
@@ -220,8 +240,10 @@ fn keep(runs: &Path, set: &str, whose: &str, about: &Value, held: &Held) -> Resu
     let folder = path.parent().expect("made above");
     crate::private::create_dir_all(folder).map_err(said)?;
     let mut v = json!({"for": whose, "since": about["since"], "scopes": about["scopes"], "by": about["by"]});
-    if !about["gone"].is_null() {
-        v["gone"] = about["gone"].clone();
+    for k in ["of", "resource", "wants", "gone"] {
+        if !about[k].is_null() {
+            v[k] = about[k].clone();
+        }
     }
     match sealed_with() {
         None => v["held"] = held.written(),
@@ -317,6 +339,28 @@ pub(crate) fn none_of(set: &str, whose: &str, why: Option<&str>) -> String {
     format!(
         "HTTP 401 before `{set}` was asked: {whose} is not signed in there{why}. `connect {set} for ...` asks them to"
     )
+}
+
+/// The token they have there while it is good: nobody is asked for another.
+pub fn fresh(runs: &Path, set: &str, whose: &str) -> Option<String> {
+    let (v, h) = held(runs, set, whose).ok()??;
+    let now = crate::inbox::now_ms();
+    let there = h.token.filter(|_| h.until.is_none_or(|t| t > now));
+    there.filter(|_| v["gone"].is_null())
+}
+
+/// The server let this person in, and not to this: the next `connect` asks
+/// them for these too. Only where the program leaves it to the server to say
+/// what it asks for.
+pub fn wants(runs: &Path, set: &str, whose: &str, scopes: &[String]) {
+    let Ok(_turn) = turn(runs, set, whose) else {
+        return;
+    };
+    if let Ok(Some((mut about, h))) = held(runs, set, whose) {
+        let more = leads::both(&listed(&about["wants"]), scopes);
+        about["wants"] = json!(more);
+        let _ = keep(runs, set, whose, &about, &h);
+    }
 }
 
 /// The token to send now for this person. `asks` is who this program is at
@@ -418,7 +462,7 @@ pub fn refused(runs: &Path, set: &str, whose: &str, token: &str) -> bool {
 pub type Get<'a> = dyn Fn(&str) -> Answer + 'a;
 
 /// What a sign-in says of itself.
-fn described(issuer: &str, get: &Get) -> Result<Value, String> {
+pub(crate) fn described(issuer: &str, get: &Get) -> Result<Value, String> {
     static ALL: OnceLock<Mutex<HashMap<String, (Value, Instant)>>> = OnceLock::new();
     let all = || {
         let all = ALL.get_or_init(Default::default).lock();
@@ -476,8 +520,20 @@ pub struct Client {
     pub secret: Option<String>,
 }
 
-/// The name this program goes by at a sign-in that gives one to whoever asks
-/// (RFC 7591), for one address to come back to. Asked for once and kept.
+/// What the server says of this program at `WHO`: `base` is its address.
+pub fn who(base: &str, program: &str) -> Value {
+    json!({
+        "client_id": format!("{base}{WHO}"), "client_name": program, "client_uri": base,
+        "redirect_uris": [format!("{base}{BACK}")], "application_type": "web",
+        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    })
+}
+
+/// The name this program goes by at a sign-in that takes whoever asks. It is
+/// the address where this server says who it is, at one that reads it there;
+/// elsewhere the sign-in gives a name (RFC 7591), for one address to come
+/// back to: it is asked for once and kept.
 pub fn registered(
     runs: &Path,
     (ep, o): (&Endpoint, &OAuth),
@@ -486,6 +542,22 @@ pub fn registered(
     get: &Get,
     post: &dyn Fn(&str, &Value) -> Answer,
 ) -> Result<Client, String> {
+    let base = back.strip_suffix(BACK).unwrap_or("");
+    let said = described(&crate::oauth::address(o.at(), "a sign-in")?, get)?;
+    let reads = said["client_id_metadata_document_supported"] == true;
+    // It has to come here to read it: from outside, and over HTTPS.
+    if reads && base.starts_with("https://") && !crate::net::is_local(base) {
+        return Ok(Client {
+            id: format!("{base}{WHO}"),
+            secret: None,
+        });
+    }
+    if reads && said["registration_endpoint"].is_null() {
+        return Err(format!(
+            "{} reads who this program is at its own address, and {back} is not one that it can come to: serve the program at an https address (`LEASH_PUBLIC_URL`)",
+            crate::net::hide(&o.place())
+        ));
+    }
     let folder = runs.join(FOLDER).join(ep.account());
     let path = folder.join(format!(
         "{}.client",
@@ -515,6 +587,8 @@ pub fn registered(
     let to = at(o, None, "registration_endpoint", get)?;
     let asked = json!({
         "client_name": program, "redirect_uris": [back],
+        // One that a sign-in lets come back to this machine.
+        "application_type": if crate::net::is_local(back) { "native" } else { "web" },
         "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
         "token_endpoint_auth_method": "none", "scope": o.scopes.join(" "),
     });
@@ -675,6 +749,69 @@ pub fn mark(secret: &[u8], page: &str, ticket: &str) -> String {
     made(secret, &["page", page, ticket])
 }
 
+/// What a browser keeps while somebody signs in: for which link, and at
+/// whose place. Sealed, so that it comes back as it was given.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Begun {
+    pub ticket: String,
+    /// The name of the place they were sent to, as it says it itself, and
+    /// whether it says it with each answer (RFC 9207).
+    issuer: Option<String>,
+    says_who: bool,
+    /// Where the set's own server led them.
+    pub led: Option<leads::Led>,
+}
+
+impl Begun {
+    fn written(&self) -> String {
+        let led = self.led.as_ref();
+        let led = led.map(|l| json!([l.issuer, l.resource, l.scopes]));
+        B64.encode(json!([self.issuer, self.says_who, led]).to_string())
+    }
+
+    fn read(text: &str, ticket: &str) -> Option<Begun> {
+        let v: Value = serde_json::from_slice(&B64.decode(text).ok()?).ok()?;
+        let of = |v: &Value| v.as_str().map(str::to_string);
+        let led = |v: &Value| {
+            Some(leads::Led {
+                issuer: of(&v[0])?,
+                resource: of(&v[1])?,
+                scopes: listed(&v[2]),
+            })
+        };
+        Some(Begun {
+            ticket: ticket.to_string(),
+            issuer: of(&v[0]),
+            says_who: v[1] == true,
+            led: led(&v[2]),
+        })
+    }
+
+    /// Whether an answer is from the place they were sent to: another's code
+    /// is never shown to this one, nor what another says of an error.
+    pub fn is_from(&self, iss: Option<&str>) -> bool {
+        match (iss, &self.issuer) {
+            (Some(iss), Some(own)) => iss == own,
+            (Some(_), None) => true,
+            (None, _) => !self.says_who,
+        }
+    }
+
+    /// The sign-in as it was when they left for it.
+    pub fn put(&self, o: &OAuth) -> OAuth {
+        match self.led.clone() {
+            Some(led) => led.put(o),
+            None => o.clone(),
+        }
+    }
+}
+
+/// The link that a browser says it was sent to sign in by, before that is
+/// known to be so.
+pub fn ticket_in(kept: &str) -> Option<&str> {
+    kept.rsplit('~').next()
+}
+
 /// Sends a person to sign in: the address, and what their browser keeps
 /// meanwhile.
 #[allow(clippy::too_many_arguments)]
@@ -688,9 +825,31 @@ pub fn begin(
     get: &Get,
 ) -> Result<(String, String), String> {
     let to = at(o, o.authorize.as_ref(), "authorization_endpoint", get)?;
-    if o.pkce || o.authorize.is_none() {
+    let must = o.pkce || o.authorize.is_none();
+    let mut begun = Begun {
+        ticket: ticket.to_string(),
+        ..Begun::default()
+    };
+    if o.issuer.is_some() {
         let issuer = &crate::oauth::address(o.at(), "a sign-in")?;
-        proves(issuer, &described(issuer, get)?, o.pkce)?;
+        match described(issuer, get) {
+            Ok(said) => {
+                if must {
+                    proves(issuer, &said, o.pkce)?;
+                }
+                begun.issuer = said["issuer"].as_str().map(str::to_string);
+                begun.says_who = said["authorization_response_iss_parameter_supported"] == true;
+            }
+            Err(why) if must => return Err(why),
+            Err(_) => begun.issuer = Some(issuer.clone()),
+        }
+    }
+    if o.discovers {
+        begun.led = Some(leads::Led {
+            issuer: o.place(),
+            resource: o.resource.clone().unwrap_or_default(),
+            scopes: o.scopes.clone(),
+        });
     }
     let mut url = url::Url::parse(&to).map_err(|e| format!("{}: {e}", crate::net::hide(&to)))?;
     let state = crate::login::own_number();
@@ -717,8 +876,10 @@ pub fn begin(
             q.append_pair("audience", a);
         }
     }
-    let seal = made(secret, &["begun", &state, &until, ticket]);
-    Ok((url.to_string(), format!("{state}~{until}~{seal}~{ticket}")))
+    let from = begun.written();
+    let seal = made(secret, &["begun", &state, &until, &from, ticket]);
+    let kept = format!("{state}~{until}~{seal}~{from}~{ticket}");
+    Ok((url.to_string(), kept))
 }
 
 /// The service its token is for: an MCP server's is for that server alone.
@@ -728,21 +889,21 @@ pub fn resource(ep: &Endpoint, o: &OAuth) -> Option<String> {
     o.resource.clone().or_else(own)
 }
 
-/// The ticket of what a browser kept, if it is good and answers this `state`.
+/// What a browser kept, if it is good and answers this `state`.
 pub fn came_back(
     kept: Option<&str>,
     state: Option<&str>,
     secret: &[u8],
     now: u64,
-) -> Option<String> {
+) -> Option<Begun> {
     let same = crate::endpoint::same_token;
-    let mut parts = kept?.splitn(4, '~');
+    let mut parts = kept?.splitn(5, '~');
     let (its, until) = (parts.next()?, parts.next()?);
-    let (seal, ticket) = (parts.next()?, parts.next()?);
-    let good = same(seal, &made(secret, &["begun", its, until, ticket]))
+    let (seal, from, ticket) = (parts.next()?, parts.next()?, parts.next()?);
+    let good = same(seal, &made(secret, &["begun", its, until, from, ticket]))
         && until.parse::<u64>().is_ok_and(|t| now / 1000 < t)
         && same(state?, its);
-    good.then(|| ticket.to_string())
+    good.then(|| Begun::read(from, ticket)).flatten()
 }
 
 /// They came back with a code: it is exchanged, and what it gives is kept.
@@ -750,7 +911,7 @@ pub fn came_back(
 #[allow(clippy::too_many_arguments)]
 pub fn finish(
     mut asks: Asks,
-    o: &OAuth,
+    (ep, o): (&Endpoint, &OAuth),
     t: &Ticket,
     (state, ticket): (&str, &str),
     code: &str,
@@ -776,7 +937,11 @@ pub fn finish(
         ..Held::default()
     };
     h.take(new, now);
-    let about = json!({"since": now, "scopes": o.scopes, "by": o.place()});
+    let mut about = json!({"since": now, "scopes": o.scopes, "by": o.place()});
+    if o.discovers {
+        about["of"] = json!(leads::server(ep));
+        about["resource"] = json!(o.resource);
+    }
     let _turn = turn(runs, &t.set, &t.whose)?;
     keep(runs, &t.set, &t.whose, &about, &h)?;
     // Runs of this process that wait for it look again.

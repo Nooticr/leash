@@ -152,6 +152,63 @@ fn a_set_says_that_people_sign_in_to_it() {
     );
 }
 
+/// `issuer: discover`: only an MCP server says who signs people in to it, and
+/// what is the program's own goes nowhere by a server's word.
+#[test]
+fn a_server_may_say_who_signs_people_in() {
+    let body = |set: &str, oauth: &str| {
+        let tool = match set.starts_with("api") {
+            true => "tool list() -> Text get \"/n\" \"Lists.\"",
+            false => "tool list() -> Text reads \"Lists.\"",
+        };
+        format!("{set} {oauth} {tool} }}\nmain(user: Text) -> Text {{ access {{ run: [desk] }} connect notes for user timeout 1d  call list() -> t: Text  return t }}")
+    };
+    let mcp = "tools notes { url: \"https://n.example.com/mcp\"";
+    let whole = "oauth { account: per person issuer: discover client: register }";
+    accepted(&body(mcp, whole));
+    accepted(&body(
+        mcp,
+        "oauth { account: per person issuer: discover client: ID scopes: [\"read\"] pkce: required }",
+    ));
+    accepted(&format!(
+        "oauth us {{ account: per person issuer: discover client: register }}\n{}",
+        body(mcp, "oauth: us")
+    ));
+    for (oauth, why) in [
+        ("issuer: discover client: ID", "no `account: per person`"),
+        (
+            "account: per person issuer: discover client: ID secret: S",
+            "never to one a server says",
+        ),
+        (
+            "account: per person issuer: discover client: ID signs: K",
+            "never to one a server says",
+        ),
+        (
+            "account: per person issuer: discover client: ID authorize: \"https://l.example.com/a\"",
+            "an address of its own",
+        ),
+        (
+            "account: per person issuer: discover client: ID token: \"https://l.example.com/t\"",
+            "an address of its own",
+        ),
+        (
+            "account: per person issuer: discover client: ID resource: \"https://n.example.com\"",
+            "says what its tokens are good for",
+        ),
+        (
+            "account: per person client: register",
+            "`issuer: discover` for an MCP server",
+        ),
+    ] {
+        refused(&body(mcp, &format!("oauth {{ {oauth} }}")), why);
+    }
+    refused(
+        &body("api notes { url: \"https://n.example.com\"", whole),
+        "only the server of a `tools` block",
+    );
+}
+
 /// Whoever a door lets in must not choose whose account is used.
 #[test]
 fn a_stranger_does_not_choose_whose_account_it_is() {

@@ -367,6 +367,8 @@ impl Server {
                 .entry(uri_of(Path::new(&d.file)))
                 .or_default()
                 .push(json!({
+                    // An editor strikes these through.
+                    "tags": if d.code == "deprecated" { json!([2]) } else { json!([]) },
                     "range": {
                         "start": {"line": row, "character": from},
                         "end": {"line": row, "character": to.max(from + 1)},

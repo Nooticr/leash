@@ -192,6 +192,10 @@ impl Reach {
             r.hosts.push("*".into());
         }
         if let Some(o) = &e.oauth {
+            // Its server says where people sign in: anywhere.
+            if o.discovers {
+                r.hosts.push("*".into());
+            }
             for at in [o.at()].into_iter().chain(&o.revoke) {
                 if at.var().is_none() {
                     r.url(at.now().as_ref());

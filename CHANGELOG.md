@@ -2164,6 +2164,13 @@ what its base says with `system += "Answer in French."` and `tools += [refund]`;
 written go into the database in one transaction, so a run that is taken up after a crash, or on two machines at once, writes it one time. `acts` is for a change that may be made again. A tool that says neither still only reads.
 Tried on SQLite, Postgres, MySQL and MariaDB. Lists and records go into a query as their JSON.
 
+**An MCP server says itself where people sign in: `issuer: discover`.** ([A server that says where people sign in](docs/src/ch08-06-accounts.md#a-server-that-says-where-people-sign-in-issuer-discover)) With `client: register`, the server's address is
+all a program has to know. What the server says is held to rules: it speaks of itself alone, leads only to `https://` addresses outside a private network that `egress` allows, and gets no secret of the program. A call that needs more than the person allowed
+says what was missing, and the next `connect` asks for it. A sign-in that reads who a program is at the program's own address is given that address. `leash connect` now refuses an answer that says it is from another place than the one asked, as the server's page does.
+
+**What is to go says so: `/// Deprecated: use reserve`.** ([On its way out](docs/src/ch03-04-comments.md#on-its-way-out-deprecated)) `leash analyze` names each place that still uses it (a workflow, a type, an agent, a tool, ...), an editor strikes it through, and the
+document of an endpoint marks its operation.
+
 **A loop stops at so many failures in all: `trip 5 in all`, `trip 10% of all`, `trip most or share%`.** ([Several items at once](docs/src/ch03-05-control-flow.md#several-items-at-once)) Until now it counted failures in a row, or a share of those that ended, and
 took no number of the run. The failure has the code `tripped`.
 

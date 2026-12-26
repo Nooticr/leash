@@ -77,7 +77,7 @@ pub fn sign_in(
         ..Ticket::default()
     };
     let ticket = t.written(secret.as_bytes());
-    let (url, kept) = host.sends_to_sign_in(&ticket, set, &way)?;
+    let (url, kept) = host.sends_to_sign_in(&ticket, (set, whose), &way)?;
     show(&url);
     let ends = Instant::now() + WITHIN;
     for l in std::iter::once(&four).chain(&six) {
@@ -101,10 +101,12 @@ pub fn sign_in(
         let state = of("state").unwrap_or_default();
         let now = crate::inbox::now_ms();
         let its = accounts::came_back(Some(&kept), Some(&state), secret.as_bytes(), now);
-        if its.as_deref() != Some(&ticket) {
+        let its = its.filter(|b| b.ticket == ticket);
+        let its = its.filter(|b| b.is_from(of("iss").as_deref()));
+        let Some(begun) = its else {
             tell(&stream, 400, "This is not the sign-in that was begun here.");
             continue;
-        }
+        };
         if let Some(why) = of("error") {
             let why = of("error_description").unwrap_or(why);
             let why: String = why.chars().filter(|c| !c.is_control()).take(300).collect();
@@ -115,7 +117,7 @@ pub fn sign_in(
             tell(&stream, 400, "The service sent no code.");
             continue;
         };
-        let done = host.signed_in_with(&t, (&state, &ticket), &code, &way);
+        let done = host.signed_in_with(&t, (&state, &begun), &code, &way);
         match &done {
             Ok(()) => tell(&stream, 200, "You are signed in. You can close this page."),
             Err(_) => tell(&stream, 502, "You are not signed in: the command says why."),

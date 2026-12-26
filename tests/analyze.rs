@@ -1151,3 +1151,82 @@ test "adds" {
     let all = said(&program("test-line", main));
     has(&all, " 9:31 test \"adds\": `x` is not defined here");
 }
+
+/// `/// Deprecated: use reserve`: told wherever it is still used, and not
+/// where it is declared or played by a test.
+#[test]
+fn what_is_on_its_way_out_is_told_where_it_is_still_used() {
+    let path = program(
+        "going",
+        r#"use roles { owner }
+
+/// How long a stay is.
+///
+/// Deprecated: use `nights`,
+/// which counts them right.
+fn length(n: Int) -> Int = n
+fn nights(n: Int) -> Int = n
+
+/// Books a room.
+/// Deprecated: use reserve
+workflow book(n: Int) -> Int {
+  access { run: [owner] }
+  return length(n)
+}
+workflow reserve(n: Int) -> Int {
+  access { run: [owner] }
+  return nights(n)
+}
+
+api hotel {
+  url: "https://hotel.example.com"
+  tool rooms(city: Text) -> Text get "/rooms" "The rooms that are not Deprecated: all of them."
+  tool search(city: Text) -> Text get "/search" "Deprecated: use rooms"
+}
+
+main(n: Int, city: Text) -> Int {
+  access { run: [owner] }
+  run book(n: n) -> a
+  run reserve(n: n) -> b
+  call search(city: city) -> found: Text
+  call rooms(city: city) -> all: Text
+  let length = 3
+  return a + b + found.len + all.len + length
+}
+
+test "still played" {
+  tool search returns "x"
+  tool rooms returns "y"
+  run book(n: 1) as owner
+  expect result == 1
+}
+"#,
+    );
+    let all: Vec<String> = said(&path)
+        .into_iter()
+        .filter(|l| l.contains("deprecated"))
+        .collect();
+    let want = [
+        "warning deprecated 14:10 fn `length` is on its way out: use `nights`, which counts them right.",
+        "warning deprecated 29:7 workflow `book` is on its way out: use reserve",
+        "warning deprecated 31:8 tool `search` is on its way out: use rooms",
+    ];
+    for w in want {
+        has(&all, w);
+    }
+    assert_eq!(all.len(), 3, "{all:#?}");
+}
+
+#[test]
+fn an_endpoint_says_that_it_is_on_its_way_out() {
+    let program = |above: &str| {
+        let text = format!("use roles {{ web }}\n{above}main(n: Int) -> Int {{ access {{ run: [web] }} expose \"/n\" as web {{ key: K }} return n }}");
+        let p = leash::Program::parse(&text).unwrap();
+        let w = &p.file.workflows[0];
+        leash::endpoint::openapi(&p.file, w, &w.body.exposes[0], &p.plan)
+    };
+    let said = program("/// Counts.\n/// Deprecated: use /m\n");
+    assert_eq!(said["paths"]["/n"]["post"]["deprecated"], true);
+    let said = program("/// Counts.\n");
+    assert!(said["paths"]["/n"]["post"]["deprecated"].is_null());
+}

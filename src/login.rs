@@ -41,7 +41,7 @@ pub struct Asked {
 }
 
 /// The parts of a `WWW-Authenticate` line, by name: `realm="a, b", qop=auth`.
-fn parts(mut s: &str) -> Vec<(String, String)> {
+pub(crate) fn parts(mut s: &str) -> Vec<(String, String)> {
     let mut out = vec![];
     while let Some((name, rest)) = s.split_once('=') {
         let name = name.trim_matches([' ', ',', '\t']).to_lowercase();

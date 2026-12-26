@@ -73,6 +73,10 @@ pub const CODES: &[(&str, &str)] = &[
         "shown-whole",
         "a goal shows a part of a value, and the agent reads all of it",
     ),
+    (
+        "deprecated",
+        "what says of itself that it is on its way out, still used",
+    ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
 ];
@@ -1199,6 +1203,144 @@ type Found = (
     String,
 );
 
+/// What says of itself `Deprecated: ...`, wherever the program still names
+/// it: not where it is declared, nor in a test, which plays it as long as it
+/// is there.
+fn going(f: &ast::File, srcs: &[Option<Src>], files: &[String], out: &mut Vec<Found>) {
+    struct Going<'a> {
+        kind: &'a str,
+        name: &'a str,
+        /// The set of a tool.
+        set: Option<&'a str>,
+        /// The file and the words of its declaration.
+        idx: usize,
+        own: (usize, usize),
+        says: String,
+    }
+    let mut all: Vec<Going> = vec![];
+    for (idx, s) in srcs.iter().enumerate() {
+        let Some(s) = s else { continue };
+        let lines: Vec<String> = s.text.lines().map(String::from).collect();
+        for i in &s.items {
+            if i.name.is_empty() || ["test", "use", "import", "policy"].contains(&&*i.kind) {
+                continue;
+            }
+            let doc = crate::doc::doc_above(&lines, s.toks[i.from].line);
+            if let Some(says) = doc.and_then(|d| crate::doc::going(&d)) {
+                all.push(Going {
+                    kind: &i.kind,
+                    name: &i.name,
+                    set: None,
+                    idx,
+                    own: (i.from, i.to),
+                    says,
+                });
+            }
+        }
+    }
+    for e in &f.tools {
+        let idx = e.line / crate::FILE_SPAN;
+        let Some(Some(s)) = srcs.get(idx) else {
+            continue;
+        };
+        let own = s.item(&["tools", "api", "db"], &e.name);
+        let own = own.map_or((0, 0), |i| (i.from, i.to));
+        for t in e.apis.iter().chain(&e.contracts) {
+            if let Some(says) = crate::doc::going(&t.describe) {
+                all.push(Going {
+                    kind: "tool",
+                    name: last(&t.name),
+                    set: Some(last(&e.name)),
+                    idx,
+                    own,
+                    says,
+                });
+            }
+        }
+    }
+    // The name of a file as a module: `tasks` for `tasks.leash`, and for
+    // `tasks/main.leash`.
+    let module = |idx: usize| {
+        let path = std::path::Path::new(files.get(idx).map_or("", String::as_str));
+        let of = |p: Option<&std::ffi::OsStr>| p.and_then(|n| n.to_str()).map(String::from);
+        match of(path.file_stem()).as_deref() {
+            Some("main") => of(path.parent().and_then(|p| p.file_name())),
+            other => other.map(String::from),
+        }
+    };
+    for g in &all {
+        let home = module(g.idx);
+        for (idx, s) in srcs.iter().enumerate() {
+            let Some(s) = s else { continue };
+            // Its short name says it in its own file; a tool's does in all.
+            let here = idx == g.idx || g.set.is_some();
+            let mut n = 0;
+            for (k, t) in s.toks.iter().enumerate() {
+                let Tok::Ident(word) = &t.tok else { continue };
+                if last(word) != g.name || idx == g.idx && (g.own.0..g.own.1).contains(&k) {
+                    continue;
+                }
+                let before = k.checked_sub(1).map(|b| &s.toks[b].tok);
+                let after = s.toks.get(k + 1).map(|t| &t.tok);
+                let named = match before {
+                    Some(Tok::Sym("." | "?.")) => {
+                        let of = k.checked_sub(2).map(|b| &s.toks[b].tok);
+                        matches!((of, g.set), (Some(Tok::Ident(of)), Some(set)) if last(of) == set)
+                    }
+                    Some(Tok::Ident(w)) => w != "let",
+                    _ => true,
+                };
+                // A type is no field, input or `let`.
+                let value = g.name.starts_with(char::is_lowercase);
+                let named = named && !(value && matches!(after, Some(Tok::Sym(":" | "="))));
+                let mut path = word.rsplit("::").skip(1);
+                let its = match path.next() {
+                    Some(of) => home.as_deref() == Some(of),
+                    None => here,
+                };
+                let within = |i: &&Item| (i.from..i.to).contains(&k);
+                let around = s.items.iter().find(within);
+                let played = around.is_some_and(|i| ["test", "eval", "use"].contains(&&*i.kind));
+                // A value of the same name, there: `let length = 3`.
+                let called = matches!(after, Some(Tok::Sym("(")))
+                    || matches!(before, Some(Tok::Ident(w)) if ["run", "call", "by"].contains(&&**w));
+                let own = |i: &Item| {
+                    value
+                        && (i.from..i.to.min(s.toks.len())).any(|j| {
+                            let is = |t: Option<&Token>, all: &[&str]| match t.map(|t| &t.tok) {
+                                Some(Tok::Sym(x)) => all.contains(x),
+                                Some(Tok::Ident(x)) => all.contains(&&**x),
+                                _ => false,
+                            };
+                            matches!(&s.toks[j].tok, Tok::Ident(n) if n == g.name)
+                                && (is(s.toks.get(j + 1), &[":"])
+                                    || is(s.toks.get(j.wrapping_sub(1)), &["let", "for", "->"]))
+                        })
+                };
+                if !named || !its || played || !called && around.is_some_and(own) {
+                    continue;
+                }
+                let more = match g.says.as_str() {
+                    "" => String::new(),
+                    says => format!(": {says}"),
+                };
+                n += 1;
+                out.push((
+                    idx * crate::FILE_SPAN + t.line,
+                    Some(s.columns(t)),
+                    Severity::Warning,
+                    "deprecated",
+                    format!("{} `{}` is on its way out{more}", g.kind, g.name),
+                ));
+                // One name in hundreds of places is told often enough.
+                if n == 50 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn lints(f: &ast::File, report: &mut Report) {
     let srcs: Vec<Option<Src>> = report.sources.iter().map(|s| Src::read(s)).collect();
     let at = |n: usize| (n / crate::FILE_SPAN, n % crate::FILE_SPAN);
@@ -1351,6 +1493,8 @@ fn lints(f: &ast::File, report: &mut Report) {
             out.push((line, cols, Severity::Warning, "unused", message));
         }
     }
+
+    going(f, &srcs, &report.files, &mut out);
 
     let paged = crate::endpoint::routes(f)
         .iter()
@@ -1814,7 +1958,7 @@ fn lints(f: &ast::File, report: &mut Report) {
                 ),
             ));
         }
-        if e.describe.is_none() {
+        if crate::endpoint::described(w, e).is_none() {
             out.push((
                 e.line,
                 None,

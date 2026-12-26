@@ -384,7 +384,9 @@ fn spoken_to(f: &File) -> (Vec<String>, bool) {
             .iter()
             .any(|d| d.url_var.is_some() || d.registry_var.is_some())
         || f.screens.iter().any(|s| s.url_var.is_some())
-        || doors.clone().any(|o| !o.address_vars().is_empty());
+        || doors
+            .clone()
+            .any(|o| o.discovers || !o.address_vars().is_empty());
     let mut hosts: Vec<String> = all.iter().map(|d| crate::net::host_of(&d.url)).collect();
     hosts.extend((f.screens.iter().filter_map(|s| s.url.as_deref())).map(crate::net::host_of));
     // A model with no `url` is at its provider's.

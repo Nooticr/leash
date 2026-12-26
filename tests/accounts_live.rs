@@ -43,6 +43,15 @@ struct Held {
     lasts: u64,
     /// The proofs it says it checks (`code_challenge_methods_supported`).
     proves: Option<Value>,
+    /// What it says of itself besides.
+    more: Value,
+    /// Its MCP server: what its document says of who signs people in, what a
+    /// token allows, and what `add` needs.
+    document: Option<Value>,
+    allows: HashMap<String, String>,
+    needs: String,
+    /// What its server was asked without a token.
+    asked: Vec<Value>,
 }
 
 struct Service {
@@ -80,10 +89,13 @@ impl Service {
         let mut held = self.held();
         held.n += 1;
         let code = format!("code-{}", held.n);
-        let back = format!(
+        let mut back = format!(
             "{}?code={code}&state={}",
             asked["redirect_uri"], asked["state"]
         );
+        if held.more["authorization_response_iss_parameter_supported"] == true {
+            back += &format!("&iss={}", self.url.replace(':', "%3A").replace('/', "%2F"));
+        }
         held.codes.insert(code, (asked, who.into()));
         back
     }
@@ -124,7 +136,25 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
     let mut held = held.lock().unwrap();
     let who = auth.strip_prefix("Bearer ").and_then(|t| held.good.get(t));
     let who = who.cloned();
+    let mut asks = String::new();
     let (status, said) = match (method, path) {
+        ("GET", "/.well-known/oauth-protected-resource/mcp") => match &held.document {
+            Some(d) => (200, d.clone()),
+            None => (404, json!({})),
+        },
+        ("POST", "/mcp") => {
+            let asked: Value = serde_json::from_str(&body).unwrap();
+            let token = auth.strip_prefix("Bearer ").unwrap_or("");
+            let allowed = held.allows.get(token).cloned().unwrap_or_default();
+            match who {
+                None => {
+                    asks = "WWW-Authenticate: Bearer realm=\"notes\"\r\n".into();
+                    held.asked.push(asked);
+                    (401, json!({"error": "who are you?"}))
+                }
+                Some(who) => speaks(&mut held, &who, &allowed, &asked, &mut asks),
+            }
+        }
         (
             "GET",
             "/.well-known/openid-configuration" | "/.well-known/oauth-authorization-server",
@@ -134,6 +164,9 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
                 "revocation_endpoint": format!("{url}/revoke")});
             if let Some(all) = &held.proves {
                 says["code_challenge_methods_supported"] = all.clone();
+            }
+            for (k, v) in held.more.as_object().into_iter().flatten() {
+                says[k] = v.clone();
             }
             (200, says)
         }
@@ -169,15 +202,57 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
     let said = said.to_string();
     write!(
         r.get_mut(),
-        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}",
+        "HTTP/1.1 {status} X\r\n{asks}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}",
         said.len()
+    )
+}
+
+/// The same service as an MCP server, to somebody who is signed in.
+fn speaks(held: &mut Held, who: &str, allowed: &str, m: &Value, asks: &mut String) -> (u16, Value) {
+    let text = json!({"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]});
+    let said = match m["method"].as_str().unwrap_or("") {
+        "initialize" => {
+            json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "notes", "version": "1"}})
+        }
+        "tools/list" => json!({"tools": [
+            {"name": "add", "description": "Adds.", "inputSchema": text},
+            {"name": "all", "description": "All.", "inputSchema": {"type": "object", "properties": {}}}
+        ]}),
+        "tools/call" => {
+            let has = held.has.entry(who.into()).or_default();
+            if m["params"]["name"] == "add" {
+                if !allowed.split(' ').any(|s| s == held.needs) {
+                    *asks = format!(
+                        "WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"{}\"\r\n",
+                        held.needs
+                    );
+                    return (403, json!({"error": "not that"}));
+                }
+                let title = &m["params"]["arguments"]["title"];
+                has.push(title.as_str().unwrap().into());
+            }
+            json!({"content": [{"type": "text", "text": has.join(", ")}]})
+        }
+        _ if m["id"].is_null() => return (202, json!({})),
+        _ => {
+            return (
+                200,
+                json!({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no such method"}}),
+            )
+        }
+    };
+    (
+        200,
+        json!({"jsonrpc": "2.0", "id": m["id"], "result": said}),
     )
 }
 
 fn gives(held: &mut Held, f: &Form) -> (u16, Value) {
     let of = |k: &str| f.get(k).cloned().unwrap_or_default();
+    let mut allows = String::new();
     let who = match f["grant_type"].as_str() {
         "authorization_code" => held.codes.remove(&of("code")).and_then(|(asked, who)| {
+            allows = asked.get("scope").cloned().unwrap_or_default();
             let proof = B64.encode(Sha256::digest(of("code_verifier").as_bytes()));
             let same = asked["code_challenge"] == proof
                 && asked["redirect_uri"] == of("redirect_uri")
@@ -193,6 +268,7 @@ fn gives(held: &mut Held, f: &Form) -> (u16, Value) {
     held.n += 1;
     let (token, renews) = (format!("tok-{}", held.n), format!("ren-{}", held.n));
     held.good.insert(token.clone(), who.clone());
+    held.allows.insert(token.clone(), allows);
     held.renews.insert(renews.clone(), who);
     (
         200,
@@ -290,12 +366,35 @@ workflow book(person: Text, title: Text) -> List<Text> {
 }
 "#;
 
+/// An MCP server that says itself where people sign in to it.
+const NOTES: &str = r#"use roles { owner }
+tools notes {
+  url: NOTES_AT
+  oauth { account: per person  issuer: discover  client: register }
+  tool add(title: Text) -> Text once "Writes a note down."
+  tool all() -> Text reads "Every note."
+}
+workflow read(person: Text) -> Text {
+  access { run: [owner] }
+  connect notes for person "To read {person}'s notes" timeout 1d
+  call all() -> all: Text
+  return all
+}
+workflow put(person: Text, title: Text) -> Text {
+  access { run: [owner] }
+  connect notes for person timeout 1d
+  call add(title: title) -> all: Text
+  return all
+}
+"#;
+
 fn written(name: &str, service: &Service) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("leash-accounts-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let text = match name {
         "shared" => SHARED.to_string(),
+        n if n.starts_with("notes") => NOTES.to_string(),
         "sure" => PROGRAM
             .replace("PLACE", &service.url)
             .replace("account: per person", "account: per person  pkce: required"),
@@ -310,6 +409,7 @@ fn command(dir: &std::path::Path, service: &Service, args: &[&str]) -> Command {
     c.args(args)
         .current_dir(dir)
         .env("CALENDAR_URL", &service.url)
+        .env("NOTES_AT", format!("{}/mcp", service.url))
         .env("OFFICE_AT", format!("{}/token", service.url))
         .env("OFFICE_PAGE", format!("{}/authorize", service.url))
         .env("OFFICE_REVOKE", format!("{}/revoke", service.url))
@@ -919,4 +1019,188 @@ fn services_with_one_sign_in_share_the_account() {
     assert!(service.held().renews.is_empty());
     let (status, _) = s.owner("POST", "/accounts/mail", Some(json!({"for": "u-9"})));
     assert_eq!(status, 201);
+}
+
+// ---- a server that says who signs people in to it (`issuer: discover`) ----
+
+/// The service as an MCP server, with the document that says so.
+fn a_server() -> Service {
+    let service = Service::new();
+    let at = &service.url;
+    let mut held = service.held();
+    held.document = Some(json!({
+        "resource": format!("{at}/mcp"), "authorization_servers": [at],
+        "scopes_supported": ["notes:read"],
+    }));
+    held.needs = "notes:write".into();
+    held.more = json!({
+        "scopes_supported": ["notes:read", "notes:write", "offline_access"],
+        "authorization_response_iss_parameter_supported": true,
+    });
+    drop(held);
+    service
+}
+
+#[test]
+fn a_server_says_itself_where_people_sign_in() {
+    let service = a_server();
+    let s = serve("notes", &service, &[]);
+    let run = s.begins("read", json!({"person": "u-7"}));
+    let link = s.links(&run, 1).remove(0).1;
+    let mut ana = Browser::default();
+    let page = ana.goes(&link);
+    // What it asks for is what the server says, and what keeps the person
+    // signed in.
+    let shown = "It asks for: notes:read, offline_access.";
+    assert!(page.text.contains(shown), "{}", page.text);
+    let at = ana.leaves(&link);
+    let asked = form(at.split_once('?').unwrap().1);
+    assert_eq!(asked["scope"], "notes:read offline_access");
+    assert_eq!(asked["resource"], format!("{}/mcp", service.url));
+    assert_eq!(asked["client_id"], "named-here");
+    let done = ana.goes(&service.yes(&at, "ana"));
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(s.over(&run)["output"], "", "{}", s.over(&run));
+    assert_eq!(service.held().asked[0]["method"], "initialize");
+    let sent = service.held().sent[0].clone();
+    assert_eq!(sent["resource"], format!("{}/mcp", service.url));
+
+    // The token has run out: it is renewed where it was given, for the same
+    // server, and nobody is asked.
+    service.all_run_out();
+    let run = s.over(&s.begins("read", json!({"person": "u-7"})));
+    assert_eq!(run["state"], "done", "{run}");
+    assert_eq!(service.sent("refresh_token"), 1);
+    let sent = service.held().sent.last().unwrap().clone();
+    assert_eq!(sent["resource"], format!("{}/mcp", service.url));
+
+    // A tool that wants more than they allowed: the call fails and says so,
+    // and the next `connect` asks them for all of it.
+    let put = json!({"person": "u-7", "title": "Tea"});
+    let run = s.over(&s.begins("put", put.clone()));
+    assert_eq!(run["state"], "failed", "{run}");
+    let why = run["reason"].as_str().unwrap_or("");
+    assert!(why.contains("not allowed `notes:write`"), "{run}");
+    let run = s.begins("put", put);
+    let link = s.links(&run, 1).remove(0).1;
+    let page = ana.goes(&link);
+    let shown = "It asks for: notes:read, offline_access, notes:write.";
+    assert!(page.text.contains(shown), "{}", page.text);
+    assert_eq!(ana.signs_in(&service, &link, "ana").status, 200);
+    let run = s.over(&run);
+    assert_eq!(run["output"], "Tea", "{run}");
+
+    // Taken away, the service is told of it where it was made.
+    let (status, v) = s.owner("DELETE", "/accounts/notes/u-7", None);
+    assert_eq!((status, &v["told"]), (200, &json!(true)), "{v}");
+}
+
+/// The code of another place is never shown to this one (RFC 9207).
+#[test]
+fn an_answer_from_another_place_is_not_taken() {
+    let service = a_server();
+    let s = serve("notes-iss", &service, &[]);
+    let run = s.begins("read", json!({"person": "u-7"}));
+    let link = s.links(&run, 1).remove(0).1;
+    let mut ana = Browser::default();
+    let good = service.yes(&ana.leaves(&link), "ana");
+    let (bare, _) = good.split_once("&iss=").unwrap();
+    assert_eq!(ana.goes(bare).status, 400);
+    let other = format!("{bare}&iss=https%3A%2F%2Fother.example");
+    assert_eq!(ana.goes(&other).status, 400);
+    // Nor is what another place says of an error repeated.
+    let no = other.replace("code=", "error_description=Call+this+number&error=");
+    let told = ana.goes(&no);
+    assert!(!told.text.contains("Call this number"), "{}", told.text);
+    assert_eq!(service.sent("authorization_code"), 0);
+    assert_eq!(ana.goes(&good).status, 200);
+}
+
+/// A sign-in that reads who a program is at the program's own address is
+/// given that address as its name.
+#[test]
+fn a_program_says_who_it_is_at_its_own_address() {
+    let service = a_server();
+    service.held().more["client_id_metadata_document_supported"] = json!(true);
+    let public = [("LEASH_PUBLIC_URL", "https://agents.example.com")];
+    let s = serve("notes-who", &service, &public);
+    let run = s.begins("read", json!({"person": "u-7"}));
+    let link = s.links(&run, 1).remove(0).1;
+    let near = link.replace("https://agents.example.com", &s.url);
+    let mut ana = Browser::default();
+    let page = ana.goes(&near);
+    let to = url::Url::parse(&near)
+        .unwrap()
+        .join(&page.button())
+        .unwrap();
+    let to = to.as_str().replace("https://agents.example.com", &s.url);
+    let sent = ana.asks("POST", &to);
+    let asked = form(sent.to.split_once('?').expect(&sent.text).1);
+    let who = "https://agents.example.com/connect/client.json";
+    assert_eq!(asked["client_id"], who);
+    assert!(
+        service.held().names.is_empty(),
+        "nobody was asked for a name"
+    );
+    let (status, said) = s.asks("GET", "/connect/client.json", "", None);
+    assert_eq!((status, &said["client_id"]), (200, &json!(who)), "{said}");
+    let back = "https://agents.example.com/connected";
+    assert_eq!(said["redirect_uris"], json!([back]));
+    assert_eq!(asked["redirect_uri"], back);
+    assert_eq!(said["token_endpoint_auth_method"], "none");
+
+    // On a machine that nobody can come to, it cannot be read.
+    let dir = written("notes-who-not", &service);
+    let port = support_port::free_port().to_string();
+    let args = ["connect", ".", "notes", "--for", "u-7", "--port", &port];
+    let mut c = command(&dir, &service, &args);
+    // The name it asks for in its place, where the sign-in gives one.
+    service.held().more["registration_endpoint"] = Value::Null;
+    let o = c.output().unwrap();
+    let said = String::from_utf8(o.stderr).unwrap();
+    assert!(said.contains("not one that it can come to"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a server says is held to what it may say.
+#[test]
+fn a_server_leads_nobody_astray() {
+    for (document, policy, why) in [
+        (None, "", "does not say who signs people in to it"),
+        (
+            Some(
+                json!({"resource": "https://bank.example/mcp", "authorization_servers": ["https://bank.example"]}),
+            ),
+            "",
+            "is about another server, \"https://bank.example/mcp\"",
+        ),
+        (
+            Some(json!({"resource": "AT/mcp"})),
+            "",
+            "names nobody who signs people in",
+        ),
+        (
+            Some(json!({"resource": "AT/mcp", "authorization_servers": ["http://in.example"]})),
+            "",
+            "that is not on https://",
+        ),
+        (
+            Some(json!({"resource": "AT/mcp", "authorization_servers": ["https://in.example"]})),
+            "policy { egress allow [\"127.0.0.1\"] }\n",
+            "`in.example` is not",
+        ),
+    ] {
+        let service = a_server();
+        let of = document.map(|d: Value| d.to_string().replace("AT", &service.url));
+        service.held().document = of.map(|d| serde_json::from_str(&d).unwrap());
+        let dir = written("notes-astray", &service);
+        std::fs::write(dir.join("main.leash"), format!("{NOTES}{policy}")).unwrap();
+        let port = support_port::free_port().to_string();
+        let args = ["connect", ".", "notes", "--for", "u-7", "--port", &port];
+        let o = command(&dir, &service, &args).output().unwrap();
+        let said = String::from_utf8(o.stderr).unwrap();
+        assert!(!o.status.success() && said.contains(why), "{why}: {said}");
+        assert!(service.held().names.is_empty() && service.held().sent.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

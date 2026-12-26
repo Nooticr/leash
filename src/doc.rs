@@ -914,7 +914,7 @@ fn code_part(line: &str) -> &str {
 /// What the `///` lines just above a declaration say, line by line: as the
 /// parser reads them, over blank lines and plain comments, up to the code
 /// before. A `///` line with nothing on it parts two paragraphs.
-fn doc_above(lines: &[String], line: usize) -> Option<String> {
+pub(crate) fn doc_above(lines: &[String], line: usize) -> Option<String> {
     let mut out: Vec<String> = vec![];
     let mut n = line.checked_sub(1)?;
     while n > 0 {
@@ -934,6 +934,28 @@ fn doc_above(lines: &[String], line: usize) -> Option<String> {
         out.pop();
     }
     (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// What is said to be on its way out, and what to use in its place: a
+/// sentence of its words that begins `Deprecated:`, to the end of that
+/// paragraph. An OpenAPI document that marks a call so gives a tool whose
+/// words begin `Deprecated.`, and no advice.
+pub(crate) fn going(doc: &str) -> Option<String> {
+    if doc.trim_start().starts_with("Deprecated. ") {
+        return Some(String::new());
+    }
+    let mut lines = doc.lines().map(str::trim);
+    let first = lines.find_map(|l| {
+        let mut at = l
+            .match_indices("Deprecated:")
+            .map(|(i, w)| (i, i + w.len()));
+        let begins = |s: &str| s.is_empty() || s.ends_with(['.', '!', '?', ')']);
+        at.find(|(i, _)| begins(l[..*i].trim_end()))
+            .map(|(_, end)| &l[end..])
+    })?;
+    let rest = lines.take_while(|l| !l.is_empty());
+    let all: Vec<&str> = std::iter::once(first.trim()).chain(rest).collect();
+    Some(all.join(" ").trim().to_string())
 }
 
 /// A `///` after a name on its own line: `Skipped  /// nothing was sent`.

@@ -40,7 +40,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let its = e.account();
         let said = self.board.as_ref().and_then(|b| b.account(its, whose));
-        said.is_some_and(|v| v["played"] == true || accounts::good(o, &v))
+        said.is_some_and(|v| v["played"] == true || accounts::good(e, o, &v))
     }
 
     /// Whose account the tools of a set act on here. None: its calls act on

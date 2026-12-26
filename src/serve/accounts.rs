@@ -66,6 +66,13 @@ pub(super) fn door(
         let (kind, text) = crate::page::form("", &["page.css"])?;
         return Some(respond_text(stream, 200, kind, &text, &headers(&[])));
     }
+    // Who this program is, for a sign-in that comes to read it.
+    if req.method == "GET" && format!("/{}", segs.join("/")) == accounts::WHO {
+        let its = all.iter().find(|s| has(&s.program.file))?;
+        let said = accounts::who(&public_base(req), &program(its));
+        let whole = [("cache-control", "public, max-age=300".to_string())];
+        return Some(respond_with(stream, 200, &said, &whole));
+    }
     let done = match (req.method.as_str(), &segs[..]) {
         ("GET", [CONNECT, ticket]) => asks(member, req, ticket),
         ("POST", [CONNECT, ticket]) => sends(member, req, ticket),
@@ -278,7 +285,12 @@ fn cookie_names(req: &Request) -> (String, String) {
 
 /// `GET /connect/<ticket>`: who asks, for what, and for whom.
 fn asks(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
-    let a = asked(member, req, ticket)?;
+    let mut a = asked(member, req, ticket)?;
+    if a.o.discovers {
+        let runs = std::path::Path::new(&a.server.runs);
+        let now = host_of(&a.server).sign_in_now(&a.t.set, &a.t.whose, runs);
+        a.o = now.map_err(|why| (broken(503, why), Some(ticket.to_string())))?;
+    }
     let (own, _) = cookie_names(req);
     // Known by its own form only: no other site's page sends a person off to
     // sign in without their having read this one.
@@ -339,7 +351,7 @@ fn sends(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
         back: &back,
         secret,
     };
-    let sent = host_of(&a.server).sends_to_sign_in(ticket, &a.t.set, &way);
+    let sent = host_of(&a.server).sends_to_sign_in(ticket, (&a.t.set, &a.t.whose), &way);
     let (url, kept) = sent.map_err(|why| (broken(503, why), Some(ticket.to_string())))?;
     Ok(Go::To(
         url,
@@ -349,34 +361,31 @@ fn sends(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
 
 /// `GET /connected?code=…&state=…`: they come back.
 fn back(member: &Members, req: &Request) -> Result<Go, No> {
-    let (_, begun) = cookie_names(req);
-    let kept = page_sign_in::sent(req.headers.get("cookie"), &begun);
+    let (_, cookie) = cookie_names(req);
+    let kept = page_sign_in::sent(req.headers.get("cookie"), &cookie);
     let query = |k: &str| query_value(&req.query, k).map(decoded);
     let state = query("state").unwrap_or_default();
     let late = "It was done already, took too long, or was begun in another window. If you still have to sign in, open the link again.";
     let late = || (not(400, late), None);
     // Whose secret it is held to, it says itself.
-    let said = kept.and_then(|k| k.splitn(4, '~').nth(3));
+    let said = kept.and_then(accounts::ticket_in);
     let first = said.and_then(Ticket::claims).ok_or_else(late)?;
     let root = member(&first.member).ok_or_else(late)?;
     let secret = root.secret.get();
     let now = crate::inbox::now_ms();
-    let ticket = accounts::came_back(kept, Some(&state), secret, now).ok_or_else(late)?;
+    let begun = accounts::came_back(kept, Some(&state), secret, now).ok_or_else(late)?;
     // Who began the run was asked before they left: the cookie of its page
     // does not come along with somebody whom another site sends here.
-    let a = asked_back(member, req, &ticket)?;
-    let again = || Some(ticket.clone());
-    let issuer = a.o.issuer.as_ref().and_then(|i| i.now());
-    let issuer = issuer.as_deref();
-    let same = |i: &str| Some(i.trim_end_matches('/')) == issuer.map(|i| i.trim_end_matches('/'));
-    if issuer.is_some() && query("iss").is_some_and(|i| !same(&i)) {
+    let a = asked_back(member, req, &begun.ticket)?;
+    let again = || Some(begun.ticket.clone());
+    if !begun.is_from(query("iss").as_deref()) {
         return Err((late().0, again()));
     }
     if let Some(why) = query("error") {
         let more = query("error_description").unwrap_or_default();
         let why = if more.trim().is_empty() { why } else { more };
         let why: String = why.chars().filter(|c| !c.is_control()).take(300).collect();
-        let told = format!("{} says: {why}", place(&a.o));
+        let told = format!("{} says: {why}", place(&begun.put(&a.o)));
         return Err((not(403, &told), again()));
     }
     let code = query("code").ok_or_else(late)?;
@@ -387,7 +396,7 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
         secret,
     };
     host_of(&a.server)
-        .signed_in_with(&a.t, (&state, &ticket), &code, &way)
+        .signed_in_with(&a.t, (&state, &begun), &code, &way)
         .map_err(|why| (broken(502, why), again()))?;
     look_at_data(&a.server);
     let inside = format!(
@@ -395,7 +404,7 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
         escaped(&program(&a.server))
     );
     let title = format!("You are signed in to {}", a.t.set);
-    let gone = page_sign_in::set(&begun, "", 0, true);
+    let gone = page_sign_in::set(&cookie, "", 0, true);
     Ok(Go::Page(page(req, &title, &inside), vec![gone]))
 }
 
@@ -492,11 +501,13 @@ pub(super) fn route(server: &Arc<Server>, req: &Request, segments: &[&str]) -> (
 /// Every connection, and whether the program can go on with it.
 pub(crate) fn listed(file: &crate::ast::File, runs: &std::path::Path) -> Vec<Value> {
     let line = |(set, mut v): (String, Value)| {
-        let o = accounts::set(file, &set).map(|(_, o)| o);
-        let good = o.is_some_and(|o| accounts::good(o, &v));
+        let its = accounts::set(file, &set);
+        let good = its.is_some_and(|(e, o)| accounts::good(e, o, &v));
         let since = v["since"].as_u64().map(crate::keep::stamp);
         if let Some(m) = v.as_object_mut() {
-            m.remove("by");
+            for k in ["by", "of", "resource"] {
+                m.remove(k);
+            }
             m.insert("set".into(), set.into());
             m.insert("since".into(), json!(since));
             m.insert("good".into(), good.into());

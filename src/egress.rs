@@ -636,7 +636,12 @@ pub fn destinations(f: &File) -> Vec<Dest> {
         });
     }
     for (e, o) in f.tools.iter().filter_map(|e| Some((e, e.oauth.as_ref()?))) {
-        for at in [o.at()].into_iter().chain(&o.revoke) {
+        // Where a server leads is held to the rules when it has said so.
+        for at in [o.at()]
+            .into_iter()
+            .filter(|_| !o.discovers)
+            .chain(&o.revoke)
+        {
             let Some(url) = at.now() else { continue };
             out.push(Dest {
                 what: format!("tools {} (its sign-in)", e.name),

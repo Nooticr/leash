@@ -191,8 +191,65 @@ and the description tells the model how to avoid the refusal.
 `///` is for fields of a `type`, and for the shapes of an `enum` and what
 each carries ([Enums](ch07-02-enums.md)). On an input of a workflow it says what is given
 there: to an agent that has the workflow as a tool, and beside its box on [a page for
-people](ch15-02-serving.md#a-page-for-people-page). Elsewhere, write `//`. Field descriptions
+people](ch15-02-serving.md#a-page-for-people-page). Above a declaration it says what that is, on the pages that `leash doc` writes and, of a
+workflow, to an agent that has it as a tool. Elsewhere, write `//`. Field descriptions
 are covered again, with records, in [Records](ch07-01-records.md).
+
+## On its way out: `Deprecated:`
+
+You want to replace a workflow, and other files, or other people's, still use it. Say so above it, in a sentence that begins `Deprecated:`, with what to use in its place:
+
+*Listing 3-60: a workflow that is to go (main.leash)*
+
+```leash
+use roles { member }
+
+/// Books a table.
+/// Deprecated: use `reserve`, which takes the hour.
+workflow book(guests: Int) -> Text {
+  access { run: [member] }
+  return "a table for {guests}"
+}
+
+/// Reserves a table for an hour.
+workflow reserve(guests: Int, hour: Int) -> Text {
+  access { run: [member] }
+  return "a table for {guests} at {hour}:00"
+}
+
+main(guests: Int) -> Text {
+  access { run: [member] }
+  run book(guests: guests) -> said
+  return said
+}
+
+test "a table for four" {
+  run main(guests: 4) as member
+  expect result == "a table for 4"
+}
+
+test "a table at eight" {
+  run reserve(guests: 2, hour: 20) as member
+  expect result == "a table for 2 at 20:00"
+}
+```
+
+The program works as it did. `leash analyze` names each place that still uses the old one:
+
+```text
+$ leash analyze main.leash
+warning[deprecated]: workflow `book` is on its way out: use `reserve`, which takes the hour.
+  --> main.leash:18:7
+    18 |   run book(guests: guests) -> said
+       |       ^^^^
+
+0 error(s), 1 warning(s), 0 hint(s)
+```
+
+An editor strikes the name through. In a check of every change, `leash analyze --deny warnings` fails while one is left.
+
+The same line works above a workflow, a type, an `fn`, a rule, an agent, a signal, and a set of tools. For one tool, begin its words with it: `"Deprecated: use search_orders"`. The [document of an
+endpoint](ch15-02-serving.md) marks its operation `deprecated`, so whoever calls it from outside is told too. A test that plays the old one is left in peace.
 
 ## Summary
 
@@ -200,4 +257,4 @@ are covered again, with records, in [Records](ch07-01-records.md).
 comment, and two slashes inside a text are text. No comment is ever sent to
 a model: what a model must know goes in the goal, after an `else`, or in a
 `///` description of a field, which every model that fills in that type is
-told. Next, [Control flow](ch03-05-control-flow.md): branches and loops.
+told. A `///` line that begins `Deprecated:` says that something is to go. Next, [Control flow](ch03-05-control-flow.md): branches and loops.

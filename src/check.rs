@@ -1367,6 +1367,9 @@ impl<'a> Checker<'a> {
                 if o.each {
                     self.each_their_own(e, o.line);
                 }
+                if o.discovers {
+                    self.says_who(e, o.line);
+                }
                 if e.key.is_some() {
                     self.err(
                         o.line,
@@ -8231,6 +8234,18 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.err(line, format!("{what} asks `{full}`, which acts on a person's own account (`account: per person`), and this is asked for nobody in particular: give it a tool set of its own, with an account of the program's"));
+        }
+    }
+
+    /// `issuer: discover`: a server says who signs people in to it. There is
+    /// one server, at one address, and it speaks the protocol that has this.
+    fn says_who(&mut self, e: &Endpoint, line: usize) {
+        let name = &e.name;
+        let here = e.command.is_some() || e.cli || e.builtin || e.hub;
+        if here || !e.apis.is_empty() || e.a2a.is_some() || e.db {
+            self.err(line, format!("`{name}`: `issuer: discover`: only the server of a `tools` block, which speaks MCP, says who signs people in to it: name the place here, `issuer: \"https://...\"`"));
+        } else if e.url.as_deref().is_some_and(|u| u.contains('{')) || !e.hosts.is_empty() {
+            self.err(line, format!("`{name}`: `issuer: discover`: its address comes with each call, and a person signs in for one server: name the place here, `issuer: \"https://...\"`"));
         }
     }
 

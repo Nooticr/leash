@@ -255,8 +255,9 @@ fn ask(held: &mut Place, issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<A
 }
 
 /// Where a place says what it is: OpenID Connect's address, then OAuth's
-/// (RFC 8414), which goes between its host and its path.
-pub fn described_at(issuer: &str) -> [String; 2] {
+/// (RFC 8414), which goes between its host and its path, as OpenID Connect's
+/// does at some.
+pub fn described_at(issuer: &str) -> [String; 3] {
     let at = issuer.trim_end_matches('/');
     let (root, path) = match at.split_once("://") {
         Some((s, rest)) => match rest.split_once('/') {
@@ -268,10 +269,11 @@ pub fn described_at(issuer: &str) -> [String; 2] {
     [
         format!("{at}/.well-known/openid-configuration"),
         format!("{root}/.well-known/oauth-authorization-server{path}"),
+        format!("{root}/.well-known/openid-configuration{path}"),
     ]
 }
 
-fn read(url: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
+pub(crate) fn read(url: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
     let hide = crate::net::hide;
     let (status, body) = get(url)?;
     if status != 200 {
@@ -284,8 +286,19 @@ fn read(url: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
 pub fn describes(issuer: &str, get: &dyn Fn(&str) -> Answer) -> Result<Value, String> {
     let hide = crate::net::hide;
     let read = |url: &str| read(url, get);
-    let [first, second] = described_at(issuer);
-    let said = read(&first).or_else(|why| read(&second).map_err(|_| why))?;
+    let [first, second, third] = described_at(issuer);
+    let said = read(&first).or_else(|why| {
+        let or = read(&second);
+        // Without a path the third is the first.
+        let or = or.or_else(|no| {
+            if third == first {
+                Err(no)
+            } else {
+                read(&third)
+            }
+        });
+        or.map_err(|_| why)
+    })?;
     let name = said["issuer"].as_str().unwrap_or("");
     if name.trim_end_matches('/') != issuer.trim_end_matches('/') {
         return Err(format!(
