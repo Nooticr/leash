@@ -3482,9 +3482,20 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             (Some(u), _) => u.clone(),
             (None, Some(v)) => format!("${v}"),
             // The folder and the commands of this machine.
-            (None, None) if e.cli => {
-                format!("commands of this machine: {}", e.programs().join(", "))
-            }
+            (None, None) if e.cli => match &e.image {
+                Some(img) => {
+                    let by = match leash::contained::runner() {
+                        Ok(r) => format!("run by `{r}`"),
+                        Err(m) => format!("cannot run here: {m}"),
+                    };
+                    let what = match img.itself {
+                        true => "what it starts".to_string(),
+                        false => e.programs().join(", "),
+                    };
+                    format!("the image {}: {what} ({by})", img.shown())
+                }
+                None => format!("commands of this machine: {}", e.programs().join(", ")),
+            },
             // Each of its tools is given the address it calls.
             (None, None) if !e.apis.is_empty() && !e.db => {
                 "no address of its own: each call is given one".to_string()

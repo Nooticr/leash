@@ -3307,6 +3307,36 @@ main {
 
 [SPEC §3, The machine the engine runs on](https://github.com/nooticr/leash/blob/main/SPEC.md#the-machine-the-engine-runs-on)
 
+### Programs in a container
+
+```leash,fragment
+tools <name> { image: "<image>" | <VARIABLE>  [allow: [<program> | "<whole path>" as <name>, ...]]  [root: "<folder>"]
+               [volumes: { "<folder>": "/<path>" [read only], ... }]  [env: ...]  [network: none | any | "<network>"]
+               [ports: { <port here>: <port there>, ... }]  [pull: missing | always | never]
+               [container: per call | per run]  [cleanup: always | never | after <duration>]  [memory: <size>]
+               [options: ["<option>", ...]]  [reads: ...]  [untrusted: ...]  [timeout: <duration>] }
+call <program>(args: [<text>, ...]  [, stdin: <text>]  [, env: <Map<Text, Text>>]  [, name: <text>]) -> <name>: Text | ProcessReply
+```
+
+**Meaning.** The programs run in a container of the image, by `docker`, `podman` or `nerdctl` (or what `LEASH_CONTAINERS` names), and are called like programs of the
+machine. Without `allow`, the set is one tool of its own name: the program the image begins. `root` is seen at `/work`, where they start; `volumes` are other folders of the program's
+directory. Nobody is reached unless `network` says so, and `ports` are opened on `127.0.0.1` only. A container is made for each call and removed after it; `per run` keeps one for the run, stopped while
+the run waits. A program past its `timeout` is stopped with its container. A run that is taken up after its engine died waits for the container it left. A set with no network, no folder to write in, no
+`ports` and no `options`, and a container per call, only reads; any other acts. In a test no container is started.
+
+**Example.**
+
+```leash
+tools pandoc { image: "pandoc/core:3.5"  timeout: 30s }
+
+main(page: Text) {
+  call pandoc(args: ["-f", "markdown", "-t", "html"], stdin: page) -> html: Text
+  return html
+}
+```
+
+[SPEC §3, The machine the engine runs on](https://github.com/nooticr/leash/blob/main/SPEC.md#the-machine-the-engine-runs-on)
+
 ### An MCP server started on this machine
 
 ```leash,fragment

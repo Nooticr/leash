@@ -1292,7 +1292,13 @@ impl<'f> Taint<'f> {
     /// does not: the words for that, where one is refused.
     fn only_reads(&self, full: &str) -> String {
         let (set, name) = full.rsplit_once('.').unwrap_or(("", full));
-        match self.f.tools.iter().any(|e| e.cli && e.name == set) {
+        let set_of = self.f.tools.iter().find(|e| e.cli && e.name == set);
+        if set_of.is_some_and(|e| e.image.is_some()) {
+            return format!(
+                ". A program in a container is taken to act where it can: `tools {set}` gives it a network, a folder it may write in (`root`, `volumes`), `options` or a container that stays (`per run`). With none of these it only reads; or say so, where `{name}` only reads what it is given and prints: `reads: [{name}]`"
+            );
+        }
+        match set_of.is_some() {
             true => format!(
                 ". A program listed with `allow` may do anything, and is taken to act: where `{name}` only reads what it is given and prints, say so in `tools {set}`: `reads: [{name}]`"
             ),

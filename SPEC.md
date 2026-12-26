@@ -3339,7 +3339,7 @@ and stops it when the call ends. What runs without the mark is beyond its
 reach: a program that drops its environment, and work handed to something
 already running (`sudo` with its own environment, `systemd-run`, a tmux server, a container: `docker run` only asks a
 service for one, with or without `-d`). The call still ends at its time; that program keeps
-running. Give a container a name (`--name job-7`), and stop it by that name in the `on fail` of what ran it. A set with `allow` lists programs and nothing
+running. To run a program in a container, name its image in the set (*Programs in a container*, below): it is stopped then at its time. A set with `allow` lists programs and nothing
 else. Ending well is an answer, and so is ending with 1 where it printed
 something and nothing on the error output (`diff`, a linter), or where it is a program that looks for something and found
 nothing (`grep`, `rg`, `pgrep`, `git grep`); anything else, a signal included, is
@@ -3392,6 +3392,65 @@ listed program (an approval, or a limit on its calls) and offers
 `leash.start_process`. In `leash test` nothing is started:
 a test says what they answer (`tool start_process returns "p1"`), or the
 call fails, saying so.
+
+**Programs in a container.** A set that names an `image` runs its programs in a container of it, and not on the machine:
+
+```
+tools box {
+  image: "python:3.13-slim"          // or a VARIABLE that holds its name
+  allow: [python3, sh]
+  root: "work"                       // the container sees it at /work
+  volumes: { "refs": "/refs" read only }
+  network: none
+  timeout: 60s
+}
+tools pandoc { image: "pandoc/core:3.5" }   // the image's own program
+```
+
+They are called as programs of the machine are: `args`, `stdin`, `env`, a `Text` or a `ProcessReply`. With no `allow`, the set is one
+tool of its own name, the program the image begins by itself, and `args` may be left out: `call pandoc(args: ["-f", "markdown"], stdin: text) -> html: Text`.
+In an image a program may also be a whole path, with a name: `allow: ["/opt/app/run" as run]`. An argument is not held to the folder, since
+the container sees no other file of the machine; `paths:` is refused.
+
+What runs containers is `docker`, `podman` or `nerdctl`, the first of them on the machine, or the program that the variable `LEASH_CONTAINERS`
+names. The engine says to it what the set says, and nothing is told in an argument that a variable of the set holds. An image that needs a login is fetched with
+the login that program has. `leash doctor` says which of them is there, and whether it has the image.
+
+| Setting | Says |
+|---|---|
+| `image: "<name>"` or a variable | what the container is of |
+| `allow: [...]` | the programs of the image that are tools; left out, the image's own |
+| `root: "<folder>"` | a folder inside the program's directory, made if it is not there, seen at `/work`, where programs start. Not the program's directory itself |
+| `volumes: { "<folder>": "/<path>" [read only], ... }` | other folders of the program's directory, and where the container sees them |
+| `env: [...]` or `{...}` | as for programs of the machine. Nothing else of the engine's environment is passed |
+| `network: none` | nobody is reached: so it is where the set says nothing. `any` is the runner's usual network, `"<name>"` one that you made |
+| `ports: { <this machine's>: <the container's>, ... }` | reached on `127.0.0.1` only. It wants a `network` |
+| `pull: missing` | the image is fetched when it is not there: the default. `always` asks for it at the first use in a run, `never` fails without it |
+| `container: per call` | each call has a container of its own: the default. `per run`: one for the run, below |
+| `cleanup: always` | the container is removed when its work is over: the default. `never` keeps it, `after 2h` keeps it that long |
+| `memory: 512 MB` | the most it may use |
+| `options: ["--user=1000:1000", ...]` | anything else, as the runner's `run` takes it. What a setting says, or the engine (`--name`, `--rm`, `--network`, `--env`…), is refused here |
+| `timeout`, `reads`, `untrusted` | as for programs of the machine |
+
+- **At its `timeout`** the program is stopped, with its container. The time the image takes to be fetched is not counted.
+- **A name.** `call sh(args: [...], name: "job-7")` names the container of that call. A name that is taken fails the call. An agent is not
+  offered `name`, nor `stdin` and `env`.
+- **One container for the run**, `container: per run`: programs find what earlier ones left in it, outside `root` too, and what they leave
+  running goes on until the run ends. The image needs `sh` and `sleep`. While the run waits for a person or a signal the container
+  is stopped, and it is started again when the run goes on: its files are there, and what was running in it is not. It is removed when the run is over, and that of a run
+  nobody takes up again after 30 days.
+- **An engine that dies** leaves its container at work. The run that goes on finds that container by the call's key, waits for it, and
+  reads what it printed: the program is not run twice. One that was given `stdin` may have read half of it: it is stopped and run again, as is a program
+  of a container `per run`. Containers kept for a while are removed once their time is over, by a later run or by `leash serve`.
+- **What it writes** in `root` belongs to the user the image runs as, often `root`: say `options: ["--user=1000:1000"]` for another. A `.git` in a folder it is given can be
+  read and not changed.
+- **`start_process`** begins a program of such a set too. In a container `per run` it is in the run's container, where other calls reach it.
+- **Text from outside.** A program in a container acts, like one of the machine, but for a set that is sealed: a container per call, no network, no folder it can
+  write, no `ports` and no `options`. Such a one can only print, so it is taken to read, and may be given untrusted text. `reads: [...]` says otherwise.
+- **In `leash test`** no container is started: `tool python3 returns "…"`.
+
+Tried on Linux with Docker 29 and Podman 4.9. `nerdctl`, and Docker's own machine on macOS and Windows, were not tried.
+A container is as strong a wall as what runs it makes it. `options` that open it (`--privileged`, a mount of the runner's own socket) are passed as they are written.
 
 **What the machine is**, before anything runs:
 
@@ -7017,7 +7076,7 @@ yes = for reader in [a, b, c] parallel 3 first 2 {
   - a model's turn is let go of: the connection is closed, `turn.dropped` says
     so, and no token of it is counted (the provider may charge what it wrote).
     `work(task).so_far` is what it had written;
-  - a tool call that only reads is let go of too (`tool.failed` says so); one that
+  - a tool call that only reads is let go of too (`tool.failed` says so), and a program or a script that only reads is stopped; one that
     acts, or a task handed to a remote agent, is waited for, since it was done, and its
     answer is on the journal;
   - a question is withdrawn: an answer given after is refused, and says why;

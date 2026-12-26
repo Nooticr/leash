@@ -1775,6 +1775,12 @@ fn sweep_once(sweeper: &Arc<Server>, st: &mut SweepState, full_every: Duration, 
         }
     }
     st.sweeps = st.sweeps.wrapping_add(1);
+    // Containers kept for a while (`cleanup: after 2h`), once it is over.
+    if (sweeper.program.file.tools.iter()).any(|e| e.image.is_some()) {
+        if let Ok(runner) = crate::contained::runner() {
+            crate::contained::tidy_beside(&runner);
+        }
+    }
     // `eval live`: a judge reads the share of finished runs the program
     // names. A judge that cannot be reached is said once, not every tick.
     if !sweeper.program.file.live_evals.is_empty() {

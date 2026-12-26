@@ -471,6 +471,9 @@ pub fn collect(program: &Program, all: bool) -> Docs {
                 .push(("served by".into(), "a database, read only".into()));
         } else if e.builtin {
             it.facts.push(("served by".into(), "the engine".into()));
+        } else if let Some(img) = &e.image {
+            let what = format!("containers of `{}`", img.shown());
+            it.facts.push(("served by".into(), what));
         } else if e.cli {
             it.facts
                 .push(("served by".into(), "programs of this machine".into()));

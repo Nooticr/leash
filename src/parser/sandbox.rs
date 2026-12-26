@@ -64,8 +64,8 @@ impl<'s> Parser<'s> {
                     }
                     s.timeout = Some(d)
                 }
-                "memory" => s.memory = Some(self.weight(at, "memory", 64 << 20, 1 << 40)?),
-                "file" => s.file = Some(self.weight(at, "file", 1 << 20, 1 << 40)?),
+                "memory" => s.memory = Some(self.weight(at, "sandbox", "memory", 64 << 20, 1 << 40)?),
+                "file" => s.file = Some(self.weight(at, "sandbox", "file", 1 << 20, 1 << 40)?),
                 "network" => {
                     s.network = self.sandbox_network(at)?;
                     if self.is_kw("untrusted") {
@@ -113,7 +113,14 @@ impl<'s> Parser<'s> {
     }
 
     /// `8 GB`, `256 MB`, in quotes or not.
-    fn weight(&mut self, at: usize, key: &str, least: u64, most: u64) -> PResult<u64> {
+    pub(super) fn weight(
+        &mut self,
+        at: usize,
+        of: &str,
+        key: &str,
+        least: u64,
+        most: u64,
+    ) -> PResult<u64> {
         let said = match self.bump() {
             Tok::Str(s) => s,
             Tok::Int(n) => match self.peek().clone() {
@@ -134,7 +141,7 @@ impl<'s> Parser<'s> {
         let bytes = shift.and_then(|by| digits.trim().parse::<u64>().ok()?.checked_mul(1 << by));
         bytes.filter(|n| (least..=most).contains(n)).ok_or_else(|| {
             format!(
-                "line {at}: `sandbox`: `{key}` takes a size from {} MB: `256 MB`, `8 GB`",
+                "line {at}: `{of}`: `{key}` takes a size from {} MB: `256 MB`, `8 GB`",
                 least >> 20
             )
         })

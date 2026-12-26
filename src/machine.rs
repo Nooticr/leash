@@ -59,7 +59,7 @@ fn climbs(a: &str) -> bool {
 }
 
 /// A whole path to something inside `dir`, as the path from it.
-fn inside(dir: &Path, a: &str) -> Option<String> {
+pub(crate) fn inside(dir: &Path, a: &str) -> Option<String> {
     let path = Path::new(a);
     if !path.is_absolute() || a.contains("..") {
         return None;
@@ -73,7 +73,7 @@ fn inside(dir: &Path, a: &str) -> Option<String> {
 }
 
 /// The arguments as they are, whatever they say (`paths: any`).
-fn texts(args: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn texts(args: &Value) -> Result<Vec<String>, String> {
     let list = args["args"]
         .as_array()
         .ok_or("`args` is a list of texts: [\"-n\", \"TODO\", \"src\"]")?;
@@ -309,9 +309,7 @@ fn goes_on(program: &str) -> &'static str {
 }
 
 /// Runs one program, waits for it at most `limit`, and answers what it
-/// printed. Ending with code 1 and nothing on its error output is an answer
-/// (`grep` that finds nothing); any other error, or a death by a signal, is
-/// a failure.
+/// printed.
 pub fn run(
     dir: &Path,
     program: &str,
@@ -321,128 +319,174 @@ pub fn run(
     set: &Endpoint,
 ) -> Result<Value, String> {
     let (mut cmd, mark) = command(dir, program, args, key, set)?;
-    let mut child = cmd.spawn().map_err(|e| not_started(dir, program, &e))?;
-    crate::reply::feed(&mut child, args);
-    let all = crate::reply::wanted();
-    let out = child.stdout.take().unwrap();
-    let err = child.stderr.take().unwrap();
-    // Read on threads that report back, so that output held open by
-    // something the group kill could not reach does not hold the call.
-    let (to_out, read_out) = std::sync::mpsc::channel();
-    let (to_err, read_err) = std::sync::mpsc::channel();
-    let quiet = crate::quiet::limit();
-    let limit = crate::quiet::at_most(limit);
-    let pulse = Pulse::new();
-    let whole = crate::amount::whole();
-    let most = if whole { crate::amount::STEP } else { MOST * 4 };
-    for (from, to) in [
-        (Box::new(out) as Box<dyn Read + Send>, to_out),
-        (Box::new(err), to_err),
-    ] {
-        let pulse = pulse.clone();
-        std::thread::spawn(move || to.send(capped(from, &pulse, most)));
-    }
-    let began = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
-            break s;
-        }
-        if let Some(q) = quiet.filter(|q| pulse.silent() >= *q) {
-            stop_group(&mut child);
+    let child = cmd.spawn().map_err(|e| not_started(dir, program, &e))?;
+    let what = Awaited {
+        program,
+        limit,
+        with: "with the programs it had started",
+        after: goes_on(program),
+        // What it left running in the background is part of the call: it goes
+        // with it, and the output pipes close, a program that left the group
+        // included.
+        stop: &|child, _| {
+            stop_group(child);
             stop_marked(&mark);
-            return Err(format!(
-                "`{program}` was stopped, with the programs it had started: {}{}",
-                crate::quiet::said(q),
-                goes_on(program)
-            ));
-        }
-        if let Some(why) = crate::quiet::overdue() {
-            stop_group(&mut child);
-            stop_marked(&mark);
-            return Err(format!(
-                "`{program}` was stopped, with the programs it had started: {why}{}",
-                goes_on(program)
-            ));
-        }
-        if began.elapsed() > limit {
-            stop_group(&mut child);
-            stop_marked(&mark);
-            return Err(format!(
-                "`{program}` did not finish within {}s and was stopped, with the programs it had started{}",
-                limit.as_secs(),
-                goes_on(program)
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // What it left running in the background is part of the call: it goes
-    // with it, and the output pipes close, a program that left the group
-    // included.
-    stop_group(&mut child);
-    stop_marked(&mark);
-    let text = |(b, more): (Vec<u8>, bool)| {
-        let t = String::from_utf8_lossy(&b).to_string();
-        if !whole && (more || t.chars().count() > MOST) {
-            let kept: String = t.chars().take(MOST).collect();
-            format!("{kept}\n… (cut: more than {MOST} characters)")
-        } else {
-            t
-        }
-    };
-    // The pipes close once the group is gone; one that stays open was
-    // handed to a program that left the group and cleared its environment,
-    // which the engine cannot find: the call ends at its time all the same.
-    let wait = limit
-        .saturating_sub(began.elapsed())
-        .max(Duration::from_secs(1));
-    let held = format!(
-        "`{program}` left a program running outside its group that holds its output: the call is ended, that program is not stopped"
-    );
-    let first = read_out.recv_timeout(wait).map_err(|_| held.clone())?;
-    let second = read_err
-        .recv_timeout(Duration::from_secs(1))
-        .map_err(|_| held)?;
-    if whole && (first.1 || all && second.1) {
-        return Err(crate::amount::too_much(
-            &format!("`{program}` printed"),
-            "have it write a file, or print less",
-        ));
-    }
-    let (stdout, stderr) = (text(first), text(second));
-    if all {
-        return Ok(crate::reply::made(
-            crate::reply::code(&status),
-            &stdout,
-            &stderr,
-        ));
-    }
-    // `diff`, a linter and a test runner end with 1 to say what they found, and
-    // print it; `grep` says so of having found nothing. Any other that ends with
-    // 1 and prints nothing has said no (`test -f`, `false`, a script's `exit 1`).
-    let found = !stdout.trim().is_empty() || finds(program, args);
-    if status.success() || (status.code() == Some(1) && stderr.trim().is_empty() && found) {
-        return Ok(json!(stdout));
-    }
-    let end = |text: &str| -> String {
-        let all: Vec<char> = text.trim().chars().collect();
-        all[all.len().saturating_sub(2000)..].iter().collect()
-    };
-    // Why it failed is not always where errors go: `curl --fail-with-body`
-    // prints what the service answered.
-    let (tail, printed) = (end(&stderr), end(&stdout));
-    Err(format!(
-        "`{program}` ended with {}{}",
-        match status.code() {
-            Some(c) => format!("code {c}"),
-            None => "a signal".to_string(),
         },
-        match (tail.is_empty(), stdout.trim().is_empty()) {
-            (true, true) => " and printed nothing".to_string(),
-            (true, false) => format!(", and printed: {printed}"),
-            (false, true) => format!(": {tail}"),
-            (false, false) => format!(": {tail}\nit printed: {printed}"),
+    };
+    what.ends(child, args)?.answers(program, args)
+}
+
+/// A program that was started, as it is waited for.
+pub(crate) struct Awaited<'a> {
+    pub program: &'a str,
+    pub limit: Duration,
+    /// What is stopped beside it.
+    pub with: &'a str,
+    /// What is said of one that was stopped, at the end.
+    pub after: &'a str,
+    /// Stops it, and whatever it left: `true` where it has not ended.
+    pub stop: &'a dyn Fn(&mut std::process::Child, bool),
+}
+
+/// How a program ended, and what it printed.
+pub(crate) struct Ended {
+    /// None: by a signal.
+    pub code: Option<i64>,
+    /// The same as a shell counts it: a signal is 128 and its number.
+    pub counted: i64,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Awaited<'_> {
+    pub(crate) fn ends(
+        &self,
+        mut child: std::process::Child,
+        args: &Value,
+    ) -> Result<Ended, String> {
+        let (program, limit) = (self.program, self.limit);
+        crate::reply::feed(&mut child, args);
+        let all = crate::reply::wanted();
+        let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
+        // Read on threads that report back, so that output held open by
+        // something the group kill could not reach does not hold the call.
+        let (to_out, read_out) = std::sync::mpsc::channel();
+        let (to_err, read_err) = std::sync::mpsc::channel();
+        let quiet = crate::quiet::limit();
+        let limit = crate::quiet::at_most(limit);
+        let pulse = Pulse::new();
+        let whole = crate::amount::whole();
+        let most = if whole { crate::amount::STEP } else { MOST * 4 };
+        for (from, to) in [
+            (Box::new(out) as Box<dyn Read + Send>, to_out),
+            (Box::new(err), to_err),
+        ] {
+            let pulse = pulse.clone();
+            std::thread::spawn(move || to.send(capped(from, &pulse, most)));
         }
-    ))
+        let began = Instant::now();
+        let (with, after) = (self.with, self.after);
+        let status = loop {
+            if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+                break s;
+            }
+            let why = if let Some(q) = quiet.filter(|q| pulse.silent() >= *q) {
+                format!("`{program}` was stopped, {with}: {}", crate::quiet::said(q))
+            } else if let Some(why) = crate::quiet::ended() {
+                format!("`{program}` was stopped, {with}: {why}")
+            } else if began.elapsed() > limit {
+                format!(
+                    "`{program}` did not finish within {}s and was stopped, {with}",
+                    limit.as_secs()
+                )
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            (self.stop)(&mut child, true);
+            return Err(format!("{why}{after}"));
+        };
+        (self.stop)(&mut child, false);
+        let text = |(b, more): (Vec<u8>, bool)| {
+            let t = String::from_utf8_lossy(&b).to_string();
+            if !whole && (more || t.chars().count() > MOST) {
+                let kept: String = t.chars().take(MOST).collect();
+                format!("{kept}\n… (cut: more than {MOST} characters)")
+            } else {
+                t
+            }
+        };
+        // The pipes close once the group is gone; one that stays open was
+        // handed to a program that left the group and cleared its environment,
+        // which the engine cannot find: the call ends at its time all the same.
+        let wait = limit
+            .saturating_sub(began.elapsed())
+            .max(Duration::from_secs(1));
+        let held = format!(
+            "`{program}` left a program running outside its group that holds its output: the call is ended, that program is not stopped"
+        );
+        let first = read_out.recv_timeout(wait).map_err(|_| held.clone())?;
+        let second = read_err
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| held)?;
+        if whole && (first.1 || all && second.1) {
+            return Err(crate::amount::too_much(
+                &format!("`{program}` printed"),
+                "have it write a file, or print less",
+            ));
+        }
+        Ok(Ended {
+            code: status.code().map(i64::from),
+            counted: crate::reply::code(&status),
+            stdout: text(first),
+            stderr: text(second),
+        })
+    }
+}
+
+impl Ended {
+    /// What the call answers. Ending with code 1 and nothing on its error
+    /// output is an answer (`grep` that finds nothing); any other error, or a
+    /// death by a signal, is a failure.
+    pub(crate) fn answers(self, program: &str, args: &Value) -> Result<Value, String> {
+        let Ended {
+            code,
+            counted,
+            stdout,
+            stderr,
+        } = self;
+        if crate::reply::wanted() {
+            return Ok(crate::reply::made(counted, &stdout, &stderr));
+        }
+        // `diff`, a linter and a test runner end with 1 to say what they found, and
+        // print it; `grep` says so of having found nothing. Any other that ends with
+        // 1 and prints nothing has said no (`test -f`, `false`, a script's `exit 1`).
+        let found = !stdout.trim().is_empty() || finds(program, args);
+        if code == Some(0) || (code == Some(1) && stderr.trim().is_empty() && found) {
+            return Ok(json!(stdout));
+        }
+        let end = |text: &str| -> String {
+            let all: Vec<char> = text.trim().chars().collect();
+            all[all.len().saturating_sub(2000)..].iter().collect()
+        };
+        // Why it failed is not always where errors go: `curl --fail-with-body`
+        // prints what the service answered.
+        let (tail, printed) = (end(&stderr), end(&stdout));
+        Err(format!(
+            "`{program}` ended with {}{}",
+            match code {
+                Some(c) => format!("code {c}"),
+                None => "a signal".to_string(),
+            },
+            match (tail.is_empty(), stdout.trim().is_empty()) {
+                (true, true) => " and printed nothing".to_string(),
+                (true, false) => format!(", and printed: {printed}"),
+                (false, true) => format!(": {tail}"),
+                (false, false) => format!(": {tail}\nit printed: {printed}"),
+            }
+        ))
+    }
 }
 
 /// Whether a program looks for something, and ends with 1 where there is none.

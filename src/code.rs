@@ -176,7 +176,7 @@ pub fn call(
                         "`folder: \"{f}\"` is not inside `{r}`, the folder the program's code works on (`sandbox {{ root }}`)"
                     ))
                 }
-                own => Some(folder_of(root, own.unwrap_or(r))?),
+                own => Some(folder_of(root, own.unwrap_or(r), "sandbox", true)?),
             },
         };
         let way = sandbox
@@ -208,30 +208,43 @@ pub fn reached() -> Vec<String> {
 /// The folder `sandbox { root }` names, made if it is not there: inside the
 /// program's directory, reached through no link, and holding none of the
 /// files an agent never writes.
-fn folder_of(root: Option<&Path>, given: &str) -> Result<PathBuf, String> {
+///
+/// `what` says so, and `makes` is whether one that is not there is made.
+pub(crate) fn folder_of(
+    root: Option<&Path>,
+    given: &str,
+    what: &str,
+    makes: bool,
+) -> Result<PathBuf, String> {
     let base = root.ok_or(
         "the code would run on the program's files, and there is no program's directory here",
     )?;
     if crate::machine::arguments_in(&serde_json::json!({ "args": [given] }), Some(base)).is_err() {
         return Err(format!(
-            "`sandbox`: its `root` \"{given}\" goes through a link or out of the program's directory"
+            "`{what}`: \"{given}\" goes through a link or out of the program's directory"
         ));
     }
     let dir = base.join(given);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("`sandbox`: cannot make \"{given}\": {e}"))?;
+    if makes {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("`{what}`: cannot make \"{given}\": {e}"))?;
+    } else if !dir.is_dir() {
+        return Err(format!(
+            "`{what}`: there is no folder \"{given}\" in the program's directory"
+        ));
+    }
     let (dir_c, base_c) = (
         dir.canonicalize().map_err(|e| e.to_string())?,
         base.canonicalize().map_err(|e| e.to_string())?,
     );
     if dir_c == base_c || !dir_c.starts_with(&base_c) {
         return Err(format!(
-            "`sandbox`: \"{given}\" is not a folder inside the program's directory"
+            "`{what}`: \"{given}\" is not a folder inside the program's directory"
         ));
     }
     if let Some(kept) = holds_kept(&dir_c) {
         return Err(format!(
-            "`sandbox`: \"{given}\" holds `{kept}`, which no code of a model reaches: the program, its lock, its keys, its journals and `.git` stay outside the folder the code works on"
+            "`{what}`: \"{given}\" holds `{kept}`, which no code of a model reaches: the program, its lock, its keys, its journals and `.git` stay outside the folder the code works on"
         ));
     }
     Ok(dir_c)
@@ -706,6 +719,12 @@ fn run_in(
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if began.elapsed() >= limit => break None,
+            // What only reads is waited for no more once its race is over.
+            Ok(None) if crate::quiet::ended().is_some() => {
+                let why = crate::quiet::ended().unwrap_or_default();
+                stop_all(&mut child, &mark, space.as_deref());
+                return Err(why);
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => {
                 stop_all(&mut child, &mark, space.as_deref());
@@ -1044,13 +1063,17 @@ impl Still {
         Ok(())
     }
 
-    /// Whether this machine lets it, asked once of a folder of the system's.
+    /// Whether this machine lets it, asked once of a folder made for it: one
+    /// with a mount somewhere inside cannot be shown so (`/tmp`, where a
+    /// container's files are kept there).
     fn works() -> bool {
         use std::os::unix::process::CommandExt;
         use std::sync::OnceLock;
         static OK: OnceLock<bool> = OnceLock::new();
         *OK.get_or_init(|| {
-            let Ok(still) = Still::of(&std::env::temp_dir()) else {
+            let own = std::env::temp_dir().join(format!("leash-still-{}", std::process::id()));
+            let _ = std::fs::create_dir(&own);
+            let Ok(still) = Still::of(&own) else {
                 return false;
             };
             let mut c = Command::new("/bin/true");
@@ -1066,7 +1089,9 @@ impl Still {
                     still.hold()
                 });
             }
-            matches!(c.status(), Ok(s) if s.success())
+            let works = matches!(c.status(), Ok(s) if s.success());
+            let _ = std::fs::remove_dir(&own);
+            works
         })
     }
 }

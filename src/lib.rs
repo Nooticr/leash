@@ -35,6 +35,7 @@ pub mod choice;
 mod cloudevents;
 pub mod code;
 pub mod connect;
+pub mod contained;
 pub mod container;
 pub mod costs;
 pub mod coverage;
@@ -3606,6 +3607,12 @@ pub fn wind_up_by(
                 said["hooks"] = "not played: the program has changed since the run began".into();
                 let name = first["workflow"].as_str().unwrap_or("");
                 j.emit("1", name, "run.cancelled", 0, said);
+                let run = first["id"].as_str().unwrap_or("");
+                contained::over(
+                    &program.file,
+                    run,
+                    &contained::used(&program.file, &j.events),
+                );
             }
             drop(j);
             let _ = std::fs::remove_file(stop_path(journal));
@@ -4611,6 +4618,18 @@ impl Program {
             for var in e.env_set.iter().filter_map(|h| h.var.as_ref()) {
                 out.push(Need {
                     what: format!("tools {} (`env`)", e.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
+                });
+            }
+        }
+        // The image a set's programs run in, named by the machine.
+        for e in &self.file.tools {
+            if let Some(var) = e.image.as_ref().and_then(|i| i.var.as_ref()) {
+                out.push(Need {
+                    what: format!("tools {} (`image`)", e.name),
                     var: var.clone(),
                     set: has(var),
                     from: from(var),

@@ -453,6 +453,44 @@ fn told(o: &Output) -> String {
 
 const SLOW: Duration = Duration::from_secs(20);
 
+/// A program or a script that only reads is stopped; one that acts has its
+/// time, since what it did is done.
+#[cfg(unix)]
+#[test]
+fn a_program_that_lost_is_stopped_if_it_only_reads() {
+    let race = |sets: &str, call: &str| {
+        format!(
+            r#"
+{sets}
+workflow main() -> Text {{
+  let answer = race {{
+    {call} -> t: Text
+    yield "slow"
+  }} or {{
+    wait 500ms
+    yield "quick"
+  }}
+  return answer
+}}
+"#
+        )
+    };
+    let took = |name: &str, src: String| {
+        let d = Desk::new(name, &src);
+        let began = Instant::now();
+        let out = d.run();
+        assert!(told(&out).contains("quick"), "{}", told(&out));
+        began.elapsed()
+    };
+    let call = "call sleep(args: [\"20\"])";
+    let reads = "tools box { allow: [sleep]  reads: all }";
+    let time = took("program", race(reads, call));
+    assert!(time < SLOW / 2, "it took {time:?}");
+    let call = "call sleep(args: [\"3\"])";
+    let time = took("acts", race("tools box { allow: [sleep] }", call));
+    assert!(time >= Duration::from_secs(3), "it took {time:?}");
+}
+
 #[test]
 fn a_model_that_lost_is_not_waited_for() {
     let (quick, slow) = (

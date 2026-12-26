@@ -295,6 +295,10 @@ fn declarations(file: &File) -> u32 {
                             format!(" {m:?}")
                         })
                         .unwrap_or_default()
+                    + &e.image
+                        .as_ref()
+                        .map(|i| format!(" {i:?}"))
+                        .unwrap_or_default()
                     + &e.ucp
                         .as_ref()
                         .map(|p| format!(" ucp {p}"))

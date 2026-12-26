@@ -95,6 +95,10 @@ pub struct LiveHost {
     /// The processes this run started (`start_process`), shared by every
     /// fork, and stopped when the last of them is let go: when the run ends.
     procs: std::sync::Arc<crate::process::Processes>,
+    /// The containers of this run's programs, shared in the same way.
+    boxes: std::sync::Arc<crate::contained::Boxes>,
+    /// Of the next call to one of them.
+    boxed: crate::contained::Of,
     /// The run, step and agent the next tool call is for (`called_from`),
     /// sent with an MCP call as `_meta.leash`.
     from: Value,
@@ -567,6 +571,8 @@ impl LiveHost {
             stream_ahead: false,
             hold_waits: false,
             procs: crate::process::Processes::new(),
+            boxes: Default::default(),
+            boxed: Default::default(),
         }
     }
 
@@ -4652,7 +4658,16 @@ impl Host for LiveHost {
         Some(Box::new(own))
     }
 
+    fn in_a_container(&mut self, cut_off: bool, resumed: bool) {
+        (self.boxed.cut_off, self.boxed.resumed) = (cut_off, resumed);
+    }
+
+    fn run_over(&mut self, run: &str, sets: &[String]) {
+        self.boxes.over(&self.file, run, sets);
+    }
+
     fn called_from(&mut self, run: &str, addr: &str, agent: Option<&str>) {
+        self.boxed.run = run.to_string();
         self.from = json!({"run": run, "addr": addr});
         if let Some(agent) = agent {
             self.from["agent"] = json!(agent);
@@ -4917,21 +4932,27 @@ impl Host for LiveHost {
         }
         // A program of the machine that keeps running, for this run.
         if set == crate::builtin::SET {
-            if let Some(answer) = self.procs.call(name, args, &self.file, key) {
+            let boxes = (&*self.boxes, &self.boxed);
+            if let Some(answer) = self.procs.call(name, args, &self.file, key, boxes) {
                 return answer;
             }
         }
         // A program of this machine, run directly, in the set's directory.
         if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
-            // The folder itself is reached through no link: written inside,
-            // it must be inside.
-            let dir = crate::process::set_dir(self.file.root.as_deref(), ep)?;
+            let base = self.file.root.as_deref();
             let limit = ep
                 .timeout
                 .as_deref()
                 .and_then(crate::expr::fine_ms)
                 .map(|ms| Duration::from_millis(ms as u64))
                 .unwrap_or(Duration::from_secs(60));
+            if let Some(img) = &ep.image {
+                let program = ep.program(name);
+                return (self.boxes).run(ep, img, base, program, args, limit, key, &self.boxed);
+            }
+            // The folder itself is reached through no link: written inside,
+            // it must be inside.
+            let dir = crate::process::set_dir(base, ep)?;
             return crate::machine::run(&dir, ep.remote_name(name), args, limit, key, ep);
         }
         // A model from the hub, fetched once.

@@ -142,7 +142,13 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
                 e.name
             ));
         }
-        if e.cli {
+        if let Some(img) = &e.image {
+            notes.push(format!(
+                "`tools {}` runs its programs in containers of `{}`: the image of the program has nothing that begins one. Give it a `docker` of its own and the address of a service that may be asked (`DOCKER_HOST`). The socket of the machine (`/var/run/docker.sock`) gives whoever holds it the whole machine.",
+                e.name,
+                img.shown()
+            ));
+        } else if e.cli {
             notes.push(format!(
                 "`tools {}` runs programs of the machine ({}): the image holds the engine and nothing else, so add them to the Dockerfile, as root (`USER root`, `RUN apt-get update && apt-get install -y ...`, then `USER leash`).",
                 e.name,

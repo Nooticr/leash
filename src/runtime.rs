@@ -2838,6 +2838,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             _ if queued.is_some() => None,
             _ => self.follow_on(wf),
         };
+        if !matches!(result, Err(Stop::Waiting)) {
+            let sets = self
+                .journal
+                .with(|j| crate::contained::used(self.file, &j.events));
+            if !sets.is_empty() {
+                self.host.run_over(&self.run_id, &sets);
+            }
+        }
         match result {
             Ok((v, steps)) => {
                 let out = Outcome::Done(v);
@@ -7991,6 +7999,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if crate::ap2::covers(self.file, full) {
             let yes = self.yes_to(a, full, args);
             self.host.agreed(yes);
+        }
+        if self.file.in_a_container(full) {
+            let (cut_off, resumed) = self.journal.with(|j| {
+                let mut cut = false;
+                for (i, e) in j.placed(a) {
+                    let d = &e["data"];
+                    if e["kind"] == "tool.called" && d["key"] == key {
+                        cut = i < j.loaded;
+                    } else if e["kind"] == "tool.returned"
+                        && d["tool"] == full
+                        && (d["key"].is_null() || d["key"] == key)
+                    {
+                        cut = false;
+                    }
+                }
+                (cut, j.loaded > 0)
+            });
+            self.host.in_a_container(cut_off, resumed);
         }
         // What only reads is not waited for once another way of its race has
         // won; what a call does is done, and its answer belongs on record.

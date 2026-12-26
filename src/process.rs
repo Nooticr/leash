@@ -10,6 +10,7 @@
 //! no names, no environment, no keys.
 
 use crate::ast::{ApiTool, Endpoint, File, Policy, Type};
+use crate::contained::{Boxes, Inside, Of};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -262,6 +263,8 @@ struct Proc {
     shown: String,
     child: Child,
     mark: String,
+    /// Its container.
+    inside: Option<Inside>,
     log: Arc<Mutex<Log>>,
     began: Instant,
     ended: Option<String>,
@@ -300,7 +303,10 @@ impl Proc {
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
         }
-        crate::machine::stop_marked(&self.mark);
+        match &self.inside {
+            Some(i) => i.gone(),
+            None => crate::machine::stop_marked(&self.mark),
+        }
     }
 
     /// Stopped: asked first (TERM), then made (KILL), with all it began.
@@ -308,9 +314,13 @@ impl Proc {
         if self.poll().is_some() {
             return;
         }
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGTERM);
+        if let Some(i) = &self.inside {
+            i.stop(true);
+        } else {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(self.child.id() as i32), libc::SIGTERM);
+            }
         }
         let asked = Instant::now();
         while asked.elapsed() < Duration::from_secs(3) {
@@ -320,7 +330,10 @@ impl Proc {
             std::thread::sleep(Duration::from_millis(20));
         }
         crate::machine::stop_group(&mut self.child);
-        crate::machine::stop_marked(&self.mark);
+        match &self.inside {
+            Some(i) => i.gone(),
+            None => crate::machine::stop_marked(&self.mark),
+        }
         self.drain();
         self.ended = Some("was stopped".into());
     }
@@ -346,6 +359,10 @@ impl Drop for Processes {
     fn drop(&mut self) {
         if let Ok(procs) = self.procs.get_mut() {
             for p in procs.iter_mut() {
+                if p.inside.is_some() {
+                    p.stop();
+                    continue;
+                }
                 if p.poll().is_none() {
                     crate::machine::stop_group(&mut p.child);
                 }
@@ -385,17 +402,24 @@ impl Processes {
         args: &Value,
         file: &File,
         key: &str,
+        boxes: (&Boxes, &Of),
     ) -> Option<Result<Value, String>> {
         if !HOSTED.contains(&name) {
             return None;
         }
         Some(match name {
-            "start_process" => self.start(args, file, key).map(Value::String),
+            "start_process" => self.start(args, file, key, boxes).map(Value::String),
             _ => self.about(name, args).map(Value::String),
         })
     }
 
-    fn start(&self, args: &Value, file: &File, key: &str) -> Result<String, String> {
+    fn start(
+        &self,
+        args: &Value,
+        file: &File,
+        key: &str,
+        (boxes, of): (&Boxes, &Of),
+    ) -> Result<String, String> {
         let program = args["program"].as_str().unwrap_or("").trim();
         let sets: Vec<&Endpoint> = file.tools.iter().filter(|e| e.cli).collect();
         // By its own name, or the one its tool has (`redis_cli`).
@@ -422,12 +446,27 @@ impl Processes {
                 "{MOST_RUNNING} processes are running already: stop one first"
             ));
         }
+        let base = file.root.as_deref();
+        let (mut child, mark, inside) = match &set.image {
+            Some(img) => {
+                let its = set.names.iter().find(|n| *n == program);
+                let its = its.map_or(Some(program), |n| set.program(n));
+                let (mut cmd, inside) = boxes.command(set, img, base, its, args, key, of, true)?;
+                let child =
+                    (cmd.spawn()).map_err(|e| format!("no container could be begun: {e}"))?;
+                (child, String::new(), Some(inside))
+            }
+            None => {
+                let program = set.remote_name(program);
+                let dir = set_dir(base, set)?;
+                let (mut cmd, mark) = crate::machine::command(&dir, program, args, key, set)?;
+                let child = cmd
+                    .spawn()
+                    .map_err(|e| crate::machine::not_started(&dir, program, &e))?;
+                (child, mark, None)
+            }
+        };
         let program = set.remote_name(program);
-        let dir = set_dir(file.root.as_deref(), set)?;
-        let (mut cmd, mark) = crate::machine::command(&dir, program, args, key, set)?;
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| crate::machine::not_started(&dir, program, &e))?;
         let log = Arc::new(Mutex::new(Log {
             open: 2,
             ..Default::default()
@@ -481,6 +520,7 @@ impl Processes {
                 shown,
                 child,
                 mark,
+                inside,
                 log,
                 began: Instant::now(),
                 ended: None,

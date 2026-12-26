@@ -6517,6 +6517,9 @@ pub struct Endpoint {
     pub cli: bool,
     /// Where those programs run, from the program's directory. `.` if unset.
     pub root: Option<String>,
+    /// `image: "python:3.13"`: they run in a container of that image, which
+    /// sees `root`, and no other folder it is not given.
+    pub image: Option<crate::contained::Image>,
     /// `huggingface::download(...)`: models fetched from the hub.
     pub hub: bool,
     /// `use: ["notion-fetch" as notion_fetch]`: the tools its server knows
@@ -6605,6 +6608,13 @@ impl Endpoint {
             .find(|(n, _)| n == name)
             .map(|(_, r)| r.as_str())
             .unwrap_or(name)
+    }
+
+    /// The program of a tool of an `allow`; none for the one an image starts
+    /// by itself.
+    pub fn program<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        let itself = self.image.as_ref().is_some_and(|i| i.itself);
+        (!itself).then(|| self.remote_name(name))
     }
 
     /// The programs of the machine an `allow` lists, by their own names.
@@ -7942,6 +7952,18 @@ impl File {
         let (_, full) = e.remote.iter().find(|(n, _)| n == short)?;
         self.workflow(full)
     }
+    /// Whether a call to a tool begins a program in a container: one of a set
+    /// with an `image`, or `start_process`, that may start one.
+    pub fn in_a_container(&self, full: &str) -> bool {
+        let set = full.split('.').next().unwrap_or("");
+        let boxed = |e: &&Endpoint| e.image.is_some();
+        let mut sets = self.tools.iter().filter(boxed);
+        match full == "leash.start_process" {
+            true => sets.next().is_some(),
+            false => sets.any(|e| e.name == set),
+        }
+    }
+
     pub fn is_once(&self, name: &str) -> bool {
         self.once_of(name).is_some()
     }

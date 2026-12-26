@@ -274,6 +274,12 @@ pub(crate) fn overdue() -> Option<String> {
     WATCH.with(|w| w.borrow().overdue())
 }
 
+/// The same, or that what only reads is waited for no more: another way of
+/// its race has won.
+pub(crate) fn ended() -> Option<String> {
+    WATCH.with(|w| w.borrow().ended())
+}
+
 /// The same in a test, where nothing takes longer than it says.
 pub(crate) fn late_of(ms: u64) -> String {
     let said = WATCH.with(|w| w.borrow().said);

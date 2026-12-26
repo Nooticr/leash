@@ -1688,7 +1688,7 @@ A program is listed by its name on the `PATH`. One with a hyphen is called with 
 
 This keeps mistakes inside the directory. It is not a sandbox: a program
 listed does what its options let it do, and listing `bash` gives an agent
-everything the engine can do.
+everything the engine can do. To shut a program in, run it [in a container](#in-a-container).
 
 A program that ends with an error fails the call, with what it printed. Ending with `1` and printing nothing is a failure as well,
 except for a program that looks for something (`grep`, `rg`, `diff`, …): there it means that nothing was found.
@@ -1740,6 +1740,88 @@ end, and `stop_process` stops it with all it started. Whatever is still
 running when the run ends is stopped then. Starting a process acts, and
 the policy names it `leash.start_process`: a rule on `cli.npm` alone does
 not reach it, and the compiler says so.
+
+### In a container
+
+A program of the machine can do whatever the engine can. Name an `image`, and the programs of the set run in a container of it instead,
+with `docker`, `podman` or `nerdctl`, whichever the machine has. Listing 8-9d runs a script that somebody wrote, and says how it went:
+
+*Listing 8-9d: a script that runs in a container (main.leash)*
+
+```leash
+use roles { owner }
+
+tools box {
+  image: "python:3.13-alpine"
+  allow: [python3, sh]
+  root: "work"
+  timeout: 60s
+}
+
+main(code: Text) -> Text {
+  call sh(args: ["-c", "cat > solve.py"], stdin: code)
+  call python3(args: ["solve.py"]) -> r: ProcessReply
+  if r.code != 0 { return "it failed: {r.errors.trim}" }
+  return r.output.trim
+}
+
+test "a script that fails is told" {
+  run main(code: "import nothing") as owner
+  tool sh returns ""
+  tool python3 returns ProcessReply { code: 1, output: "", errors: "No module named 'nothing'\n" }
+  expect result == "it failed: No module named 'nothing'"
+}
+```
+
+```bash
+leash run . 'code=print(6 * 7)' --quiet yes
+```
+
+```text
+42
+```
+
+The container is made for the call and gone after it. It sees one folder of yours, `root`, at `/work`, and it reaches nobody: the same program given
+a script that opens a web page answers
+
+```text
+urllib.error.URLError: <urlopen error [Errno -3] Try again>
+```
+
+A setting opens what a program needs, and no more:
+
+```leash,fragment
+tools box {
+  image: "python:3.13-slim"
+  allow: [python3, sh, "/opt/app/run" as run]
+  root: "work"
+  volumes: { "refs": "/refs" read only }   // another folder of the program
+  env: { TOKEN: SHOP_TOKEN }
+  network: any                              // none (when left out) | any | "a-network"
+  ports: { 8080: 80 }                       // 127.0.0.1:8080 of this machine
+  memory: 512 MB
+  timeout: 60s
+  options: ["--user=1000:1000"]             // anything else `docker run` takes
+}
+```
+
+**An image that is one program.** Leave `allow` out, and the set is a tool by its own name: `tools pandoc { image: "pandoc/core:3.5" }`, then
+`call pandoc(args: ["-f", "markdown", "-t", "html"], stdin: page) -> html: Text`.
+
+**One container for the whole run.** With `container: per run`, what one call installs or writes is there for the next, in the folders of the image too. The container is
+stopped while the run waits for somebody, started again when it goes on, and removed when the run is over. A server begun with `start_process` answers the
+other calls from inside it.
+
+**When it is removed.** `cleanup: always` is the default. `never` keeps the containers, for you to look at with `docker logs`, and `after 2h` keeps them for that long.
+
+**Fetching the image.** One that is not on the machine is fetched, outside the call's `timeout`. `pull: always` asks for it at the first use of each run, `never` fails without
+it. For a private image, sign in with `docker login` on the machine that runs `leash`.
+
+**If the engine dies** while a program is at work, the container goes on. The run that is taken up again waits for that container and reads what it printed, so the work is done once. A program that
+was given `stdin` is the exception: it may have read half of it, so it is stopped and run again.
+
+A set like Listing 8-9d's acts, since it can write in `root`. One with no folder to write in, no network, no `ports` and no `options` can only print, so it may be given
+[text from outside](ch08-02-untrusted.md) as it is: a converter, a parser.
 
 ## The application's own code: `handlers`
 

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 mod branches;
 pub(crate) mod habits;
+mod image;
 mod kept;
 mod recover;
 mod sandbox;
@@ -5671,7 +5672,9 @@ impl<'s> Parser<'s> {
                 name
             }
         };
-        let letter = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+        // (A whole path, given a name, is one of an image: `in_an_image`.)
+        let whole = program.starts_with('/') && self.is_kw("as") && !program.contains("..");
+        let letter = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c) || whole && c == '/';
         if program.is_empty()
             || program.starts_with(['-', '.'])
             || !program.chars().all(letter)
@@ -5722,6 +5725,7 @@ impl<'s> Parser<'s> {
         };
         let mut served = false;
         let mut short_line = 0;
+        let mut image = image::Said::new();
         e.name = self.ident()?;
         self.expect_sym("{")?;
         while !self.is_sym("}") {
@@ -5768,6 +5772,9 @@ impl<'s> Parser<'s> {
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
+                k if !handlers && image::SAYS.contains(&k) => {
+                    self.image_setting(k, key_line, &mut image)?
+                }
                 "url" => {
                     served = true;
                     let what = format!("`{}`", e.name);
@@ -6001,7 +6008,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -6009,6 +6016,8 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        let listed = e.cli;
+        self.in_an_image(&mut e, image, listed, served)?;
         // Programs of the machine are a set of their own: mixed with a
         // server's tools, a name of the server's would run as a program.
         if e.cli && served {

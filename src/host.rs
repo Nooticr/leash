@@ -539,6 +539,12 @@ pub trait Host: Send {
     /// before it: a tool server that bills or audits its calls reads which
     /// run made one (`_meta.leash` on an MCP `tools/call`).
     fn called_from(&mut self, _run: &str, _addr: &str, _agent: Option<&str>) {}
+    /// The next call to a program that runs in a container: whether it was
+    /// begun before by an engine that died, and whether its run was played
+    /// before.
+    fn in_a_container(&mut self, _cut_off: bool, _resumed: bool) {}
+    /// The run is over, and what it had for the whole of it in these sets.
+    fn run_over(&mut self, _run: &str, _sets: &[String]) {}
     /// Whose account the next call acts on, said just before it, and taken
     /// back once it is made: a call it is not said of is made on nobody's.
     fn on_account(&mut self, _of: Option<&Acting>) {}

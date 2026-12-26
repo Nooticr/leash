@@ -236,6 +236,12 @@ signal order_placed(Order { … }) { id: "A7" }`.
 - An MCP server started with `command:` that stopped reading ended the engine when it was spoken to again, with every run it was playing and with nothing said (2.8.0 too). That is a failure of the one call.
 - `leash test --from` tells the calls of a program apart by their arguments: `tool sh when args == ["-c", "ls"] returns …`.
 
+**Programs run in a container: `tools box { image: "python:3.13"  allow: [python3, sh]  root: "work" }`.** ([In a container](docs/src/ch08-01-declaring.md#in-a-container))
+A program of the machine could do whatever the engine can. With an `image`, `docker`, `podman` or `nerdctl` runs it: it sees `root` and the `volumes` that are named, reaches nobody unless
+`network` says so, and is gone at its `timeout`, with its container. `tools pandoc { image: "pandoc/core:3.5" }` makes the one program of an image a tool. `container: per run` keeps one for the
+whole run, stopped while the run waits. A run whose engine died waits for the container that was at work, and does not run the program a second time. `cleanup`, `ports`, `pull`, `memory`,
+and `options` for the rest. Tried on Linux with Docker and Podman.
+
 **An `api` signs in as its service wants: `basic { user: …  password: … }`, `digest { … }`, and more of `oauth`.** There was a key, or OAuth with a
 secret or a refresh token. Now ([A service that wants more than a key](docs/src/ch08-01-declaring.md#a-service-that-wants-more-than-a-key)):
 - **A name and a password**, sent (`basic`, for tool servers too) or proved with every request and never sent (`digest`).
