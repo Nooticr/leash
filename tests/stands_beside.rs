@@ -255,8 +255,10 @@ fn what_failed_beside_it_is_tried_again() {
         "failed",
         r#"
 api bank { url: "http://127.0.0.1:9"  tool bill(n: Int) -> Int post "/bill" "bills it" }
+// The bank fails at once, and what fails stops the branch beside it: that one is to have asked by then.
 workflow paid() -> Int {
   run put("pay") -> a
+  wait 1s
   call bill(n: 1) -> n: Int
   return n
 }
