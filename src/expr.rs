@@ -787,6 +787,14 @@ pub(crate) fn record_made(
     Ok(made)
 }
 
+/// A text put after another. Apart from `binary`, whose own part is counting.
+#[inline(never)]
+fn joined(a: &Val, b: &Val) -> Result<Val, String> {
+    let (x, y) = (a.text()?, b.text()?);
+    crate::shared::room_for(x.len() + y.len())?;
+    Ok(Val::from([x, y].concat()))
+}
+
 /// `a + b`, `a == b`, `a < b`: two values worked out and put together by an
 /// operator that is not `&&`, `||` or `??` (those read their right side
 /// only when they must). `l` and `r` are the expressions they came from:
@@ -838,10 +846,7 @@ pub(crate) fn binary(
             (Val::Num(_), Val::Num(_)) => counted(op, &a, &b)?,
             // Two lists put end to end.
             (Val::List(x), Val::List(y)) => Val::List(x.and(y)),
-            (Val::Text(_), _) | (_, Val::Text(_)) => {
-                let (x, y) = (a.text()?, b.text()?);
-                Val::from([x, y].concat())
-            }
+            (Val::Text(_), _) | (_, Val::Text(_)) => joined(&a, &b)?,
             _ => counted(op, &a, &b)?,
         },
         // One of them a `Number`, as the types say (`DIVIDED`) or as it is
@@ -1132,6 +1137,26 @@ pub(crate) fn missing(v: &Val) -> bool {
     }
 }
 
+/// `order.jq(r"map(select(.qty > $least))", least: 3)`: the program, then the
+/// names and what each holds.
+fn play_jq(asked: &str, of: &Val, given: &[Val]) -> Result<Val, String> {
+    let text = given.first().and_then(Val::as_str).unwrap_or_default();
+    let mut named = vec![];
+    if let Some(Val::List(all)) = given.get(1) {
+        for pair in all.iter() {
+            if let Val::List(pair) = pair {
+                let name = pair.get(0).and_then(Val::as_str).unwrap_or_default();
+                let value = pair.get(1).cloned().unwrap_or(Val::Null);
+                named.push((name.to_string(), value));
+            }
+        }
+    }
+    match asked {
+        "jq" => crate::jq::one(text, of, &named),
+        _ => crate::jq::all(text, of, &named),
+    }
+}
+
 /// What a method of the language gives, asked of a value and given others.
 /// Those that are given `x => …` are in `each`, and `.or` in the stack,
 /// which works out its value only where it is needed.
@@ -1150,6 +1175,9 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
     if let Some(asked) = name.strip_prefix(crate::json::MARK) {
         if matches!(recv, Val::Null) {
             return Err(format!("`.{asked}` is asked of none"));
+        }
+        if crate::json::JQ.contains(&asked) {
+            return play_jq(asked, &recv, &given);
         }
         let args = given.iter().map(Val::out).collect::<Result<Vec<_>, _>>()?;
         return crate::json::call(asked, &recv.out()?, &args).map(Val::from);
@@ -1207,7 +1235,13 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
         ("replace", [from, to]) => {
             let (from, to) = (from.text()?, to.text()?);
             match &recv {
-                Val::Text(s) if !from.is_empty() => Val::from(s.replace(&*from, &to)),
+                Val::Text(s) if !from.is_empty() => {
+                    if to.len() > from.len() {
+                        let more = s.matches(&*from).count().saturating_mul(to.len());
+                        crate::shared::room_for(more.saturating_add(s.len()))?;
+                    }
+                    Val::from(s.replace(&*from, &to))
+                }
                 Val::Text(_) => recv,
                 _ => return Err("`.replace` needs a text".into()),
             }
@@ -1262,6 +1296,9 @@ pub(crate) fn method(recv: Val, name: &str, given: Vec<Val>, file: &File) -> Res
             let sep = sep.text()?;
             match &recv {
                 Val::List(items) => {
+                    let glue = items.len().saturating_mul(sep.len());
+                    let all = usize::try_from(recv.room()).unwrap_or(usize::MAX);
+                    crate::shared::room_for(all.saturating_add(glue))?;
                     let texts: Vec<_> = items.iter().map(Val::text).collect::<Result<_, _>>()?;
                     Val::from(texts.join(&*sep))
                 }

@@ -5773,6 +5773,16 @@ writes it. The schema a model or a caller is given for it allows anything. Made 
 a value with an `untrusted` or a private field, all of it is that, its `.kind`, `.len`
 and `.bool` aside. A type a program itself names `Json` is used in place of this one.
 
+**jq.** `.jq(r"…")` plays a jq program on a value and gives the one value that comes out (`Json?`: none when nothing does,
+or `null`; more than one fails the step), `.jq_all(r"…")` every one (`List<Json>`). Both are asked of a `Json` and of any value that could be one: a record, a list, a map, a number.
+A `Text` is refused: `Json.from_json(text)` reads it first. The program is a raw text written where it is asked, `r"…"`, or `r"""…"""` when it holds quotes or several lines, never
+one worked out: `leash check` reads it with the rest and shows a mistake at its word. What comes with the run is given by name, `.jq(r"map(select(.qty > $least))", least: 3)`,
+as a value and never as text of the program; one that is none is `null`. It is an expression like the others: it is held to `limit steps`, a `within` around it and a cancelled run stop it,
+`error("…")` fails the step, and what it gives is `untrusted` or private when what it was asked of is, or a value it was given. A method `jq` of the program's own, on a type of its own, is used in place of this one.
+It is the jq of version 1.8 but for this. It reads nothing besides its input and what it is given: no `now`, `localtime`, `env`, `input`, `debug`, `halt`, `$__loc__`, no `import` and no `include`, so that a run played again from its journal gives what it gave.
+Its numbers are those of the language (*Number*): exact, `1.0` written `1`, no `nan`, no `infinite`; one beyond them is passed on as it is and refused where something is worked out with it. Patterns are those of `.matches`, with no look-around. Places in a text are
+counted in characters; `reverse` turns a text round too, `from_entries` takes keys that are numbers, `true | contains(false)` is `false` where jq fails, a `reduce` with several beginnings goes through all of them, and there is no `?//`. A function that calls itself more than 10 000 deep (one that does so last goes no deeper), a value nested more than 1 000 deep and a program of more than 20 000 letters are refused.
+
 **`.to_*` and `.is_*`.** As in Rust, what a value turns into and what can be
 asked of it are written after it, with `()` or without when nothing is
 given (`t.is_empty` or `t.is_empty()`). So are all the language's methods
@@ -7426,6 +7436,7 @@ stood for, and each limit says so when it is reached:
 | `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
 | nesting | a default that asks for itself (`fn f(n: Int = f())`), and rules inside rules, are played by the engine's recursion | 200, fixed | write the recursion in the body of an `fn` |
 | the program's own depth | blocks written inside one another (`if`, `for`, a `task`); brackets, or `if`s that give a value, inside one another; operators or `.` in a row | 100; 200; 400, fixed: refused by the compiler, at the place | a workflow of its own for the inner blocks; a `let` for a part of a value |
+| the size of one value | the bytes of a text or a value while an expression makes it: one that doubles sixty times would take the memory of every run beside it | 512 million, fixed | keep what is read from it: a sum, a part |
 | `limit rounds` | the rounds of one `repeat until` with no `up to`, the signals of one `listen`, the stages one `stages` with no `at most` goes through | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
 | `up to N` | the rounds of one `repeat up to N until` | what it says; worked out, no more than `limit rounds` | its own number |
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to`, or `stages` that can come back with no `at most`, that calls a model and no `limit turns` | `limit turns N` |

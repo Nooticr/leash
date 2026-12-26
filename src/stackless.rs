@@ -47,7 +47,7 @@ pub const NEST: usize = 200;
 /// test's), and how deep an evaluation may go must not depend on where it is
 /// played.
 const SPILL: usize = 4;
-const SPILL_STACK: usize = 128 << 20;
+pub(crate) const SPILL_STACK: usize = 128 << 20;
 
 /// How often, in steps, a run told to stop is looked for.
 const LOOK: u64 = 1 << 16;
@@ -85,6 +85,15 @@ pub fn halting<T>(halt: &Halt, f: impl FnOnce() -> T) -> T {
     let out = f();
     STATE.with(|s| s.borrow_mut().halt = before);
     out
+}
+
+/// A test's evaluation begins with nothing spent, and may not go on for long.
+#[cfg(test)]
+pub(crate) fn start_over() {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        (s.steps, s.most_steps) = (0, 5_000_000);
+    });
 }
 
 /// Whether an error is the one `halting` gives when the run is stopped.
@@ -146,30 +155,37 @@ pub(crate) fn run(
         ));
     }
     if nest.0 == SPILL {
-        let state = STATE.with(|s| s.borrow().clone());
-        let (out, state) = std::thread::scope(|sc| {
-            let spawned = std::thread::Builder::new()
-                .stack_size(SPILL_STACK)
-                .spawn_scoped(sc, move || {
-                    STATE.with(|s| *s.borrow_mut() = state);
-                    let out = play(e, env, locals, host);
-                    (out, STATE.with(|s| s.borrow().clone()))
-                });
-            match spawned {
-                Ok(h) => h
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                Err(why) => (
-                    Err(format!("no room to go deeper ({why})")),
-                    STATE.with(|s| s.borrow().clone()),
-                ),
-            }
-        });
-        // What the thread spent is what this evaluation has spent.
-        STATE.with(|s| s.borrow_mut().steps = state.steps);
-        return out;
+        return on_a_large_stack(move || play(e, env, locals, host))?;
     }
     play(e, env, locals, host)
+}
+
+/// One step more, of what is played elsewhere as part of an evaluation.
+#[inline(never)]
+pub(crate) fn step_of(last_call: &str) -> Result<(), String> {
+    step(last_call)
+}
+
+/// Plays `f` on a thread with room to go deep, as a part of the evaluation
+/// that asks for it: counted with it, and stopped with it.
+pub(crate) fn on_a_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, String> {
+    let state = STATE.with(|s| s.borrow().clone());
+    let (out, steps) = std::thread::scope(|sc| {
+        std::thread::Builder::new()
+            .stack_size(SPILL_STACK)
+            .spawn_scoped(sc, move || {
+                STATE.with(|s| *s.borrow_mut() = state);
+                (f(), STATE.with(|s| s.borrow().steps))
+            })
+            .map_err(|why| format!("no room to go deeper ({why})"))
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+    })?;
+    // What the thread spent is what this evaluation has spent.
+    STATE.with(|s| s.borrow_mut().steps = steps);
+    Ok(out)
 }
 
 /// What is left to do. A task is two words, and says what it is of by where
@@ -398,17 +414,8 @@ fn stack<'a>(
                     vals.push(expr::negated(v)?);
                 }
                 Expr::Str(parts) => {
-                    let k = parts.iter().filter(|p| matches!(p, Part::Expr(_))).count();
-                    let mut worked = vals.drain(vals.len() - k..);
-                    let mut s = String::new();
-                    for p in parts {
-                        match p {
-                            Part::Lit(t) => s.push_str(t),
-                            Part::Expr(_) => s.push_str(&worked.next().expect("a part").text()?),
-                        }
-                    }
-                    drop(worked);
-                    vals.push(Val::from(s));
+                    let said = written(parts, &mut vals)?;
+                    vals.push(said);
                 }
                 Expr::List(items) | Expr::Tuple(items) => {
                     let items = last(&mut vals, items.len());
@@ -678,8 +685,30 @@ fn arm<'a>(
     ))
 }
 
+/// A text with the values its braces hold, which end what is worked out.
+#[inline(never)]
+fn written(parts: &[Part], vals: &mut Vec<Val>) -> Result<Val, String> {
+    let k = parts.iter().filter(|p| matches!(p, Part::Expr(_))).count();
+    let mut worked = vals.drain(vals.len() - k..);
+    let mut s = String::new();
+    for p in parts {
+        match p {
+            Part::Lit(t) => s.push_str(t),
+            Part::Expr(_) => {
+                let said = worked.next().expect("a part");
+                let said = said.text()?;
+                crate::shared::room_for(s.len() + said.len())?;
+                s.push_str(&said);
+            }
+        }
+    }
+    Ok(Val::from(s))
+}
+
 /// One more expression worked out: counted, and held to what the program
-/// allows. A run told to stop is looked for now and then.
+/// allows. A run told to stop is looked for now and then. It is part of the
+/// loop above: a call of it takes a sixth of the time of a small `fn`.
+#[inline(always)]
 fn step(last_call: &str) -> Result<(), String> {
     let (n, most, look) = STATE.with(|s| {
         let mut s = s.borrow_mut();

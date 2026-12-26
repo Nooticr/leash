@@ -76,6 +76,7 @@ pub mod house;
 pub mod hub;
 pub mod inbox;
 pub mod journal;
+pub(crate) mod jq;
 pub mod json;
 pub mod judges;
 pub mod keep;

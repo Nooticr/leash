@@ -37,6 +37,15 @@ const RUN: usize = 32;
 /// the process would end, and every run in it.
 const NESTED: u32 = 2_000;
 
+/// How much room a value may take, in bytes, near enough. Inside an evaluation
+/// what stands in many places is held once, so that a record made of two of
+/// the one before, forty times over, takes no room: written out it would take
+/// more than there is, and the process would end, and every run in it.
+pub(crate) const ROOM: u64 = 1 << 29;
+
+/// What one value takes, whatever it is.
+const ONE: u64 = 32;
+
 /// Past this, a value is given up by a list of what is left, not by the
 /// recursion Rust would do.
 const SHALLOW: u32 = 64;
@@ -77,6 +86,8 @@ impl Held {
 pub(crate) struct Object {
     fields: Fields,
     nested: u32,
+    /// The room it takes once written out.
+    room: u64,
     held: Held,
 }
 
@@ -91,6 +102,27 @@ impl Object {
 
     pub fn len(&self) -> usize {
         self.fields.len()
+    }
+
+    /// What stands under a name, put in or taken out. It is another value
+    /// from then on: what it was found to be of does not hold any more.
+    fn put(&mut self, name: &str, v: Option<Val>) -> Option<Val> {
+        let takes = |v: &Val| v.room() + name.len() as u64 + ONE;
+        self.held = Held::default();
+        let (new, deep) = v
+            .as_ref()
+            .map_or((0, 0), |v| (takes(v), 1 + Val::nested(v)));
+        let old = match (v, self.fields.get_mut(name)) {
+            (Some(v), Some(place)) => Some(std::mem::replace(place, v)),
+            (Some(v), None) => self.fields.insert(name.to_string(), v),
+            (None, _) => self.fields.shift_remove(name),
+        };
+        self.nested = self.nested.max(deep);
+        self.room = self.room.saturating_add(new);
+        if let Some(old) = &old {
+            self.room = self.room.saturating_sub(takes(old));
+        }
+        old
     }
 
     /// Whether it is an agent as a value: a name, and what it is given.
@@ -122,6 +154,7 @@ struct Node {
     len: usize,
     height: u8,
     nested: u32,
+    room: u64,
     /// What every item under it was held to.
     held: Held,
     kind: Kind,
@@ -179,6 +212,7 @@ impl Node {
             len: items.len(),
             height: 0,
             nested: 1 + items.iter().map(Val::nested).max().unwrap_or(0),
+            room: items.iter().fold(0, |n, v| v.room().saturating_add(n)),
             held: Held::default(),
             kind: Kind::Run(items),
         })
@@ -189,6 +223,7 @@ impl Node {
             len: a.len + b.len,
             height: 1 + a.height.max(b.height),
             nested: a.nested.max(b.nested),
+            room: a.room.saturating_add(b.room),
             held: Held::default(),
             kind: Kind::Fork(a, b),
         })
@@ -545,18 +580,59 @@ impl Val {
     pub fn object(fields: Fields) -> Val {
         Val::Object(Arc::new(Object {
             nested: 1 + fields.values().map(Val::nested).max().unwrap_or(0),
+            room: fields.iter().fold(0, |n: u64, (k, v)| {
+                n.saturating_add(v.room() + k.len() as u64 + ONE)
+            }),
             fields,
             held: Held::default(),
         }))
     }
 
+    /// The same record with something else under a name, or without it. One
+    /// that nobody else has is changed where it stands.
+    pub fn with(mut o: Arc<Object>, name: &str, v: Option<Val>) -> Val {
+        if Arc::get_mut(&mut o).is_none() {
+            o = Arc::new(Object {
+                fields: o.fields.clone(),
+                nested: o.nested,
+                room: o.room,
+                held: Held::default(),
+            });
+        }
+        if let Some(alone) = Arc::get_mut(&mut o) {
+            alone.put(name, v);
+        }
+        Val::Object(o)
+    }
+
+    /// What stands under a name, taken out of a record nobody else has, so
+    /// that it can be changed where it stands and be put back.
+    pub fn lent(o: &mut Arc<Object>, name: &str) -> Option<Val> {
+        match Arc::get_mut(o) {
+            Some(alone) if alone.fields.contains_key(name) => alone.put(name, Some(Val::Null)),
+            _ => o.get(name).cloned(),
+        }
+    }
+
     /// How many values are inside one another in it.
-    fn nested(&self) -> u32 {
+    pub fn nested(&self) -> u32 {
         match self {
             Val::List(l) => l.root.as_ref().map_or(1, |n| n.nested),
             Val::Object(o) => o.nested,
             _ => 0,
         }
+    }
+
+    /// The room it takes once written out.
+    pub fn room(&self) -> u64 {
+        // Under half of what there is to count with: one more never goes over.
+        let inside = match self {
+            Val::Text(s) => s.len() as u64,
+            Val::List(l) => l.root.as_ref().map_or(0, |n| n.room),
+            Val::Object(o) => o.room,
+            _ => 0,
+        };
+        inside.min(u64::MAX / 2) + ONE
     }
 
     pub fn is_null(&self) -> bool {
@@ -588,6 +664,12 @@ impl Val {
         if self.nested() > NESTED {
             return Err(format!(
                 "a value with more than {NESTED} others inside one another does not leave the expression that made it: give what is read from it (a sum, a list) instead"
+            ));
+        }
+        if self.room() > ROOM {
+            return Err(format!(
+                "a value of more than {} million bytes does not leave the expression that made it: give what is read from it (a sum, a part) instead",
+                ROOM >> 20
             ));
         }
         Ok(())
@@ -648,6 +730,17 @@ impl Val {
             Val::Text(s) => Ok(Cow::Borrowed(s)),
             other => Ok(Cow::Owned(crate::expr::text(&other.out()?))),
         }
+    }
+}
+
+/// Whether a text of so many bytes may be made.
+pub(crate) fn room_for(bytes: usize) -> Result<(), String> {
+    match bytes as u64 > ROOM {
+        true => Err(format!(
+            "a text of more than {} million bytes is not made",
+            ROOM >> 20
+        )),
+        false => Ok(()),
     }
 }
 

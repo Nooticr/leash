@@ -32,6 +32,19 @@ const SYMS: [&str; 33] = [
 pub const OPEN: char = '\u{E000}';
 pub const CLOSE: char = '\u{E001}';
 
+/// What to say of a raw text that was to hold a quote.
+const ENDS: &str = "a raw text ends at its first `\"`: one that holds quotes is written between three, r\"\"\"...\"\"\"";
+
+/// The braces of a text that are braces, and hold no value.
+pub fn braces(text: &str) -> String {
+    let one = |c| match c {
+        OPEN => '{',
+        CLOSE => '}',
+        c => c,
+    };
+    text.chars().map(one).collect()
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, String> {
     let mut out = Vec::new();
     match read(src, &mut out) {
@@ -125,6 +138,14 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
                 raw = without_margin(&raw);
             }
             i += close.len();
+            // `r"join(\"-\")"`, `r".a["b"]"`: it was meant to go on.
+            let next = src[i..].chars().next().unwrap_or(' ');
+            let ends = next.is_whitespace() || ")]},.?:;/".contains(next);
+            let escaped = raw.ends_with('\\') && !ends;
+            if !block && (escaped || next == '\\' || next.is_alphanumeric()) {
+                let quote = (i - 1, i + next.len_utf8());
+                return Err(fault::at(src, quote, line, ENDS));
+            }
             out.push(Token {
                 tok: Tok::Str(raw),
                 line: start_line,

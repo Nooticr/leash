@@ -243,7 +243,7 @@ What another language keeps in a dictionary is, in Leash, one of two things:
 The [Map](std/map.md) page of the library has every method.
 
 A document whose shape the program does not write down, as a service answers
-one, is a [`Json`](std/json.md): `found.at("results.1.title")?.text`.
+one, is a [`Json`](std/json.md): `found.at("results.1.title")?.text`, and a [jq](std/json.md#asking-it-with-jq) program can be asked of it or of any other value.
 
 ## Optional values
 

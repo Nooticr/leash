@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 pub const MARK: &str = "json:";
 
 /// What may be asked of a `Json`, what it gives, and what that is.
-pub const METHODS: [(&str, &str, &str); 12] = [
+pub const METHODS: [(&str, &str, &str); 14] = [
     ("at", "Json?", "what stands at a path of keys and places (from 1), dot between, or none: `page.at(\"results.1.title\")`"),
     ("get", "Json?", "what stands under one key, whatever it is made of (`page.get(\"a.b\")`), or none"),
     ("text", "Text?", "the text it is, or none when it is something else"),
@@ -29,7 +29,18 @@ pub const METHODS: [(&str, &str, &str); 12] = [
     ("kind", "Text", "which it is: \"object\", \"list\", \"text\", \"number\" or \"bool\""),
     ("with", "Json", "a new one with a value at a path, in place of what was there: `page.with(\"title\", \"Q3\")`"),
     ("without", "Json", "a new one without what stands at a path: `page.without(\"meta.id\")`"),
+    ("jq", "Json?", "the value a jq program gives of it, or none: `order.jq(r\".lines | map(.qty) | add\")`"),
+    ("jq_all", "List<Json>", "every value a jq program gives of it, in a list: `order.jq_all(r\".lines[].sku\")`"),
 ];
+
+/// What to say of a jq program written as an ordinary text that holds values.
+pub fn raw(method: &str) -> String {
+    format!("`.{method}(...)`: in an ordinary text `{{...}}` holds a value of the program. A jq program is a raw text, `r\"...\"`, and what comes with the run is given by its name: `.{method}(r\"map(select(.qty > $least))\", least: 3)`")
+}
+
+/// Those that play a jq program, asked of any value that may stand where a
+/// `Json` is wanted.
+pub const JQ: [&str; 2] = ["jq", "jq_all"];
 
 /// Those that are given nothing, and may be read as fields are.
 pub const BARE: [&str; 8] = [

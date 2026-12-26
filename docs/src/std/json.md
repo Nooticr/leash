@@ -110,6 +110,81 @@ test "what is there, and what is not" {
 }
 ```
 
+## Asking it with jq
+
+[jq](https://jqlang.org) is a small language for picking values out of JSON and
+putting them together anew. `.jq(…)` plays a jq program on a value:
+
+```leash
+type Line { sku: Text, qty: Int }
+type Order { id: Int, lines: List<Line> }
+
+main(order: Order, least: Int = 3) -> Text {
+  let pieces = order.jq(r".lines | map(.qty) | add")?.int ?? 0
+  let large = order.jq_all(r".lines[] | select(.qty >= $least) | .sku", least: least)
+  let page = order.jq(r"""
+    # what the shop's page is sent
+    { order: .id, rows: [.lines[] | "\(.sku) x \(.qty)"] }
+  """) ?? {}
+  return "{pieces} pieces, {large.len} large, {page.at("rows.1")?.text ?? "-"}"
+}
+
+test "an order in three questions" {
+  run main(order: { id: 7, lines: [{ sku: "tea", qty: 2 }, { sku: "cup", qty: 5 }] })
+  expect result == "7 pieces, 1 large, tea x 2"
+}
+```
+
+| Method | Gives | |
+|---|---|---|
+| `.jq(r"…")` | `Json?` | the one value the program gives; `none` when it gives nothing, or `null` |
+| `.jq_all(r"…")` | `List<Json>` | every value it gives, in order |
+
+Both are asked of a `Json` and of any other value: a record, a list, a map. A text is
+read first: `Json.from_json(text)`.
+
+**It is a raw text**, `r"…"`, written where it is asked. A raw text ends at its first `"`, so a jq program that
+holds quotes is written between three, `r"""…"""`, on one line or on several.
+
+**What comes with the run is given by its name.** `least: 3` is `$least` in the
+program. It is given as a value, never put into the text, so what somebody wrote cannot
+change what the program does.
+
+`leash check` reads the jq program with the rest, and shows a mistake where it stands:
+
+```leash,fails
+main(order: Json) -> Text {
+  let n = order.jq(r".lines | mpa(.qty) | add")
+  return "{n?.int ?? 0}"
+}
+```
+
+```text
+main.leash:2:31: `.jq(...)`: jq has no function `mpa` (did you mean `map`?)
+       2 |   let n = order.jq(r".lines | mpa(.qty) | add")
+         |                               ^^^
+1 error(s): nothing was run
+```
+
+It is held to the limits of the program: `limit steps` ends one that goes on without end, a
+`within` around it and `leash cancel` stop it. An `error("…")` of its own
+fails the step, with that text as the reason. What it gives is `untrusted` or private when
+what it was asked of is, or a value it was given.
+
+Its functions are those of jq 1.8. These things are different, on purpose:
+
+- It reads its input and what it is given, and nothing else, so that a run played again from
+  its record gives what it gave. There is no `now`, `env`, `input`, `debug` or `halt`: give it the moment,
+  `at: now()`.
+- Numbers are the [numbers of the language](numbers.md): `0.1 + 0.2` is `0.3`, `1.0` is written `1`, a whole number has 64 bits and
+  any other 15 digits, and there is no `nan` and no `infinite`. One beyond them (`1.5e300`) is passed on as it is, and
+  working something out with it fails the step.
+- `test`, `match` and `sub` take the patterns of the language, with no look-around.
+- `import` and `include` are not there: share a jq program by the `fn` that asks it.
+
+Where the steps after it work on what comes out, make it a value of a type:
+`Page.from_json(order.jq(r"…") ?? {})`. For one value at a known place, `.at("lines.1.sku")` is shorter.
+
 ## Changing one
 
 As every value, a `Json` is made anew and never changed in place.

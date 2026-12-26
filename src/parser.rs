@@ -18050,7 +18050,7 @@ impl<'s> Parser<'s> {
             let name = self.ident()?;
             if self.opens_call() {
                 self.bump();
-                let mut args = vec![];
+                let (mut args, mut named) = (vec![], vec![]);
                 while !self.is_sym(")") {
                     if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym("=>"))
@@ -18066,6 +18066,14 @@ impl<'s> Parser<'s> {
                         if matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "lambda") {
                             self.pos -= 1;
                             return self.no_lambda("lambda");
+                        }
+                        // `order.jq(r"map(select(.qty > $least))", least: 3)`
+                        if crate::json::JQ.contains(&name.as_str()) {
+                            let of = Expr::Lit(Value::from(self.ident()?));
+                            self.bump();
+                            named.push(Expr::Tuple(vec![of, self.expr()?]));
+                            self.eat_sym(",");
+                            continue;
                         }
                         // `order.with(qty: 5)`: a record made of another.
                         if name == "with" {
@@ -18121,6 +18129,9 @@ impl<'s> Parser<'s> {
                     self.eat_sym(",");
                 }
                 self.expect_sym(")")?;
+                if !named.is_empty() {
+                    args.push(Arg::Expr(Expr::List(named)));
+                }
                 e = Expr::Call(Box::new(e), name, args);
             } else {
                 if crate::attributes::OF_THE_SENDER.contains(&name.as_str()) {

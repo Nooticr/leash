@@ -1143,7 +1143,7 @@ main(doc: Text = "First part.\n\nSecond part.") {
 | `Number` | a number that need not be whole, worked out in decimal |
 | `Money` | an amount with its currency |
 | `Duration` | a length of time: `90s`, `1h30m`; from outside also as ISO 8601 writes it, `PT1H30M` |
-| `Json` | any JSON value: `.at("a.1.b")`, `.text`, `.int`, `.number`, `.bool`, `.items`, `.keys`, `.len`, `.kind`, `.with(path, value)`, `.without(path)` ([Json](std/json.md)) |
+| `Json` | any JSON value: `.at("a.1.b")`, `.text`, `.int`, `.number`, `.bool`, `.items`, `.keys`, `.len`, `.kind`, `.with(path, value)`, `.without(path)`; `.jq(r"…")` and `.jq_all(r"…")` play a jq program on it, or on any other value ([Json](std/json.md)) |
 | `Bool` | `true` or `false` |
 | `Url` | an address; reads as a text, `.host` gives its host |
 | `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |

@@ -476,6 +476,14 @@ Tried on the examples that the makers of AsyncAPI publish.
 - An error in a record is underlined to its closing brace, and one about a name is never underlined in a text or a remark when the name stands in the code. `leash doctor` says of a `webhook`'s missing
   key that `leash serve` needs it.
 
+**A jq program is asked of any value: `order.jq(r".lines | map(.qty) | add")`.** ([Asking it with jq](docs/src/std/json.md#asking-it-with-jq)) Expressions in the language of other workflow tools can be taken over as they are:
+`.jq(r"…")` gives the one value, `.jq_all(r"…")` every one, and what comes with the run is given by name, `least: 3` for `$least`.
+- `leash check` reads it with the rest and shows a mistake at its word (jq has no function `mpa`: did you mean `map`?), and names that nothing gives a value.
+- It is held to `limit steps`, stopped by a `within` and by `leash cancel`, and reads no clock, environment or file, so a run played again gives what it gave. What outside text goes into comes out marked.
+- It was compared with jq 1.8: on 66,000 programs made at random the two differ in 22, and on 1,089 written to find faults in 55. Each is a difference that the page or the spec names, or a fault of the original.
+- **A value that doubles ends its run, not the process.** An expression that puts a text or a list twice into the next one, sixty times over, took all the memory there was and with it every run beside it. A text or a value of more than 512 million bytes is refused now.
+- A raw text that was to hold a quote (`r"join(\"-\")"`) is told that it ends at the first one, and how to write it: `r"""…"""`.
+
 **Any step says what it is for: `with metadata { cost: "a person's time" } ask manager -> ok: Bool`.** ([What one step is for](docs/src/ch15-03-versions.md#what-one-step-is-for)) Only a task, a call and a run
 could. It is on record beside the step and on its span in the trace, and before a block it is said of every task, call, run and workflow in it. It is in no plan: write it into a program whose runs are under way.
 - What a workflow that another one runs says in its own `metadata:` is on its span: it was read and dropped.

@@ -19,6 +19,9 @@ struct Said {
     line: usize,
     message: String,
     words: Vec<Word>,
+    /// A program of another language in a text, and the bytes of it that the
+    /// error is about.
+    within: Option<(String, usize, usize)>,
 }
 
 thread_local! {
@@ -48,6 +51,27 @@ pub(crate) fn note(error: &str, e: &Expr) {
             line,
             message: message.to_string(),
             words,
+            within: None,
+        });
+    });
+}
+
+/// The error `line N: message` is about a word of a program written in a text.
+pub(crate) fn note_in(error: &str, program: &str, place: usize) {
+    let Some((line, message)) = parts(error) else {
+        return;
+    };
+    let rest = program.get(place..).unwrap_or_default();
+    let part = |c: char| c.is_alphanumeric() || "_$@".contains(c);
+    let word = rest.find(|c| !part(c)).unwrap_or(rest.len());
+    // A sign is one letter, and past the end stands what closes the text.
+    let one = rest.chars().next().map_or(1, char::len_utf8);
+    SAID.with(|s| {
+        s.borrow_mut().push(Said {
+            line,
+            message: message.to_string(),
+            words: vec![],
+            within: Some((program.to_string(), place, place + word.max(one))),
         });
     });
 }
@@ -59,15 +83,22 @@ fn parts(error: &str) -> Option<(usize, &str)> {
 
 /// The bytes of `all` the error is about, said of `line` of it.
 pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, usize)> {
-    let words = SAID.with(|s| {
+    let (words, within) = SAID.with(|s| {
         let s = s.borrow();
         let one = s.iter().find(|x| x.line == line && x.message == message)?;
-        (!one.words.is_empty()).then(|| one.words.clone())
+        Some((one.words.clone(), one.within.clone()))
     })?;
-    let from = match line {
-        0 | 1 => 0,
-        n => all.match_indices('\n').nth(n - 2)?.0 + 1,
+    let begins = |line: usize| match line {
+        0 | 1 => Some(0),
+        n => Some(all.match_indices('\n').nth(n - 2)?.0 + 1),
     };
+    if let Some((program, a, b)) = within {
+        return word_of(all, begins(line)?, &program, a, b);
+    }
+    if words.is_empty() {
+        return None;
+    }
+    let from = begins(line)?;
     // A text left open further down does not hide what stands before it.
     let toks = crate::lexer::lex(&all[from..]).ok()?;
     let mut read: Vec<(Word, usize, usize)> = vec![];
@@ -168,6 +199,42 @@ pub(crate) fn stretch(all: &str, line: usize, message: &str) -> Option<(usize, u
             found(all, &read, &words)
         })
     })
+}
+
+/// Where a word of a program stands that is written in a text after `from`.
+/// A text of several lines stands further in than what it says.
+fn word_of(all: &str, from: usize, program: &str, a: usize, b: usize) -> Option<(usize, usize)> {
+    let top = program.get(..a)?.rfind('\n').map_or(0, |i| i + 1);
+    let its = |line: &str| line.len() - line.trim_start().len();
+    let first = program.lines().next()?.trim();
+    let mut at = from;
+    loop {
+        at += all[at..].find(first)?;
+        // The lines of the source, from there, and those of the program.
+        let source = all[at..].split_inclusive('\n');
+        let mut read = program[..a].split_inclusive('\n').zip(source.clone());
+        let same = read.all(|(p, s)| p.ends_with('\n') <= (p.trim() == s.trim()));
+        if same {
+            let down = program[..a].matches('\n').count();
+            let over: usize = source.clone().take(down).map(str::len).sum();
+            let line = source.clone().nth(down).unwrap_or_default();
+            let of = program[top..].lines().next().unwrap_or_default();
+            // The first line was found where its first word is.
+            let begun = match down {
+                0 => 0,
+                _ => its(line),
+            };
+            let place = at + over + begun + (a - top).checked_sub(its(of))?;
+            let end = place + (b - a);
+            return all
+                .is_char_boundary(place)
+                .then_some((place, end.min(all.len())));
+        }
+        at += first.chars().next().map_or(1, char::len_utf8);
+        if at > all.len() || first.is_empty() {
+            return None;
+        }
+    }
 }
 
 /// Where these words stand one after the other. In `Pair { x: x }` the value

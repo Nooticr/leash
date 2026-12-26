@@ -1245,6 +1245,8 @@ fn json_gives(name: &str) -> Type {
         "keys" => Type::List(Box::new(Type::Text)),
         "len" => Type::Int,
         "with" | "without" => Type::Json,
+        "jq" => maybe(Type::Json),
+        "jq_all" => Type::List(Box::new(Type::Json)),
         _ => Type::Text,
     }
 }
@@ -1638,6 +1640,10 @@ impl<'a> Typer<'a> {
             return self
                 .map_call(at, value, m, &given, scopes, locals, line)
                 .unwrap_or(None);
+        }
+        if t == Type::Json && crate::json::JQ.contains(&m) {
+            let given: Vec<&Expr> = args.iter().skip(1).collect();
+            return self.jq_call(self.site, &Some(t), m, &given, scopes, locals, line);
         }
         if t == Type::Json && crate::json::METHODS.iter().any(|(n, _, _)| *n == m) {
             let given: Vec<Arg> = args.iter().skip(1).cloned().map(Arg::Expr).collect();
@@ -3225,6 +3231,117 @@ impl<'a> Typer<'a> {
         Some(Some(json_gives(method)))
     }
 
+    /// `order.jq(r"map(select(.qty > $least))", least: 3)`: a jq program, read
+    /// here as the run will read it, asked of any value that has a form
+    /// outside the program.
+    #[allow(clippy::too_many_arguments)]
+    fn jq_call(
+        &mut self,
+        at: usize,
+        of: &Ty,
+        method: &str,
+        args: &[&Expr],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        self.settled.json.insert(at);
+        let gives = Some(json_gives(method));
+        match of {
+            Some(t @ Type::Optional(_)) => self.err(
+                line,
+                format!(
+                    "`.{method}(...)` is asked of {}, which may be none: ask it with `?.{method}(...)`, say what stands for none with `??`, or `match` it",
+                    article(t)
+                ),
+            ),
+            Some(Type::Text) => self.err(
+                line,
+                format!("`.{method}(...)` is asked of a value, and this is a text: `Json.from_json(it)` reads the JSON it holds"),
+            ),
+            Some(t) if !crate::json::takes(t) => self.err(
+                line,
+                format!("`.{method}(...)` is asked of a value as JSON, and {} has no such form", article(t)),
+            ),
+            _ => {}
+        }
+        let (text, named) = match args {
+            [text] => (*text, &[][..]),
+            [text, Expr::List(named)] => (*text, named.as_slice()),
+            _ => {
+                self.err(
+                    line,
+                    format!("`.{method}(...)` takes a jq program, and by its name each value that comes with the run: `.{method}(r\"map(select(.qty > $least))\", least: 3)`"),
+                );
+                return gives;
+            }
+        };
+        let mut names: Vec<String> = vec![];
+        for one in named {
+            let (name, value) = match one {
+                Expr::Tuple(two) => match two.as_slice() {
+                    [Expr::Lit(name), value] => (name.as_str().unwrap_or_default(), value),
+                    _ => continue,
+                },
+                other => {
+                    self.expr(other, scopes, locals, line);
+                    self.err(line, format!("`.{method}(...)`: each value the jq program is given has a name, `least: 3`, and is read there as `$least`"));
+                    return gives;
+                }
+            };
+            let got = self.expr(value, scopes, locals, line);
+            if let Some(t) = got.filter(|t| !crate::json::takes(plain(t))) {
+                self.err(
+                    line,
+                    format!(
+                        "`.{method}(...)`: `{name}` is {}, which has no form as JSON",
+                        article(&t)
+                    ),
+                );
+            }
+            if names.iter().any(|n| n == name) {
+                self.err(line, format!("`.{method}(...)` is given `{name}` twice"));
+            }
+            names.push(name.to_string());
+        }
+        let program = match text {
+            Expr::Lit(serde_json::Value::String(t)) => t.clone(),
+            Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => parts
+                .iter()
+                .map(|p| match p {
+                    Part::Lit(t) => t.as_str(),
+                    Part::Expr(_) => "",
+                })
+                .collect(),
+            Expr::Str(_) => {
+                self.err(line, crate::json::raw(method));
+                return gives;
+            }
+            other => {
+                // `r"join("-")"`: two texts, and a sign between them.
+                if matches!(other, Expr::Binary(a, _, b) if [a, b].iter().all(|x| matches!(***x, Expr::Str(_))))
+                {
+                    self.err(line, format!("`.{method}(...)`: a raw text ends at its first `\"`: one that holds quotes is written between three, `r\"\"\"...\"\"\"`"));
+                    return gives;
+                }
+                self.expr(other, scopes, locals, line);
+                self.err(
+                    line,
+                    format!("`.{method}(...)`: a jq program is written where it is asked, `r\"...\"`, so that it is read before the run; what comes with the run is given by its name: `.{method}(r\"map(select(.qty > $least))\", least: 3)`"),
+                );
+                return gives;
+            }
+        };
+        let program = crate::lexer::braces(&program);
+        if let Err((place, why)) = crate::jq::read(&program, &names) {
+            let place = place.min(program.len());
+            let why = format!("`.{method}(...)`: {why}");
+            crate::about::note_in(&format!("line {line}: {why}"), &program, place);
+            self.err(line, why);
+        }
+        gives
+    }
+
     /// `m.keys`, `m.len`: a method of a map that takes nothing, read as a
     /// field. None when it is not one (`.exists`, `.to_json`).
     fn map_field(&mut self, e: &Expr, value: &Type, name: &str, line: usize) -> Option<Ty> {
@@ -4128,6 +4245,14 @@ impl<'a> Typer<'a> {
         // One of a few texts has a text's methods; `.or` gives back
         // one of the few when what stands in for it is one.
         let whole = self.expr(o, scopes, locals, line);
+        if crate::json::JQ.contains(&method.as_str()) {
+            let at = e as *const Expr as usize;
+            let given = args.iter().map(|a| match a {
+                Arg::Expr(x) | Arg::Lambda(_, x) => x,
+            });
+            let given: Vec<&Expr> = given.collect();
+            return self.jq_call(at, &whole, method, &given, scopes, locals, line);
+        }
         if whole == Some(Type::Json) {
             let at = e as *const Expr as usize;
             if let Some(t) = self.json_call(at, method, args, scopes, locals, line) {

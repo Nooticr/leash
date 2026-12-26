@@ -10966,14 +10966,7 @@ impl<'a> Checker<'a> {
                                 );
                             }
                             if let [crate::ast::Part::Lit(p)] = parts.as_slice() {
-                                let p: String = p
-                                    .chars()
-                                    .map(|c| match c {
-                                        crate::lexer::OPEN => '{',
-                                        crate::lexer::CLOSE => '}',
-                                        c => c,
-                                    })
-                                    .collect();
+                                let p = crate::lexer::braces(p);
                                 if let Err(e) = crate::members::pattern(&p) {
                                     self.err(line, format!("`.{m}`: {e}"));
                                 }
@@ -10993,6 +10986,15 @@ impl<'a> Checker<'a> {
                         && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
                     // Nor is what a `Json` is asked, `page.kind()`.
                     m if args.is_empty() && crate::json::BARE.contains(&m) => {}
+                    // Nor is the jq program it is asked with. `{sku}` in an
+                    // ordinary text is a value, and not what jq makes of it.
+                    m if crate::json::JQ.contains(&m) => {
+                        if let Some(Arg::Expr(Expr::Str(parts))) = args.first() {
+                            if parts.iter().any(|p| matches!(p, crate::ast::Part::Expr(_))) {
+                                self.err(line, crate::json::raw(m));
+                            }
+                        }
+                    }
                     // `s.len()`: written with brackets or without.
                     _ if args.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {}
                     // `.to_cents()`, `.clamp(0, 10)`: a member of the

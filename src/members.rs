@@ -1037,11 +1037,15 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     None => vec![],
                 })
             }
-            "replace_all" => Value::String(
-                pattern(&text_arg(0)?)?
-                    .replace_all(t, text_arg(1)?.as_str())
-                    .into_owned(),
-            ),
+            "replace_all" => {
+                let (found, by) = (pattern(&text_arg(0)?)?, text_arg(1)?);
+                // A group said again may be all of the text.
+                if by.len() > 1_000 || t.len() > 100_000 {
+                    let n = found.find_iter(t).count().saturating_mul(by.len());
+                    crate::shared::room_for(n.saturating_add(t.len()))?;
+                }
+                Value::String(found.replace_all(t, by.as_str()).into_owned())
+            }
             "split_by" => Value::Array(
                 pattern(&text_arg(0)?)?
                     .split(t)
@@ -1608,7 +1612,7 @@ pub fn pattern_error(p: &str, e: &regex::Error) -> String {
 }
 
 /// The text `%XX` and `+` stand for, if it is UTF-8 once read.
-fn url_decode(t: &str) -> Option<String> {
+pub(crate) fn url_decode(t: &str) -> Option<String> {
     let b = t.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
