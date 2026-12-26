@@ -12,7 +12,12 @@
 //! them in `.leash/documents/` beside the program, and writes the address and
 //! a sha256 of each in `packages.lock`. Every other command reads that folder,
 //! and refuses a document that is not fetched or not the one that was.
+//!
+//! A host that wants to know who asks is given a key (`--key HOST=VARIABLE`),
+//! or signed in to as the program says (`oauth erp { ...
+//! documents: ["schemas.example.com"] }`).
 
+use crate::ast::Endpoint;
 use crate::lexer::{lex, Tok};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -400,9 +405,112 @@ impl Need {
     }
 }
 
+/// Whom the hosts are told that asks: what goes along to each, and to no
+/// other.
+struct Asks<'k> {
+    /// By the command: the key of a host.
+    keys: &'k HashMap<String, String>,
+    /// By the program: how a host is signed in to, and where that is said.
+    doors: HashMap<String, (Endpoint, String)>,
+    live: crate::live::LiveHost,
+    /// What could not be read of the program, and may hold a sign-in.
+    unread: Vec<String>,
+}
+
+impl<'k> Asks<'k> {
+    /// The sign-ins of these files, which are the program's own: a package
+    /// has none of the machine's keys to give away.
+    fn of(
+        root: &Path,
+        files: &[PathBuf],
+        keys: &'k HashMap<String, String>,
+    ) -> Result<Asks<'k>, String> {
+        let mut doors: HashMap<String, (Endpoint, String)> = HashMap::new();
+        let mut file = crate::ast::File {
+            root: Some(root.to_path_buf()),
+            ..Default::default()
+        };
+        let (mut seen, mut unread) = (HashSet::new(), vec![]);
+        for f in files {
+            let real = f.canonicalize().unwrap_or_else(|_| f.clone());
+            if !seen.insert(real.clone()) {
+                continue;
+            }
+            let Ok(src) = crate::read_source(f) else {
+                continue;
+            };
+            let own = real.strip_prefix(root).unwrap_or(f).display().to_string();
+            let read = match crate::parser::parse_whole(&src, 0, None) {
+                Ok(read) => read,
+                Err(errs) => {
+                    let first = errs.first().map_or("", String::as_str);
+                    let first = first.strip_prefix("line ").unwrap_or(first);
+                    unread.push(format!("{own}:{first}"));
+                    continue;
+                }
+            };
+            file.egress.extend(read.egress);
+            for s in read.sign_ins {
+                let by = format!("{own}:{}", s.line);
+                let door = s.door();
+                for host in s.documents {
+                    if let Some((d, other)) = doors.get(&host) {
+                        return Err(format!(
+                            "{by}: `{}`: the documents of {host} are signed in for already, by `{}` ({other})",
+                            door.name, d.name
+                        ));
+                    }
+                    doors.insert(host, (door.clone(), by.clone()));
+                }
+            }
+        }
+        let live = crate::live::LiveHost::new(&std::sync::Arc::new(file));
+        Ok(Asks {
+            keys,
+            doors,
+            live,
+            unread,
+        })
+    }
+
+    /// How the host of an address is signed in to. A key that the command
+    /// was given for it goes before.
+    fn door(&self, address: &str) -> Option<&Endpoint> {
+        match key_of(self.keys, address) {
+            Some(_) => None,
+            None => key_of(&self.doors, address).map(|(d, _)| d),
+        }
+    }
+
+    /// What was said of a host that no document of the program is at.
+    fn idle(&self, asked: &[String]) -> Vec<String> {
+        let keys = idle(self.keys, asked).into_iter().map(|host| {
+            format!("--key {host}: no document of this program is at that address, and the key went nowhere")
+        });
+        let doors = idle(&self.doors, asked).into_iter().map(|host| {
+            let (d, by) = &self.doors[host];
+            format!(
+                "{by}: `{}`: no document of this program is at {host}",
+                d.name
+            )
+        });
+        keys.chain(doors).collect()
+    }
+
+    /// Why a host may not have let the program in, and what to say then.
+    fn hint(&self, address: &str) -> String {
+        let host = crate::net::host_of(address);
+        let more = match self.unread.first() {
+            None => String::new(),
+            Some(why) => format!(" (a sign-in for it may stand in what could not be read: {why})"),
+        };
+        format!("If it wants a key: `leash fetch --key {host}=NAME_OF_A_VARIABLE`; if it is signed in to, a sign-in with a name says so: `oauth erp {{ ... documents: [\"{host}\"] }}`{more}")
+    }
+}
+
 /// The key that goes along to an address: that of its host and port,
 /// `localhost:8080`, before that of its host.
-fn key_of<'k>(keys: &'k HashMap<String, String>, address: &str) -> Option<&'k String> {
+fn key_of<'k, T>(keys: &'k HashMap<String, T>, address: &str) -> Option<&'k T> {
     let host = crate::net::host_of(address);
     let port = url::Url::parse(address)
         .ok()
@@ -412,7 +520,7 @@ fn key_of<'k>(keys: &'k HashMap<String, String>, address: &str) -> Option<&'k St
 }
 
 /// The keys that no address of the program wants, by their hosts.
-fn idle<'k>(keys: &'k HashMap<String, String>, asked: &[String]) -> Vec<&'k String> {
+fn idle<'k, T>(keys: &'k HashMap<String, T>, asked: &[String]) -> Vec<&'k String> {
     let wanted = |k: &&String| {
         let own = HashMap::from([((*k).clone(), String::new())]);
         asked.iter().any(|a| key_of(&own, a).is_some())
@@ -422,11 +530,10 @@ fn idle<'k>(keys: &'k HashMap<String, String>, asked: &[String]) -> Vec<&'k Stri
     idle
 }
 
-/// Reads an address. `keys`: what goes along to a host, and to no other.
-fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
+/// Reads an address.
+fn get(address: &str, asks: &Asks) -> Result<Got, String> {
     let mut at = address.to_string();
     for _ in 0..6 {
-        let host = crate::net::host_of(&at);
         if !at.starts_with("https://") && !crate::net::is_local(&at) {
             return Err(format!("{} is not `https://`", crate::net::hide(&at)));
         }
@@ -438,21 +545,46 @@ fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
             true => client.resolver(crate::net::found),
             false => client,
         };
-        let mut ask = client.build().get(&at).set("accept", "*/*");
-        if let Some(k) = key_of(keys, &at) {
-            ask = match k.contains(' ') {
+        let client = client.build();
+        let (key, door) = (key_of(asks.keys, &at), asks.door(&at));
+        let mut again = door.is_some();
+        let answer = loop {
+            let who = match (key, door) {
                 // `Basic ...`, `token ...`: as it is.
-                true => ask.set("authorization", k),
-                false => ask.set("authorization", &format!("Bearer {k}")),
+                (Some(k), _) if k.contains(' ') => Some(k.clone()),
+                (Some(k), _) => Some(format!("Bearer {k}")),
+                (None, Some(door)) => asks.live.authorizes(door, "GET", &at, &[])?,
+                (None, None) => None,
             };
-        }
-        let answer = ask.call().map_err(|e| match e {
-            ureq::Error::Status(n @ (401 | 403), _) if key_of(keys, &at).is_none() => {
-                format!("it answered {n}. If it wants a key: `leash fetch --key {host}=NAME_OF_A_VARIABLE`")
+            let mut ask = client.get(&at).set("accept", "*/*");
+            if let Some(who) = &who {
+                ask = ask.set("authorization", who);
             }
-            ureq::Error::Status(n, _) => format!("it answered {n}"),
-            e => crate::net::hide_in(&format!("{e}{}", crate::net::way(&at))),
-        })?;
+            match ask.call() {
+                Ok(answer) => break answer,
+                // Another token, or an answer to the number of a `digest`.
+                Err(ureq::Error::Status(401, r)) if std::mem::take(&mut again) => {
+                    let said = r.all("www-authenticate");
+                    let said: Vec<String> = said.into_iter().map(str::to_string).collect();
+                    let door = door.expect("it is signed in to");
+                    if !asks.live.asks_again(door, who.as_deref(), &said) {
+                        return Err(format!("it answered 401 to `{}`", door.name));
+                    }
+                }
+                Err(ureq::Error::Status(n @ (401 | 403), _)) => {
+                    return Err(match (key, door) {
+                        (None, Some(door)) => format!("it answered {n} to `{}`", door.name),
+                        (None, None) => format!("it answered {n}. {}", asks.hint(&at)),
+                        _ => format!("it answered {n}"),
+                    })
+                }
+                Err(ureq::Error::Status(n, _)) => return Err(format!("it answered {n}")),
+                Err(e) => {
+                    let said = format!("{e}{}", crate::net::way(&at));
+                    return Err(crate::net::hide_in(&said));
+                }
+            }
+        };
         if (300..400).contains(&answer.status()) {
             let to = answer.header("location").unwrap_or("").to_string();
             let next = plain(&join(&at, &to)?)?;
@@ -477,17 +609,21 @@ fn get(address: &str, keys: &HashMap<String, String>) -> Result<Got, String> {
 
 /// Reads every document that the files name, and those that these name;
 /// gives the lock, and a line for each. One that is in the lock keeps to what
-/// it says (`update`: each is read again, whatever it is now). `alone`: the
-/// folder holds other programs, and what they name stays in the lock.
+/// it says (`update`: each is read again, whatever it is now). `own`: how many
+/// of the files, the first of them, are the program's, and not a package's.
+/// `alone`: the folder holds other programs, and what they name stays in the
+/// lock.
 pub fn fetch(
     root: &Path,
     files: &[PathBuf],
+    own: usize,
     alone: bool,
     update: bool,
     keys: &HashMap<String, String>,
     lines: &mut Vec<String>,
 ) -> Result<Lock, String> {
     let prior = read_lock(root)?;
+    let asks = Asks::of(root, &files[..own], keys)?;
     let dir = root.join(CACHE);
     let mut todo: VecDeque<Need> = VecDeque::new();
     let mut seen_files: HashSet<PathBuf> = HashSet::new();
@@ -543,7 +679,7 @@ pub fn fetch(
             Some((bytes, l)) => (bytes, l, "(fetched before)"),
             None => {
                 let got = n.wrong().map_or(Ok(()), |w| Err(w.to_string()));
-                let got = got.and_then(|()| get(&n.address, keys));
+                let got = got.and_then(|()| get(&n.address, &asks));
                 let got = got.and_then(|g| {
                     let text = std::str::from_utf8(&g.bytes);
                     let text = text.map_err(|_| "it is no text in UTF-8".to_string())?;
@@ -602,7 +738,7 @@ pub fn fetch(
             // A `.proto` is imported by its path from a folder that is above
             // the one that names it, and nothing says which.
             if n.kind == Kind::Proto {
-                todo.extend(imported(&base, &to, &n, &prior, &lock, keys, lines));
+                todo.extend(imported(&base, &to, &n, &prior, &lock, &asks, lines));
                 continue;
             }
             let Ok(address) = join(&base, &to).and_then(|a| plain(&a)) else {
@@ -617,9 +753,7 @@ pub fn fetch(
         }
     }
     let asked: Vec<String> = lock.keys().cloned().collect();
-    lines.extend(idle(keys, &asked).into_iter().map(|host| {
-        format!("--key {host}: no document of this program is at that address, and the key went nowhere")
-    }));
+    lines.extend(asks.idle(&asked));
     if alone {
         for (a, l) in prior {
             lock.entry(a).or_insert(l);
@@ -685,7 +819,7 @@ fn imported(
     by: &Need,
     prior: &Lock,
     lock: &Lock,
-    keys: &HashMap<String, String>,
+    asks: &Asks,
     lines: &mut Vec<String>,
 ) -> Option<Need> {
     let all = above(base, name);
@@ -693,7 +827,7 @@ fn imported(
         return None;
     }
     let there = |a: &&String| {
-        let got = get(a, keys).ok();
+        let got = get(a, asks).ok();
         let text = got.and_then(|g| String::from_utf8(g.bytes).ok());
         text.is_some_and(|t| wrong(Kind::Proto, &t).is_none())
     };

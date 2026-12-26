@@ -3581,6 +3581,9 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            if let Some(door) = &d.door {
+                self.door_of_events(d, door, &what);
+            }
             if let Some(h) = &d.header {
                 let name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
                 if h.is_empty() || !h.chars().all(name) {
@@ -3588,7 +3591,7 @@ impl<'a> Checker<'a> {
                         d.line,
                         format!("{what}: `header` takes the name of a header, letters, digits and `-`: \"X-Api-Key\""),
                     );
-                } else if d.key.is_none() {
+                } else if d.key.is_none() && d.door.is_none() {
                     self.err(
                         d.line,
                         format!("{what}: `header` says where the key goes, and there is none: `key: EVENTS_KEY`"),
@@ -3620,6 +3623,31 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+        }
+    }
+
+    /// An `events` block that signs in where it sends to. What it sends is said
+    /// by the program, after the run went on: in nobody's name but its own.
+    fn door_of_events(&mut self, d: &EventsDecl, door: &Endpoint, what: &str) {
+        let word = crate::bus::word_of(door);
+        let line = door.oauth.as_ref().map(|o| o.line);
+        let line = line
+            .or(door.login.as_ref().map(|l| l.line))
+            .unwrap_or(d.line);
+        for (there, other) in [(d.key.is_some(), "key"), (d.header.is_some(), "header")] {
+            if there {
+                self.err(line, format!("{what} has both `{word}` and `{other}`: it is sent with a key, or signed in to"));
+            }
+        }
+        if door.per_run() {
+            self.err(line, format!("{what}: `per run`: what a run says is sent once the run went on, or is over, and its keys are gone by then. An `api` is asked with a key of the run: a `tool` of one can send it"));
+        }
+        if door.oauth.as_ref().is_some_and(|o| o.each) {
+            self.err(line, format!("{what}: `account: per person`: what a run says is sent in the program's name, whoever it ran for. A `tool` of an `api` acts on a person's own account"));
+        }
+        let at = d.url.as_deref().unwrap_or("");
+        if word == "digest" && crate::broker::kind_of(at) == Some(crate::broker::Kind::Ws) {
+            self.err(line, format!("{what}: `digest` signs each request, and a WebSocket is one that stays open: `basic`, `oauth` or `key`"));
         }
     }
 

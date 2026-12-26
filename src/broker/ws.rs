@@ -23,6 +23,9 @@ const BYE: u8 = 8;
 const PING: u8 = 9;
 const PONG: u8 = 10;
 
+/// What is said of a service that does not know the key or the token.
+pub(crate) const NOT_IN: &str = "it does not let this program in";
+
 /// How long a service may be silent before it is asked whether it is there.
 const ALIVE: Duration = Duration::from_secs(30);
 
@@ -164,7 +167,7 @@ impl Conn {
         if code != "101" {
             let first = head.lines().next().unwrap_or("").trim();
             return Err(match code {
-                "401" | "403" => format!("{host}: it does not let this program in ({first})"),
+                "401" | "403" => format!("{host}: {NOT_IN} ({first})"),
                 _ => format!(
                     "{host}: no WebSocket at {} ({first})",
                     at(a, place).split('?').next().unwrap_or("")

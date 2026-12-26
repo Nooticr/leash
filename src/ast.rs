@@ -1762,6 +1762,11 @@ pub struct EventsDecl {
     /// `header: "aeg-sas-key"`: where the key goes; unsaid, it is
     /// `Authorization: Bearer`.
     pub header: Option<String>,
+    /// `oauth { ... }`, `basic { ... }`, `digest { ... }`, or one of these by
+    /// its name (`oauth: erp`), in place of a key. It is held as an `api`
+    /// holds its own, under the name of the block, and so it is checked,
+    /// asked for, kept and renewed the same way.
+    pub door: Option<Box<Endpoint>>,
     /// What an event says it is from, unless its signal says so itself.
     pub source: String,
     pub form: Form,
@@ -6408,7 +6413,26 @@ impl OAuth {
 pub struct SignIn {
     pub name: String,
     pub how: How,
+    /// `documents: ["schemas.example.com"]`: the hosts whose documents
+    /// `leash fetch` reads signed in this way (`src/documents.rs`).
+    pub documents: Vec<String>,
     pub line: usize,
+}
+
+impl SignIn {
+    /// As a set that signs in this way has it, under its own name.
+    pub fn door(&self) -> Endpoint {
+        let mut e = Endpoint {
+            name: format!("{} {}", self.how.word(), self.name),
+            line: self.line,
+            ..Default::default()
+        };
+        match &self.how {
+            How::OAuth(o) => e.oauth = Some(*o.clone()),
+            How::Login(l) => e.login = Some(l.clone()),
+        }
+        e
+    }
 }
 
 #[derive(Debug, Clone)]

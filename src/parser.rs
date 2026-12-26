@@ -4872,7 +4872,14 @@ impl<'s> Parser<'s> {
     }
 
     /// `basic { user: SHOP_USER  password: SHOP_PASSWORD }`, or `digest`.
-    fn login(&mut self, digest: bool, who: &str, line: usize) -> PResult<Login> {
+    /// `documents`: where those hosts go, of a sign-in that has a name.
+    fn login(
+        &mut self,
+        digest: bool,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<Login> {
         let how = if digest { "digest" } else { "basic" };
         let mut l = Login {
             digest,
@@ -4894,6 +4901,8 @@ impl<'s> Parser<'s> {
                     ));
                 }
                 l.password = self.key_var_or_the_runs()?;
+            } else if self.setting("documents")? {
+                self.document_hosts(who, at, documents.as_deref_mut())?;
             } else {
                 return Err(format!(
                     "line {at}: `{how}` holds `user` (a name, or the variable that holds it) and `password` (a variable)"
@@ -4923,11 +4932,74 @@ impl<'s> Parser<'s> {
         let word = self.ident()?;
         let name = self.ident()?;
         let who = format!("`{word} {name}`");
+        let mut documents = vec![];
+        let all = Some(&mut documents);
         let how = match word.as_str() {
-            "oauth" => How::OAuth(self.oauth(&who, line)?.into()),
-            _ => How::Login(self.login(word == "digest", &who, line)?),
+            "oauth" => How::OAuth(self.oauth(&who, line, all)?.into()),
+            _ => How::Login(self.login(word == "digest", &who, line, all)?),
         };
-        Ok(SignIn { name, how, line })
+        let s = SignIn {
+            name,
+            how,
+            documents,
+            line,
+        };
+        if !s.documents.is_empty() {
+            let door = s.door();
+            let o = door.oauth.iter().flat_map(|o| o.vars());
+            let l = door.login.iter().flat_map(|l| [&l.user, &l.password]);
+            let whose = match () {
+                _ if door.per_run() => "per run",
+                _ if door.oauth.as_ref().is_some_and(|o| o.each) => "account: per person",
+                _ if o.chain(l).any(|k| k.per_tenant) => "per tenant",
+                _ => return Ok(s),
+            };
+            return Err(format!(
+                "line {line}: {who} has `documents` and `{whose}`: documents are read by `leash fetch`, before there is a run, in the program's own name. Say a sign-in for them alone"
+            ));
+        }
+        Ok(s)
+    }
+
+    /// `documents: ["schemas.example.com"]`, in a sign-in with a name.
+    fn document_hosts(
+        &mut self,
+        who: &str,
+        at: usize,
+        into: Option<&mut Vec<String>>,
+    ) -> PResult<()> {
+        const FORM: &str = "`documents: [\"schemas.example.com\", \"texts.example.com:8443\"]`";
+        let Some(into) = into else {
+            return Err(format!(
+                "line {at}: {who}: `documents` stands in a sign-in with a name, at the top of a file: `oauth erp {{ ... documents: [\"schemas.example.com\"] }}`. `leash fetch` reads the documents of those hosts signed in that way"
+            ));
+        };
+        self.expect_sym("[")?;
+        while !self.is_sym("]") {
+            let host = self.string()?.to_ascii_lowercase();
+            let (name, port) = match host.rsplit_once(':') {
+                Some((name, port)) => (name, Some(port)),
+                None => (host.as_str(), None),
+            };
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+            if name.is_empty()
+                || !name.chars().all(plain)
+                || port.is_some_and(|p| p.parse::<u16>().is_err())
+            {
+                return Err(format!(
+                    "line {at}: {who}: `documents` names hosts, each as it stands in an address between `https://` and the next `/`: {FORM}, not \"{host}\""
+                ));
+            }
+            into.push(host);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        match into.is_empty() {
+            true => Err(format!(
+                "line {at}: {who}: `documents` names no host: {FORM}"
+            )),
+            false => Ok(()),
+        }
     }
 
     /// How a set is signed in to: `oauth { ... }`, `basic { ... }` or `digest
@@ -4978,8 +5050,8 @@ impl<'s> Parser<'s> {
         }
         let who = format!("`{word}` of `{}`", e.name);
         match word.as_str() {
-            "oauth" => e.oauth = Some(self.oauth(&who, line)?),
-            _ => e.login = Some(self.login(word == "digest", &who, line)?),
+            "oauth" => e.oauth = Some(self.oauth(&who, line, None)?),
+            _ => e.login = Some(self.login(word == "digest", &who, line, None)?),
         }
         Ok(true)
     }
@@ -4987,7 +5059,12 @@ impl<'s> Parser<'s> {
     /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
     ///   secret: SHOP_CLIENT_SECRET  refresh: SHOP_REFRESH per tenant
     ///   scopes: ["orders:write"] }`: how the engine signs in to the set.
-    fn oauth(&mut self, who: &str, line: usize) -> PResult<OAuth> {
+    fn oauth(
+        &mut self,
+        who: &str,
+        line: usize,
+        mut documents: Option<&mut Vec<String>>,
+    ) -> PResult<OAuth> {
         let mut held = None;
         let mut o = OAuth {
             line,
@@ -5035,7 +5112,7 @@ impl<'s> Parser<'s> {
                 p.expect_sym("]")?;
                 Ok(all)
             };
-            const HOLDS: [&str; 22] = [
+            const HOLDS: [&str; 23] = [
                 "token",
                 "issuer",
                 "client",
@@ -5058,6 +5135,7 @@ impl<'s> Parser<'s> {
                 "assertion",
                 "body",
                 "issued_by",
+                "documents",
             ];
             if !HOLDS.contains(&key.as_str()) {
                 return Err(format!(
@@ -5072,6 +5150,7 @@ impl<'s> Parser<'s> {
                     o.token = place(self)?;
                 }
                 "issuer" => o.issuer = Some(place(self)?),
+                "documents" => self.document_hosts(who, at, documents.as_deref_mut())?,
                 "resource" => o.resource = Some(address(self)?),
                 "authorize" => o.authorize = Some(place(self)?),
                 "revoke" => o.revoke = Some(place(self)?),
@@ -10707,6 +10786,7 @@ impl<'s> Parser<'s> {
             url_var: None,
             key: None,
             header: None,
+            door: None,
             source: String::new(),
             form: Form::Whole,
             document: None,
@@ -10721,16 +10801,33 @@ impl<'s> Parser<'s> {
             line,
         };
         let mut hears = vec![];
+        let mut door = Endpoint {
+            name: format!("events {}", d.name),
+            line,
+            ..Default::default()
+        };
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let l = self.line();
-            if self.setting("url")? {
+            if self.signs_in(&mut door)? {
+                if d.door.is_some() {
+                    return Err(format!(
+                        "line {l}: {what} signs in twice: it is signed in to in one way"
+                    ));
+                }
+                d.door = Some(Box::new(door.clone()));
+            } else if self.setting("url")? {
                 (d.url, d.url_var) = match self.peek() {
                     // A broker's: `mqtt://`, `kafka://`.
                     Tok::Str(s) if crate::broker::kind_of(s).is_some() => self.place(&what)?,
                     _ => self.address(&what)?,
                 };
             } else if self.setting("key")? {
+                if self.is_kw("per") && self.is_kw_at(1, "run") {
+                    return Err(format!(
+                        "line {l}: {what}: `key: per run`: what a run says is sent once the run went on, or is over, and its keys are gone by then. An `api` is asked with a key of the run: a `tool` of one can send it"
+                    ));
+                }
                 d.key = Some(self.key_name()?);
             } else if self.setting("group")? {
                 d.group = Some(self.string()?);

@@ -604,6 +604,8 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
 - **An event the other side cannot read** (it answers `400`, `413`, `415` or `422`) is not sent again. The server says why, and `runs/events/parcels.jsonl` keeps it.
 - `leash run` sends what its run said before it ends, and says what it could not send.
 - `form: headers` puts the attributes in `ce-` headers. `header: "aeg-sas-key"` puts the key in a header of the service's own.
+- **A place that is signed in to**: `oauth { … }`, `basic { … }` or `digest { … }` in place of the `key`, as in an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), or `oauth: erp`, a sign-in with a name.
+  A token is had before the first event and renewed when it is over. The events go in the program's name, not in that of the run or of a person.
 - **`type`** may be said with the signal, for one event: `emit parcel_sent(p) { type: "com.example.parcel.sent.v2" }`.
 - **`ids: own`** gives each event the id its signal says and nothing before it, `A7`. Two signals of two sorts with one id are then one event to the other side.
 - **What is no JSON** says so: `emit label(xml) { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://…" } }`, of a `signal label: Text`, sends the text as it is.
@@ -857,7 +859,7 @@ test "a price above the line begins a run" {
 }
 ```
 
-`FEED_URL` is `wss://feed.example/v1`, and `/prices` a path under it. The key goes as `Authorization: Bearer`; `header: "X-Api-Key"` puts it in a header of the service's own. When the connection ends, the server
+`FEED_URL` is `wss://feed.example/v1`, and `/prices` a path under it. The key goes as `Authorization: Bearer`; `header: "X-Api-Key"` puts it in a header of the service's own. `oauth { … }` or `basic { … }` in place of the `key` signs in for each connection. When the connection ends, the server
 makes another and says `subscribe` again. What was said in between is lost: a WebSocket keeps nothing. Where each message counts, ask the service for what you missed, or use a broker that keeps.
 
 ### Avro, Protobuf and a schema registry

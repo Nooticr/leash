@@ -848,6 +848,7 @@ api prices { url: "https://prices.erp.example.com"  oauth: erp  … }
 ```
 
 `basic legacy { … }` and `digest old { … }` have names in the same way (`basic: legacy`). In a module, `public oauth erp` is there for the others.
+An [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) signs in the same ways. With `documents: ["schemas.erp.example.com"]` in it, a sign-in with a name is also how [`leash fetch`](ch13-04-documents.md) reads the documents of that host.
 
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
 refused. The token is asked for once, kept in memory while it is good, and is on no journal, unless it has fewer than eight characters: one so short is not looked for, for it would be found in ordinary words. A tool server

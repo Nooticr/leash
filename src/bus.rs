@@ -26,7 +26,7 @@
 pub mod hear;
 mod registry;
 
-use crate::ast::{EventsDecl, Expr, File, Form, Part, Sends};
+use crate::ast::{Endpoint, EventsDecl, Expr, File, Form, Part, Sends};
 use crate::broker::{Address, Kind, Out, Sender, Who};
 use crate::cloudevents::Sent;
 use crate::transport::{emitted, own_id, Envelope};
@@ -171,10 +171,12 @@ pub fn all(
     tenant: &str,
 ) -> Result<Vec<Bus>, String> {
     let of = |decl: &EventsDecl| {
+        let mut live = crate::live::LiveHost::new(file);
+        live.of_tenant(tenant, runs);
         Ok(Bus {
             file: file.clone(),
             decl: decl.clone(),
-            live: crate::live::LiveHost::new(file),
+            live,
             ledger: match runs {
                 Some(runs) => Ledger::open(folder(runs).join(format!("{}.jsonl", decl.name)))?,
                 None => Ledger::default(),
@@ -206,10 +208,24 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// The variables a block signs in with, but for those that each tenant has its
+/// own of.
+pub(crate) fn signs_with(door: &Endpoint) -> Vec<&str> {
+    let o = door.oauth.iter().flat_map(|o| o.vars());
+    let l = (door.login.iter()).flat_map(|l| [&l.user, &l.password]);
+    let shared = o.chain(l).filter(|k| !k.per_tenant && !k.var.is_empty());
+    let at = door.oauth.iter().flat_map(|o| o.address_vars());
+    shared.map(|k| k.var.as_str()).chain(at).collect()
+}
+
 /// What a block lacks before it can send or hear: said as a server begins.
 pub fn lacks(file: &Arc<File>, d: &EventsDecl) -> Option<String> {
     let names = [&d.url_var, &d.key, &d.registry_var].into_iter().flatten();
+    // (A tenant's own is asked for when it is needed.)
+    let door = d.door.iter().flat_map(|e| signs_with(e));
     let gone: Vec<String> = names
+        .map(String::as_str)
+        .chain(door)
         .filter(|n| var(n).is_none())
         .map(|n| format!("`{n}`"))
         .collect();
@@ -222,7 +238,7 @@ pub fn lacks(file: &Arc<File>, d: &EventsDecl) -> Option<String> {
         return of(why);
     }
     crate::broker::kind_of(&url)?;
-    let a = address(file, d, &url);
+    let a = address(file, d, &url, None);
     a.and_then(|a| a.fit()).err().and_then(of)
 }
 
@@ -240,15 +256,38 @@ fn url(d: &EventsDecl) -> Result<String, String> {
 
 /// The address of a broker, with the key it is spoken to with and what the
 /// program may speak to.
-fn address(file: &Arc<File>, d: &EventsDecl, url: &str) -> Result<Address, String> {
-    let mut a = Address::read(url, hear::key(d)?.as_deref())?;
+/// `door`: what `Authorization` says, where the block signs in.
+fn address(
+    file: &Arc<File>,
+    d: &EventsDecl,
+    url: &str,
+    door: Option<String>,
+) -> Result<Address, String> {
+    let header = match &door {
+        Some(_) => Some("Authorization".to_string()),
+        None => d.header.clone(),
+    };
+    let key = match door {
+        Some(said) => Some(said),
+        None => hear::key(d)?,
+    };
+    let mut a = Address::read(url, key.as_deref())?;
     a.fence = Some(crate::data_policy::Fence::new(file, None, true));
     a.ws = crate::broker::Ws {
-        header: d.header.clone(),
+        header,
         first: d.subscribe.clone(),
         whole: d.form == Form::Whole,
     };
     Ok(a)
+}
+
+/// How a block signs in, in the word that says so.
+pub(crate) fn word_of(door: &Endpoint) -> &'static str {
+    match &door.login {
+        Some(l) if l.digest => "digest",
+        Some(_) => "basic",
+        None => "oauth",
+    }
 }
 
 /// The place a line names, if it is the same for every value.
@@ -262,6 +301,22 @@ pub fn fixed(to: &Expr) -> Option<String> {
             })
             .collect(),
         _ => None,
+    }
+}
+
+/// What a block that signs in says of itself at a WebSocket, as it opens one.
+fn door(live: &crate::live::LiveHost, d: &EventsDecl, url: &str) -> Result<Option<String>, String> {
+    match &d.door {
+        Some(door) => live.authorizes(door, "GET", url, &[]),
+        None => Ok(None),
+    }
+}
+
+/// A WebSocket did not open: a token it did not let in is not shown again.
+fn turned_away(live: &crate::live::LiveHost, d: &EventsDecl, said: Option<&str>, why: &str) {
+    let out = why.contains(crate::broker::ws::NOT_IN) && why.contains(" 401");
+    if let (Some(door), true) = (&d.door, out) {
+        live.asks_again(door, said, &[]);
     }
 }
 
@@ -307,6 +362,13 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
             Kind::Ws => "`subscribe` is what is said first where the program listens, and it hears nothing: `hear \"/feed\" as feed { ... }`".into(),
             _ => format!("`subscribe` is of a WebSocket, `wss://`: of {}, `hear` says it all", kind.name()),
         });
+    }
+    if let (Some(door), true) = (&d.door, kind != Kind::Ws) {
+        return Some(format!(
+            "`{}`: a broker of {} is no web address, and is signed in to with a name and a password as its `key`: `key: EVENTS_KEY`, a variable that holds `name:password`",
+            word_of(door),
+            kind.name(),
+        ));
     }
     if d.header.is_some() && kind != Kind::Ws {
         return Some(format!(
@@ -700,11 +762,33 @@ impl Bus {
                 None => ("authorization".into(), format!("Bearer {key}")),
             });
         }
-        let said = self
-            .live
-            .post_bytes(&url, &headers, self.decl.key.is_some(), &body, ANSWER)
-            .map_err(yet)?;
-        let (code, words, wait) = said;
+        let said = match &self.decl.door {
+            None => {
+                let keyed = self.decl.key.is_some();
+                let said = self.live.post_bytes(&url, &headers, keyed, &body, ANSWER);
+                said.map_err(yet)?
+            }
+            Some(door) => {
+                let mut again = true;
+                loop {
+                    let mut heads = headers.clone();
+                    let who = self
+                        .live
+                        .authorizes(door, "POST", &url, &body)
+                        .map_err(yet)?;
+                    heads.extend(who.iter().map(|w| ("authorization".into(), w.clone())));
+                    let said = self.live.post_bytes(&url, &heads, true, &body, ANSWER);
+                    let said = said.map_err(yet)?;
+                    // Not let in, so nothing was taken: once more, with
+                    // another token or with what `digest` was asked.
+                    let out = said.code == 401 && std::mem::take(&mut again);
+                    if !out || !self.live.asks_again(door, who.as_deref(), &said.asks) {
+                        break said;
+                    }
+                }
+            }
+        };
+        let (code, words, wait) = (said.code, said.words, said.wait);
         let why = || {
             let words: String = words.split_whitespace().collect::<Vec<_>>().join(" ");
             let words: String = words.chars().take(300).collect();
@@ -766,7 +850,12 @@ impl Bus {
             crate::broker::Not::Yet(m) => Not::Yet(crate::redact::text(&m), None),
         };
         let yet = |m: String| Not::Yet(crate::redact::text(&m), None);
-        let to = (url.to_string(), hear::key(&self.decl).map_err(yet)?);
+        let door = door(&self.live, &self.decl, url).map_err(yet)?;
+        let key = match &door {
+            Some(_) => door.clone(),
+            None => hear::key(&self.decl).map_err(yet)?,
+        };
+        let to = (url.to_string(), key);
         if let Some(mut open) = self.line.take().filter(|o| o.to == to) {
             match open.out.send(m) {
                 Err(crate::broker::Not::Yet(_)) => {}
@@ -777,7 +866,7 @@ impl Bus {
                 }
             }
         }
-        let a = address(&self.file, &self.decl, url).map_err(yet)?;
+        let a = address(&self.file, &self.decl, url, door.clone()).map_err(yet)?;
         let who = Who {
             own: match self.runs.as_os_str().is_empty() {
                 true => crate::inbox::fresh_id("leash").replace('/', "-"),
@@ -787,6 +876,9 @@ impl Bus {
         };
         let mut out = crate::broker::sender(&a, &who).map_err(yet)?;
         let said = out.send(m);
+        if let Err(crate::broker::Not::Yet(why)) = &said {
+            turned_away(&self.live, &self.decl, door.as_deref(), why);
+        }
         if !matches!(said, Err(crate::broker::Not::Yet(_))) {
             let at = std::time::Instant::now();
             self.line = Some(Open { to, out, at });

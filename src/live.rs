@@ -506,7 +506,9 @@ impl LiveHost {
             file.tools
                 .iter()
                 .chain(&file.handler_sets)
+                .chain(file.events.iter().filter_map(|d| d.door.as_deref()))
                 .flat_map(|e| e.keys())
+                .chain(file.events.iter().filter_map(|d| d.key.as_deref()))
                 .map(str::to_string)
                 .chain(
                     (file.tools.iter().chain(&file.handler_sets))
@@ -2941,7 +2943,7 @@ impl LiveHost {
         with_key: bool,
         body: &[u8],
         limit: Duration,
-    ) -> Result<(u16, String, Option<Duration>), String> {
+    ) -> Result<Said, String> {
         crate::net::guard(url, with_key)?;
         let mut req = self.agent_for(url).post(url).timeout(limit);
         for (k, v) in headers {
@@ -2959,13 +2961,20 @@ impl LiveHost {
             .and_then(|v| v.trim().parse().ok())
             .map(Duration::from_secs);
         let code = r.status();
+        let asks = r.all("www-authenticate");
+        let asks = asks.into_iter().map(str::to_string).collect();
         let mut said = vec![];
         // An answer that is no yes says why; that of a yes is not read.
         if !(200..300).contains(&code) {
             use std::io::Read;
             let _ = r.into_reader().take(4_000).read_to_end(&mut said);
         }
-        Ok((code, String::from_utf8_lossy(&said).into_owned(), wait))
+        Ok(Said {
+            code,
+            words: String::from_utf8_lossy(&said).into_owned(),
+            wait,
+            asks,
+        })
     }
 
     /// One GET, answered in JSON, with the status it came under.
@@ -4268,6 +4277,17 @@ impl LiveHost {
     }
 }
 
+/// What a place answered that was sent something (`post_bytes`).
+pub(crate) struct Said {
+    pub code: u16,
+    /// Why, where it is no yes.
+    pub words: String,
+    /// When it may be asked again.
+    pub wait: Option<Duration>,
+    /// Its `WWW-Authenticate`: how it wants to be signed in to.
+    pub asks: Vec<String>,
+}
+
 /// What `Authorization` says for a set: a key or a token, or a name and a
 /// password, which say themselves what they are.
 fn carried(ep: &Endpoint, k: &str) -> String {
@@ -4328,6 +4348,44 @@ impl LiveHost {
             Some(var) => self.own_key(ep, var, ep.key_per_tenant),
             None => Ok(None),
         }
+    }
+
+    /// What is asked of a place the program itself speaks to, and no run: for
+    /// this tenant, whose own keys and tokens are kept in this folder.
+    pub(crate) fn of_tenant(&mut self, tenant: &str, folder: Option<&std::path::Path>) {
+        self.tenant = tenant.to_string();
+        self.tenant_folder = folder.map(std::path::Path::to_path_buf);
+    }
+
+    /// What `Authorization` says for a request signed in to this way, now:
+    /// `None` where `digest` has no number to answer with yet.
+    pub(crate) fn authorizes(
+        &self,
+        ep: &Endpoint,
+        method: &str,
+        url: &str,
+        body: &[u8],
+    ) -> Result<Option<String>, String> {
+        match ep.login.as_ref().is_some_and(|l| l.digest) {
+            true => self.digested(ep, method, url, Some(body)),
+            false => Ok(self.key_for(ep)?.map(|k| carried(ep, &k))),
+        }
+    }
+
+    /// The request that said this was not let in (401), and these are the
+    /// `WWW-Authenticate` of its answer. Whether it may be let in when it is
+    /// asked again: with another token, or with an answer to the number that
+    /// `digest` was given.
+    pub(crate) fn asks_again(&self, ep: &Endpoint, said: Option<&str>, asks: &[String]) -> bool {
+        if ep.login.as_ref().is_some_and(|l| l.digest) {
+            let lines: Vec<&str> = asks.iter().map(String::as_str).collect();
+            let asked = crate::login::Asked::of(&lines);
+            return asked
+                .map(|a| crate::login::hold(&self.service(ep), a))
+                .is_some();
+        }
+        let token = said.and_then(|s| s.strip_prefix("Bearer "));
+        token.is_some_and(|t| self.signed_out(ep, t))
     }
 
     /// The value of a variable that a set is signed in to with.
@@ -4701,7 +4759,11 @@ impl LiveHost {
             })?;
             return crate::secrets::read(its.runs.as_deref(), &its.whose).map(Some);
         }
-        self.key_in(&format!("tools `{}`", ep.name), var, per_tenant)
+        let what = match ep.name.starts_with("events ") {
+            true => ep.name.clone(),
+            false => format!("tools `{}`", ep.name),
+        };
+        self.key_in(&what, var, per_tenant)
     }
 
     /// The key in a variable, for whoever this copy of the engine works for.

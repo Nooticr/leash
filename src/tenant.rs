@@ -86,15 +86,17 @@ pub fn root_of(dir: &Path) -> PathBuf {
     }
 }
 
-/// The tenant a folder is the folder of.
+/// The tenant a folder is the folder of. (A program may live in a folder that
+/// is called `tenants` too, with its runs in it: those are nobody's own.)
 pub fn of_dir(dir: &Path) -> String {
+    let a_program = |dir: &Path| dir.parent().is_some_and(|p| p.join("main.leash").is_file());
     let name = dir.file_name().and_then(|n| n.to_str());
     let up = dir
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
     match (up, name) {
-        (Some(FOLDER), Some(id)) if valid(id) && id != DEFAULT => id.to_string(),
+        (Some(FOLDER), Some(id)) if valid(id) && id != DEFAULT && !a_program(dir) => id.to_string(),
         _ => DEFAULT.to_string(),
     }
 }

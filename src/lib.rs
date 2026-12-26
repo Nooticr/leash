@@ -4749,10 +4749,12 @@ impl Program {
         }
         // Where the program's signals go, and the key they go with.
         for d in &self.file.events {
-            for var in [&d.url_var, &d.key, &d.registry_var].into_iter().flatten() {
+            let own = [&d.url_var, &d.key, &d.registry_var].into_iter().flatten();
+            let door = d.door.iter().flat_map(|e| bus::signs_with(e));
+            for var in own.map(String::as_str).chain(door) {
                 out.push(Need {
                     what: format!("events {}", d.name),
-                    var: var.clone(),
+                    var: var.to_string(),
                     set: has(var),
                     from: from(var),
                     required: false,

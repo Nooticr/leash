@@ -658,7 +658,7 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
         return vec![];
     };
     let mut out = vec![];
-    if d.url_var.is_none() && d.key.is_none() {
+    if d.url_var.is_none() && d.key.is_none() && d.door.is_none() {
         if let Some(name) = read.signs_in(d) {
             out.push((
                 of.line,

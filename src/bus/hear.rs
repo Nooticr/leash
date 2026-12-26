@@ -66,15 +66,21 @@ pub struct Ears {
     file: Arc<File>,
     decl: EventsDecl,
     runs: PathBuf,
+    live: crate::live::LiveHost,
 }
 
 /// The blocks of a program that hear something.
 pub fn all(file: &Arc<File>, runs: &Path) -> Vec<Ears> {
     let hear = file.events.iter().filter(|d| d.hears > 0);
-    hear.map(|d| Ears {
-        file: file.clone(),
-        decl: d.clone(),
-        runs: runs.to_path_buf(),
+    hear.map(|d| {
+        let mut live = crate::live::LiveHost::new(file);
+        live.of_tenant(crate::tenant::DEFAULT, Some(runs));
+        Ears {
+            file: file.clone(),
+            decl: d.clone(),
+            runs: runs.to_path_buf(),
+            live,
+        }
     })
     .collect()
 }
@@ -143,7 +149,8 @@ impl Ears {
 
     fn open(&self) -> Result<Open, String> {
         let url = super::url(&self.decl)?;
-        let a = super::address(&self.file, &self.decl, &url)?;
+        let door = super::door(&self.live, &self.decl, &url)?;
+        let a = super::address(&self.file, &self.decl, &url, door.clone())?;
         let topics: Vec<String> = (self.hooks().into_iter())
             .flat_map(|h| h.heard.iter().flat_map(|x| x.topics.clone()))
             .collect();
@@ -151,7 +158,9 @@ impl Ears {
             own: own(&self.runs, &self.decl.name, "in")?,
             group: self.decl.group.clone(),
         };
-        let h = crate::broker::hearer(&a, &topics, &who)?;
+        let h = crate::broker::hearer(&a, &topics, &who).inspect_err(|why| {
+            super::turned_away(&self.live, &self.decl, door.as_deref(), why);
+        })?;
         Ok((a, topics, h))
     }
 

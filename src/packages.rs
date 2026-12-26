@@ -1004,11 +1004,12 @@ pub fn fetch(
         }
         false => crate::leash_files(root, &mut files),
     }
+    let own = files.len();
     for m in &mounts {
         files.push(m.dir.join("main.leash"));
         crate::leash_files(&m.dir, &mut files);
     }
-    let documents = crate::documents::fetch(root, &files, alone, update, keys, &mut lines)?;
+    let documents = crate::documents::fetch(root, &files, own, alone, update, keys, &mut lines)?;
     write_lock(root, &locked, &documents)?;
     if mounts.is_empty() && documents.is_empty() {
         lines.push(

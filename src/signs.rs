@@ -1,10 +1,10 @@
 //! Sign-ins with a name: `oauth erp { ... }`, `basic legacy { ... }` and
 //! `digest old { ... }` at the top of a file say once how one signs in, and
-//! each set that says `oauth: erp` signs in that way. The sign-in is written
-//! into the sets before anything is checked: what reads the program finds it
-//! there as if it stood there.
+//! each set (and each `events` block) that says `oauth: erp` signs in that way.
+//! The sign-in is written into them before anything is checked: what reads the
+//! program finds it there as if it stood there.
 
-use crate::ast::{File, How, SignIn};
+use crate::ast::{Endpoint, File, How, SignIn};
 use crate::check::near;
 
 /// Writes each named sign-in into the sets that use it. What names none that
@@ -29,7 +29,8 @@ pub fn settle(file: &mut File) -> Vec<String> {
             ));
         }
     }
-    for e in &mut file.tools {
+    let doors = file.events.iter_mut().filter_map(|d| d.door.as_deref_mut());
+    for e in file.tools.iter_mut().chain(doors) {
         let Some(by) = &e.signed_by else { continue };
         match file.sign_ins.iter().find(|s| s.name == by.name) {
             Some(s) if s.how.word() == by.word => match &s.how {
@@ -79,8 +80,9 @@ pub fn settle(file: &mut File) -> Vec<String> {
 /// The sign-ins that no set uses.
 pub fn idle(file: &File) -> impl Iterator<Item = &SignIn> {
     let used = |s: &&SignIn| {
-        let its = |e: &crate::ast::Endpoint| e.signed_by.as_ref().is_some_and(|b| b.name == s.name);
-        !file.tools.iter().any(its)
+        let its = |e: &Endpoint| e.signed_by.as_ref().is_some_and(|b| b.name == s.name);
+        let doors = file.events.iter().filter_map(|d| d.door.as_deref());
+        s.documents.is_empty() && !file.tools.iter().chain(doors).any(its)
     };
     file.sign_ins.iter().filter(used)
 }

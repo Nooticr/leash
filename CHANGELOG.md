@@ -523,6 +523,11 @@ with the key of the customer who began the run, or as the person who signed in a
 - A tool can take one as an input, in its path, a header, a query or its body, or answer one: the token of a service's own sign-in call is then the key of the calls after it.
 - `leash run . token=SHOP_KEY` names the variable that holds it, never the key itself.
 
+**Events and documents are signed in for as an `api` is: `oauth`, `basic` and `digest`.** ([Events between programs](docs/src/ch15-02-serving.md#events-between-programs-cloudevents), [Documents](docs/src/ch13-04-documents.md)) An `events` block over HTTP or a
+WebSocket took a key alone, and `leash fetch` a `--key`. Both now ask for a token, renew it, and answer a `digest`.
+- `events hub { url: HUB_URL  oauth: erp  … }`, or the block itself: `basic { user: HUB_USER  password: HUB_PASSWORD }`.
+- `oauth erp { …  documents: ["schemas.example.com"] }` says which hosts' documents `leash fetch` reads with it. A package's sign-in is not used there: a package cannot send your keys anywhere.
+
 **A jq program is asked of any value: `order.jq(r".lines | map(.qty) | add")`.** ([Asking it with jq](docs/src/std/json.md#asking-it-with-jq)) Expressions in the language of other workflow tools can be taken over as they are:
 `.jq(r"…")` gives the one value, `.jq_all(r"…")` every one, and what comes with the run is given by name, `least: 3` for `$least`.
 - `leash check` reads it with the rest and shows a mistake at its word (jq has no function `mpa`: did you mean `map`?), and names that nothing gives a value.

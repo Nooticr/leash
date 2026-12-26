@@ -6594,14 +6594,14 @@ main(item: Text = "lamp") -> Int {
 ### oauth, basic, digest
 
 ```leash,fragment
-[public] oauth <name> { ... }
-[public] basic <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE> }
-[public] digest <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE> }
+[public] oauth <name> { ... [documents: ["<host>" ...]] }
+[public] basic <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE>  [documents: ["<host>" ...]] }
+[public] digest <name> { user: <VARIABLE> | "<name>"  password: <VARIABLE>  [documents: ["<host>" ...]] }
 ```
 
 **Meaning.** How one signs in to a service, said once at the top of a file for every [`api`](#api) and [`tools`](#tools) that names it: `oauth: <name>`, `basic: <name>`,
 `digest: <name>`. The braces hold what they hold in an `api`. With `account: per person`, the `api`s that share a sign-in share each person's account, and `connect <name> for …`
-asks for it. `leash check` warns of one that nothing uses.
+asks for it. An [`events`](#events) block may name one too. `documents:` are the hosts whose documents (a schema, an OpenAPI document, a prompt) [`leash fetch`](ch13-04-documents.md) reads signed in this way. `leash check` warns of one that nothing uses.
 
 **Example.**
 
@@ -8756,7 +8756,7 @@ workflow note(invoice: Object) -> Text {
 events <name> {
   url: <"https://..." | "mqtts://..." | "amqps://..." | "tls://..." | "kafkas://..." | "rediss://..." | "sqs://..." | "wss://..." | ... | VARIABLE>
   [asyncapi: "<file or address>"] [server: "<name>" [{ <variable>: "<value>" ... }]]
-  [key: <VARIABLE>]
+  [key: <VARIABLE> | oauth { ... } | basic { ... } | digest { ... } | oauth: <name> | ...]
   [header: "<header>"]
   source: "<address>"
   [form: <whole | headers | plain>]
@@ -8775,7 +8775,7 @@ events <name> {
 
 **Meaning.** At the top of a file: where some of the program's signals go besides, as CloudEvents 1.0 over HTTP, one `POST` for each. `leash serve` sends each as it is said, from
 the run's journal, at least once and in order, and tries again until it is taken; `leash run` sends its own at its end. `key:` is sent as `Authorization: Bearer`, or alone in the header that
-`header:` names. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
+`header:` names; in its place, `oauth`, `basic` or `digest` signs in as an [`api`](#api) does. `form: headers` puts the attributes in `ce-` headers and the value alone in the body; `form: plain` sends the value alone, with no event around it and no `source`. `to "/orders"` is a path under `url`, and `headers` says headers of the message's own. An event answered with `400`, `413`, `415` or `422` is written down in `runs/events/<name>.jsonl` and
 not sent again. An event's `type` is the one its signal says, else the one after `as`, else the signal's name. Its `id` is `<signal>/<the signal's id>`, or with `ids: own` the signal's id alone. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 

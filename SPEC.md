@@ -582,6 +582,11 @@ import "https://texts.acme.example/clean.py" as clean_py
   sends `Authorization: Bearer ...` to that host and to no other, also after a
   redirect; a value with a space in it (`Basic ...`, `token ...`) is sent as it is.
   `--key localhost:8080=TEXTS_KEY` is for one port. Each further host has a `--key` of its own. No name and password stand in an address.
+- **A host that is signed in to** is named by the sign-in itself, which has a name and stands at the top of a file of the program:
+  `oauth acme { token: "https://auth.acme.example/token"  client: ACME_ID  secret: ACME_SECRET  documents: ["schemas.acme.example"] }`; `basic` and `digest`
+  take `documents` too. `leash fetch` then reads the documents of these hosts, and of no other, with it: after one `401`, once more with another token, or
+  with an answer to the number a `digest` is given. A host stands as in the address, with its port where the address has one, and in one sign-in. A `--key` for it goes before. It is the
+  program's own name that is signed in, so nothing in it is `per run`, `per person` or `per tenant`. The sign-ins of a package are for its own calls: `documents` in one is not read.
 - **Code is a package.** A `.leash` file is not imported from an address: it is
   read from a repository, at a commit (`package`, above).
 - **A file that is a program of its own** shares its folder's lock with the
@@ -1974,6 +1979,7 @@ stood there.
 - One token is asked for, and renewed once, for all the sets that ask the same: so it is without a name too.
 - With `account: per person`, a person signs in once for all the `api`s that share it: `connect erp for …`, or the name of any of them, and their account is kept under `erp`. An MCP server's token is
   good at that server alone, so each has accounts of its own, unless the sign-in says a `resource` for them all.
+- An [`events` block](#where-signals-go-besides-events) signs in with it too, and with `documents: ["schemas.example.com"]` so does [`leash fetch`](#documents-kept-at-an-address).
 - Refused by `leash check`: a name that no sign-in has, or one of another kind; a sign-in with the name of a set; two in one set, or one beside a `key`. One that nothing uses is a warning.
 
 ### On a person's own account: `account: per person`
@@ -14639,6 +14645,9 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
 - *`form: headers`* sends the attributes as `ce-` headers and the value alone as the body; unsaid, or `whole`, all of it is the body. *`form: plain`* sends the value alone, and no event: JSON, or a `Text` as it is
   (`text/plain`, or what its `datacontenttype` says). It needs no `source`. `header: "aeg-sas-key"` names the header the
   key goes in, alone, in place of `Authorization: Bearer`.
+- *`oauth { … }`, `basic { … }` or `digest { … }`* in place of the `key`, or one [with a name](#a-sign-in-with-a-name) (`oauth: erp`), signs in where the events go as an `api` does (§3). A token is kept until
+  shortly before it is over. After a `401`, the event is sent once more, with another token or with an answer to the number a `digest` is given; a second `401` leaves it
+  waiting, as any other does. An `X per tenant` in it is that tenant's own. What a run said goes out after the run went on, in the program's name: `per run` and `account: per person` are refused.
 - *`send order_placed o to "/orders" headers { "x-order": o.id, "x-gift": o.gift }`*: headers of the message's own, each a text, a number, a `Bool` or an amount; one that is none is left out, and one that is not a single
   line is not sent and written down. `Content-Type`, `Authorization`, the name in `header:` and what begins with `ce-` are the engine's to say.
 - *At least once, in the order they were said.* What runs have said is on their journals, and it is sent from there: a signal is sent even if the server stops
@@ -14703,7 +14712,7 @@ The same block with a broker's address. The program speaks to it itself, with no
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
   clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`.
   Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), which signs each request and is not sent; the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
-  `Authorization: Bearer`, or in the header that `header:` names.
+  `Authorization: Bearer`, or in the header that `header:` names. A WebSocket may also be signed in to with `oauth` or `basic`, as [over HTTP](#where-signals-go-besides-events), each time a connection is made; the other brokers take a `key` alone.
 - *`subscribe:`* is what is said to a WebSocket as each connection begins, one text or a list of them, as it stands: `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""`.
 - `policy { egress allow […] }` holds each host, those that a cluster names included. The connection is a direct one: no `HTTPS_PROXY` is asked.
 - A signal that goes to a place where the program hears it and says it again is refused by the compiler: whoever listens would be told twice.

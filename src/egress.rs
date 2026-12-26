@@ -464,6 +464,18 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             agent: None,
             line: d.line,
         });
+        let oauth = d.door.iter().filter_map(|e| e.oauth.as_ref());
+        for at in oauth.map(|o| o.at()) {
+            let Some(url) = at.now() else { continue };
+            out.push(Dest {
+                what: format!("events {}, its sign-in", d.name),
+                url,
+                literal: at.var().is_none(),
+                var: at.var().map(str::to_string),
+                agent: None,
+                line: d.line,
+            });
+        }
         let (url, literal) = match (&d.registry, &d.registry_var) {
             (Some(u), _) => (u.clone(), true),
             (None, Some(v)) => match std::env::var(v) {

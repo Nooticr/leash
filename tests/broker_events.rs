@@ -839,6 +839,51 @@ fn a_program_hears_a_websocket_and_sends_to_one() {
     assert!(!log(&d).contains("other-word"));
 }
 
+/// A WebSocket is opened with the token of a sign-in: one that is not known
+/// there is had anew, and not shown again.
+#[test]
+fn a_websocket_is_opened_with_a_token_that_was_signed_in_for() {
+    let (port, asked) = market();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let door = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for (i, mut s) in l.incoming().flatten().enumerate() {
+            let (mut all, mut b) = (vec![], [0u8; 4096]);
+            while !String::from_utf8_lossy(&all).contains("client_credentials") {
+                match s.read(&mut b) {
+                    Ok(n) if n > 0 => all.extend_from_slice(&b[..n]),
+                    _ => break,
+                }
+            }
+            let word = if i == 0 { "old-word-1" } else { "feed-word" };
+            let said = json!({ "access_token": word, "expires_in": 3600 }).to_string();
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}", said.len()).as_bytes());
+        }
+    });
+    let how = format!(
+        "oauth {{ token: \"http://127.0.0.1:{door}/token\"  client: FEED_ID  secret: FEED_KEY }}"
+    );
+    let d = folder("market-door", &FEED.replace("key: FEED_KEY", &how));
+    let url = format!("ws://127.0.0.1:{port}/v1");
+    let vars = [
+        ("FEED_URL", url.as_str()),
+        ("FEED_ID", "desk"),
+        ("FEED_KEY", "a-secret-of-the-desk"),
+    ];
+    let held = serve(&d, &vars);
+    until(&d, "both prices", || followed(&d).len() == 2);
+    drop(held);
+    let all = asked.lock().unwrap();
+    let of = all.iter().filter(|(p, _)| p.starts_with("/v1/prices"));
+    let shown: Vec<&str> = of.map(|(_, w)| w.as_str()).collect();
+    assert_eq!(
+        shown[..3],
+        ["Bearer old-word-1", "Bearer feed-word", "Bearer feed-word"]
+    );
+    let said = log(&d);
+    assert!(!said.contains("word"), "{said}");
+}
+
 #[test]
 fn a_websocket_is_held_to_what_it_can_do() {
     let with = |a: &str, b: &str| {
