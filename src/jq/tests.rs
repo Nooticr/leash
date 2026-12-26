@@ -82,13 +82,13 @@ fn alike(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `original.jsonl` holds what jq 1.8 gave: the program, its input, the list
+/// `original.txt` holds what jq 1.8 gave: the program, its input, the list
 /// of the values, and whether it then failed. One that jq cannot read has no
 /// list.
 #[test]
 fn as_the_original() {
     let mut wrong = vec![];
-    for line in include_str!("original.jsonl").lines() {
+    for line in include_str!("original.txt").lines() {
         let said: Vec<Value> = serde_json::from_str(line).expect("a line");
         let (text, input) = (said[0].as_str().unwrap(), said[1].as_str().unwrap());
         let Some(wanted) = said.get(2) else {
