@@ -83,6 +83,24 @@ fn attempt_of(ev: &Value) -> u32 {
         .unwrap_or(0)
 }
 
+/// What something says of itself, each value under a name of its own.
+fn named(facts: &Value) -> Vec<(String, Value)> {
+    fn flat(at: &str, v: &Value, out: &mut Vec<(String, Value)>) {
+        match v {
+            Value::Object(all) => {
+                let each = |(k, v): (&String, &Value)| flat(&format!("{at}.{k}"), v, out);
+                all.iter().for_each(each)
+            }
+            v => out.push((at.to_string(), v.clone())),
+        }
+    }
+    let mut out = vec![];
+    if facts.is_object() {
+        flat("leash.metadata", facts, &mut out);
+    }
+    out
+}
+
 /// Builds the spans of a run.
 struct Tracer {
     trace: String,
@@ -103,6 +121,8 @@ struct Tracer {
     ask_addrs: HashMap<usize, String>,
     /// address -> its `wait`'s span
     waits: HashMap<String, usize>,
+    /// address -> what its step says of itself (`with metadata`)
+    noted: HashMap<String, Value>,
     /// address -> the model it was told to use
     models: HashMap<String, String>,
     /// And the provider of each.
@@ -203,20 +223,16 @@ impl Tracer {
     /// `metadata: { team: "payments", desk: { floor: 2 } }`, each value under
     /// a name of its own: `leash.metadata.desk.floor`.
     fn facts(&mut self, s: usize, facts: &Value) {
-        fn flat(at: &str, v: &Value, out: &mut Vec<(String, Value)>) {
-            match v {
-                Value::Object(all) => {
-                    let each = |(k, v): (&String, &Value)| flat(&format!("{at}.{k}"), v, out);
-                    all.iter().for_each(each)
-                }
-                v => out.push((at.to_string(), v.clone())),
-            }
+        for (k, v) in named(facts) {
+            self.attr(s, &k, v);
         }
-        let mut out = vec![];
-        if facts.is_object() {
-            flat("leash.metadata", facts, &mut out);
+    }
+
+    /// What was said of the step at an address, on the span of that step.
+    fn of_step(&mut self, s: usize, addr: &str) {
+        if let Some(facts) = self.noted.get(addr).cloned() {
+            self.facts(s, &facts);
         }
-        out.into_iter().for_each(|(k, v)| self.attr(s, &k, v));
     }
 
     /// The span that holds what happened at an address: the attempt in
@@ -348,6 +364,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         asks: HashMap::new(),
         ask_addrs: HashMap::new(),
         waits: HashMap::new(),
+        noted: HashMap::new(),
         models: HashMap::new(),
         providers: HashMap::new(),
         called: HashMap::new(),
@@ -904,6 +921,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 t.attr(s, "leash.ask.message", d["message"].clone());
                 t.asks.insert(id, s);
                 t.ask_addrs.insert(s, addr.to_string());
+                t.of_step(s, addr);
             }
             "ask.answered" => {
                 // A workflow started as a tool that waited on this answer
@@ -948,6 +966,18 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     );
                 }
             }
+            // Beside the step that says it, and on the span of that step if
+            // it has one.
+            "step.marked" => {
+                if let Some(of) = d["of"].as_str() {
+                    t.noted.insert(of.to_string(), d["metadata"].clone());
+                }
+                let s = t.owner(addr);
+                let facts = named(&d["metadata"]);
+                let mut attrs = vec![("leash.step", d["step"].clone())];
+                attrs.extend(facts.iter().map(|(k, v)| (k.as_str(), v.clone())));
+                t.event(s, ts, kind, attrs);
+            }
             "wait.started" => {
                 let parent = t.owner(addr);
                 let s = t.span(
@@ -958,6 +988,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     ts,
                 );
                 t.waits.insert(addr.to_string(), s);
+                t.of_step(s, addr);
             }
             "wait.done" => {
                 if let Some(&s) = t.waits.get(addr) {
@@ -973,6 +1004,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 };
                 let s = t.span(&["wait", addr], Some(parent), name, 1, ts);
                 t.waits.insert(addr.to_string(), s);
+                t.of_step(s, addr);
             }
             "until.held" | "until.timeout" => {
                 if let Some(&s) = t.waits.get(addr) {
@@ -996,6 +1028,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 );
                 t.attr(s, "leash.lock.held_by", crate::lock::who(&d["by"]));
                 t.waits.insert(format!("lock {addr} {round}"), s);
+                t.of_step(s, addr);
             }
             "lock.taken" | "lock.timeout" => {
                 if let Some(&s) = t.waits.get(&format!("lock {addr} {}", d["round"])) {

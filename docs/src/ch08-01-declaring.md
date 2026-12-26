@@ -1465,7 +1465,10 @@ main(company: Text = "Nord") {
 - `url`, `key` and `timeout` are as for an `api`.
 - Which version of the protocol the server speaks, of those from 2024-11-05 to
   2026-07-28, is found out by asking it, once. An address that ends in `/sse`, as
-  older servers give, is written as it is.
+  older servers give, is written as it is. `protocol: "2025-06-18"` holds it to
+  one version instead, and fails the call when the server speaks another.
+- The server is told that it speaks with `leash`. `client: { name: "acme-desk"
+  version: "3.1" }` says another name, for a server that lets in or counts by it.
 - `use: [search]` lets a tool of the server in by name, described by the
   server itself.
 - A `tool` with a contract is let in without being listed in `use:`. An MCP

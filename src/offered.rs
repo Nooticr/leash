@@ -500,6 +500,7 @@ pub fn at_once(file: &File, workflow: &Workflow) -> bool {
                 | Step::Continue(_)
                 | Step::Fail(..)
                 | Step::Say(_)
+                | Step::Noted(_)
                 | Step::If(_)
                 | Step::For(For {
                     more: None,

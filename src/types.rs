@@ -8360,7 +8360,7 @@ impl<'a> Typer<'a> {
                     open.push(got);
                 }
             }
-            Step::Break(_) | Step::Continue(_) | Step::Stop(_) => {}
+            Step::Break(_) | Step::Continue(_) | Step::Stop(_) | Step::Noted(_) => {}
         }
     }
 

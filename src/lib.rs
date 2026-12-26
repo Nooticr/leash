@@ -113,6 +113,7 @@ pub mod narrow;
 pub mod nats;
 pub mod natsauth;
 pub mod net;
+mod noted;
 pub mod number;
 pub mod oauth;
 pub mod offered;
@@ -403,6 +404,9 @@ pub(crate) struct Merged {
     pub files: Vec<String>,
     /// Their texts, in the same order.
     pub sources: Vec<String>,
+    /// The same, as the plan is made of them: without what a program and its
+    /// steps say of themselves.
+    pub planned: Vec<String>,
     pub text_sources: Vec<String>,
     pub root: PathBuf,
 }
@@ -1130,6 +1134,7 @@ fn merge_read(
     let mut files: Vec<String> = vec![];
     let mut merged = ast::File::default();
     let mut sources: Vec<String> = vec![];
+    let mut planned: Vec<String> = vec![];
     let mut text_sources: Vec<String> = given_texts;
     let tracing = TRACE.with(|t| {
         let mut t = t.borrow_mut();
@@ -1563,7 +1568,8 @@ fn merge_read(
         merged.sessions.extend(f.sessions);
         merged.asked.extend(f.asked);
         merged.used_failures.extend(f.used_failures);
-        sources.push(marks::left_out(&src, &f.aside));
+        planned.push(marks::left_out(&src, &f.aside));
+        sources.push(src);
         merged.uses.extend(f.uses);
         merged.packages.extend(f.packages);
         merged.models.extend(f.models);
@@ -1776,6 +1782,7 @@ fn merge_read(
         file: merged,
         files,
         sources,
+        planned,
         text_sources,
         root,
     })
@@ -2226,9 +2233,10 @@ impl Program {
         let Merged {
             file: mut merged,
             files,
-            sources,
+            planned,
             text_sources,
             root,
+            ..
         } = merge(path, locking)?;
         let base = made::asked(&merged).then(|| std::sync::Arc::new(merged.clone()));
         let errs = verify(&mut merged);
@@ -2249,7 +2257,7 @@ impl Program {
         Ok(Program {
             file: std::sync::Arc::new(merged),
             plan: plan::plan_hash_of(
-                &sources.iter().map(String::as_str).collect::<Vec<_>>(),
+                &planned.iter().map(String::as_str).collect::<Vec<_>>(),
                 &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
             ),
             files,

@@ -476,6 +476,14 @@ Tried on the examples that the makers of AsyncAPI publish.
 - An error in a record is underlined to its closing brace, and one about a name is never underlined in a text or a remark when the name stands in the code. `leash doctor` says of a `webhook`'s missing
   key that `leash serve` needs it.
 
+**Any step says what it is for: `with metadata { cost: "a person's time" } ask manager -> ok: Bool`.** ([What one step is for](docs/src/ch15-03-versions.md#what-one-step-is-for)) Only a task, a call and a run
+could. It is on record beside the step and on its span in the trace, and before a block it is said of every task, call, run and workflow in it. It is in no plan: write it into a program whose runs are under way.
+- What a workflow that another one runs says in its own `metadata:` is on its span: it was read and dropped.
+- An error in a line that holds `metadata` is printed with the whole line, where that part of it was blank.
+
+**An MCP server is told who asks, and in which version: `client: { name: "acme-desk"  version: "3.1" }`, `protocol: "2025-06-18"`.** ([A tool server](docs/src/ch08-01-declaring.md#a-tool-server-tools)) Every server was told `leash`, and asked first which
+version it speaks. A server that answers in another version than the one named fails the call.
+
 **People sign in to a service themselves, and agents act there on their account.** ([On a person's own account](docs/src/ch08-06-accounts.md)) `oauth { account: per person  issuer: "…"  client: CALENDAR_ID }` in an `api` or
 a `tools` block, and the step `connect calendar for user "To find an hour for you" timeout 2d`: the run waits until they have, and goes on by itself. Only one account could be used before, the program's, or that of somebody whose token
 you had by other means.

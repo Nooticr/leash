@@ -438,6 +438,51 @@ gives the run's `id`, `workflow`, `started`, `program`, `version`, `tags`,
 `metadata`, `plan` and `leash`, as they were when it began: what to print at the
 foot of a report, or to send with a request.
 
+### What one step is for
+
+A task, a call and a run hold their `metadata:` in their own braces. Any other
+step has it said before it, with `with metadata { ... }`:
+
+*Listing 15-12: steps that say what they cost (desk/main.leash)*
+
+```leash
+use roles { owner, manager }
+
+workflow refund(order: Text, total: Int) -> Text {
+  access { run: [owner] }
+  with metadata { cost: "manager", rule: "R-7" }
+  ask manager -> ok: Bool { label: "Give it back?"  show: total }
+  if !ok { return "kept" }
+  with metadata { cost: "card fees" } for part in [1, 2] {
+    run transfer(order: order, part: part) -> sent
+    say "{sent}"
+  }
+  return "refunded {order}"
+}
+
+workflow transfer(order: Text, part: Int) -> Text {
+  access { run: [owner] }
+  return "{order}/{part}"
+}
+
+test "what it cost is on record" {
+  run refund(order: "A7", total: 40) as owner
+  answer ok with provide true as manager
+  expect event step.marked 2 times
+  expect result == "refunded A7"
+}
+```
+
+The question's facts are on the question's own span in the trace. Those of the
+loop are on the span of each `transfer` in it, as if every `run` said them: add
+up `leash.metadata.cost` in the tool you send traces to, and you know what a
+person's time cost and what the bank took. What a step says itself, nearer,
+wins over what the block around it says.
+
+The facts are written out: none is a value of the run. Like the rest of
+`metadata`, they are in no plan, so you can add them to a program whose runs
+are under way.
+
 ### Which Leash it is written for
 
 `leash: "2.8"` says the version of Leash the program needs. A later one plays it,

@@ -165,7 +165,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 191] = [
+pub const EVENT_KINDS: [&str; 192] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -223,6 +223,7 @@ pub const EVENT_KINDS: [&str; 191] = [
     "least.given",
     "worked.counted",
     "run.described",
+    "step.marked",
     "present.read",
     "run.named",
     "version.read",
@@ -7868,7 +7869,7 @@ impl<'a> Checker<'a> {
         for s in steps {
             let (looped, named) = inner;
             let why = match s {
-                Step::Let(..) | Step::Made(_) | Step::Emit(_) => continue,
+                Step::Let(..) | Step::Made(_) | Step::Emit(_) | Step::Noted(_) => continue,
                 Step::Break(_) | Step::Continue(_) if looped => continue,
                 Step::Yield(..) if named => continue,
                 Step::If(i) => {
@@ -8343,6 +8344,7 @@ impl<'a> Checker<'a> {
                     }
                     self.bind(scopes, &a.out_name, a.line);
                 }
+                Step::Noted(_) => {}
                 Step::Seq(list) => {
                     // `name = match ...`: the name is at the `match`, and not
                     // at the first arm of the chain it is read as.
@@ -8918,7 +8920,8 @@ impl<'a> Checker<'a> {
                             other => self.held_out(std::slice::from_ref(other)),
                         }
                     }
-                    if steps.len() < 2 {
+                    let side = |s: &&Step| !matches!(s, Step::Noted(_));
+                    if steps.iter().filter(side).count() < 2 {
                         self.err(*line, "a `parallel` block needs at least two steps".into());
                     }
                     // Each step sees what was there before the block, never

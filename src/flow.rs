@@ -397,7 +397,7 @@ impl<'f> Walk<'f> {
                         self.give(node(to), from);
                     }
                 }
-                Step::Break(_) | Step::Continue(_) => {}
+                Step::Break(_) | Step::Continue(_) | Step::Noted(_) => {}
                 Step::Emit(em) => self.said(em, top),
                 Step::Keep(k) if k.later_signals().next().is_some() => {
                     for (signal, value) in k.later_signals() {

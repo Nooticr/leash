@@ -1503,3 +1503,53 @@ test "said" {
         assert!(r.failures.is_empty(), "{:?}", r.failures);
     }
 }
+
+/// Over HTTP: `client:` and `protocol:` say who asks, and in which version.
+#[test]
+fn a_server_is_told_who_asks_and_in_which_version() {
+    let (url, heard) = stands_alone(|_, body| match body["method"].as_str().unwrap() {
+        "initialize" => (
+            200,
+            json!({"result": {"protocolVersion": body["params"]["protocolVersion"], "capabilities": {}}}),
+        ),
+        "notifications/initialized" => (202, json!({})),
+        _ => (
+            200,
+            json!({"result": {"content": [{"type": "text", "text": "ok"}]}}),
+        ),
+    });
+    let play = |name: &str, version: &str| {
+        let src = format!(
+            r#"tools far {{ url: "{url}"  use: [hey]  client: {{ name: "acme-desk"  version: "3.1" }}  protocol: "{version}" }}
+use roles {{ owner }}
+workflow main() -> Text {{ call hey() -> a: Text  return a }}"#
+        );
+        heard.lock().unwrap().clear();
+        assert_eq!(said(runs(&src, name)), "ok");
+        std::mem::take(&mut *heard.lock().unwrap())
+    };
+    let methods = |all: &[(String, Value)]| -> Vec<String> {
+        let of = |b: &Value| b["method"].as_str().unwrap().to_string();
+        all.iter().map(|(_, b)| of(b)).collect()
+    };
+    let who = json!({"name": "acme-desk", "version": "3.1"});
+    let old = play("told-old.jsonl", "2025-03-26");
+    assert_eq!(
+        methods(&old),
+        ["initialize", "notifications/initialized", "tools/call"]
+    );
+    assert_eq!(old[0].1["params"]["protocolVersion"], "2025-03-26");
+    assert_eq!(old[0].1["params"]["clientInfo"], who);
+    assert!(
+        old[2].0.contains("mcp-protocol-version: 2025-03-26"),
+        "{}",
+        old[2].0
+    );
+    let new = play("told-new.jsonl", "2026-07-28");
+    assert_eq!(methods(&new), ["tools/call"]);
+    assert_eq!(new[0].1["params"]["_meta"][VERSION], "2026-07-28");
+    assert_eq!(
+        new[0].1["params"]["_meta"]["io.modelcontextprotocol/clientInfo"],
+        who
+    );
+}

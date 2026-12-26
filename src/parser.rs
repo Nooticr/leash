@@ -36,6 +36,9 @@ pub struct Parser<'s> {
     /// Blocks (`for`, `if`, `repeat`, workflow-level `ensure`) seen so far in
     /// the workflow being read.
     blocks: usize,
+    /// How many steps have said something of themselves that they do not
+    /// carry (`with metadata`).
+    noted: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
     /// `note: Text = task draft { ... }`: what the task about to be read
@@ -1076,6 +1079,7 @@ impl<'s> Parser<'s> {
             line_off,
             aside: vec![],
             blocks: 0,
+            noted: 0,
             explore: (None, None),
             named: None,
             named_at: None,
@@ -6045,6 +6049,25 @@ impl<'s> Parser<'s> {
                     e.timeout = Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?)
                 }
                 "quiet" if !handlers => e.quiet = Some(self.silence()?),
+                "client" if !handlers => {
+                    let (at, form) = (self.line(), "`client: { name: \"acme-desk\"  version: \"3.1\" }`: whom the server is told that it speaks with");
+                    let said = if self.is_sym("{") { self.facts("client")? } else { vec![] };
+                    let of = |k: &str| match said.iter().find(|(name, _)| name == k) {
+                        Some((_, Value::String(v))) if !v.trim().is_empty() => Some(v.clone()),
+                        _ => None,
+                    };
+                    e.speaks.client = match (of("name"), of("version"), said.len()) {
+                        (Some(name), Some(version), 2) => Some((name, version)),
+                        _ => return Err(format!("line {at}: tools `{}`: {form}", e.name)),
+                    };
+                }
+                "protocol" if !handlers => {
+                    let version = self.string()?;
+                    if let Some(why) = crate::mcp::unspoken(&version) {
+                        return Err(format!("line {key_line}: tools `{}`: {why}", e.name));
+                    }
+                    e.speaks.protocol = Some(version);
+                }
                 "rest" if !handlers => e.rest = Some(self.rest_after()?),
                 "paths" if !handlers => match self.ident()?.as_str() {
                     "any" => e.any_path = true,
@@ -6070,7 +6093,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `ucp`, `command`, `args`, `env`, `client`, `protocol`, `key`, `headers {{ ... }}`, `use`, `reads`, `untrusted`, `once`, `timeout`, `quiet`, `rest`, `allow`, `root`, `paths`, `image` (and what is of its container: `volumes`, `ports`, `network`, `pull`, `container`, `cleanup`, `memory`, `options`) or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -6099,6 +6122,13 @@ impl<'s> Parser<'s> {
         {
             return Err(format!(
                 "line {}: `tools {}` has `args` or `env` without `command`: they are for a server started on this machine (`env` for the programs of an `allow` too)",
+                e.line, e.name
+            ));
+        }
+        let mcp = e.command.is_some() || e.url.is_some() || e.url_var.is_some();
+        if (e.speaks.client.is_some() || e.speaks.protocol.is_some()) && !mcp {
+            return Err(format!(
+                "line {}: `tools {}`: `client` and `protocol` say how an MCP server is spoken to, and it has none: no `url` and no `command`",
                 e.line, e.name
             ));
         }
@@ -12595,6 +12625,9 @@ impl<'s> Parser<'s> {
 
     fn step_whole(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
+        if self.is_kw("with") && matches!(self.peek_n(1), Tok::Ident(w) if w == "metadata") {
+            return self.step_noted(n, line);
+        }
         self.short_task();
         // `note: Text = task draft { ... }`: the result first, as for any
         // name that is given a value.
@@ -12783,6 +12816,46 @@ impl<'s> Parser<'s> {
     // The arms of `step_whole` that make a step, each out of line: a step is
     // large, and a frame with room for one of each overflows a small stack in
     // a debug build.
+
+    /// `with metadata { desk: "refunds" } STEP`: what the step says of itself,
+    /// and what stands inside it. No part of the plan, as any `metadata` is.
+    #[inline(never)]
+    fn step_noted(&mut self, n: &mut usize, line: usize) -> PResult<Step> {
+        let start = self.pos;
+        self.bump();
+        self.bump();
+        if !self.is_sym("{") {
+            return self.stop("`with metadata` is followed by what the step says of itself, and then by the step: `with metadata { desk: \"refunds\" } wait 2d`");
+        }
+        let facts: serde_json::Map<_, _> = self.facts("metadata")?.into_iter().collect();
+        self.aside.push(start..self.pos);
+        if matches!(self.peek(), Tok::Eof | Tok::Sym("}")) {
+            return self.stop(
+                "`with metadata { … }` stands before the step it is said of, and none follows",
+            );
+        }
+        if self.is_sym("{") {
+            return self.stop("`with metadata { … }` is said of one step: write it before each, or before a step that holds others (a `for`, an `if`, a `try`, a workflow)");
+        }
+        let mut step = self.step(n)?;
+        for s in &mut self.queued {
+            crate::noted::give(s, &facts);
+        }
+        if crate::noted::give(&mut step, &facts) {
+            return Ok(step);
+        }
+        self.noted += 1;
+        let note = crate::noted::Noted {
+            metadata: facts,
+            step: step.label(),
+            of: step.num(),
+            num: self.noted,
+            line,
+        };
+        self.queued.insert(0, step);
+        Ok(Step::Noted(Box::new(note)))
+    }
+
     #[inline(never)]
     fn step_workflow(&mut self, n: &mut usize) -> PResult<Step> {
         let mut w = self.workflow(false)?;
@@ -15072,6 +15145,7 @@ impl<'s> Parser<'s> {
                 ));
             }
             between.push(step);
+            between.append(&mut self.queued);
         }
         self.expect_sym("->")?;
         let out_name = self.ident()?;

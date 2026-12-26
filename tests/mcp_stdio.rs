@@ -361,3 +361,96 @@ workflow main() -> Text {{
         assert!(said.contains(why), "{env}: {said}");
     }
 }
+
+/// `client:` and `protocol:`: whom a server is told that it speaks with, and
+/// in which version. Told the version, it is not asked for it.
+#[test]
+fn a_server_is_told_who_speaks_and_in_which_version() {
+    const HEARS: &str = r#"
+import json, sys
+speaks, heard = sys.argv[1], []
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m: continue
+    meth, p = m["method"], m.get("params") or {}
+    meta = p.get("_meta") or {}
+    who = p.get("clientInfo") or meta.get("io.modelcontextprotocol/clientInfo") or {}
+    of = p.get("protocolVersion") or meta.get("io.modelcontextprotocol/protocolVersion")
+    heard.append(meth + " " + str(of) + " " + who.get("name", "-") + "/" + who.get("version", "-"))
+    r = {"content": [{"type": "text", "text": "; ".join(heard)}]}
+    if meth == "initialize":
+        r = {"protocolVersion": speaks, "capabilities": {}, "serverInfo": {"name": "t", "version": "0"}}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+    let play = |name: &str, speaks: &str, says: &str| {
+        let dir = project(
+            name,
+            &format!(
+                r#"tools t {{ command: "python3"  args: ["-I", "hears.py", "{speaks}"]  timeout: 20s  use: [hey]  {says} }}
+use roles {{ owner }}
+workflow main() -> Text {{ call hey() -> r: Text  return r }}"#
+            ),
+        );
+        std::fs::write(format!("{dir}/hears.py"), HEARS).unwrap();
+        let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        match Engine::live(&p)
+            .journal(&journal(&format!("{name}.jsonl")))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+        {
+            Outcome::Done(v) => v.as_str().unwrap().to_string(),
+            Outcome::Failed(why) => why,
+            other => panic!("{other:?}"),
+        }
+    };
+    let client = r#"client: { name: "acme-desk"  version: "3.1" }"#;
+    assert_eq!(
+        play(
+            "told",
+            "2025-03-26",
+            &format!(r#"{client} protocol: "2025-03-26""#)
+        ),
+        "initialize 2025-03-26 acme-desk/3.1; tools/call None -/-"
+    );
+    assert_eq!(
+        play(
+            "told-new",
+            "-",
+            &format!(r#"{client} protocol: "2026-07-28""#)
+        ),
+        "tools/call 2026-07-28 acme-desk/3.1"
+    );
+    let why = play("told-other", "2025-06-18", r#"protocol: "2025-03-26""#);
+    assert!(
+        why.contains("does not take version 2025-03-26 of the Model Context Protocol (`protocol`): it answers in 2025-06-18"),
+        "{why}"
+    );
+    let no = |set: &str, why: &str| {
+        let src = format!("tools t {{ {set} }}\nmain() {{ return \"x\" }}\n");
+        let said = match Program::parse(&src) {
+            Ok(_) => panic!("accepted: {set}"),
+            Err(e) => e.join("\n"),
+        };
+        assert!(said.contains(why), "{set}\n{said}");
+    };
+    let set = |more: &str| format!("command: \"python3\"  use: [hey]  {more}");
+    no(&set("client: \"acme\""), "`client: { name: \"acme-desk\"");
+    no(
+        &set("client: { name: \"acme\" }"),
+        "`client: { name: \"acme-desk\"",
+    );
+    no(
+        &set("client: { name: \"a\"  version: 3 }"),
+        "`client: { name: \"acme-desk\"",
+    );
+    no(
+        &set("client: { name: \"a\"  version: \"3\"  key: \"k\" }"),
+        "whom the server is told",
+    );
+    no(
+        &set("protocol: \"2031-01-01\""),
+        "in 2026-07-28, 2025-11-25",
+    );
+    no("allow: [git]  protocol: \"2025-06-18\"", "it has none");
+}

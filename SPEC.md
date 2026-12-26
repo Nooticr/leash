@@ -365,7 +365,8 @@ maps of them, written out. A tag is a word, or has a key: `tags: { region:
 `tags` and `metadata` of its own: its tags are added to the program's, but for
 one whose key the program's has too, and the rest stands in the place of the
 program's. (Its title is its `label:`, and what it does its `///` lines.) A
-`task`, a `call` and a `run` say `metadata`.
+`task`, a `call` and a `run` say `metadata` in their own braces, and any step
+does with `with metadata { … }` before it.
 
 They are said to whoever looks after the program and whoever calls it:
 
@@ -391,6 +392,33 @@ A run can read them: `let me = this_run()` gives a `ThisRun`, with the run's
 `plan` (what `run_version()` gives) and the version of `leash` that plays it.
 It is a step, on record (`run.described`), and says what the run began as. In
 a test `given me = ThisRun { … }` says it.
+
+**Any step says it: `with metadata { … }`.** It stands before the step it is
+said of, on the same line or the one above:
+
+```
+with metadata { desk: "refunds", rule: "R-7" }
+ask manager -> ok: Bool { label: "Give it back?"  show: total }
+
+with metadata { cost: "card fees" } for o in orders {
+  call charge(order: o.id) -> r: Receipt
+}
+```
+
+A step that carries it, a `task`, a `call`, a `run` or a `workflow` written in
+place, keeps it as if it stood in its own braces, and what stands there wins.
+Of any other it is on record beside it (`step.marked`: the `step`, its
+`metadata`, and `of`, where the journal keeps the step) and on its span in the
+trace, if it has one: a question, a wait, a lock. Before a block (`for`, `if`,
+`parallel`, `race`, `try`, `stages`, a lock) it is said of the block and of
+every task, call, run and workflow in it; a name said again nearer the step
+wins. Two before one step are read as one. It is written out, as every
+`metadata` is: no value of the run stands in it. What a workflow says of itself
+is on the span of each of its runs, called or written in place, and what the
+call of it says wins.
+
+It is no step and is in no plan: a run that waits goes on when it was written,
+changed or taken out.
 
 `leash: "2.8"` is the version of Leash the program is written for: one number
 to three. It is played by that version and the later ones, up to the next
@@ -3662,6 +3690,25 @@ server says that they are missing. A server that asks its caller for something
 in the middle of a call (`input_required`) is refused, with what it asked: what
 a person decides is an `ask` of the program, given to the tool as an input. One
 that only asks to be called again is.
+
+The program can say it instead, and who asks:
+
+```
+tools far {
+  url: DESK_MCP_URL
+  protocol: "2025-06-18"
+  client: { name: "acme-desk"  version: "3.1" }
+  use: [lookup]
+}
+```
+
+With `protocol`, a server is not asked which version it speaks: it is spoken to
+in that one, `"2026-07-28"`, `"2025-11-25"`, `"2025-06-18"`, `"2025-03-26"` or
+`"2024-11-05"`, and a server that answers the greeting in another fails the
+call, with both named. `client` is whom the server is told that it speaks with,
+a name and a version: some let in, count or log by it. Without it that is
+`leash` and its version. Both are for a server at an address and for one
+started on this machine (`command`).
 
 **What a server gives by its address.** Beside its tools, an MCP server may
 hold *resources*: documents, tables, files, each at an address of its own. A

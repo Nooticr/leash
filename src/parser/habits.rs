@@ -161,6 +161,7 @@ pub(super) const BY_WHOM: &str = "who does a task is said between its braces: `t
 /// What a hook writes on the journal.
 pub(super) const A_LOG: &str = "what a person is to read is `notify owner \"...\"`; `log` writes one word on the journal, `log done`, in a hook other than `on fail`";
 
+const BEFORE_THE_STEP: &str = "what a step says of itself stands before it: `with metadata { desk: \"refunds\" } wait 2d` (a `task`, a `call` and a `run` say it between their braces too)";
 const NO_COMMENT_BLOCK: &str =
     "there is no `/* ... */`: a comment begins with `//` and ends with its line";
 
@@ -523,6 +524,10 @@ impl Parser<'_> {
                 )
             }
             Tok::Eof | Tok::Sym("}" | ")" | "]") => return self.expected("expected a step"),
+            // `wait 2d { metadata: { ... } }`
+            Tok::Sym("{") if matches!(next, Tok::Ident(w) if w == "metadata") => {
+                return self.stop(BEFORE_THE_STEP)
+            }
             // `for x in xs { ... } -> all`
             Tok::Sym("->")
                 if self.pos > 0 && matches!(self.toks[self.pos - 1].tok, Tok::Sym("}")) =>
@@ -532,6 +537,7 @@ impl Parser<'_> {
             _ => return self.expected(&a_step()),
         };
         let meant: String = match w {
+            "metadata" if matches!(next, Tok::Sym("{" | ":")) => BEFORE_THE_STEP.into(),
             // `kind: "a" | "b" = task ...`, `n: Int = 3`
             _ if matches!(next, Tok::Sym(":"))
                 && matches!(self.peek_n(2), Tok::Ident(_) | Tok::Str(_))

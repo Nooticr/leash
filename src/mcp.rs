@@ -752,22 +752,80 @@ pub fn answers<'a>(asks: &'a [Value], responses: &'a Value) -> Vec<(&'a Value, O
 
 // ---- what a client says ----
 
-/// What a request that stands alone says of whoever makes it, beside what it
-/// says already.
-pub fn alone(mut params: Value) -> Value {
-    if !params["_meta"].is_object() {
-        params["_meta"] = json!({});
-    }
-    params["_meta"][VERSION] = json!(NOW);
-    params["_meta"][CLIENT] = itself();
-    params["_meta"][CAPABILITIES] = json!({});
-    params
+/// How a server is spoken to, where the program says it: `client: { name:
+/// "acme-desk"  version: "3.1" }` and `protocol: "2025-06-18"`.
+#[derive(Debug, Clone, Default)]
+pub struct Speaks {
+    /// Whom the server is told that it speaks with: a name and a version.
+    pub client: Option<(String, String)>,
+    /// The one version of the protocol that is spoken with it.
+    pub protocol: Option<String>,
 }
 
-/// The greeting of the versions that have one. Asked for is the one most
-/// servers know; what they answer in is read alike.
-pub fn greeting() -> Value {
-    json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": itself()})
+impl Speaks {
+    fn client(&self) -> Value {
+        match &self.client {
+            Some((name, version)) => json!({"name": name, "version": version}),
+            None => itself(),
+        }
+    }
+
+    /// What a request that stands alone says of whoever makes it, beside what
+    /// it says already.
+    pub fn alone(&self, mut params: Value) -> Value {
+        if !params["_meta"].is_object() {
+            params["_meta"] = json!({});
+        }
+        params["_meta"][VERSION] = json!(NOW);
+        params["_meta"][CLIENT] = self.client();
+        params["_meta"][CAPABILITIES] = json!({});
+        params
+    }
+
+    /// The greeting of the versions that have one. Asked for, where the
+    /// program names none, is the one most servers know; what they answer in
+    /// is read alike.
+    pub fn greeting(&self) -> Value {
+        let version = self.protocol.as_deref().unwrap_or("2025-06-18");
+        json!({"protocolVersion": version, "capabilities": {}, "clientInfo": self.client()})
+    }
+
+    /// Whether the server keeps nothing between two requests, where the
+    /// version says it and the server need not be asked.
+    pub fn known(&self) -> Option<bool> {
+        self.protocol.as_ref().map(|p| p == NOW)
+    }
+
+    /// Whether a server that was greeted speaks the version the program
+    /// names; whichever it chose will do where it names none.
+    pub fn held(&self, answer: &Value) -> Result<(), String> {
+        let Some(named) = &self.protocol else {
+            return Ok(());
+        };
+        let refused = |e: &str| {
+            Err(format!(
+                "it does not take version {named} of the Model Context Protocol (`protocol`): {e}"
+            ))
+        };
+        match answer["result"]["protocolVersion"].as_str() {
+            Some(theirs) if theirs != named => refused(&format!("it answers in {theirs}")),
+            None if answer["error"].is_object() => {
+                refused(answer["error"]["message"].as_str().unwrap_or("error"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Why a version is not one that is spoken here.
+pub fn unspoken(version: &str) -> Option<String> {
+    let known: Vec<&str> = std::iter::once(NOW).chain(BEFORE).collect();
+    (!known.contains(&version)).then(|| {
+        format!(
+            "Leash speaks the Model Context Protocol in {}, and not in \"{version}\"",
+            known.join(", ")
+        )
+    })
 }
 
 /// Whether a server keeps nothing between two requests (`Ok(true)`), or is

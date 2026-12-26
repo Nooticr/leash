@@ -5196,8 +5196,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
 
         let mut said = json!({"label": b.label, "frame": wf.frame});
-        if let Some(facts) = facts {
-            said["metadata"] = Value::Object(*facts);
+        // What the call of it says, before what it says of itself. (What the
+        // workflow of the run says is on record with the run.)
+        let mut facts = facts.map(|f| *f).unwrap_or_default();
+        if addr.contains('.') {
+            for (k, v) in &b.marks.metadata {
+                facts.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        if !facts.is_empty() {
+            said["metadata"] = Value::Object(facts);
         }
         self.emit(addr, path, "workflow.started", 0, said);
         self.around(true, Target::Workflow, addr, path);
@@ -5909,6 +5917,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Flow::Next => {}
                     flow => return Ok(flow),
                 },
+                Step::Noted(x) => {
+                    let (a, said) = (x.at(addr, idx), x.said(addr, idx));
+                    self.emit(&a, &format!("{path}/metadata{idx}"), "step.marked", 0, said);
+                }
                 Step::Seq(list) => match self.steps(list, addr, path, idx)? {
                     Flow::Next => {}
                     flow => return Ok(flow),

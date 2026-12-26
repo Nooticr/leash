@@ -9,6 +9,7 @@
 //! Nothing else of the machine's environment (its keys above all) reaches it. It is started once, at the first call, and
 //! kept for every later one; it is stopped when the run is over.
 
+use crate::mcp::Speaks;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
@@ -82,6 +83,7 @@ pub struct Server {
     /// It keeps nothing between two requests: each says what a greeting
     /// would have (`mcp.rs`).
     alone: bool,
+    speaks: Speaks,
 }
 
 /// Whether a name is that of a program found on the way (`PATH`), and not
@@ -97,16 +99,32 @@ impl Server {
     /// Starts the program in `dir`, asks it what it is and greets it if it
     /// is of those that are greeted. One that stops at a question it does
     /// not know is started again, and only greeted.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         set: &str,
         command: &str,
         args: &[String],
         env: &[String],
         set_env: &[crate::ast::Header],
+        speaks: &Speaks,
         dir: &Path,
         limit: Duration,
     ) -> Result<Server, String> {
-        let mut s = Self::launch(set, command, args, env, set_env, dir)?;
+        let launch = || {
+            let mut s = Self::launch(set, command, args, env, set_env, dir)?;
+            s.speaks = speaks.clone();
+            Ok::<_, String>(s)
+        };
+        let mut s = launch()?;
+        // Told in which version, it is not asked.
+        match speaks.known() {
+            Some(true) => {
+                s.alone = true;
+                return Ok(s);
+            }
+            Some(false) => return s.greet(None, limit),
+            None => {}
+        }
         let name = std::iter::once(command)
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
@@ -121,10 +139,10 @@ impl Server {
                 return Ok(s);
             }
             // It is another program by now: ask it.
-            s = Self::launch(set, command, args, env, set_env, dir)?;
+            s = launch()?;
         }
         let asked = s
-            .ask("server/discover", crate::mcp::alone(json!({})))
+            .ask("server/discover", speaks.alone(json!({})))
             .map(|id| s.told(&[id], Instant::now() + limit.min(TOLD), None));
         match asked {
             Ok(Ok((_, v))) => match crate::mcp::stands(&v) {
@@ -144,9 +162,7 @@ impl Server {
                 })
             }
             Ok(Err(Missed::Gone | Missed::Quiet(_))) | Err(_) => {
-                Self::launch(set, command, args, env, set_env, dir)?
-                    .greet(None, limit)
-                    .inspect(|_| greeted())
+                launch()?.greet(None, limit).inspect(|_| greeted())
             }
         }
     }
@@ -155,7 +171,7 @@ impl Server {
     /// what it is, when it is still open. A server that was only slow, and
     /// knows no greeting, answers it now.
     fn greet(mut self, asked: Option<u64>, limit: Duration) -> Result<Server, String> {
-        let hello = self.ask("initialize", crate::mcp::greeting())?;
+        let hello = self.ask("initialize", self.speaks.greeting())?;
         let ids: Vec<u64> = asked.into_iter().chain([hello]).collect();
         let until = Instant::now() + limit;
         let mut stands = Ok(false);
@@ -166,6 +182,10 @@ impl Server {
             if id != hello {
                 stands = crate::mcp::stands(&v);
                 continue;
+            }
+            if self.speaks.protocol.is_some() {
+                let held = self.speaks.held(&v);
+                held.map_err(|m| format!("{}: {m}", self.what))?;
             }
             let Some(e) = v.get("error") else {
                 self.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
@@ -283,6 +303,7 @@ impl Server {
             next_id: 0,
             what,
             alone: false,
+            speaks: Speaks::default(),
         })
     }
 
@@ -342,7 +363,7 @@ impl Server {
         limit: Duration,
     ) -> Result<Value, String> {
         let params = match self.alone {
-            true => crate::mcp::alone(params),
+            true => self.speaks.alone(params),
             false => params,
         };
         let id = self.ask(method, params)?;

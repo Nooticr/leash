@@ -1142,6 +1142,7 @@ impl Step {
             | Step::Seq(_)
             | Step::Break(_)
             | Step::Continue(_)
+            | Step::Noted(_)
             | Step::Stop(_) => {}
         }
         out
@@ -5232,6 +5233,9 @@ pub enum Step {
     Undo(Undo),
     /// `let id = uuid()`, `let at = now()`: made once by the engine.
     Made(Made),
+    /// `with metadata { desk: "refunds" } wait 2d`: what the step after it
+    /// says of itself, where that step does not carry it.
+    Noted(Box<crate::noted::Noted>),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
@@ -5432,6 +5436,7 @@ impl Step {
             | Step::Continue(_)
             | Step::Let(..)
             | Step::Fail(..)
+            | Step::Noted(_)
             | Step::Seq(_) => None,
         }
     }
@@ -5474,6 +5479,7 @@ impl Step {
             Step::Hold(h) => h.line,
             Step::Undo(u) => u.line,
             Step::Made(u) => u.line,
+            Step::Noted(x) => x.line,
             Step::Seq(steps) => steps.first().map(Step::line).unwrap_or(0),
         }
     }
@@ -5519,6 +5525,7 @@ impl Step {
             Step::Hold(h) => h.called(),
             Step::Undo(_) => "undo".into(),
             Step::Made(u) => format!("let {}", u.name),
+            Step::Noted(_) => "with metadata".into(),
             Step::Seq(_) => "steps".into(),
         }
     }
@@ -6588,6 +6595,10 @@ pub struct Endpoint {
     /// that lead out of `root`: what they are given is no path (a query, a
     /// text), or may be any.
     pub any_path: bool,
+    /// `client: { name: "acme-desk"  version: "3.1" }`, `protocol:
+    /// "2025-06-18"`: whom an MCP server is told that it speaks with, and in
+    /// which version of the protocol.
+    pub speaks: crate::mcp::Speaks,
     pub line: usize,
 }
 

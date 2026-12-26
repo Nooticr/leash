@@ -454,6 +454,11 @@ impl Walker<'_> {
                     after = at.unwrap_or(after).max(after);
                 }
                 Step::Let(..) | Step::Fail(..) => {}
+                // Said beside a step, and no step of the plan: a run begun
+                // before it was written misses nothing.
+                Step::Noted(x) => {
+                    self.expected.insert(x.at(addr, idx));
+                }
                 Step::Say(say) => {
                     let a = format!("{addr}.{}{idx}", say.num);
                     if let Some(pos) = self.step(&a, say.word(), say.event(), after) {

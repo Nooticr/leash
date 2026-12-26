@@ -2365,12 +2365,15 @@ tools <name> {
   [once: all | [<tool> [by <input>], ...]]
   [timeout: <duration>]
   [quiet: <duration>]
+  [client: { name: "<text>"  version: "<text>" }]
+  [protocol: "<version>"]
   [tool [<server name> as] <contract>]
 }
 ```
 
 **Meaning.** A set of tools on an MCP server, of any version of the protocol
-since 2024-11-05 (an SSE address too): the engine finds out which. `use:` lets tools in by name;
+since 2024-11-05 (an SSE address too): the engine finds out which. `protocol: "2025-06-18"` says it, and a server that speaks
+another fails the call; `client` is whom the server is told that it speaks with, in place of `leash`. `use:` lets tools in by name;
 a tool with a contract (below) is let in without being listed. A task is
 offered only the tools its own `tools:` list names. `key:` names the
 variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
@@ -3420,7 +3423,7 @@ speaks MCP to it over its standard input and output. One process serves the
 whole run and is stopped at its end. It gets `PATH`, `HOME`, `LANG`, `TERM`,
 `TMPDIR` and the variables of `env`, nothing else: `env: [GH_TOKEN]` by their
 own names, `env: { TOKEN: SHOP_TOKEN, PLACE: "attic" }` by the names the
-program wants. Its tools are those
+program wants. `client` and `protocol` are as for any MCP server. Its tools are those
 of any MCP server: `use`, contracts, `reads`, `untrusted`, `once` and
 `tools.lock`. Pin the package's version in `args`. A set has a `url` or a
 `command`, not both.
@@ -5898,6 +5901,31 @@ workflow report(what: Text) -> Text {
 
 [SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-program-says-it-is-program)
 
+### with metadata
+
+```leash,fragment
+with metadata { <name>: <text, number, true, false, none, [...] or { ... }>, ... } <step>
+```
+
+**Meaning.** What the step after it is for, in your words. A `task`, a `call`, a `run` and a `workflow` written in place have it as if it stood in their own braces, where the same
+name wins. Any other step has it beside it, on record as `step.marked`, and on its span in the trace if it has one. Before a block it is said of every task, call, run and workflow in
+the block too. It is written out and in no plan: a run that waits goes on when it is added or taken away.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+main(order: Text = "A7") {
+  with metadata { cost: "a person's time" }
+  ask clerk -> ok: Bool { label: "Send it again?"  show: order }
+  with metadata { why: "the bank is slow" } wait 1s
+  return "{order}: {ok}"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-program-says-it-is-program)
+
 ### env()
 
 ```leash,fragment
@@ -7771,7 +7799,7 @@ program <name>.<name> {
 ```
 
 **Meaning.** What the program says it is, once, at the top of one of its files. Every line may be left out. A workflow may have a `version:`, `tags:` and `metadata:` of its own, a
-`task`, a `call` and a `run` `metadata:`. A run keeps them as it began: `leash runs --tag eu`, `GET /runs?tag=eu`, and attributes of its trace. `leash doc` and `GET /workflows` show them; the card, the OpenAPI
+`task`, a `call` and a `run` `metadata:`, and [any step](#with-metadata) `with metadata { … }` before it. A run keeps them as it began: `leash runs --tag eu`, `GET /runs?tag=eu`, and attributes of its trace. `leash doc` and `GET /workflows` show them; the card, the OpenAPI
 document, the A2A card and the MCP server say the version, title and tags. None of it is in the plan.
 A tag with a key is `region=eu`: `--tag region=eu` finds it, and `--tag region`; a workflow's stands in the place of the program's with the same key.
 `leash:` is the version of Leash it is written for: that one and the later ones play it, up to the next first number. Any other refuses it with one error.

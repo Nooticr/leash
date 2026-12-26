@@ -289,3 +289,187 @@ fn a_program_says_which_leash_it_is_written_for() {
     let errs = with("1.4", "");
     assert!(errs[0].contains("may mean something else"), "{errs:?}");
 }
+
+/// `with metadata { ... }` before a step of any kind: on the step itself where
+/// it carries it, beside it where it does not, and on all that stands in a
+/// block.
+#[test]
+fn any_step_says_what_it_is_for() {
+    let steps = |with: bool| {
+        let of = |facts: &str| match with {
+            true => format!("with metadata {{ {facts} }} "),
+            false => String::new(),
+        };
+        let own = if with {
+            "metadata: { desk: \"own\" }"
+        } else {
+            ""
+        };
+        format!(
+            r#"
+use roles {{ owner, clerk }}
+workflow part(x: Text) -> Text {{
+  access {{ run: [owner] }}
+  {own}
+  {cost}say "part {{x}}"
+  return x
+}}
+workflow main() -> Text {{
+  access {{ run: [owner] }}
+  {desk}wait 1ms
+  {desk}run part("o") -> p
+  {desk}for x in ["a", "b"] {{
+    say "at {{x}}"
+    {floor}wait 1ms
+    run part(x) -> of_x
+  }}
+  parallel {{
+    {left}wait 1ms
+    run part("side") -> r
+  }}
+  {desk}workflow inner() -> i: Text {{ say "in"  return "in" }}
+  {two}{one}let (u, v) = (1, 2)
+  start part("late") -> job
+  {one}let (c, d) = (3, 4)
+  say "{{c}}{{d}}"
+  await job -> late
+  {desk}ask clerk -> ok: Bool {{ label: "Fine?" }}
+  return "{{p}} {{r}} {{i}} {{u}}{{v}} {{late}} {{ok}}"
+}}
+"#,
+            desk = of(r#"desk: "refunds", why: { rule: "R-7" }"#),
+            cost = of("cost: 3"),
+            floor = of("floor: 2"),
+            left = of("side: \"left\""),
+            one = of("n: 1, a: 1"),
+            two = of("n: 2, b: 2"),
+        )
+    };
+    let read = |src: &str| Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let (said, plain) = (read(&steps(true)), read(&steps(false)));
+    assert_eq!(said.plan, plain.plan, "none of it is in the plan");
+    let at = std::env::temp_dir().join(format!("leash-with-metadata-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&at);
+    let at = at.to_string_lossy().to_string();
+    let play = |p: &Program| {
+        leash::Engine::live(p)
+            .journal(&at)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    // A run begun before it was written goes on after it.
+    assert!(matches!(play(&plain), leash::Outcome::Waiting));
+    let events = || -> Vec<Value> {
+        let text = std::fs::read_to_string(&at).unwrap();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let begun = events().len();
+    assert!(matches!(play(&said), leash::Outcome::Waiting));
+    let marked = |all: &[Value]| all.iter().filter(|e| e["kind"] == "step.marked").count();
+    assert_eq!(
+        events().len() - begun,
+        marked(&events()),
+        "and nothing else is new"
+    );
+    std::fs::remove_file(&at).unwrap();
+    assert!(matches!(play(&said), leash::Outcome::Waiting));
+    let all = events();
+    let refunds = json!({"desk": "refunds", "why": {"rule": "R-7"}});
+    let mark = |step: &str| -> Vec<Value> {
+        let of = all.iter().filter(|e| e["kind"] == "step.marked");
+        of.filter(|e| e["data"]["step"] == step)
+            .map(|e| e["data"]["metadata"].clone())
+            .collect()
+    };
+    let begun = |path: &str| -> Vec<Value> {
+        let of = all.iter().filter(|e| e["kind"] == "workflow.started");
+        of.filter(|e| e["path"].as_str().unwrap().starts_with(path))
+            .map(|e| e["data"]["metadata"].clone())
+            .collect()
+    };
+    let floor = json!({"floor": 2, "desk": "refunds", "why": {"rule": "R-7"}});
+    assert_eq!(
+        mark("wait 1ms"),
+        [
+            refunds.clone(),
+            floor.clone(),
+            floor,
+            json!({"side": "left"})
+        ]
+    );
+    assert_eq!(mark("for x"), std::slice::from_ref(&refunds));
+    assert_eq!(mark("ask clerk -> ok"), std::slice::from_ref(&refunds));
+    assert_eq!(mark("say").len(), 5);
+    let lets: Vec<Value> = (all.iter())
+        .filter(|e| e["kind"] == "step.marked")
+        .filter(|e| e["data"]["step"].as_str().unwrap().starts_with("let"))
+        .map(|e| e["data"]["metadata"].clone())
+        .collect();
+    assert_eq!(
+        lets,
+        [json!({"n": 1, "a": 1, "b": 2}), json!({"n": 1, "a": 1})]
+    );
+    assert_eq!(begun("main/inner"), std::slice::from_ref(&refunds));
+    // The call of a workflow before the workflow itself.
+    let parts = begun("main/part");
+    assert_eq!(parts.len(), 5);
+    assert_eq!(parts.iter().filter(|m| **m == refunds).count(), 3);
+    assert_eq!(
+        parts
+            .iter()
+            .filter(|m| **m == json!({"desk": "own"}))
+            .count(),
+        2
+    );
+    // Each of a loop's rounds has its own.
+    let at_of = |e: &&Value| e["data"]["of"].as_str().is_some_and(|o| o.ends_with("[1]"));
+    assert_eq!(all.iter().filter(at_of).count(), 1);
+    // On the span of the step, where it has one.
+    let trace = leash::trace::otlp(&all, "t").unwrap();
+    let spans = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        .as_array()
+        .unwrap();
+    let ask = spans.iter().find(|s| s["name"] == "ask clerk").unwrap();
+    let rule = json!({"key": "leash.metadata.why.rule", "value": {"stringValue": "R-7"}});
+    assert!(
+        ask["attributes"].as_array().unwrap().contains(&rule),
+        "{ask}"
+    );
+    let _ = std::fs::remove_file(&at);
+}
+
+#[test]
+fn what_stands_before_no_step_is_refused() {
+    let no = |step: &str, why: &str| {
+        let src = format!("use roles {{ owner }}\nworkflow main() -> Text {{\n  {step}\n}}\n");
+        let said = match Program::parse(&src) {
+            Ok(_) => panic!("accepted: {step}"),
+            Err(e) => e.join("\n"),
+        };
+        assert!(said.contains(why), "{step}\n{said}");
+    };
+    no("with metadata { a: 1 }", "and none follows");
+    no("with metadata { a: 1 } { wait 1s }", "is said of one step");
+    no(
+        "with metadata wait 1s",
+        "followed by what the step says of itself",
+    );
+    no("with metadata { a: x } wait 1s", "written out");
+    no("with metadata { a: 1, a: 2 } wait 1s", "says `a` twice");
+    no(
+        "with metadata { a: 1 } agent: w",
+        "no setting of a workflow",
+    );
+    no("wait 1s { metadata: { a: 1 } }", "stands before it");
+    no(
+        "if true { metadata: { a: 1 }  wait 1s }",
+        "stands before it",
+    );
+    no(
+        "parallel { with metadata { a: 1 } wait 1s }",
+        "at least two steps",
+    );
+}

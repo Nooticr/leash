@@ -3387,6 +3387,7 @@ impl LiveHost {
                         &ep.args,
                         &ep.env,
                         &ep.env_set,
+                        &ep.speaks,
                         &base.join(root),
                         limit.max(Duration::from_secs(60)),
                     )?));
@@ -3813,23 +3814,24 @@ impl LiveHost {
             headers.push(("authorization", carried(ep, &k)));
         }
         // Theirs, held: the sessions are written to while they are sent.
-        let fixed = ep.headers.clone();
+        let (fixed, speaks) = (ep.headers.clone(), ep.speaks.clone());
         headers
             .extend((fixed.iter()).map(|h| (h.name.as_str(), h.text.clone().unwrap_or_default())));
         if let Some(talk) = self.talking(set, &url, &headers, limit)? {
             return self.rpc_said(set, &url, &talk, &headers, method, params, limit);
         }
         if !self.sessions.contains_key(set) {
-            if self
-                .stands_alone(&url, &headers)
-                .map_err(|m| format!("{set}: {m}"))?
-            {
+            let alone = match speaks.known() {
+                Some(known) => Ok(known),
+                None => self.stands_alone(&url, &headers, &speaks),
+            };
+            if alone.map_err(|m| format!("{set}: {m}"))? {
                 return self.rpc_alone(set, &url, headers, method, params, limit);
             }
             // Greet the server once. One that needs no greeting just errors here.
             self.sessions.insert(set.to_string(), vec![]);
             let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-                "params": crate::mcp::greeting()});
+                "params": speaks.greeting()});
             let greeted = self.post_within(&url, &headers, &hello, limit);
             if greeted.as_ref().is_err_and(|e| not_asked_so(e)) {
                 // One that answers on a stream, as they did at first?
@@ -3844,7 +3846,12 @@ impl LiveHost {
                 }
             }
             if let Ok(r) = greeted {
-                let version = r.message(&url).unwrap_or_default()["result"]["protocolVersion"]
+                let answer = r.message(&url).unwrap_or_default();
+                if let Err(m) = speaks.held(&answer) {
+                    self.sessions.remove(set);
+                    return Err(format!("{set}: {m}"));
+                }
+                let version = answer["result"]["protocolVersion"]
                     .as_str()
                     .map(|v| ("mcp-protocol-version", v.to_string()));
                 let kept: Vec<_> = r
@@ -3944,6 +3951,14 @@ impl LiveHost {
         self.greeted_on(set, url, talk, headers, limit).map(Some)
     }
 
+    /// What the program says of how a server is spoken to.
+    fn speaks(&self, set: &str) -> crate::mcp::Speaks {
+        self.tools
+            .get(set)
+            .map(|e| e.speaks.clone())
+            .unwrap_or_default()
+    }
+
     /// Greets such a server on a stream that was opened to it, and keeps the
     /// conversation for the calls that follow.
     fn greeted_on(
@@ -3955,9 +3970,11 @@ impl LiveHost {
         limit: Option<Duration>,
     ) -> Result<std::sync::Arc<crate::mcp_sse::Talk>, String> {
         let talk = std::sync::Arc::new(talk);
+        let speaks = self.speaks(set);
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-            "params": crate::mcp::greeting()});
-        self.said(url, &talk, headers, &hello, limit)?;
+            "params": speaks.greeting()});
+        let answer = self.said(url, &talk, headers, &hello, limit)?;
+        speaks.held(&answer).map_err(|m| format!("{set}: {m}"))?;
         let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         self.post_within(&talk.post, headers, &ready, limit)?;
         self.talks.insert(set.to_string(), talk.clone());
@@ -4015,14 +4032,19 @@ impl LiveHost {
 
     /// Whether a server keeps nothing between two requests, asked of it once.
     /// One that does not know the question is of those that are greeted.
-    fn stands_alone(&self, url: &str, headers: &[(&str, String)]) -> Result<bool, String> {
+    fn stands_alone(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        speaks: &crate::mcp::Speaks,
+    ) -> Result<bool, String> {
         use crate::mcp;
         if let Some(known) = ALONE.lock().ok().and_then(|k| k.get(url).copied()) {
             return Ok(known);
         }
         let method = "server/discover";
         let ask = json!({"jsonrpc": "2.0", "id": method, "method": method,
-            "params": mcp::alone(json!({}))});
+            "params": speaks.alone(json!({}))});
         let mut headers = headers.to_vec();
         headers.push(("mcp-protocol-version", mcp::NOW.to_string()));
         headers.push(("mcp-method", method.to_string()));
@@ -4071,7 +4093,7 @@ impl LiveHost {
             headers.push(("mcp-name", mcp::in_header(of)));
         }
         let args = params["arguments"].clone();
-        let params = mcp::alone(params);
+        let params = self.speaks(set).alone(params);
         let mut again = false;
         loop {
             self.next_id += 1;

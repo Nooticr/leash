@@ -510,6 +510,7 @@ impl<'a> Marker<'a> {
                     }
                 }
                 Step::Go(_)
+                | Step::Noted(_)
                 | Step::Let(..)
                 | Step::Fail(..)
                 | Step::Return(..)
@@ -866,6 +867,7 @@ impl<'a> Lister<'a, '_> {
                 Step::Break(_)
                 | Step::Continue(_)
                 | Step::Go(_)
+                | Step::Noted(_)
                 | Step::Let(..)
                 | Step::Fail(..)
                 | Step::Return(..)

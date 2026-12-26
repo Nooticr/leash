@@ -216,6 +216,7 @@ pub fn stands(s: &Step) -> Result<(), String> {
         | Step::Keep(_)
         | Step::Wait(_)
         | Step::Fail(_)
+        | Step::Noted(_)
         | Step::Ensure(..) => Ok(()),
         Step::Run(r) if !r.again => Ok(()),
         Step::If(i) => i.then.iter().chain(&i.els).try_for_each(stands),

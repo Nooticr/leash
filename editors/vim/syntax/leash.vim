@@ -58,6 +58,8 @@ syn match   leashStatement   "\<go\s\+to\>\ze\s\+\k"
 " `around call, run when step.name != "clock.now" { ... proceed ... }`
 syn match   leashStatement   "\<around\>\ze\s\+\k\+\s*\%({\|,\|\<when\>\)"
 syn match   leashStatement   "^\s*\zsproceed\>\ze\s*\%($\|//\|\k\|}\)"
+" `with metadata { desk: "refunds" } wait 2d`
+syn match   leashStatement   "\<with\s\+metadata\>\ze\s*{"
 " `connect calendar for user`, and `given calendar not connected` in a test.
 syn match   leashStatement   "\<connect\>\ze\s\+\k\+\s\+for\>"
 syn match   leashKeyword     "\%(\<not\s\+\)\@<=connected\>"
