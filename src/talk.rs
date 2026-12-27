@@ -146,10 +146,16 @@ impl Pass<'_> {
 
     fn task(&mut self, t: &mut Task, first: Option<&AgentRef>) {
         let (of, name) = (self.name.clone(), t.name.clone());
+        let by = t.by.as_ref().or(first).map(|a| a.name.as_str());
+        let agent = match by {
+            Some(n) => self.file.agent(n),
+            None => self.file.agents.first(),
+        };
         if apart(t) {
             t.conversation = None;
             t.talks = Talks::No;
-            if !self.said {
+            // (To a `remote` agent it says that a new conversation begins.)
+            if !self.said && agent.is_none_or(|a| a.provider != "remote") {
                 self.err(t.line, format!("task `{name}`: `conversation: none` keeps a task out of the conversation its workflow shares, and `{of}` shares none (`conversation: talk` in its head)"));
             }
             return;
@@ -179,11 +185,6 @@ impl Pass<'_> {
         if t.talks == Talks::No {
             t.talks = Talks::Yes;
         }
-        let by = t.by.as_ref().or(first).map(|a| a.name.as_str());
-        let agent = match by {
-            Some(n) => self.file.agent(n),
-            None => self.file.agents.first(),
-        };
         // One that answers in no words, or elsewhere, is sent none.
         let holds = agent.is_none_or(|a| a.does.is_none() && a.provider != "remote");
         let reads = t.kept.reads.iter().any(|r| r.name == c.session);

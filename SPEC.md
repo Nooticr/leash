@@ -12143,7 +12143,8 @@ main(topic: Text) -> Text {
   its text. After an `ask`: its label and what it shows, and then what the person answered (`Approved.`, `Rejected: <why>`, or the value). What the
   agent has just answered is not written again where the program says it, or shows it to a person. A task skipped or failed adds nothing, and of `explore: N` the one that is kept
   is what was answered. A `notify` is no part of it.
-- **`conversation: none`** on a task or an `ask` keeps it out: it is told nothing, and adds nothing.
+- **`conversation: none`** on a task or an `ask` keeps it out: it is told nothing, and adds nothing. (On a task given to a `remote` agent it also says, as it does
+  where nothing is shared, that a new conversation begins there: §2.)
 - **Which conversation.** `conversation: talk(ticket)` names it by a key, a text or a number, worked out where the workflow begins: runs with the
   same key go on in the same one. With no key it is the run's own, under an id that no other run has; `begin again` begins a new one, and a run forked from
   another goes on from what had been said there, in one of its own. `conversation` is the key, for a step that reads or writes the session itself: `recall talk(conversation) -> all`.

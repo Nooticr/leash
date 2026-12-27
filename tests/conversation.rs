@@ -551,6 +551,24 @@ main() -> Text {{
     assert_eq!(said.matches("only our desk writes there").count(), 1);
 }
 
+/// To a `remote` agent `conversation: none` says that a new one begins, in a
+/// workflow that shares one and in one that does not.
+#[test]
+fn a_remote_agent_is_told_to_begin_a_new_one() {
+    for head in ["", "conversation: talk"] {
+        accepted(&format!(
+            r#"
+agent far {{ provider: remote  url: "https://desk.example" }}
+main() -> Text {{
+  {head}
+  task quote -> q: Text {{ by: far  goal: "Price it."  conversation: none  ensure q.len > 0 else "it says something" }}
+  return q
+}}
+"#
+        ));
+    }
+}
+
 /// Each mistake is said once, where it is made.
 #[test]
 fn what_cannot_be_shared_is_refused() {

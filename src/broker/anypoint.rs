@@ -70,13 +70,15 @@ impl Mule {
         })
     }
 
-    fn token(&self, anew: bool) -> Result<String, No> {
+    /// The one in use, or another where it is the one that was refused: of
+    /// several threads that are told so at once, one asks for it.
+    fn token(&self, refused: Option<&str>) -> Result<String, No> {
         let (id, secret, now) = match &*self.key {
             Key::Token(t) => return Ok(t.clone()),
             Key::Client { id, secret, now } => (id, secret, now),
         };
         let mut now = now.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((t, at)) = now.as_ref().filter(|_| !anew) {
+        if let Some((t, at)) = now.as_ref().filter(|(t, _)| refused != Some(t.as_str())) {
             if at.elapsed() < GOOD {
                 return Ok(t.clone());
             }
@@ -113,13 +115,11 @@ impl Mule {
     ) -> Result<Option<(u16, Value)>, No> {
         let path = format!("{}/{path}", self.at);
         let body = body.map(Value::to_string).unwrap_or_default();
-        let mut anew = false;
+        let mut refused: Option<String> = None;
         loop {
+            let token = self.token(refused.as_deref())?;
             let heads = [
-                (
-                    "authorization".to_string(),
-                    format!("Bearer {}", self.token(anew)?),
-                ),
+                ("authorization".to_string(), format!("Bearer {token}")),
                 ("content-type".into(), "application/json".into()),
             ];
             let said = (self.web)
@@ -131,7 +131,8 @@ impl Mule {
             // (A token that is over is not told apart from one that never
             // was: another is asked for, once.)
             let own = matches!(*self.key, Key::Client { .. });
-            if matches!(code, 401 | 403) && own && !std::mem::replace(&mut anew, true) {
+            if matches!(code, 401 | 403) && own && refused.is_none() {
+                refused = Some(token);
                 continue;
             }
             let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

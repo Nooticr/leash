@@ -134,8 +134,9 @@ struct Waits {
 
 #[derive(Default)]
 struct Kept {
-    /// How many tokens were given; the last of them is good.
+    /// How many tokens were given, and how many of them are over.
     tokens: usize,
+    over: usize,
     asked: Vec<String>,
     /// To the queue `orders`.
     came: Vec<(String, Value)>,
@@ -163,6 +164,12 @@ impl Mq {
             }
         });
         Mq { port, kept }
+    }
+
+    /// Every token it gave so far is refused from now on.
+    fn tokens_are_over(&self) {
+        let mut k = self.kept.lock().unwrap();
+        k.over = k.tokens;
     }
 
     fn url(&self) -> String {
@@ -224,7 +231,9 @@ impl Mq {
         };
         loop {
             let mut k = k.lock().unwrap();
-            if word != format!("Bearer tok-{}", k.tokens) {
+            let given = word.strip_prefix("Bearer tok-");
+            let given = given.and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            if given <= k.over || given > k.tokens {
                 return (401, json!({"message": "Unauthorized"}));
             }
             match (method, &parts[..]) {
@@ -306,7 +315,7 @@ fn a_program_hears_anypoint_mq_and_sends_to_it() {
     let held = serve(&d, &vars);
     until(&d, "the first is not heard", || followed(&d).len() == 1);
     // Its token is over: another is asked for, and what waits is not lost.
-    mq.kept.lock().unwrap().tokens += 1;
+    mq.tokens_are_over();
     mq.parcel("P2", "in");
     until(&d, "the second is not heard", || followed(&d).len() == 2);
     assert_eq!(followed(&d), ["P1 out", "P2 in"]);
@@ -401,7 +410,7 @@ fn a_block_signs_in_to_its_broker() {
     mq.parcel("P1", "out");
     let _held = serve(&d, &vars);
     until(&d, "the first is not heard", || followed(&d).len() == 1);
-    mq.kept.lock().unwrap().tokens += 1;
+    mq.tokens_are_over();
     mq.parcel("P2", "in");
     until(&d, "the second is not heard", || followed(&d).len() == 2);
     place(&d, "A-17", &vars);
