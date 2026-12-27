@@ -52,7 +52,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          what each agent, tool, judge and person answered, in their
                                          order, and what came of it. Played before it is printed;
                                          `--into`: added at the end of that file of the program
-  leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
+  leash eval   <program> [--eval NAME] [--times N] [--case ID] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json|.csv]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
                                          it cost, how long it took. Exits 1 when a score is under its
@@ -3969,6 +3969,12 @@ fn cmd_fmt(paths: &[String], check: bool) -> Result<i32, String> {
     Ok(if check && changed > 0 { 1 } else { 0 })
 }
 
+/// `a, b` as a flag gives it: the names in it.
+fn listed(said: &str) -> Vec<String> {
+    let names = said.split(',').map(|n| n.trim().to_string());
+    names.filter(|n| !n.is_empty()).collect()
+}
+
 fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let mut program = load(path)?;
     if program.file.evals.is_empty() {
@@ -3999,15 +4005,18 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         parallel: number("parallel")?.unwrap_or(1) as usize,
         dir: None,
         progress: true,
-        against: flags.get("against").map(|l| {
-            l.split(',')
-                .map(|n| n.trim().to_string())
-                .filter(|n| !n.is_empty())
-                .collect()
-        }),
+        against: flags.get("against").map(|l| listed(l)),
         trials: match flags.get("trial") {
             Some(said) => leash::trial::Take::read(&program.file, said)?,
             None => Default::default(),
+        },
+        only: match flags.get("case").map(|l| listed(l)) {
+            Some(one) if one.is_empty() => {
+                return Err(
+                    "--case takes the `id` of a case, or its number: `--case late-refund`".into(),
+                )
+            }
+            said => said.unwrap_or_default(),
         },
     };
     let only = flags.get("eval");
@@ -4026,6 +4035,12 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             only.map(String::as_str).unwrap_or("")
         ));
     }
+    if !opts.only.is_empty() && evals.len() > 1 {
+        return Err(format!(
+            "--case names a case of one eval, and this program has {}: say which with --eval NAME",
+            evals.len()
+        ));
+    }
     let mut reports = vec![];
     let mut met = true;
     for ev in evals {
@@ -4036,8 +4051,11 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         reports.push(r);
     }
     if let Some(out) = flags.get("out") {
-        let text = serde_json::to_string_pretty(&serde_json::Value::Array(reports))
-            .map_err(|e| e.to_string())?;
+        let text = match out.to_ascii_lowercase().ends_with(".csv") {
+            true => leash::evaluate::table(&reports),
+            false => serde_json::to_string_pretty(&serde_json::Value::Array(reports))
+                .map_err(|e| e.to_string())?,
+        };
         std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
     }
     Ok(if met { 0 } else { 1 })

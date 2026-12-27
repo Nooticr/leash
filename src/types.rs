@@ -1136,14 +1136,36 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     // So is what an eval reads of a run. A case is whatever its file holds.
     for ev in &f.evals {
         let out = f.workflow(&ev.workflow).map(|w| w.out_type.clone());
-        let scopes: Scopes = vec![[("result".to_string(), out), ("case".to_string(), None)]
+        // One that a workflow gives has the type it says.
+        let from = match &ev.cases {
+            EvalCases::Run(m) => {
+                let w = f.workflow(&m.workflow);
+                for (name, e) in &m.args {
+                    let its = w.and_then(|w| w.params.iter().find(|p| &p.name == name));
+                    if let Some(p) = its {
+                        t.mix_for(e, &p.ty);
+                    }
+                    let got = t.expr(e, &vec![HashMap::new()], &mut vec![], m.line);
+                    if let Some(p) = its {
+                        let what = format!("eval \"{}\": `{}({name}: ...)`", ev.name, m.workflow);
+                        t.fits(&got, &p.ty, m.line, &what);
+                    }
+                }
+                match w.map(|w| &w.out_type) {
+                    Some(Type::List(of)) => Some((**of).clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let scopes: Scopes = vec![[("result".to_string(), out), ("case".to_string(), from)]
             .into_iter()
             .collect()];
         let given = ev.args.iter().map(|(_, e)| e);
         let answers = ev.answers.iter().filter_map(|(_, _, e)| e.as_ref());
         let listed = match &ev.cases {
             EvalCases::List(e) => Some(e),
-            EvalCases::File(_) => None,
+            EvalCases::File(_) | EvalCases::Run(_) => None,
         };
         for e in given.chain(answers).chain(listed) {
             t.expr(e, &scopes, &mut vec![], ev.line);
@@ -1165,6 +1187,19 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             scopes[0].insert(m.name.clone(), w.map(|w| w.out_type.clone()));
         }
         for sc in &ev.scores {
+            if let Some(e) = &sc.because {
+                let got = t.expr(e, &scopes, &mut vec![], sc.line);
+                let said = got.as_ref().map(base).map(plain);
+                if let Some(ty) = got
+                    .as_ref()
+                    .filter(|_| said.is_some_and(|s| !matches!(s, Type::Text | Type::Json)))
+                {
+                    t.err(
+                        sc.line,
+                        format!("eval \"{}\": score \"{}\": `because` says why in words, and this is {}", ev.name, sc.name, article(ty)),
+                    );
+                }
+            }
             let got = t.expr(&sc.cond, &scopes, &mut vec![], sc.line);
             let Some(got) = got.filter(|g| *plain(g) != Type::Json) else {
                 continue;

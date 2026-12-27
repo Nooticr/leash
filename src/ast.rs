@@ -6516,6 +6516,9 @@ pub struct AgentDecl {
     /// `poll: 10s`: how long a `remote` agent is left alone between two looks
     /// at the task it was given.
     pub poll: Option<String>,
+    /// `concurrent: 4`: the requests to its model under way at once, over
+    /// every run of this process. One more waits its turn.
+    pub concurrent: Option<u64>,
     /// `rest: 10m after 5 failures`: left alone for a while when its service
     /// does not work, whichever run finds out.
     pub rest: Option<crate::rest::Rest>,
@@ -8094,6 +8097,9 @@ pub enum EvalCases {
     File(String),
     /// `cases [ { ... }, { ... } ]`: written in place.
     List(Expr),
+    /// `cases from run labelled(kind: "refund")`: the list a workflow of the
+    /// program gives, played once before the runs.
+    Run(Measure),
 }
 
 /// A workflow played on what a run gave, and the name its answer has.
@@ -8114,6 +8120,8 @@ pub struct Score {
     pub src: String,
     /// `at least 90%`: short of that, `leash eval` says so and exits with 1.
     pub bar: Option<Bar>,
+    /// `because close.reason`: why it came to that, in words, for the report.
+    pub because: Option<Expr>,
     pub line: usize,
 }
 
@@ -8984,6 +8992,9 @@ impl AgentDecl {
         }
         if !writes(self, "poll") {
             self.poll = base.poll.clone();
+        }
+        if !writes(self, "concurrent") {
+            self.concurrent = base.concurrent;
         }
         if !writes(self, "rest") {
             self.rest = base.rest.clone();

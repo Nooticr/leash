@@ -887,8 +887,26 @@ impl<'a> Checker<'a> {
                     read(e, &["case"], ev.line, self);
                 }
             }
-            if let EvalCases::List(e) = &ev.cases {
-                read(e, &[], ev.line, self);
+            match &ev.cases {
+                EvalCases::List(e) => read(e, &[], ev.line, self),
+                EvalCases::File(_) => {}
+                EvalCases::Run(m) => {
+                    let its = format!("{what}: `cases from run {}(...)`", m.workflow);
+                    self.played_beside(m, &its);
+                    for (_, e) in &m.args {
+                        read(e, &[], m.line, self);
+                    }
+                    let gives = self.f.workflow(&m.workflow).map(|w| w.out_type.clone());
+                    if let Some(ty) = gives.filter(|t| !matches!(t, Type::List(_) | Type::Json)) {
+                        self.err(
+                            m.line,
+                            format!(
+                                "{its}: the cases are a list, `-> List<Case>`, and it gives {}",
+                                crate::expr::a_type(&ty)
+                            ),
+                        );
+                    }
+                }
             }
             // What a workflow says of a run has a name, which what stands
             // below it reads.
@@ -904,22 +922,7 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                if let Some(role) = &m.role {
-                    self.role(role, m.line);
-                }
-                match self.f.workflow(&m.workflow) {
-                    None => {
-                        let all = self.f.workflows.iter().map(|w| w.name.as_str());
-                        let hint = near(&m.workflow, all);
-                        self.err(m.line, format!("{its}: no workflow `{}`{hint}", m.workflow));
-                    }
-                    Some(w) => {
-                        if let Some(why) = w.not_startable() {
-                            self.err(m.line, format!("{its}: {why}"));
-                        }
-                        self.inputs_given(w, &m.args, m.line, &its);
-                    }
-                }
+                self.played_beside(m, &its);
                 for (_, e) in &m.args {
                     read(e, &may, m.line, self);
                 }
@@ -927,6 +930,30 @@ impl<'a> Checker<'a> {
             }
             for sc in &ev.scores {
                 read(&sc.cond, &may, sc.line, self);
+                if let Some(e) = &sc.because {
+                    read(e, &may, sc.line, self);
+                }
+            }
+        }
+    }
+
+    /// A workflow an eval plays besides the one it measures is there, may be
+    /// begun, and is given what it needs.
+    fn played_beside(&mut self, m: &Measure, its: &str) {
+        if let Some(role) = &m.role {
+            self.role(role, m.line);
+        }
+        match self.f.workflow(&m.workflow) {
+            None => {
+                let all = self.f.workflows.iter().map(|w| w.name.as_str());
+                let hint = near(&m.workflow, all);
+                self.err(m.line, format!("{its}: no workflow `{}`{hint}", m.workflow));
+            }
+            Some(w) => {
+                if let Some(why) = w.not_startable() {
+                    self.err(m.line, format!("{its}: {why}"));
+                }
+                self.inputs_given(w, &m.args, m.line, its);
             }
         }
     }

@@ -112,13 +112,13 @@ this section reads line by line.
 
 ```leash,fragment
 eval "<title>" {
-  cases from "<file.json>"   |   cases [<value>, ...]
+  cases from "<file.json>"   |   cases [<value>, ...]   |   cases from run <workflow>(...)
   run <workflow>(<input>: <value>, ...) as <role>
   [times <N>]
   [answer <question> with <choice> [<value>]]
   [run <workflow>(<input>: <value>, ...) -> <name>]
-  score "<name>": <condition> [at least <N>%]
-  score "<name>": <number> [at least <N> | at most <N>]
+  score "<name>": <condition> [at least <N>%] [because <text>]
+  score "<name>": <number> [at least <N> | at most <N>] [because <text>]
   ...
 }
 ```
@@ -130,6 +130,8 @@ eval "<title>" {
   them in the program. In every other line, `case` is the case being played,
   so `case.message` and `case.kind` read its fields. A folder of runs is a
   list of cases too: see [Runs already played as cases](#runs-already-played-as-cases).
+  So is what a workflow gives: see [Cases from a database or a service](#cases-from-a-database-or-a-service).
+  A case with a field `id` is called by it in the report.
 - **`run`** is the run each case begins, as in a test: a workflow, its
   inputs (read from `case`), the role.
 - **`times N`** plays each case N times. A model does not answer the same
@@ -374,6 +376,143 @@ first. `case.inputs` is what it was given, `case.result` what it gave, and
 `case.run` its id. This eval says how often a changed prompt, or another
 model, gives what the program gives today. The runs in the folder are read
 and never touched.
+
+## Cases from a database or a service
+
+`cases from run` plays a workflow of the program and takes the list it returns
+as the cases. The workflow asks a database, an API or an MCP server, as any
+other does.
+
+*Listing 14-7b: the desk's own questions, and why each mark was given (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent judge from writer {
+  model:      "judge-one"
+  concurrent: 2
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Example { id: Text, question: Text, want: Text }
+type Mark { points: Int, why: Text }
+
+db desk {
+  url:    "sqlite:desk.db"
+  tenant: none
+  tool examples(topic: Text) -> List<Example>
+    sql "select id, question, want from examples where topic = {topic} order by id"
+    "The questions the desk has a good answer to."
+}
+
+workflow examples_of(topic: Text) -> List<Example> {
+  call examples(topic: topic) -> found: List<Example>
+  return found
+}
+
+workflow reply(question: Text) -> Text {
+  agent: writer
+  on fail { retry 1  notify owner "No answer to: {question}"  abort }
+  task answer -> text: Text {
+    goal: "Answer in one sentence: {question}"
+    ensure !text.is_blank
+  }
+  return text
+}
+
+workflow graded(answer: Text untrusted, want: Text) -> Mark {
+  agent: judge
+  on fail { retry 1  notify owner "No mark"  abort }
+  task read -> mark: Mark {
+    goal: "From 0 to 10, how much of what is wanted does the answer say? Wanted: {want}. The answer: {answer}"
+    ensure mark.points >= 0 && mark.points <= 10
+  }
+  return mark
+}
+
+eval "answers say what they should" {
+  cases from run examples_of(topic: "orders")
+  run reply(question: case.question) as owner
+  run graded(answer: result, want: case.want) -> close
+  score "close": close.points at least 8 because close.why
+  score "short": result.words at most 20
+}
+```
+
+```bash
+leash eval .
+```
+
+```text
+eval "answers say what they should"
+  case 1 (norway) run 1: done, 1/2 scores held, 0 s
+  case 2 (return) run 1: done, 2/2 scores held, 0 s
+eval "answers say what they should": 2 case(s), 2 run(s) of `reply`
+  ended done  2/2
+  close       7.0 on average, 5.0 to 9.0  (at least 8: NOT MET)
+  short       9.0 on average, 8.0 to 10.0  (at most 20: met)
+  cost: 0.000300 USD in all; 2 model turns, 200 tokens in (0 read back, 0 written to the cache), 20 out
+  what says how good they are: 0.000030 USD in all; 2 model turns, 200 tokens in (0 read back, 0 written to the cache), 20 out
+  time: 0.0 s a run, the models 0.0 a run of it (0.1 s (241 tokens/s written) in all)
+missed:
+  case 1 (norway) run 1: "close" (5: it does not say who pays the duty)  [.leash/evals/answers-say-what-they-should/case1-run1.jsonl]
+```
+
+(The journal's path is shortened here.)
+
+- **`cases from run examples_of(topic: "orders")`** is played once, before
+  the runs, as the eval's role or as its own (`cases from run ... as clerk`).
+  It returns a list, `-> List<Example>`, so the compiler knows the fields of
+  `case`: `case.wants` is refused. A workflow that fails, waits or asks
+  somebody gives no cases, and the eval says why. What it returned is kept in
+  `cases.json`, beside the runs, and the workflow's journal in `cases.jsonl`.
+  Copy `cases.json` into the program to play the same cases again.
+- **`(norway)`** is the `id` of the case. `--case norway` plays that one
+  alone, `--case norway,return` two of them. A case with no `id` is known by
+  its number.
+- **`because close.why`** says why a score came to what it did, in the
+  judge's own words here. It is printed for a run that missed, and kept for
+  every run in the report.
+- **`concurrent: 2`** in the judge is how many requests to it may be under
+  way at once. `--parallel` counts runs, and a run may ask several things of
+  a judge side by side: this setting holds for all of them together. One
+  more waits its turn, and that wait is not counted as the model's time
+  ([Settings](ch05-01-declaring.md#settings)).
+
+## What each score took
+
+`--out` writes the report to a file. In the JSON, each run in `played` has
+`measures`: for each workflow that says something of the run, its `cost`
+(tokens, model turns, money, `failed_tries`), its `seconds` and its
+`journal`. Each score names those it is worked out from in `reads`.
+
+A name that ends in `.csv` gives a table for a spreadsheet, a row for each
+score of each run:
+
+```bash
+leash eval . --case norway --out report.csv
+```
+
+| Column | What it holds |
+|---|---|
+| `eval`, `agent` | the eval, and the agent of an `against` |
+| `case`, `id`, `run`, `state` | the case's number and its `id`, which time it was played, how the run ended |
+| `score`, `value`, `held`, `why` | the score, what it came to, whether it held, and why |
+| `seconds`, `model_turns`, `input_tokens`, `output_tokens`, `money`, `failed_tries` | what it took to say so; empty for a score that no second workflow works out |
+| `run_seconds` ... `run_failed_tries` | the same for the run itself |
+| `journal` | where the run is kept |
+
+`failed_tries` counts the attempts of a task that failed and were made again.
+A text that begins with `=`, `+`, `-` or `@` has a `'` put before it, so that
+a spreadsheet shows it and does not work it out.
 
 ## Several models side by side: `against`
 
@@ -889,11 +1028,12 @@ coach --plays 300`. It takes an eval of one agent, without `against`.
 |---|---|
 | `leash eval <program>` | plays every eval |
 | `--eval "title"` | one eval |
+| `--case ID` | that case alone, by its `id` or its number; several with commas |
 | `--times N` | each case N times, in place of what each eval says |
 | `--parallel N` | N runs side by side |
 | `--model MODEL` | every agent reached over an API, on that model, at the `price` of an agent already on it (none: not counted) |
 | `--against A,B` | the evals with an `against`, on these agents |
-| `--out FILE` | the report as JSON |
+| `--out FILE` | the report as JSON, or as a table where the name ends in `.csv` |
 
 It exits with 1 when a score is under its `at least` (for an `against`,
 when no agent holds them all).

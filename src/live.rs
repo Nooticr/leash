@@ -32,6 +32,8 @@ pub struct LiveHost {
     payment: std::cell::RefCell<Option<Value>>,
     /// How often the last call was sent, if more than once.
     sent_again: std::cell::RefCell<Option<Value>>,
+    /// How long the last turn waited for its place, in milliseconds.
+    waited: i64,
     /// The scopes that the last refusal said were lacking.
     lacks: std::cell::RefCell<Vec<String>>,
     /// Who said yes to the call about to be made (`agreed`), what the call
@@ -695,6 +697,7 @@ impl LiveHost {
             payment: Default::default(),
             lacks: Default::default(),
             sent_again: Default::default(),
+            waited: 0,
             yes: Value::Null,
             signed: None,
             proofs: HashMap::new(),
@@ -5958,12 +5961,22 @@ impl Host for LiveHost {
         Ok(texts_all.iter().map(|t| held[&slot(t)].clone()).collect())
     }
 
+    fn waited(&mut self) -> i64 {
+        std::mem::take(&mut self.waited)
+    }
+
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.waited = 0;
         if let Some(why) =
             crate::agent_lacks(req.agent, self.file.agents_chosen.contains(&req.agent.name))
         {
             return Err(why);
         }
+        let place = {
+            let _race = Racing::with(req.halt);
+            crate::at_once::place(req.agent, self.file.pin_root(), crate::quiet::ended)?
+        };
+        self.waited = place.waited.as_millis() as i64;
         if req.agent.as_written() {
             let agent = req.agent.here();
             if let (Some(var), None) = (&agent.url_var, &agent.url) {

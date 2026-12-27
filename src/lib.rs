@@ -18,6 +18,7 @@ pub mod ap2;
 mod around;
 pub mod ast;
 pub mod asyncapi;
+mod at_once;
 mod attributes;
 pub mod audit;
 pub mod autonomy;
@@ -2403,9 +2404,14 @@ fn expand_evals(file: &mut ast::File) -> Vec<String> {
         }
         for sc in &mut made.scores {
             sc.cond.substitute(&with);
+            if let Some(e) = &mut sc.because {
+                e.substitute(&with);
+            }
         }
-        if let ast::EvalCases::List(e) = &mut made.cases {
-            e.substitute(&with);
+        match &mut made.cases {
+            ast::EvalCases::List(e) => e.substitute(&with),
+            ast::EvalCases::Run(m) => m.args.iter_mut().for_each(|(_, e)| e.substitute(&with)),
+            ast::EvalCases::File(_) => {}
         }
         let value = |name: &Option<String>| {
             name.as_ref()

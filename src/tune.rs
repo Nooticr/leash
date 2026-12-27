@@ -915,17 +915,16 @@ fn about(
         for why in a.refused.iter().take(2) {
             s.push_str(&format!("   refused first: {}\n", cut(why, 300)));
         }
-        for (score, crate::evaluate::Mark { held, why, .. }) in
-            ev.scores.iter().zip(&r.played.scores)
-        {
-            if !held {
+        for (score, mark) in ev.scores.iter().zip(&r.played.scores) {
+            if !mark.held {
+                let why = crate::evaluate::why(mark);
                 let known = read_of_case(&score.src, &cases[r.played.case]);
                 s.push_str(&format!(
                     "   not right: \"{}\" ({}{})",
                     score.name, score.src, known
                 ));
                 if !why.is_empty() {
-                    s.push_str(&format!(": {}", cut(why, 200)));
+                    s.push_str(&format!(": {}", cut(&why, 200)));
                 }
                 s.push('\n');
             }
@@ -1150,7 +1149,14 @@ pub fn run(
     let place = place(program, target)?;
     let base = pieces(&place.read);
     let ev = choose_eval(program, o.eval.as_ref())?;
-    let cases = crate::evaluate::cases(program, ev)?;
+    let slug: String = target
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = program.root.join(".leash").join("tune").join(slug);
+    // (Kept beside the folder of the runs, which each search begins anew.)
+    let shared = crate::Shared::new();
+    let cases = crate::evaluate::cases(program, ev, &shared, &dir.with_extension("cases"))?;
     if cases.len() < FEWEST {
         return Err(format!(
             "eval \"{}\" has {} case(s): half are learned from and half held back to judge by, and under {FEWEST} neither says anything",
@@ -1203,18 +1209,13 @@ pub fn run(
             held.len()
         ));
     }
-    let slug: String = target
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let dir = program.root.join(".leash").join("tune").join(slug);
     let _ = std::fs::remove_dir_all(&dir);
     let mut s = Search {
         ev,
         cases,
         place: place.clone(),
         dir,
-        shared: crate::Shared::new(),
+        shared,
         purse: Purse {
             limit: o.limit.clone(),
             most: o.plays,

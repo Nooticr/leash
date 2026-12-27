@@ -300,6 +300,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `a2a`, `call_back` | in an `api`: its tools are calls of Agent2Agent; the webhook the agent calls when a task goes on. `a2a: yes` in an `expose`: other agents may call the workflow | [An agent that is a service](ch08-01-declaring.md#an-agent-that-is-a-service) |
 | `speakers` | in a task: the agents and people that talk, led by the task's own agent | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |
 | `led by` | after `speakers`: the role that says who speaks next | [People in a talk](ch08-05-together.md#people-in-a-talk) |
+| `concurrent` | in an agent: how many requests to its model may be under way at once | [Settings](ch05-01-declaring.md#settings) |
 | `rest` | in an agent: how long it is left alone once its service has failed so often | [A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest) |
 | `can` | in an agent: what it is good for | [Who does the work](ch12-05-who.md#whoever-can-can) |
 | `within`, `quiet` | on a task or a `call`: how long one attempt may take (after `try`, or on a `run`: several steps, or a workflow); on an agent, an `api` or `tools`: how long nothing may come | [Kinds of failure](ch10-02-kinds.md) |
@@ -321,7 +322,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |
-| `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
+| `eval`, `cases`, `times`, `against`, `because` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
 | `trial`, `tries`, `takes` | a share of the real runs with another agent, and what each gave | [Evals](ch14-02-evals.md) |
 
 ## Names the engine gives

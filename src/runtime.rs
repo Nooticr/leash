@@ -11486,7 +11486,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 sieve.masker.take();
                 self.emit(a, p, "agent.turn", attempt, again);
             } else {
-                let ms = began.elapsed().as_millis() as i64;
+                let waited = self.host.waited();
+                let ms = began.elapsed().as_millis() as i64 - waited;
                 self.charge(0, ms);
                 // The day's total first, the turn's own record after: a process
                 // killed between the two has counted the turn, never missed it.
@@ -11507,6 +11508,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "cache_read": reply.cache_read, "cache_write": reply.cache_write,
                     "money": turn_money(agent, &reply),
                     "key": key, "print": print, "reply": whole});
+                // Its place among so many at once was waited for.
+                if waited > 0 {
+                    taken["waited_ms"] = json!(waited);
+                }
                 // What the model was sent, as the policy let it go: masked
                 // where it says so, and a count of what was masked.
                 if let Some(x) = &sent {

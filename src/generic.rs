@@ -655,12 +655,17 @@ fn each_other(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
     for ev in &mut file.evals {
         all.extend(ev.args.iter_mut().map(|(_, e)| e));
         all.extend(ev.answers.iter_mut().filter_map(|(_, _, e)| e.as_mut()));
-        if let EvalCases::List(e) = &mut ev.cases {
-            all.push(e);
+        match &mut ev.cases {
+            EvalCases::List(e) => all.push(e),
+            EvalCases::Run(m) => all.extend(m.args.iter_mut().map(|(_, e)| e)),
+            EvalCases::File(_) => {}
         }
         let given = ev.measures.iter_mut().flat_map(|m| &mut m.args);
         all.extend(given.map(|(_, e)| e));
-        all.extend(ev.scores.iter_mut().map(|s| &mut s.cond));
+        for s in &mut ev.scores {
+            all.push(&mut s.cond);
+            all.extend(&mut s.because);
+        }
     }
     fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         for (inner, _) in e.inner_mut() {

@@ -2249,6 +2249,12 @@ time, so that a `try` can do something else. What was given up is not sent later
 
 **A database that asks for a certificate.** ([Databases](docs/src/ch08-08-databases.md#settings)) Postgres's own `sslcert`, `sslkey` and `sslcrl` are read from the connection string, and a `tls` block holds for the host of a `db` too, Postgres or MySQL. Tried against Postgres 16 and MariaDB 11 that let in nobody else.
 
+**Evaluations: names for the cases, cases from a workflow, and what each score took.** ([Evals](docs/src/ch14-02-evals.md#cases-from-a-database-or-a-service)) A case with a field `id` is called by it, and `leash eval --case ID` plays it alone. `cases from run examples(kind: "refund")` takes the list a workflow returns,
+so the cases can come from a database, an API or an MCP server. `score "close": close.points at least 8 because close.why` keeps the judge's reason beside the score. The report says for each run what each judge cost, how long it took and how many of its tries failed, and `--out report.csv` writes a
+row for each score of each run.
+
+**How many requests to a model may be under way at once: `concurrent`.** ([Settings](docs/src/ch05-01-declaring.md#settings)) `concurrent: 4` in an agent holds over every run of the process. One more waits its turn, and the wait is not counted as the model's time.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

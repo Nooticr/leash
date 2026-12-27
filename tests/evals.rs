@@ -347,3 +347,297 @@ eval "as before" {{
     assert_eq!((&r["runs"], &r["met"]), (&json!(2), &json!(false)), "{r}");
     assert_eq!(r["played"][0]["result"], "ONE");
 }
+
+const NAMED: &str = r#"use roles { owner }
+workflow echo(text: Text) -> Text { return text }
+eval "named" {
+  cases [ { id: "short", text: "ab" }, { id: 7, text: "abcd" }, { text: "abcdef" } ]
+  run echo(text: case.text) as owner
+  score "long": result.len >= 4
+}
+"#;
+
+/// A case that has an `id` is called by it, and may be played alone.
+#[test]
+fn a_case_is_called_by_its_id() {
+    let p = accepted(NAMED);
+    let r = play(&p, "ids");
+    let ids: Vec<&Value> = (0..3).map(|i| &r["played"][i]["id"]).collect();
+    assert_eq!(ids, [&json!("short"), &json!("7"), &Value::Null], "{r}");
+    let text = leash::evaluate::text(&r);
+    assert!(text.contains("  case 1 (short) run 1: \"long\""), "{text}");
+
+    let only = |names: &[&str]| {
+        let opts = leash::evaluate::Options {
+            dir: Some(scratch("ids-only")),
+            only: names.iter().map(|n| n.to_string()).collect(),
+            times: Some(2),
+            ..Default::default()
+        };
+        leash::evaluate::run(&p, &p.file.evals[0], &opts)
+    };
+    let r = only(&["short"]).unwrap();
+    let case = &r["played"][1]["case"];
+    assert_eq!((&r["cases"], &r["runs"]), (&json!(1), &json!(2)), "{r}");
+    assert_eq!((case, &r["played"][1]["run"]), (&json!(1), &json!(2)));
+    // By its number, where none is called so; an `id` goes first.
+    let r = only(&["3", "7", "2"]).unwrap();
+    let of = |i: usize| r["played"][i]["case"].clone();
+    assert_eq!(
+        (r["cases"].clone(), of(0), of(2)),
+        (json!(2), json!(2), json!(3))
+    );
+    let e = only(&["shrt"]).unwrap_err();
+    assert!(
+        e.contains("no case `shrt`: it has 3,") && e.contains("did you mean `short`"),
+        "{e}"
+    );
+}
+
+const LABELLED: &str = r#"use roles { owner, clerk }
+type Message { id: Text  text: Text  kind: Text }
+db desk { url: "sqlite:desk.db"  tenant: none
+  tool messages(kind: Text) -> List<Message>
+    sql "select id, text, kind from messages where kind = {kind} order by id"
+    "The messages somebody labelled." }
+workflow labelled(kind: Text) -> List<Message> {
+  call messages(kind: kind) -> all: List<Message>
+  return all
+}
+workflow echo(text: Text) -> Text { return text }
+eval "from the desk" {
+  cases from run labelled(kind: "refund") as clerk
+  run echo(text: case.text) as owner
+  score "refund": result.contains(case.kind)
+}
+"#;
+
+/// A workflow of the program gives the cases: from a database here, or from
+/// whatever service it asks.
+#[test]
+fn a_workflow_gives_the_cases() {
+    let root = scratch("given");
+    std::fs::write(root.join("main.leash"), LABELLED).unwrap();
+    let db = rusqlite::Connection::open(root.join("desk.db")).unwrap();
+    db.execute_batch(
+        "create table messages (id text, text text, kind text);
+         insert into messages values ('m1', 'a refund, please', 'refund'), ('m2', 'hello', 'other'), ('m3', 'my money', 'refund');",
+    )
+    .unwrap();
+    let p = Program::load(root.join("main.leash").to_str().unwrap()).unwrap();
+    let ev = &p.file.evals[0];
+    let r = leash::evaluate::run(&p, ev, &Default::default()).unwrap();
+    assert_eq!(
+        (&r["cases"], &r["scores"][0]["held"]),
+        (&json!(2), &json!(1)),
+        "{r}"
+    );
+    assert_eq!(r["played"][1]["id"], "m3");
+    // What it gave stays beside the runs, with the journal of how.
+    let kept = root.join(".leash/evals/from-the-desk");
+    let list = std::fs::read_to_string(kept.join("cases.json")).unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(
+        list[0],
+        json!({"id": "m1", "text": "a refund, please", "kind": "refund"})
+    );
+    let first = leash::status(kept.join("cases.jsonl").to_str().unwrap()).unwrap();
+    assert_eq!(first["state"], "done", "{first}");
+
+    db.execute_batch("drop table messages").unwrap();
+    let e = leash::evaluate::run(&p, ev, &Default::default()).unwrap_err();
+    assert!(
+        e.starts_with("eval \"from the desk\": the cases `labelled` gives: "),
+        "{e}"
+    );
+
+    let bad = |from: &str, to: &str, why: &str| {
+        let src = LABELLED.replace(from, to);
+        assert_ne!(src, LABELLED, "nothing was replaced for {why}");
+        refused(&src, why);
+    };
+    bad(
+        "run labelled(",
+        "run labeled(",
+        "no workflow `labeled` (did you mean `labelled`?)",
+    );
+    bad("(kind: \"refund\") as", "() as", "`labelled` needs `kind`");
+    bad(
+        "(kind: \"refund\") as",
+        "(kind: 3) as",
+        "`labelled(kind: ...)`",
+    );
+    bad(
+        "(kind: \"refund\") as",
+        "(kind: case.kind) as",
+        "`case` is not known here",
+    );
+    // What a case holds is known, as it is of any other value.
+    bad("text: case.text", "text: case.txt", "`txt`");
+    bad(
+        "run labelled(kind: \"refund\") as clerk",
+        "run echo(text: \"a\")",
+        "the cases are a list, `-> List<Case>`, and it gives a Text",
+    );
+}
+
+/// What a judge says of a run is in the report, with what it took to say it.
+#[test]
+fn a_report_says_why_and_what_each_score_took() {
+    let url = model(vec![mark(8), mark(-1), mark(6)]);
+    let src = r#"use roles { owner }
+type Mark { mark: Int  why: Text }
+agent judge { provider: openai  model: "m"  url: "URL"  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD } }
+workflow graded(answer: Text) -> Mark {
+  on fail { retry 2 then notify owner "x" abort }
+  task grade -> m: Mark { by: judge  goal: "Grade it"  reads: [answer]  ensure m.mark >= 0 }
+  return m
+}
+workflow echo(text: Text) -> Text { return text }
+eval "why" {
+  cases [ { id: "=a", text: "ab" }, { id: "b, c", text: "abcd" } ]
+  run echo(text: case.text) as owner
+  run graded(answer: result) -> grade
+  score "good": grade.mark at least 8 because grade.why
+  score "long": result.len >= 3
+}
+"#
+    .replace("URL", &url);
+    let p = accepted(&src);
+    let r = play(&p, "why");
+    let second = &r["played"][1];
+    assert_eq!(second["because"], json!({"good": "so"}), "{r}");
+    assert_eq!(second["missed"], json!([{"score": "good", "why": "6: so"}]));
+    let took = &second["measures"]["grade"];
+    assert_eq!(took["cost"]["model_turns"], 2);
+    assert_eq!(took["cost"]["failed_tries"], 1);
+    assert_eq!(took["cost"]["input_tokens"], 200);
+    assert!(took["journal"]
+        .as_str()
+        .unwrap()
+        .ends_with("case2-run1.grade.jsonl"));
+    assert_eq!(r["scores"][0]["reads"], json!(["grade"]));
+    assert_eq!(r["scores"][1]["reads"], json!([]));
+    let text = leash::evaluate::text(&r);
+    assert!(
+        text.contains("case 2 (b, c) run 1: \"good\" (6: so)"),
+        "{text}"
+    );
+
+    let table = leash::evaluate::table(&[r]);
+    let rows: Vec<&str> = table.lines().collect();
+    assert_eq!(rows.len(), 5, "{table}");
+    assert!(rows[0]
+        .starts_with("eval,agent,case,id,run,state,score,value,held,why,seconds,model_turns,"));
+    // A name that a spreadsheet would work out is shown to it as a text.
+    assert!(
+        rows[1].starts_with("why,,1,'=a,1,done,good,8.0,true,so,"),
+        "{table}"
+    );
+    assert!(
+        rows[2].starts_with("why,,1,'=a,1,done,long,false,false,,,,,,,,"),
+        "{table}"
+    );
+    assert!(
+        rows[3].starts_with("why,,2,\"b, c\",1,done,good,6.0,false,6: so,"),
+        "{table}"
+    );
+    assert!(rows[3].contains(",2,200,20,0.000300 USD,1,"), "{table}");
+
+    refused(
+        &src.replace("because grade.why", "because grade.mark"),
+        "score \"good\": `because` says why in words, and this is an Int",
+    );
+}
+
+/// `concurrent: 2`: however many runs are played side by side, and whatever
+/// each does side by side, no more requests are under way at once.
+#[test]
+fn an_agent_is_asked_so_many_things_at_once() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let on = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/v1", on.local_addr().unwrap().port());
+    let (n, m) = (now.clone(), most.clone());
+    std::thread::spawn(move || {
+        for stream in on.incoming().flatten() {
+            let (now, most) = (n.clone(), m.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let (mut long, mut line) = (0, String::new());
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && !line.trim().is_empty() {
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        long = v.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let _ = reader.read_exact(&mut vec![0u8; long]);
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                now.fetch_sub(1, Ordering::SeqCst);
+                let reply = json!({"choices": [{"message": {"role": "assistant", "content": mark(8).to_string()}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+                .to_string();
+                let _ = write!(&stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    let src = |setting: &str| {
+        format!(
+            r#"use roles {{ owner }}
+type Mark {{ mark: Int  why: Text }}
+agent judge {{ provider: openai  model: "m"  url: "{url}"  tool_calls: json  {setting} }}
+workflow graded(answer: Text) -> Number {{
+  on fail {{ notify owner "x" abort }}
+  let marks = for i in range(1, 3) parallel 3 {{
+    task grade -> m: Mark {{ by: judge  goal: "Grade it"  reads: [answer]  ensure m.mark >= 0 }}
+    yield m.mark
+  }}
+  return marks.average ?? 0
+}}
+workflow echo(text: Text) -> Text {{ return text }}
+eval "many" {{
+  cases [ {{ text: "a" }}, {{ text: "b" }}, {{ text: "c" }}, {{ text: "d" }} ]
+  run echo(text: case.text) as owner
+  run graded(answer: result) -> grade
+  score "good": grade at least 8
+}}
+"#
+        )
+    };
+    let played = |setting: &str| {
+        most.store(0, Ordering::SeqCst);
+        let p = accepted(&src(setting));
+        let opts = leash::evaluate::Options {
+            dir: Some(scratch("many")),
+            parallel: 4,
+            ..Default::default()
+        };
+        let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+        assert_eq!(
+            (&r["met"], &r["measured"]["model_turns"]),
+            (&json!(true), &json!(12)),
+            "{r}"
+        );
+        (most.load(Ordering::SeqCst), r)
+    };
+    let (at_once, _) = played("");
+    assert!(at_once > 2, "{at_once}");
+    let (at_once, r) = played("concurrent: 2");
+    assert_eq!(at_once, 2);
+    // Its turn is waited for apart: the model is not said to be slow.
+    let ms = r["measured"]["model_ms"].as_i64().unwrap();
+    assert!((12 * 40..12 * 40 * 3).contains(&ms), "{ms}");
+
+    refused(
+        &src("concurrent: 0"),
+        "`concurrent` is how many requests to its model may be under way at once",
+    );
+    refused(
+        &src("max_concurrency: 2"),
+        "is `concurrent: 4`, not `max_concurrency`",
+    );
+}

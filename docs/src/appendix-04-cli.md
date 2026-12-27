@@ -34,7 +34,7 @@ leash: a workflow language for agents
                                          what each agent, tool, judge and person answered, in their
                                          order, and what came of it. Played before it is printed;
                                          `--into`: added at the end of that file of the program
-  leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
+  leash eval   <program> [--eval NAME] [--times N] [--case ID] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json|.csv]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
                                          it cost, how long it took. Exits 1 when a score is under its

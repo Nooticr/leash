@@ -3,7 +3,7 @@
 //! with the agents written in; an eval measures how often the models get it
 //! right, and what that costs.
 
-use crate::ast::{EvalCases, EvalDecl, Expr, Score};
+use crate::ast::{EvalCases, EvalDecl, Expr, Measure, Score};
 use crate::runtime::Outcome;
 use crate::Program;
 use serde_json::{json, Map, Value};
@@ -25,6 +25,8 @@ pub struct Options {
     pub progress: bool,
     /// In place of the agents an eval's `against` names (`--against`).
     pub against: Option<Vec<String>>,
+    /// Only these cases, each by its `id` or by its number (`--case`).
+    pub only: Vec<String>,
     /// The agents the program's trials give each run (`--trial name=agent`):
     /// its own for those not named. An eval draws none.
     pub trials: crate::trial::Take,
@@ -36,6 +38,8 @@ pub(crate) struct Played {
     /// Which of the agents an `against` names played it (0 without one).
     pub agent: usize,
     pub case: usize,
+    /// The case's own name, its field `id`.
+    pub id: Option<String>,
     pub time: u32,
     pub state: String,
     pub reason: String,
@@ -45,8 +49,19 @@ pub(crate) struct Played {
     pub cost: Value,
     /// What the workflows that say something of the run said, each by its
     /// name, and what that cost, apart from what the run did.
-    pub said: Map<String, Value>,
+    pub measures: Vec<Measured>,
     pub measured: Value,
+    pub seconds: f64,
+    pub journal: String,
+}
+
+/// What a workflow played on one run said of it, and what that took.
+#[derive(Debug, Clone)]
+pub(crate) struct Measured {
+    pub name: String,
+    /// What it said, or why it said nothing.
+    pub said: Result<Value, String>,
+    pub cost: Value,
     pub seconds: f64,
     pub journal: String,
 }
@@ -67,6 +82,8 @@ pub(crate) struct Mark {
     pub n: Option<f64>,
     /// Why it could not be read, or came short.
     pub why: String,
+    /// What the eval itself says of it (`because close.reason`).
+    pub because: Option<String>,
 }
 
 impl Mark {
@@ -78,9 +95,93 @@ impl Mark {
     }
 }
 
-/// The cases of an eval, from the file it names or as written.
-pub(crate) fn cases(p: &Program, ev: &EvalDecl) -> Result<Vec<Value>, String> {
+/// What a case is called: its field `id`, a text or a whole number.
+fn id_of(case: &Value) -> Option<String> {
+    match &case["id"] {
+        Value::String(s) if !s.trim().is_empty() => Some(crate::expr::one_line(s)),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// How a run's case is named to a person: "case 3", "case 3 (late-refund)".
+fn called(n: usize, id: Option<&str>) -> String {
+    match id {
+        Some(id) => format!("case {n} ({id})"),
+        None => format!("case {n}"),
+    }
+}
+
+/// Which cases are played: all of them, or those that are asked for, by the
+/// `id` they have or else by their number.
+fn chosen(ev: &EvalDecl, cases: &[Value], only: &[String]) -> Result<Vec<usize>, String> {
+    let ids: Vec<Option<String>> = cases.iter().map(id_of).collect();
+    if only.is_empty() {
+        return Ok((0..cases.len()).collect());
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for o in only {
+        let its = (0..cases.len()).filter(|&i| ids[i].as_ref() == Some(o));
+        let before = found.len();
+        let there: Vec<usize> = its.collect();
+        let by_number = || {
+            o.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=cases.len()).contains(n))
+        };
+        found.extend(match there.is_empty() {
+            true => by_number().map(|n| n - 1).into_iter().collect(),
+            false => there.clone(),
+        });
+        if found.len() == before && there.is_empty() && by_number().is_none() {
+            let hint = crate::check::near(o, ids.iter().flatten().map(String::as_str));
+            return Err(format!(
+                "eval \"{}\": no case `{o}`: it has {}, each known by its number or by its field `id`{hint}",
+                ev.name,
+                cases.len()
+            ));
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+/// The cases a workflow of the program gives: played once, before the runs.
+/// They are kept beside them, as the file they could come from another time.
+fn given_by(
+    p: &Program,
+    ev: &EvalDecl,
+    m: &Measure,
+    shared: &crate::Shared,
+    dir: &Path,
+) -> Result<Vec<Value>, String> {
+    let says = |why: String| {
+        format!(
+            "eval \"{}\": the cases `{}` gives: {why}",
+            ev.name, m.workflow
+        )
+    };
+    crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let its = beside(p, ev, m, shared, &Value::Null, dir.join("cases.jsonl"));
+    let Value::Array(list) = its.said.map_err(says)? else {
+        return Err(says("they are a list, and it gave something else".into()));
+    };
+    let kept = dir.join("cases.json");
+    let text = serde_json::to_string_pretty(&list).map_err(|e| says(e.to_string()))?;
+    crate::private::write(&kept, text.as_bytes())
+        .map_err(|e| says(format!("{}: {e}", kept.display())))?;
+    Ok(list)
+}
+
+/// The cases of an eval, from the file it names, as written, or as a workflow
+/// of the program gives them (its journal, and what it gave, go to `dir`).
+pub(crate) fn cases(
+    p: &Program,
+    ev: &EvalDecl,
+    shared: &crate::Shared,
+    dir: &Path,
+) -> Result<Vec<Value>, String> {
     match &ev.cases {
+        EvalCases::Run(m) => given_by(p, ev, m, shared, dir),
         EvalCases::List(e) => match crate::testing::eval_in(&p.file, e, &Value::Null)? {
             Value::Array(items) => Ok(items),
             other => Err(format!("`cases` is a list, and this is {other}")),
@@ -126,6 +227,7 @@ fn recorded(dir: &Path, ev: &EvalDecl) -> Result<Vec<Value>, String> {
         found.push((
             first["ts"].clone(),
             json!({
+                "id": first["data"]["id"],
                 "run": first["data"]["id"],
                 "inputs": first["data"]["inputs"],
                 "result": ended["data"]["output"],
@@ -242,10 +344,7 @@ fn play(
             break;
         }
     }
-    let cost = crate::status(&path)
-        .map(|s| s["cost"].clone())
-        .unwrap_or(Value::Null);
-    (outcome, cost, began.elapsed().as_secs_f64())
+    (outcome, spent_by(&path), began.elapsed().as_secs_f64())
 }
 
 /// What a score says of one run that ended done.
@@ -270,12 +369,79 @@ fn score(p: &Program, sc: &Score, scope: &Value) -> Mark {
             held: sc.bar.is_none_or(|b| b.met(n)),
             n: Some(n),
             why: v.to_string(),
+            because: None,
         },
         _ => Mark::missed(format!(
             "is {}, neither true or false nor a number",
             crate::expr::one_line(&v.to_string())
         )),
     }
+}
+
+/// Plays a workflow of the program besides those that are measured: what it
+/// gave, or why it gave nothing.
+fn beside(
+    p: &Program,
+    ev: &EvalDecl,
+    m: &Measure,
+    shared: &crate::Shared,
+    scope: &Value,
+    own: PathBuf,
+) -> Measured {
+    let began = Instant::now();
+    let path = own.to_string_lossy().to_string();
+    let _ = std::fs::remove_file(&own);
+    let mut inputs = Map::new();
+    let mut why = None;
+    for (name, e) in &m.args {
+        match crate::testing::eval_in(&p.file, e, scope) {
+            Ok(v) => drop(inputs.insert(name.clone(), v)),
+            Err(e) => {
+                why = Some(format!("the input `{name}` of `{}`: {e}", m.workflow));
+                break;
+            }
+        }
+    }
+    let said = match why {
+        Some(why) => Err(why),
+        None => {
+            let role = m.role.as_ref().unwrap_or(&ev.role);
+            let ran = crate::Engine::live_sharing(p, shared)
+                .keep_version(false)
+                .kept_results(false)
+                .journal(&path)
+                .run(Some(&m.workflow), &Value::Object(inputs), &json!({}), role);
+            match ran.map(|r| r.outcome) {
+                Ok(Outcome::Done(v)) => Ok(v),
+                Ok(Outcome::Failed(e)) | Err(e) => Err(e),
+                Ok(Outcome::Waiting) => Err("it waits, and nobody answers it".to_string()),
+                Ok(Outcome::Cancelled(who)) => Err(who.told()),
+            }
+        }
+    };
+    Measured {
+        name: m.name.clone(),
+        said,
+        cost: spent_by(&path),
+        seconds: began.elapsed().as_secs_f64(),
+        journal: path,
+    }
+}
+
+/// What a run took, by its journal: its cost, and beside it how many tries of
+/// its tasks failed.
+fn spent_by(journal: &str) -> Value {
+    let Ok(j) = crate::journal::Journal::existing(journal) else {
+        return Value::Null;
+    };
+    let mut cost = crate::standing(&j, journal)
+        .map(|s| s["cost"].clone())
+        .unwrap_or(Value::Null);
+    if cost.is_object() {
+        let failed = |e: &&Value| e["kind"] == "task.attempt_failed";
+        cost["failed_tries"] = json!(j.events.iter().filter(failed).count());
+    }
+    cost
 }
 
 /// What the eval says of one run that ended done: each workflow that reads
@@ -288,11 +454,10 @@ fn weigh(
     case: &Value,
     result: &Value,
     journal: &Path,
-) -> (Vec<Mark>, Map<String, Value>, Value) {
+) -> (Vec<Mark>, Vec<Measured>) {
     let mut scope = with(&[("case", case), ("result", result)]);
-    let mut said = Map::new();
+    let mut all: Vec<Measured> = vec![];
     let mut not_said: Vec<(&str, String)> = vec![];
-    let mut costs = vec![];
     // What stands on an answer that is not there cannot be read either.
     let lacking = |e: &Expr, not_said: &[(&str, String)]| {
         let mut names = vec![];
@@ -301,55 +466,58 @@ fn weigh(
         it.map(|(_, why)| why.clone())
     };
     for m in &ev.measures {
-        let mut inputs = Map::new();
-        let mut why = m.args.iter().find_map(|(_, e)| lacking(e, &not_said));
-        for (name, e) in &m.args {
-            if why.is_some() {
-                break;
+        let own = journal.with_extension(format!("{}.jsonl", m.name));
+        let mut its = match m.args.iter().find_map(|(_, e)| lacking(e, &not_said)) {
+            Some(why) => Measured {
+                name: m.name.clone(),
+                said: Err(why),
+                cost: Value::Null,
+                seconds: 0.0,
+                journal: String::new(),
+            },
+            None => {
+                let mut its = beside(p, ev, m, shared, &scope, own);
+                let of = |e: String| format!("`{}` said nothing of it: {e}", m.workflow);
+                its.said = its.said.map_err(of);
+                its
             }
-            match crate::testing::eval_in(&p.file, e, &scope) {
-                Ok(v) => drop(inputs.insert(name.clone(), v)),
-                Err(e) => why = Some(format!("the input `{name}` of `{}`: {e}", m.workflow)),
-            }
+        };
+        match &mut its.said {
+            Ok(v) => scope[&m.name] = v.clone(),
+            Err(why) => not_said.push((&m.name, why.clone())),
         }
-        if why.is_none() {
-            let own = journal.with_extension(format!("{}.jsonl", m.name));
-            let path = own.to_string_lossy().to_string();
-            let _ = std::fs::remove_file(&own);
-            let role = m.role.as_ref().unwrap_or(&ev.role);
-            let ran = crate::Engine::live_sharing(p, shared)
-                .keep_version(false)
-                .kept_results(false)
-                .journal(&path)
-                .run(Some(&m.workflow), &Value::Object(inputs), &json!({}), role);
-            if let Ok(s) = crate::status(&path) {
-                costs.push(s["cost"].clone());
-            }
-            why = match ran.map(|r| r.outcome) {
-                Ok(Outcome::Done(v)) => {
-                    scope[&m.name] = v.clone();
-                    said.insert(m.name.clone(), v);
-                    None
-                }
-                Ok(Outcome::Failed(e)) | Err(e) => Some(e),
-                Ok(Outcome::Waiting) => Some("it waits, and nobody answers it".to_string()),
-                Ok(Outcome::Cancelled(who)) => Some(who.told()),
-            }
-            .map(|e| format!("`{}` said nothing of it: {e}", m.workflow));
-        }
-        if let Some(why) = why {
-            not_said.push((&m.name, why));
-        }
+        all.push(its);
     }
     let marks = ev
         .scores
         .iter()
         .map(|s| match lacking(&s.cond, &not_said) {
             Some(why) => Mark::missed(why),
-            None => score(p, s, &scope),
+            None => because(p, s, score(p, s, &scope), &scope),
         })
         .collect();
-    (marks, said, sum(costs.iter()))
+    (marks, all)
+}
+
+/// A mark with what the eval says of it, where it says something: a reason
+/// that cannot be read is no reason to lose the score.
+fn because(p: &Program, sc: &Score, mut mark: Mark, scope: &Value) -> Mark {
+    let said = (sc.because.as_ref()).map(|e| crate::testing::eval_in(&p.file, e, scope));
+    mark.because = match said {
+        Some(Ok(Value::String(s))) if !s.trim().is_empty() => Some(s),
+        Some(Ok(Value::Null | Value::String(_))) | None => None,
+        Some(Ok(v)) => Some(v.to_string()),
+        Some(Err(m)) => Some(format!("(`because` could not be read: {m})")),
+    };
+    mark
+}
+
+/// Why a score came to what it did: that it could not be read or what it came
+/// to, and what the eval says of it.
+pub(crate) fn why(m: &Mark) -> String {
+    let said = m.because.as_deref().unwrap_or("");
+    let parts = [m.why.as_str(), said].into_iter().filter(|p| !p.is_empty());
+    parts.collect::<Vec<_>>().join(": ")
 }
 
 /// The agents an eval is played by: those its `against` names (or the
@@ -424,22 +592,27 @@ pub(crate) fn side_by_side(
                     Outcome::Waiting => ("waiting", String::new(), Value::Null),
                     Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
                 };
-                let (scores, said, measured) = if state == "done" {
+                let (scores, measures) = if state == "done" {
                     weigh(p, ev, shared, case, &result, &journal)
                 } else {
                     let none = Mark::missed(format!("the run ended {state}"));
-                    (vec![none; ev.scores.len()], Map::new(), Value::Null)
+                    (vec![none; ev.scores.len()], vec![])
+                };
+                let measured = match measures.is_empty() {
+                    true => Value::Null,
+                    false => sum(measures.iter().map(|m| &m.cost)),
                 };
                 let played = Played {
                     agent: 0,
                     case: c,
+                    id: id_of(case),
                     time: t,
                     state: state.into(),
                     reason,
                     result,
                     scores,
                     cost,
-                    said,
+                    measures,
                     measured,
                     seconds,
                     journal: journal.to_string_lossy().to_string(),
@@ -447,9 +620,9 @@ pub(crate) fn side_by_side(
                 if opts.progress {
                     let held = played.scores.iter().filter(|m| m.held).count();
                     eprintln!(
-                        "  {}case {} run {}: {}, {held}/{} scores held, {:.0} s",
+                        "  {}{} run {}: {}, {held}/{} scores held, {:.0} s",
                         who.map(|(_, n)| format!("{n}, ")).unwrap_or_default(),
-                        c + 1,
+                        called(c + 1, played.id.as_deref()),
                         t + 1,
                         played.state,
                         played.scores.len(),
@@ -468,18 +641,6 @@ pub(crate) fn side_by_side(
 /// other (a model is loaded once, used for all its runs, and let go before
 /// the next is), and the report holds each agent's own and the comparison.
 pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> {
-    let cases = cases(p, ev)?;
-    if cases.is_empty() {
-        return Err(match &ev.cases {
-            EvalCases::File(path) if p.root.join(path).is_dir() => format!(
-                "eval \"{}\": no cases: no run of `{}` in \"{path}\" has ended done",
-                ev.name, ev.workflow
-            ),
-            _ => format!("eval \"{}\": no cases", ev.name),
-        });
-    }
-    let players = players(p, ev, opts)?;
-    let times = opts.times.unwrap_or(ev.times).max(1);
     let dir = opts.dir.clone().unwrap_or_else(|| {
         let slug: String = ev
             .name
@@ -494,10 +655,23 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
             .collect();
         p.root.join(".leash").join("evals").join(slug)
     });
-    let jobs: Vec<(usize, u32)> = (0..times)
-        .flat_map(|t| (0..cases.len()).map(move |c| (c, t)))
-        .collect();
     let shared = crate::Shared::new();
+    let cases = cases(p, ev, &shared, &dir)?;
+    if cases.is_empty() {
+        return Err(match &ev.cases {
+            EvalCases::File(path) if p.root.join(path).is_dir() => format!(
+                "eval \"{}\": no cases: no run of `{}` in \"{path}\" has ended done",
+                ev.name, ev.workflow
+            ),
+            _ => format!("eval \"{}\": no cases", ev.name),
+        });
+    }
+    let players = players(p, ev, opts)?;
+    let times = opts.times.unwrap_or(ev.times).max(1);
+    let chosen = chosen(ev, &cases, &opts.only)?;
+    let jobs: Vec<(usize, u32)> = (0..times)
+        .flat_map(|t| chosen.iter().map(move |&c| (c, t)))
+        .collect();
     let mut all: Vec<Played> = vec![];
     for (ai, who) in players.iter().enumerate() {
         // A comparison keeps each agent's journals apart.
@@ -536,7 +710,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
         "eval": ev.name,
         "workflow": ev.workflow,
         "against": against.input,
-        "cases": cases.len(),
+        "cases": chosen.len(),
         "runs": all.len(),
         "done": all.iter().filter(|r| r.state == "done").count(),
         "agents": agents,
@@ -579,6 +753,7 @@ fn sum<'a>(costs: impl Iterator<Item = &'a Value>) -> Value {
         "output_tokens": field("output_tokens"),
         "model_turns": field("model_turns"),
         "model_ms": field("model_ms"),
+        "failed_tries": field("failed_tries"),
     })
 }
 
@@ -665,7 +840,7 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
     let mut report = json!({
         "eval": ev.name,
         "workflow": ev.workflow,
-        "cases": runs.iter().map(|r| r.case).max().map_or(0, |m| m + 1),
+        "cases": runs.iter().map(|r| r.case).collect::<std::collections::BTreeSet<_>>().len(),
         "runs": n,
         "done": done,
         "scores": scores,
@@ -684,20 +859,173 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
                 .map(|(s, m)| (s.name.clone(), m.n.map_or(json!(m.held), |n| json!(n))))
                 .collect::<Map<_, _>>(),
             "missed": ev.scores.iter().zip(&r.scores).filter(|(_, m)| !m.held)
-                .map(|(s, m)| json!({"score": s.name, "why": m.why})).collect::<Vec<_>>(),
+                .map(|(s, m)| json!({"score": s.name, "why": why(m)})).collect::<Vec<_>>(),
             "cost": r.cost,
-            "seconds": (r.seconds * 10.0).round() / 10.0,
+            "seconds": (r.seconds * 1000.0).round() / 1000.0,
             "journal": r.journal,
         })).collect::<Vec<_>>(),
     });
+    for (i, r) in runs.iter().enumerate() {
+        if let Some(id) = &r.id {
+            report["played"][i]["id"] = json!(id);
+        }
+        let whys = ev.scores.iter().zip(&r.scores);
+        let whys = whys.filter_map(|(s, m)| Some((s.name.clone(), json!(m.because.as_ref()?))));
+        let whys: Map<String, Value> = whys.collect();
+        if !whys.is_empty() {
+            report["played"][i]["because"] = json!(whys);
+        }
+    }
     // Not there for an eval that plays nothing else.
     if !ev.measures.is_empty() {
         report["measured"] = measured;
         for (i, r) in runs.iter().enumerate() {
-            report["played"][i]["said"] = json!(r.said);
+            let said = r.measures.iter();
+            let said = said.filter_map(|m| Some((m.name.clone(), m.said.clone().ok()?)));
+            report["played"][i]["said"] = json!(said.collect::<Map<_, _>>());
+            let each = r.measures.iter().map(|m| (m.name.clone(), took(m)));
+            report["played"][i]["measures"] = json!(each.collect::<Map<_, _>>());
+        }
+        // Which of them each score is read from, itself or by way of another.
+        for (i, s) in ev.scores.iter().enumerate() {
+            report["scores"][i]["reads"] = json!(read_by(ev, s));
         }
     }
     report
+}
+
+/// What one workflow that says something of a run took, for the report.
+fn took(m: &Measured) -> Value {
+    let mut v = json!({
+        "cost": m.cost,
+        "seconds": (m.seconds * 1000.0).round() / 1000.0,
+        "journal": m.journal,
+    });
+    if let Err(why) = &m.said {
+        v["failed"] = json!(why);
+    }
+    v
+}
+
+/// The measures a score stands on: those it reads, and those these read.
+fn read_by(ev: &EvalDecl, s: &Score) -> Vec<String> {
+    let mut names = vec![];
+    crate::expr::reads(&s.cond, &mut vec![], &mut names);
+    if let Some(e) = &s.because {
+        crate::expr::reads(e, &mut vec![], &mut names);
+    }
+    for m in ev.measures.iter().rev() {
+        if names.contains(&m.name) {
+            for (_, e) in &m.args {
+                crate::expr::reads(e, &mut vec![], &mut names);
+            }
+        }
+    }
+    let all = ev.measures.iter().map(|m| m.name.clone());
+    all.filter(|m| names.contains(m)).collect()
+}
+
+/// The reports as a table (CSV): a row for each score of each run, with what
+/// it came to, why, and what it took to say so.
+pub fn table(reports: &[Value]) -> String {
+    let cell = |v: &Value| match v {
+        Value::Null => String::new(),
+        // (A text that begins as a formula does is shown, not worked out.)
+        Value::String(s) if s.starts_with(['=', '+', '-', '@', '\t', '\r']) => {
+            crate::costs::csv_cell(&format!("'{s}"))
+        }
+        Value::String(s) => crate::costs::csv_cell(s),
+        v => crate::costs::csv_cell(&v.to_string()),
+    };
+    let head = [
+        "eval",
+        "agent",
+        "case",
+        "id",
+        "run",
+        "state",
+        "score",
+        "value",
+        "held",
+        "why",
+        "seconds",
+        "model_turns",
+        "input_tokens",
+        "output_tokens",
+        "money",
+        "failed_tries",
+        "run_seconds",
+        "run_model_turns",
+        "run_input_tokens",
+        "run_output_tokens",
+        "run_money",
+        "run_failed_tries",
+        "journal",
+    ];
+    let mut out = head.join(",") + "\n";
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let took = |c: &Value, seconds: Value| {
+        let money = c["money"].as_object().into_iter().flatten();
+        let money = money.map(|(cur, v)| format!("{} {cur}", v.as_str().unwrap_or("")));
+        let money = json!(money.collect::<Vec<_>>().join(" + "));
+        let of = |k: &str| c[k].clone();
+        let (turns, sent, wrote) = (of("model_turns"), of("input_tokens"), of("output_tokens"));
+        [seconds, turns, sent, wrote, money, of("failed_tries")]
+    };
+    for r in reports {
+        let several = list(&r["agents"]);
+        let each = if several.is_empty() {
+            vec![r.clone()]
+        } else {
+            several
+        };
+        for one in &each {
+            for p in list(&one["played"]) {
+                for s in list(&one["scores"]) {
+                    let name = s["name"].as_str().unwrap_or("");
+                    let missed = list(&p["missed"]);
+                    let missed = missed.iter().find(|m| m["score"] == name);
+                    let why = missed.map_or(&p["because"][name], |m| &m["why"]);
+                    // What it is worked out from, by a workflow or several.
+                    let by: Vec<Value> = list(&s["reads"])
+                        .iter()
+                        .map(|m| p["measures"][m.as_str().unwrap_or("")].clone())
+                        .filter(|m| !m.is_null())
+                        .collect();
+                    let cost = sum(by.iter().map(|m| &m["cost"]));
+                    let seconds = by.iter().filter_map(|m| m["seconds"].as_f64());
+                    let seconds = seconds.fold(0.0, |a, b| a + b);
+                    // One that the program works out alone took nothing.
+                    let its = match by.is_empty() {
+                        true => std::array::from_fn(|_| Value::Null),
+                        false => took(&cost, rounded(seconds)),
+                    };
+                    let mut row = vec![
+                        r["eval"].clone(),
+                        one["agent"].clone(),
+                        p["case"].clone(),
+                        p["id"].clone(),
+                        p["run"].clone(),
+                        p["state"].clone(),
+                        s["name"].clone(),
+                        if p["state"] == "done" {
+                            p["scores"][name].clone()
+                        } else {
+                            Value::Null
+                        },
+                        json!(missed.is_none()),
+                        why.clone(),
+                    ];
+                    row.extend(its);
+                    row.extend(took(&p["cost"], p["seconds"].clone()));
+                    row.push(p["journal"].clone());
+                    out.push_str(&row.iter().map(cell).collect::<Vec<_>>().join(","));
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A mean as it is shown: to four places, and none where there is no number.
@@ -793,8 +1121,8 @@ fn missed_lines(r: &Value, limit: usize) -> Vec<String> {
                     .join(", ")
             };
             format!(
-                "  case {} run {}: {}  [{}]",
-                p["case"],
+                "  {} run {}: {}  [{}]",
+                called(p["case"].as_u64().unwrap_or(0) as usize, p["id"].as_str()),
                 p["run"],
                 crate::expr::one_line(&what),
                 p["journal"].as_str().unwrap_or("")

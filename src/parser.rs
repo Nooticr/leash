@@ -4115,6 +4115,21 @@ impl<'s> Parser<'s> {
                         "how long an agent of another program is left alone between two looks at its task is `poll: 10s`, not `{key}`"
                     ))
                 }
+                "concurrent" => match self.bump() {
+                    Tok::Int(n) if (1..=10_000).contains(&n) => a.concurrent = Some(n as u64),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `concurrent` is how many requests to its model may be under way at once, a whole number, 1 or more: `concurrent: 4`",
+                            a.name
+                        ))
+                    }
+                },
+                "concurrency" | "max_concurrency" | "max_concurrent" | "max_parallel"
+                | "parallel" | "at_once" => {
+                    return self.stop(&format!(
+                        "how many requests to an agent's model may be under way at once is `concurrent: 4`, not `{key}`"
+                    ))
+                }
                 "rest" => a.rest = Some(self.rest_after()?),
                 "handoffs" | "handoff" | "speakers" | "agents" | "subagents" | "sub_agents"
                 | "transfer_to" => {
@@ -4131,13 +4146,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
-                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "rest", "tries", "can",
+                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "concurrent", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -8466,11 +8481,28 @@ impl<'s> Parser<'s> {
                             ev.cases_input = Some(n);
                             EvalCases::File(String::new())
                         }
+                        // `cases from run labelled(kind: "refund")`: a
+                        // workflow of the program gives them.
+                        None if self.eat_kw("run") => {
+                            let workflow = self.ident()?;
+                            let args = self.named_args()?;
+                            let role = match self.eat_kw("as") {
+                                true => Some(self.ident()?),
+                                false => None,
+                            };
+                            EvalCases::Run(Measure {
+                                name: "cases".into(),
+                                workflow,
+                                args,
+                                role,
+                                line: l,
+                            })
+                        }
                         None => {
                             let at = self.string()?;
                             if at.contains("://") {
                                 return Err(format!(
-                                    "line {l}: the cases of an eval are a file of the program, so that each time it is played by the same: `cases from \"evals/cases.json\"`. What stands at `{at}` is fetched into one first"
+                                    "line {l}: `cases from` names a file of the program, or a workflow of it that asks a service: `cases from \"evals/cases.json\"`, `cases from run labelled()`, and not an address (`{at}`)"
                                 ));
                             }
                             EvalCases::File(at)
@@ -8532,11 +8564,16 @@ impl<'s> Parser<'s> {
                         }
                     };
                 }
+                let because = match self.eat_kw("because") {
+                    true => Some(self.expr()?),
+                    false => None,
+                };
                 ev.scores.push(Score {
                     name,
                     cond,
                     src,
                     bar,
+                    because,
                     line: l,
                 });
             } else {

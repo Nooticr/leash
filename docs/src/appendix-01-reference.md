@@ -1718,6 +1718,7 @@ main(name: Text = "Ana") {
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
 | `rest:` | `10m after 5 failures` | when its service failed that many times in a row, over all the runs, it is left alone for that long ([A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest)) |
 | `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
+| `concurrent:` | 1 to 10000 | how many requests to its model may be under way at once, over every run of the process; one more waits its turn (`waited_ms` in the journal), first come first served |
 | `can:` | `["French", "contracts"]` | what it is good for, in your own words: read as `a.can` (and its name as `a.name`), and told to a model that chooses among the agents |
 | `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
 | `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
@@ -9202,11 +9203,14 @@ test "with no reply in three days, the run goes on" {
 
 ```leash,fragment
 eval "<title>" {
-  cases from "<file.json>" | cases [<value>, ...]
+  cases from "<file.json>" | cases from "<folder of runs>" | cases [<value>, ...]
+      | cases from run <workflow>(<input>: <value>, ...) [as <role>]
   run <workflow>(<input>: case.<field>, ...) as <role>
   [times <N>]
   [answer <question> with <choice> [<value>]]
-  score "<name>": <condition on case and result> [at least <N>%]
+  [run <workflow>(<input>: <value>, ...) [as <role>] -> <name>]
+  score "<name>": <condition on case and result> [at least <N>%] [because <text>]
+  score "<name>": <number> [at least <N> | at most <N>] [because <text>]
 }
 ```
 
@@ -9215,6 +9219,11 @@ they get it right. Each case is `case`; `result` is what the run returned. A
 run that did not end done holds no score. `at least N%` is the share of runs
 a score must hold on; `leash eval` exits 1 when one is under it. `leash eval`
 also reports cost, tokens and time.
+
+`cases from run` takes the list a workflow returns, played once before the
+runs. A case with a field `id` is called by it, and `leash eval --case ID`
+plays it alone. A second `run ... -> name` says something of each run, for the
+scores to read. `because` keeps why a score came to what it did.
 
 **Example.**
 
@@ -9963,7 +9972,7 @@ no program, `leash run` uses the current directory.
 | `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
 | `leash test <program> --from RUN.jsonl [--name NAME] [--into FILE]` | writes the run of that journal as a `test`: what each agent, tool, judge and person answered, and what came of it. It is played before it is given, and one that does not pass is not kept (exit 1). `--into`: added at the end of that file of the program ([A run that happened, as a test](ch14-01-tests.md#a-run-that-happened-as-a-test)) |
 | `leash test <program-or-workspace> [--filter TEXT] [--coverage yes\|json] [--coverage-out FILE] [--coverage-min N]` | `--filter`: only the tests whose name holds the text, and how many were left out; `--coverage`: what of the plan the tests played, each workflow's steps never played and branches never taken (`if`, `else`, `match` arm, loop, `break`, `continue`, `on fail`, `on error`, an approval never answered no) at file:line, and a total percentage; `json` alone on stdout, `--coverage-out` to a file; `--coverage-min N` exits 1 under N percent |
-| `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
+| `leash eval <program> [--eval NAME] [--times N] [--case ID] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
 | `leash plan <program> [--workflow NAME] [--format text\|json]` | the plan, before anything runs; `json`: each workflow as a tree of steps (`addr`, `name`, `kind`, `file`, `line`, a task's `agent` and `ensure` count, an ask's `role`, an `if`'s two `branch`es, `children`) |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |

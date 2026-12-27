@@ -558,6 +558,11 @@ pub trait Host: Send {
     fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// How long the last turn waited before it was sent, in milliseconds, for
+    /// an agent whose requests go so many at once (`concurrent: 4`).
+    fn waited(&mut self) -> i64 {
+        0
+    }
     /// In a test: a person is asked `name` here, where `scope` stands: which
     /// `answer ... when` lines are for this question is read now.
     fn asks(&mut self, _name: &str, _id: &str, _scope: &Value) {}

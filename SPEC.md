@@ -995,6 +995,13 @@ refusal too, begins the count anew. While it rests no request is made. A `call` 
 place of the tool's answer, and goes on without; an `ensure` that asks the tool does not hold. When the rest is over one call tries the service, and those beside it are not made. On the journal the
 beginning is `service.rests` (`service`, `failures`, `until`, `reason`), and a call not made is `tool.denied` with the reason under `why`.
 
+### So many requests at once: `concurrent`
+
+`concurrent: 4` in an agent: no more than four requests to its model are under way at once, over every run of the process, whatever each run does
+side by side (`parallel`, `best of`, judges, `leash eval --parallel`). One more waits its turn, first come first served, before it is sent. The wait is
+no part of the model's time: it is `waited_ms` on the turn (`agent.turn`), beside `ms`. A time limit (`within`, a race that is lost, a run that is
+stopped) ends it as it ends a request. Several servers count each for itself. The number is 1 to 10,000, and an agent `from` another has what it says.
+
 ### An agent's own `on fail`
 
 An agent may say itself what happens when its work fails, with the same
@@ -12996,10 +13003,18 @@ eval "the desk sorts each message right" {
   list, or one JSON value a line); `cases [ ... ]` writes them in place.
   Each is `case` where the eval reads it: in what the run is given, in what
   a person answers, and in the scores.
+  `cases from run examples(kind: "refund") [as clerk]` takes the list a
+  workflow of the program returns, from a database or a service it asks. It is
+  played once, before the runs, as the eval's role or its own. What it gave
+  is kept beside the runs (`cases.json`, and its journal `cases.jsonl`); one
+  that fails, waits or gives no list ends the eval with why. The compiler
+  knows the fields of `case` from its `-> List<T>`.
+  A case with a field `id` (a text or a whole number) is called by it in what
+  is printed and in the report.
   A folder (`cases from "runs"`) holds the cases that were played already:
   each run of the eval's workflow in it that ended done, the oldest first,
   as `case.inputs` (what it was given), `case.result` (what it gave) and
-  `case.run` (its id).
+  `case.run` and `case.id` (its id).
 - **`answer`**: a run that asks a person is answered as the eval says, and
   goes on. A question's lines are given in order, the last again once they
   are used; a question no line answers fails the run.
@@ -13008,16 +13023,23 @@ eval "the desk sorts each message right" {
   For a yes or no, `at least N%` is the share of runs it must hold on. For
   a number, `at least N` is what it must come to on average, and `at most N`
   what it may; a run that has no number keeps such a bar from being met.
+  `because close.why` after it, a text read on the same names, says why it
+  came to that: printed for a run that missed, kept for every run
+  (`because` in the report), and given to `leash tune`.
 - **`run graded(answer: result, want: case.want) -> close`**: another
   workflow of the program, played on each run that ended done, with what is
   known of the run and what an earlier one of these said. What it returns has
   that name in the lines below. It runs as the eval's role, or as its own
   (`run graded(...) as judge -> close`). Its journal is kept beside the
   run's (`case1-run1.close.jsonl`), and what it costs is told apart
-  (`measured` in the report). Where it fails, or waits, the scores that read
-  its answer have none for that run, and say why.
+  (`measured` in the report, and for each run and each of them `measures`:
+  its `cost` with `failed_tries`, its `seconds`, its `journal`, and `failed`
+  where it said nothing). Each score names in `reads` those it stands on.
+  Where one fails, or waits, the scores that read its answer have none for
+  that run, and say why.
 
-`leash eval <program>` plays every eval (`--eval NAME` one of them),
+`leash eval <program>` plays every eval (`--eval NAME` one of them, `--case
+ID` one case by its `id` or its number, several with commas),
 `--times N` in place of what each says, `--parallel N` runs side by side.
 For each score it says how many runs it held on; then what the runs cost
 (money, where the agents give a `price`; tokens, read back and written to
@@ -13029,7 +13051,8 @@ under its `at least`. `--model MODEL` plays every agent reached over an API
 on that model, to compare two on the same cases (its money at the `price` of
 an agent of the program already on that model, and not counted where none
 is); `--out FILE` writes the
-report as JSON. Played on Claude Haiku 5.5, the eval above held both scores
+report as JSON, or, where the name ends in `.csv`, as a table: a row for each
+score of each run, with its value, why, and what it took to say so. Played on Claude Haiku 5.5, the eval above held both scores
 on its 24 runs and cost 0.0034 dollar.
 
 The compiler holds an eval to what exists: its workflow and the workflow's

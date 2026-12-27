@@ -113,7 +113,7 @@ const TESTS: [&str; 16] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 52] = [
+const AGENT: [&str; 53] = [
     "can",
     "provider",
     "model",
@@ -158,6 +158,7 @@ const AGENT: [&str; 52] = [
     "timeout",
     "quiet",
     "poll",
+    "concurrent",
     "rest",
     "price",
     "choices",
