@@ -26,6 +26,7 @@ fn who(own: &str, group: Option<&str>) -> Who {
     Who {
         own: own.into(),
         group: group.map(String::from),
+        keeps: None,
     }
 }
 
@@ -52,6 +53,11 @@ fn place(kind: Kind) -> (String, String) {
         Kind::RedisChannel => (format!("{n}:eu:placed"), format!("{n}:*:placed")),
         // (A service: `broker_events` has one of its own.)
         Kind::Ws => (format!("/{n}"), format!("/{n}")),
+        Kind::Stomp => (
+            format!("/topic/{n}.eu.placed"),
+            format!("/topic/{n}.*.placed"),
+        ),
+        Kind::Pulsar | Kind::Mercure | Kind::AnypointMq => (n.clone(), n),
     }
 }
 
@@ -79,10 +85,15 @@ fn headers(all: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 fn goes_and_comes(a: &Address) {
+    let (to, at) = place(a.kind);
+    goes_there(a, to, at);
+}
+
+fn goes_there(a: &Address, to: String, at: String) {
     let kind = a.kind;
-    let (to, at) = place(kind);
     let me = fresh("leash-");
-    let who1 = who(&me, None);
+    let mut who1 = who(&me, None);
+    who1.keeps = Some(std::env::temp_dir().join(&me));
     let mut s = broker::sender(a, &who1).unwrap();
     if kind == Kind::Kafka {
         // (The first message makes the topic.)
@@ -105,7 +116,7 @@ fn goes_and_comes(a: &Address) {
         s.send(&Out {
             to: &to,
             key: Some("ana"),
-            id,
+            id: &format!("{me}-{id}"),
             headers: &hs,
             body,
         })
@@ -130,7 +141,7 @@ fn goes_and_comes(a: &Address) {
         );
         assert_eq!(one.headers["content-type"], "application/json");
         assert!(
-            one.id.is_some() || matches!(kind, Kind::Nats | Kind::Mqtt5),
+            one.id.is_some() || matches!(kind, Kind::Nats | Kind::Mqtt5 | Kind::Stomp),
             "{one:?}"
         );
     }
@@ -295,6 +306,248 @@ fn mqtt_gives_what_a_topic_keeps_with_the_same_id() {
 }
 
 #[test]
+#[ignore = "needs a RabbitMQ that speaks STOMP: LEASH_TEST_STOMP=stomp://127.0.0.1:61613"]
+fn stomp() {
+    let a = at("LEASH_TEST_STOMP");
+    goes_and_comes(&a);
+    shared(&a);
+    let q = format!("/queue/{}", fresh("t"));
+    goes_there(&a, q.clone(), q);
+    not_let_in(&a);
+}
+
+#[test]
+#[ignore = "needs an ActiveMQ that speaks STOMP: LEASH_TEST_STOMP_ACTIVE=stomp://127.0.0.1:61613"]
+fn stomp_of_activemq() {
+    let a = at("LEASH_TEST_STOMP_ACTIVE");
+    goes_and_comes(&a);
+    let q = format!("/queue/{}", fresh("t"));
+    goes_there(&a, q.clone(), q);
+    // Bytes that are no text, and what goes together.
+    let q = format!("/queue/{}", fresh("t"));
+    let me = who(&fresh("l"), None);
+    let mut h = broker::hearer(&a, std::slice::from_ref(&q), &me).unwrap();
+    let all: Vec<u8> = (0..=255).collect();
+    let mut s = broker::sender(&a, &me).unwrap();
+    s.send(&Out {
+        to: &q,
+        key: Some("ana"),
+        id: "1",
+        headers: &headers(&[("a:b", "x\\y: z")]),
+        body: &all,
+    })
+    .unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.body, all);
+    assert_eq!(m.headers["a:b"], "x\\y: z");
+    let t = "/topic/x".to_string();
+    let Err(why) = broker::hearer(&a, &[t], &who(&fresh("l"), Some("desks"))) else {
+        panic!("each hears all of a topic")
+    };
+    assert!(why.contains("the servers share a queue"), "{why}");
+    not_let_in(&a);
+}
+
+fn not_let_in(a: &Address) {
+    let mut wrong = a.clone();
+    wrong.user = Some("ana".into());
+    wrong.password = Some("not-it".into());
+    let Err(m) = broker::sender(&wrong, &who("x", None)) else {
+        panic!("it is not the password")
+    };
+    assert!(
+        m.contains("does not let this program in") && !m.contains("not-it"),
+        "{m}"
+    );
+}
+
+#[test]
+#[ignore = "needs a Pulsar: LEASH_TEST_PULSAR=pulsar://127.0.0.1:6650"]
+fn pulsar() {
+    let a = at("LEASH_TEST_PULSAR");
+    goes_and_comes(&a);
+    shared(&a);
+}
+
+/// What Pulsar's own client for Python writes: several in one, pressed in each
+/// way there is, and one too long for one piece. And what is written here, read
+/// by it, each key in its part of a topic.
+#[test]
+#[ignore = "needs a Pulsar, a topic there of several parts (LEASH_TEST_PULSAR_PARTS) and a Python with `pulsar-client` (LEASH_TEST_PULSAR_PYTHON)"]
+fn pulsar_and_its_own_client() {
+    let a = at("LEASH_TEST_PULSAR");
+    let python = |src: &str, topic: &str| {
+        let src = format!(
+            "import pulsar, sys, os\nurl, topic = sys.argv[1:3]\nC = pulsar.CompressionType\nc = pulsar.Client(url, logger=pulsar.ConsoleLogger(pulsar.LoggerLevel.Error))\n{src}\nc.close()\n"
+        );
+        let mut p = std::process::Command::new(url("LEASH_TEST_PULSAR_PYTHON"));
+        p.args(["-I", "-c", &src, &url("LEASH_TEST_PULSAR"), topic]);
+        p.stdout(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let t = fresh("t");
+    let me = who(&fresh("l"), None);
+    let mut h = broker::hearer(&a, std::slice::from_ref(&t), &me).unwrap();
+    let mut p = python(
+        r#"
+for name, k in [("none", C.NONE), ("lz4", C.LZ4), ("zlib", C.ZLib), ("zstd", C.ZSTD), ("snappy", C.SNAPPY)]:
+    p = c.create_producer(topic, batching_enabled=True, batching_max_publish_delay_ms=200, compression_type=k)
+    for i in range(7):
+        p.send_async((name + " " + "ab" * 300 + str(i)).encode(), None, properties={"n": str(i), "ce-type": "x." + name}, partition_key="k%d" % (i % 3))
+    p.flush(); p.close()
+p = c.create_producer(topic, batching_enabled=False, chunking_enabled=True, compression_type=C.LZ4)
+p.send(os.urandom(6_000_000).hex().encode(), properties={"long": "yes"})
+p.send(b"after")
+p.close()"#,
+        &t,
+    );
+    for name in ["none", "lz4", "zlib", "zstd", "snappy"] {
+        for i in 0..7 {
+            let m = next(h.as_mut());
+            let want = format!("{name} {}{i}", "ab".repeat(300));
+            assert_eq!(String::from_utf8_lossy(&m.body), want);
+            assert_eq!(m.headers["ce-type"], format!("x.{name}"));
+            assert_eq!(m.headers["n"], i.to_string());
+            assert_eq!(m.key, Some(format!("k{}", i % 3)));
+            assert_eq!(m.topic, t);
+            // The server dies in the middle of the third: all of what came
+            // in one piece comes again, each with the name it had.
+            if (name, i) == ("zlib", 3) {
+                drop(h);
+                h = broker::hearer(&a, std::slice::from_ref(&t), &me).unwrap();
+                for k in 0..=3 {
+                    let again = next(h.as_mut());
+                    assert!(again.body.ends_with(k.to_string().as_bytes()));
+                    if k == 3 {
+                        assert_eq!(again.id, m.id);
+                    }
+                    h.took(&again.mark).unwrap();
+                }
+                continue;
+            }
+            h.took(&m.mark).unwrap();
+        }
+    }
+    let long = next(h.as_mut());
+    assert_eq!(
+        (long.body.len(), long.headers["long"].as_str()),
+        (12_000_000, "yes")
+    );
+    h.took(&long.mark).unwrap();
+    let m = next(h.as_mut());
+    assert_eq!(m.body, b"after");
+    h.took(&m.mark).unwrap();
+    assert!(p.wait().unwrap().success());
+    drop(h);
+    let mut h = broker::hearer(&a, &[t], &me).unwrap();
+    quiet(h.as_mut());
+
+    // The other way, on a topic of several parts.
+    let t = url("LEASH_TEST_PULSAR_PARTS");
+    let mut h = broker::hearer(&a, std::slice::from_ref(&t), &me).unwrap();
+    let p = python(
+        r#"
+s = c.subscribe(topic, "py-%d" % os.getpid(), initial_position=pulsar.InitialPosition.Latest)
+for _ in range(20):
+    m = s.receive(20000)
+    print(m.data().decode(), m.partition_key(), m.topic_name().split("-")[-1], m.properties()["ce-type"], flush=True)
+    s.acknowledge(m)
+s.unsubscribe()"#,
+        &t,
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    let mut s = broker::sender(&a, &me).unwrap();
+    for i in 0..20 {
+        let key = format!("customer-{}", i % 5);
+        s.send(&Out {
+            to: &t,
+            key: Some(&key),
+            id: "1",
+            headers: &headers(&[("ce-type", "x.y")]),
+            body: i.to_string().as_bytes(),
+        })
+        .unwrap();
+    }
+    let said = String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap();
+    let mut parts = std::collections::BTreeMap::new();
+    assert_eq!(said.lines().count(), 20, "{said}");
+    for l in said.lines() {
+        let w: Vec<&str> = l.split(' ').collect();
+        let n: usize = w[0].parse().unwrap();
+        assert_eq!(
+            (w[1], w[3]),
+            (format!("customer-{}", n % 5).as_str(), "x.y")
+        );
+        let had = parts.insert(w[1].to_string(), w[2].to_string());
+        assert!(had.is_none_or(|h| h == w[2]), "one key, one part: {said}");
+    }
+    let mut got: Vec<usize> = vec![];
+    for _ in 0..20 {
+        let m = next(h.as_mut());
+        assert_eq!(m.topic, t);
+        got.push(String::from_utf8(m.body.clone()).unwrap().parse().unwrap());
+        h.took(&m.mark).unwrap();
+    }
+    got.sort();
+    assert_eq!(got, (0..20).collect::<Vec<_>>());
+}
+
+/// A program that is let in by a token, as `oauth` has one: each of
+/// `LEASH_TEST_TOKENS` is an address, a space and a token.
+#[test]
+#[ignore = "needs brokers that take tokens: LEASH_TEST_TOKENS"]
+fn a_token_lets_in() {
+    for l in url("LEASH_TEST_TOKENS").lines() {
+        let (url, token) = l.split_once(' ').unwrap();
+        println!("{url}");
+        let mut a = Address::read(url, None).unwrap();
+        a.signs_in(token.into());
+        goes_and_comes(&a);
+        // The same words, signed by nobody it knows.
+        let (said, _) = token.rsplit_once('.').unwrap();
+        let mut a = Address::read(url, None).unwrap();
+        a.signs_in(format!(
+            "{said}.bm90IGl0LCBub3QgaXQsIG5vdCBpdCwgbm90IGl0ISE"
+        ));
+        let Err(m) = broker::sender(&a, &who("x", None)) else {
+            panic!("it is not the token")
+        };
+        assert!(
+            m.contains("does not let this program in") && !m.contains("bm90IGl0"),
+            "{m}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a Mercure hub: LEASH_TEST_MERCURE=mercure+http://127.0.0.1:3000 and its token, LEASH_TEST_MERCURE_KEY"]
+fn mercure() {
+    hub("LEASH_TEST_MERCURE");
+}
+
+#[test]
+#[ignore = "needs a Mercure hub that speaks as before 1.0: LEASH_TEST_MERCURE_OLD, and LEASH_TEST_MERCURE_OLD_KEY"]
+fn mercure_before_1() {
+    hub("LEASH_TEST_MERCURE_OLD");
+}
+
+fn hub(var: &str) {
+    let key = url(&format!("{var}_KEY"));
+    let a = Address::read(&url(var), Some(&key)).unwrap();
+    goes_and_comes(&a);
+    // The same words, signed by nobody it knows.
+    let (said, sign) = key.rsplit_once('.').unwrap();
+    let sign: String = sign.chars().rev().collect();
+    let wrong = Address::read(&url(var), Some(&format!("{said}.{sign}"))).unwrap();
+    let Err(m) = broker::hearer(&wrong, &["x".into()], &who("x", None)) else {
+        panic!("it is not the token")
+    };
+    assert!(
+        m.contains("does not let this program in") && !m.contains(&sign),
+        "{m}"
+    );
+}
+
+#[test]
 #[ignore = "needs a RabbitMQ: LEASH_TEST_AMQP"]
 fn amqp() {
     goes_and_comes(&at("LEASH_TEST_AMQP"));
@@ -340,7 +593,7 @@ fn amqp_says_what_is_not_there() {
         panic!("it is not the password")
     };
     assert!(
-        m.contains("does not let `ana` in") || m.contains("ACCESS_REFUSED"),
+        m.contains("does not let this program in as `ana`") || m.contains("ACCESS_REFUSED"),
         "{m}"
     );
     assert!(!m.contains("not-it"), "{m}");
@@ -540,12 +793,16 @@ fn pubsub() {
     say("3", b"three").unwrap();
     // It is given again, and what was sent while nobody listened.
     let mut h = broker::hearer(&a, std::slice::from_ref(&topic), &me).unwrap();
-    let m = next(h.as_mut());
-    assert_eq!(m.id, id);
-    h.took(&m.mark).unwrap();
-    let m = next(h.as_mut());
-    assert_eq!(m.body, b"three");
-    h.took(&m.mark).unwrap();
+    // (In which order, the service does not say.)
+    let mut both = vec![];
+    for _ in 0..2 {
+        let m = next(h.as_mut());
+        h.took(&m.mark).unwrap();
+        both.push((m.body, m.id));
+    }
+    both.sort();
+    assert_eq!(both[0], ([0, 159, 146, 150].to_vec(), id));
+    assert_eq!(both[1].0, b"three");
     quiet(h.as_mut());
     // The subscription is another topic's.
     let other = format!("{topic}-other");
@@ -692,7 +949,7 @@ fn redis_hears_a_record() {
         panic!("it asks for none")
     };
     assert!(
-        m.contains("does not let us in") && !m.contains("not-it"),
+        m.contains("does not let this program in") && !m.contains("not-it"),
         "{m}"
     );
 }

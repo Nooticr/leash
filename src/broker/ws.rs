@@ -11,7 +11,7 @@
 //! A place is a path under the address: each that is heard is a connection.
 
 use super::cloud::{self, Brought};
-use super::{Address, Came, Hearer, Line, Mark, Not, Out, Sender, ANSWER};
+use super::{Address, Came, Hearer, Line, Mark, Not, Out, Sender, ANSWER, NOT_IN};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,9 +22,6 @@ const BYTES: u8 = 2;
 const BYE: u8 = 8;
 const PING: u8 = 9;
 const PONG: u8 = 10;
-
-/// What is said of a service that does not know the key or the token.
-pub(crate) const NOT_IN: &str = "it does not let this program in";
 
 /// How long a service may be silent before it is asked whether it is there.
 const ALIVE: Duration = Duration::from_secs(30);

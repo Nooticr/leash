@@ -736,16 +736,37 @@ test "an order is told" {
 | `sqs://sqs.eu-west-1.amazonaws.com/123456789012` | `"orders"` | `"parcels"`: a queue |
 | `sns://sns.eu-west-1.amazonaws.com/123456789012` | `"orders"`: a topic | in the queue of SQS it gives to |
 | `pubsub://pubsub.googleapis.com/my-project` (Google Cloud) | `"orders"` | `"parcels"`, or a subscription by its name, `"parcels/desk"` |
+| `stomps://mq.example` (STOMP: RabbitMQ, ActiveMQ) | `"/topic/orders.{o.city}"`, `"/queue/orders"` | `"/topic/parcels.*"`, `"/queue/parcels"` |
+| `pulsar+ssl://p.example` | `"orders"`, or `"persistent://shop/desk/orders"` | `"parcels"` |
+| `mercure://hub.example/.well-known/mercure` | `"https://shop.example/orders/{o.city}"` | `"https://shop.example/parcels"` |
+| `anypointmq://mq-eu-central-1.anypoint.mulesoft.com/ORG/ENV` (MuleSoft) | `"orders"`: a queue or an exchange | `"parcels"`: a queue |
 | `wss://feed.example/v1` (a WebSocket) | `"/orders"` | `"/feed?of=eur"` |
 
-The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, or `aws { id: …  secret: … }` stands in its place, for Google's the JSON of a service account, and for a WebSocket the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, or `aws { id: …  secret: … }` stands in its place, for Google's the JSON of a service account, for Anypoint MQ the id and the secret of a client app, and for a WebSocket or a Mercure hub the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+
+A broker that wants a token from your company's sign-in takes `oauth { … }` in place of the `key`, with the same words as an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key):
+
+```leash,fragment
+events desk {
+  url: "kafkas://k1.example,k2.example"
+  oauth {
+    token:  "https://login.example.com/token"
+    client: DESK_ID
+    secret: DESK_SECRET
+  }
+  source: "https://shop.example"
+  send order_placed to "orders"
+}
+```
+
+The server asks for the token, shows it to Kafka, RabbitMQ, Pulsar or another of them, and asks for a new one when it is over. Only Amazon's SQS and SNS take keys alone.
 
 - **An event or a plain message.** A CloudEvent is known by its `type`. Anything else is an event of the name of its topic: `on "parcels/raw"`, or `on any`. Its value is what is in it, JSON or a text.
 - **Nothing is lost between the two.** The broker is told that a message was taken once its signal is on disk. If the server stops, the broker keeps what comes, and it is heard when the server is back.
 - **It may come twice**, and begins one run: it is known by its id. Only a plain MQTT message has none. Have its sender write a CloudEvent, or let the workflow [see whether the work was done](ch11-07-one-for-each.md).
 - **What cannot be read** is written to `runs/events/desk.refused.jsonl` with the reason, and the next one comes.
 - **Several servers.** Of those that share a folder, one listens. For servers with folders of their own, write `group: "desks"`: each message goes to one of them.
-- **Kafka's order.** `emit order_placed(o) { attributes: Map { "partitionkey": o.id } }` keeps the events of one order in order.
+- **The order of Kafka and Pulsar.** `emit order_placed(o) { attributes: Map { "partitionkey": o.id } }` keeps the events of one order in order.
 - **A value cannot choose a topic.** A city called `lyon/#` is not sent, and the block's file says why.
 - **Some keep nothing.** NATS keeps messages where you made a stream for the subject. Where there is none, and with a channel of Redis or a WebSocket, only who listens at that moment hears. The server says so as it begins.
 
@@ -766,7 +787,7 @@ events desk {
 }
 ```
 
-A header whose value is none is left out. MQTT 3.1.1, a channel of Redis and a WebSocket have no headers, and a block that says some for them is refused. A signal that is a `Text` goes as the text it is. Without an event around it, a message has
+A header whose value is none is left out. MQTT 3.1.1, a channel of Redis, a Mercure hub and a WebSocket have no headers, and a block that says some for them is refused. A signal that is a `Text` goes as the text it is. Without an event around it, a message has
 no `type`, no `source` and no id of its own: who hears it knows it by its topic. Prefer the CloudEvent, the default, where you write both sides.
 
 The same goes for a web address: there `to "/orders/{o.city}"` is a path under the block's `url`, and what the value puts in it stays one part of that path.
@@ -879,7 +900,94 @@ main.leash:15:39: events desk: `on any`: in the document the message `moved` at 
 `leash check` says it, before a message goes to a topic where nobody listens. When the document changes, it names each line that no longer fits. The document may also stay at its address, `asyncapi: "https://shop.example/asyncapi.yaml"`:
 [`leash fetch`](ch13-04-documents.md) reads it.
 
-A document is written from the side of the service, or of who uses it, and does not say which. So the block is not held to which way a message goes: that is for you to read.
+#### An operation by its name
+
+Most documents also say what the service does, and give each of these a name. This is `desk.yaml`:
+
+```yaml
+asyncapi: 3.0.0
+info: { title: Shop, version: "2" }
+servers:
+  test: { host: "mq.test.example", protocol: mqtts }
+channels:
+  orders:
+    address: "orders/{city}"
+    parameters: { city: {} }
+    messages:
+      placed:
+        payload: { type: object, required: [id, city], properties: { id: { type: string }, city: { type: string } } }
+  parcels:
+    address: "parcels/{number}/moved"
+    parameters: { number: {} }
+    messages:
+      moved:
+        payload: { type: object, required: [number], properties: { number: { type: string } } }
+operations:
+  placeOrder: { action: send, channel: { $ref: "#/channels/orders" } }
+  onMoved: { action: receive, channel: { $ref: "#/channels/parcels" } }
+```
+
+A block may name them, and leave the topics to the document:
+
+*Listing 15-3k: what the desk does, by the names of the document (main.leash)*
+
+```leash,with=desk.yaml
+use roles { shop, carrier }
+
+type Order { id: Text, city: Text }
+type Parcel { number: Text }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  asyncapi: "desk.yaml"
+  form:     plain
+  send order_placed o to operation "placeOrder" { city: o.city }
+  hear operation "onMoved" as carrier { on any p: Parcel emit parcel_moved(p) }
+}
+
+workflow follow(p: Parcel) -> Text {
+  on signal parcel_moved as carrier
+  return p.number
+}
+
+test "a parcel is followed" {
+  run follow from events desk "parcels/7/moved" Parcel { number: "P1" }
+  expect result == "P1"
+}
+```
+
+`{ city: o.city }` fills in the address. What a `hear` does not fill in is any word: this one hears `parcels/+/moved`. When the shop moves its orders to another topic, the program follows its document.
+
+The document also says which way each message goes. `placeOrder` is what the shop *sends*, so this block speaks as the shop itself. A block that is the shop on one line and one of its customers on the next is refused:
+
+*Listing 15-3l: two sides in one block (main.leash)*
+
+```leash,fails,with=desk.yaml
+use roles { shop, carrier }
+
+type Order { id: Text, city: Text }
+type Parcel { number: Text }
+
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+events desk {
+  asyncapi: "desk.yaml"
+  form:     plain
+  send order_placed o to operation "placeOrder" { city: o.city }
+  send parcel_moved p to "parcels/{p.number}/moved"
+}
+```
+
+```text
+main.leash:13:3: events desk: `send parcel_moved`: by the document it is whoever uses the service that sends at "parcels/{number}/moved", and line 12 of this block speaks as the service. A block is one of the two: the other has a block of its own, with the same document
+      13 |   send parcel_moved p to "parcels/{p.number}/moved"
+         |   ^^^^^^^^^^^^^^^^^
+```
+
+Who is both writes two blocks, each with the document.
 
 ### A feed over a WebSocket
 

@@ -387,7 +387,7 @@ fn little(b: &[u8]) -> usize {
     b.iter().rev().fold(0, |n, x| n << 8 | *x as usize)
 }
 
-fn snappy(b: &[u8]) -> R<Vec<u8>> {
+pub fn snappy(b: &[u8]) -> R<Vec<u8>> {
     let mut g = Get::of(b);
     // How long it is to be.
     let mut want = 0usize;
@@ -461,7 +461,7 @@ fn lz4_frame(b: &[u8]) -> R<Vec<u8>> {
 }
 
 /// (A block may point back into the ones before it.)
-fn lz4_block(b: &[u8], out: &mut Vec<u8>) -> R<()> {
+pub fn lz4_block(b: &[u8], out: &mut Vec<u8>) -> R<()> {
     let mut g = Get::of(b);
     let long = |g: &mut Get, n: usize| -> R<usize> {
         let mut n = n;

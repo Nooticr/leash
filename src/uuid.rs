@@ -13,17 +13,29 @@ pub fn new(ms: u64, seed: Option<&str>) -> Result<String, String> {
             .map_err(|_| "no randomness to make it from".to_string())?,
     }
     b[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
-    b[6] = 0x70 | b[6] & 0x0f;
+    Ok(written(b, 0x70))
+}
+
+/// One that is always the same for the same words (version 8: made in a way of
+/// its own).
+pub fn of(words: &str) -> String {
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&Sha256::digest(words.as_bytes())[..16]);
+    written(b, 0x80)
+}
+
+fn written(mut b: [u8; 16], version: u8) -> String {
+    b[6] = version | b[6] & 0x0f;
     b[8] = 0x80 | b[8] & 0x3f;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!(
+    format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],
         &hex[8..12],
         &hex[12..16],
         &hex[16..20],
         &hex[20..]
-    ))
+    )
 }
 
 /// A whole number drawn between two, both included, each as likely as the

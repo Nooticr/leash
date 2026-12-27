@@ -8925,8 +8925,8 @@ events <name> {
   [trail: shared]
   [group: "<name>"]
   [subscribe: <"text" | ["text" ...]>]
-  send <signal> [<name>] [as "<type>"] [to "<place>"] [headers { "<name>": <value> ... }] [, <signal> ...]
-  hear "<place>" [, "<place>"] as <role> {
+  send <signal> [<name>] [as "<type>"] [to <"<place>" | operation "<name>" [{ <part>: <value> ... }]>] [headers { "<name>": <value> ... }] [, <signal> ...]
+  hear <"<place>" [, "<place>"] | operation "<name>" [{ <part>: "<text>" ... }]> as <role> {
     on <"<event>" [, "<event>"] | any> <name>: <Type> [where <condition>] emit <signal>(<value>) [{ id: … subject: … }]
     ...
   }
@@ -8941,14 +8941,14 @@ not sent again. An event's `type` is the one its signal says, else the one after
 an event says [where its signal has been](ch15-02-serving.md#from-one-program-to-the-next-trail-shared), and what the block hears goes on from there. A signal
 [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it is sent does not go. A program hears them with a [webhook](#webhook) `from cloudevents`. Tests send nothing.
 
-With the address of a message broker (MQTT 3.1.1 and 5, RabbitMQ, AMQP 1.0, NATS, Kafka, Redis, Amazon SQS and SNS, Google Pub/Sub, a WebSocket: [the addresses and places of each](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`; and the block hears too.
+With the address of a message broker (MQTT 3.1.1 and 5, RabbitMQ, AMQP 1.0, NATS, Kafka, Redis, Amazon SQS and SNS, Google Pub/Sub, STOMP, Pulsar, Mercure, Anypoint MQ, a WebSocket: [the addresses and places of each](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)), `to` says the topic, the queue or the subject of each signal, which may hold parts of its value, `to "orders/{o.city}"`; the `key:` is `name:password`, or `oauth { ... }` signs in with a token; and the block hears too.
 `hear` names the place, with the broker's own signs for several, and says a signal as a [webhook](#webhook) does: a CloudEvent is known by its `type`, any other message by its topic. A message is taken once its signal is on
 disk, and one that cannot be read is written in `runs/events/<name>.refused.jsonl`. `group:` lets several servers share what comes. `subscribe:` is what is said first over a WebSocket.
 
 `data: avro` or `data: protobuf` puts the values in bytes: each type of the block is then read from a schema of that sort, `type Parcel from "parcel.avsc"`. `registry:` is the address of the schema registry whose numbers stand before the values. The program reads from it and registers nothing
 ([Avro, Protobuf and a schema registry](ch15-02-serving.md#avro-protobuf-and-a-schema-registry)).
 
-With `asyncapi:` the compiler holds the places, the types and the headers to the AsyncAPI document of the broker, and the `url` may be left out: it is that of the document's `server:`
+With `asyncapi:` the compiler holds the places, the types, the headers and which way each message goes to the AsyncAPI document of the broker, and the `url` may be left out: it is that of the document's `server:`. A place may then be said by the name of an operation of the document, `to operation "placeOrder" { city: o.city }`
 ([Held to the broker's own document](ch15-02-serving.md#held-to-the-brokers-own-document)).
 
 **Example.**

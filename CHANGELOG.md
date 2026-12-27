@@ -2212,6 +2212,14 @@ A second `run` in an eval plays another workflow on each run that ended done, an
 three times, put together as the program likes; what that costs is told apart from what the runs cost. A judge that fails leaves the run without its number, and the bar unmet. `cases from "runs"`, a folder, plays again what was played already:
 `case.inputs`, and `case.result` to hold the new answer against.
 
+**Four more brokers in an `events` block: STOMP, Apache Pulsar, Mercure and Anypoint MQ.** ([A message broker](docs/src/ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others)) `stomps://`, `pulsar+ssl://`, `mercure://` and `anypointmq://` stand beside Kafka, RabbitMQ and the others.
+The first three were tried with RabbitMQ, ActiveMQ, Pulsar and two versions of a Mercure hub on one machine, Anypoint MQ only with a stand-in. Pulsar takes the attribute `partitionkey` as its key, as Kafka does.
+
+**A broker signed in to with a token: `oauth { … }` in place of its `key`.** Kafka (`OAUTHBEARER`), RabbitMQ, MQTT, NATS, Pulsar and the others are shown a token of the company's sign-in, and a new one when it is over. Until now only a WebSocket was.
+
+**An AsyncAPI document's operations by their names: `send order_placed o to operation "placeOrder" { city: o.city }`, `hear operation "onMoved" as carrier { … }`.** ([An operation by its name](docs/src/ch15-02-serving.md#an-operation-by-its-name)) And a block is held to which way
+each message goes: what the document says its service sends and what those who use it send do not stand in one block. A program that has both in one block splits it in two, each with the document.
+
 ## 2.8.0 (2026-12-22)
 
 Many runs at once, kept apart: `lock` and `hold` say what one run does at a

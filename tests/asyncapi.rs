@@ -319,6 +319,229 @@ fn a_program_is_held_to_the_document_of_its_broker() {
     assert!(ok, "{said}");
 }
 
+/// A line says which operation of the document it is, and the place is what
+/// the document says of that.
+#[test]
+fn an_operation_is_named_and_its_place_is_the_documents() {
+    let doc = OLD
+        .replace(
+            "    subscribe:\n",
+            "    subscribe:\n      operationId: placeOrder\n",
+        )
+        .replace(
+            "    publish:\n",
+            "    publish:\n      operationId: onMoved\n",
+        );
+    let sends = "to operation \"placeOrder\" { city: o.city }";
+    let hears = "hear operation \"onMoved\"";
+    let main = DESK
+        .replace("to \"orders/{o.city}\"", sends)
+        .replace("hear \"parcels/+/moved\"", hears);
+    let files = [
+        ("shop.yaml", doc.as_str()),
+        ("parcel.json", PARCEL),
+        ("main.leash", main.as_str()),
+    ];
+    let d = Folder::new("named", &files);
+    let (ok, said) = d.leash(&["test", "."], &[]);
+    assert!(ok, "{said}");
+    let (ok, said) = d.leash(&["fmt", "main.leash", "--check", "yes"], &[]);
+    assert!(ok, "{said}");
+    let file = leash::Program::load(d.0.join("main.leash").to_str().unwrap())
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .file;
+    assert_eq!(
+        file.webhooks[0].heard.as_ref().unwrap().topics,
+        ["parcels/+/moved"]
+    );
+    let yes = |was: &str, is: &str| {
+        let (ok, said) = held("named-yes", &doc, &main, was, is);
+        assert!(ok, "{was} -> {is}: {said}");
+    };
+    yes(hears, "hear operation \"onMoved\" { number: \"7\" }");
+    yes("{ city: o.city }", "{ city: \"lyon\" }");
+    let no = |was: &str, is: &str, why: &str| no("named-no", &doc, &main, was, is, why);
+    no(
+        "\"placeOrder\"",
+        "\"placeOrdr\"",
+        "`send order_placed to operation \"placeOrdr\"`: the document has no such operation (did you mean `placeOrder`?)",
+    );
+    no(
+        " { city: o.city }",
+        "",
+        "its address, \"orders/{city}\", has a part `city`: `send order_placed o to operation \"placeOrder\" { city: o.city }`",
+    );
+    no(
+        "{ city:",
+        "{ cty:",
+        "has no part `cty` (did you mean `city`?)",
+    );
+    no("o.city }", "o.town }", "town");
+    no(
+        hears,
+        "hear operation \"onMoved\" { number: o }",
+        "`number` is a text between quotes",
+    );
+    no("total: Int", "total: Text", "`OrderPlaced` at");
+    let own = "asyncapi: \"shop.yaml\"\n  server:   \"production\" { region: \"us\" }";
+    no(
+        own,
+        "url: BROKER_URL",
+        "`operation \"placeOrder\"` is one of an AsyncAPI document, and none is named",
+    );
+}
+
+/// What a document says the service does, and what those who use it do, are
+/// not both of one block.
+#[test]
+fn a_block_speaks_from_one_side() {
+    let more = DESK.replace(
+        "signal parcel_moved: Parcel",
+        "signal parcel_moved: Parcel\nsignal order_seen: Order",
+    );
+    let hear = "hear \"orders/+\" as shop { on any o: Order emit order_seen(o) }";
+    let with = more.replace("  hear \"parcels", &format!("  {hear}\n  hear \"parcels"));
+    no(
+        "side",
+        OLD,
+        &with,
+        "",
+        "",
+        "by the document it is whoever uses the service that hears at \"orders/{city}\", and line 16 of this block speaks as the service.",
+    );
+    // Whoever uses the shop: the other way round, and both are fine.
+    let user = "send order_placed o to \"orders/{o.city}\"";
+    let (ok, said) = held("side-user", OLD, &more, user, hear);
+    assert!(
+        !ok && said.contains("it is the service that hears at \"parcels/{number}/moved\""),
+        "{said}"
+    );
+    let apart =
+        "\n}\n\nevents buyer {\n  asyncapi: \"shop.yaml\"\n  key: BROKER_KEY\n  form: plain\n  ";
+    let (ok, said) = held(
+        "side-two",
+        OLD,
+        &with,
+        &format!("{hear}\n  hear \"parcels/+/moved\" as carrier {{ on any p: Parcel emit parcel_moved(p) }}"),
+        &format!("hear \"parcels/+/moved\" as carrier {{ on any p: Parcel emit parcel_moved(p) }}{apart}{hear}"),
+    );
+    assert!(ok, "{said}");
+    // A document that says of a place that both go there holds nobody.
+    let both = OLD.replace(
+        "    subscribe:\n",
+        "    publish: { message: { $ref: \"#/components/messages/OrderPlaced\" } }\n    subscribe:\n",
+    );
+    let (ok, said) = held("side-both", &both, &with, "", "");
+    assert!(ok, "{said}");
+}
+
+/// In the newer form an operation stands by itself, with those messages of
+/// its channel that it is for; an exchange is part of its place, and a queue
+/// is where it is heard.
+#[test]
+fn an_operation_of_the_newer_form() {
+    let doc = NEW.replace(
+        "operations:\n",
+        "operations:\n  onOrder: { action: receive, channel: { $ref: \"#/channels/orders\" } }\n  onLost: { action: receive, channel: { $ref: \"#/channels/parcels\" }, messages: [ { $ref: \"#/channels/parcels/messages/lost\" } ] }\n  onMoved: { action: receive, channel: { $ref: \"#/channels/parcels\" }, messages: [ { $ref: \"#/channels/parcels/messages/moved\" } ] }\n",
+    );
+    let doc = doc.replace(
+        "  notes:\n",
+        "      lost: { payload: { type: object, required: [reason], properties: { reason: { type: string } } } }\n  notes:\n",
+    );
+    let main = WORKS
+        .replace(
+            "to \"shop/orders.{o.city}\"",
+            "to operation \"sendOrder\" { city: o.city }",
+        )
+        .replace("hear \"parcels\"", "hear operation \"onMoved\"");
+    let (ok, said) = held("newer", &doc, &main, "", "");
+    assert!(ok, "{said}");
+    let d = Folder::new("newer-place", &[("shop.yaml", &doc), ("main.leash", &main)]);
+    let file = leash::Program::load(d.0.join("main.leash").to_str().unwrap())
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .file;
+    let to = format!("{:?}", file.events[0].sends[0].to);
+    assert!(to.contains("shop/orders."), "{to}");
+    let no = |was: &str, is: &str, why: &str| no("newer-no", &doc, &main, was, is, why);
+    // The message of the other operation is not one of this.
+    no(
+        "onMoved",
+        "onLost",
+        "`on \"com.carrier.parcel\"`: the document has no such event there. It has \"parcels\"",
+    );
+    no("sendOrder", "onOrder", "`hear operation \"onMoved\"`: by the document it is the service that hears at \"parcels\", and line 13 of this block speaks as whoever uses the service");
+    no(
+        "{ city: o.city }",
+        "{ city: \"nice\" }",
+        "its `city` is one of lyon, paris, not \"nice\"",
+    );
+}
+
+/// The brokers a document may name beside those: where each is, by the words
+/// of its server.
+#[test]
+fn the_protocols_of_a_document() {
+    let new = |server: &str, address: &str| {
+        format!(
+            "asyncapi: 3.0.0\ninfo: {{ title: x, version: '1' }}\nservers:\n  one: {server}\nchannels:\n  orders:\n    address: \"{address}\"\n    bindings: {{ pulsar: {{ namespace: desk, persistence: persistent }} }}\n    messages: {{ placed: {{ payload: {{ type: object }} }} }}\noperations:\n  placeOrder: {{ action: send, channel: {{ $ref: '#/channels/orders' }} }}\n"
+        )
+    };
+    let main = "use roles { shop }\ntype Order { id: Text }\nsignal order_placed: Order\nevents desk {\n  asyncapi: \"shop.yaml\"\n  form: plain\n  send order_placed to operation \"placeOrder\"\n}\nworkflow sell(o: Order) -> Text {\n  access { run: [shop] }\n  emit order_placed(o)\n  return \"sold\"\n}\n";
+    for (server, address, url, to) in [
+        (
+            "{ host: 'mq.example:61613', protocol: stomp }",
+            "/queue/orders",
+            "stomp://mq.example:61613",
+            "/queue/orders",
+        ),
+        (
+            "{ host: mq.example, protocol: stomps }",
+            "/topic/orders",
+            "stomps://mq.example",
+            "/topic/orders",
+        ),
+        (
+            "{ host: 'p.example:6650', protocol: pulsar, bindings: { pulsar: { tenant: shop } } }",
+            "orders",
+            "pulsar://p.example:6650",
+            "persistent://shop/desk/orders",
+        ),
+        (
+            "{ host: p.example, protocol: pulsar+ssl }",
+            "persistent://a/b/c",
+            "pulsar+ssl://p.example",
+            "persistent://a/b/c",
+        ),
+        (
+            "{ host: hub.example, protocol: mercure, pathname: /.well-known/mercure }",
+            "https://shop.example/orders",
+            "mercure://hub.example/.well-known/mercure",
+            "https://shop.example/orders",
+        ),
+        (
+            "{ host: mq-eu.example, protocol: anypointmq, pathname: /org/env }",
+            "orders",
+            "anypointmq://mq-eu.example/org/env",
+            "orders",
+        ),
+        (
+            "{ host: shop.example, protocol: https }",
+            "orders",
+            "https://shop.example",
+            "/orders",
+        ),
+    ] {
+        let doc = new(server, address);
+        let d = Folder::new("protocol", &[("shop.yaml", &doc), ("main.leash", main)]);
+        let p = leash::Program::load(d.0.join("main.leash").to_str().unwrap());
+        let p = p.unwrap_or_else(|e| panic!("{server}: {e:?}"));
+        let e = &p.file.events[0];
+        assert_eq!(e.url.as_deref(), Some(url));
+        let at = format!("{:?}", e.sends[0].to);
+        assert!(at.contains(&format!("\"{to}\"")), "{server}: {at}");
+    }
+}
+
 #[test]
 fn channels_messages_and_headers_of_the_newer_form() {
     let (ok, said) = held("new", NEW, WORKS, "", "");
@@ -387,8 +610,8 @@ fn a_document_that_is_none_or_that_nothing_here_speaks_is_said() {
         "it is of AsyncAPI 1.2.0, and 2.x and 3.x are read",
     );
     no(
-        &OLD.replace("mqtts", "stomp"),
-        "it speaks `stomp`, which an `events` block does not",
+        &OLD.replace("mqtts", "xmpp"),
+        "it speaks `xmpp`, which an `events` block does not",
     );
     no(
         &OLD.replace("{ default: eu, enum: [eu, us] }", "{ enum: [eu] }"),

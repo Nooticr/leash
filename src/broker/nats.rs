@@ -30,6 +30,7 @@ fn connect(a: &Address) -> Result<Arc<Conn>, String> {
         Some(k) if k.starts_with("SU") && !k.contains(':') && k.len() > 50 => {
             Auth::NKey(natsauth::NKey::from_seed(k)?)
         }
+        _ if a.token.is_some() => Auth::Token(a.token.clone().unwrap_or_default()),
         _ => match (&a.user, &a.password) {
             (Some(u), Some(p)) => Auth::User(u.clone(), p.clone()),
             (Some(t), None) | (None, Some(t)) => Auth::Token(t.clone()),

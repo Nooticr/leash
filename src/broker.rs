@@ -26,14 +26,18 @@
 
 pub mod amqp;
 pub mod amqp1;
+pub mod anypoint;
 pub mod aws;
 mod cloud;
 pub mod kafka;
 mod kafka_wire;
+pub mod mercure;
 pub mod mqtt;
 pub mod nats;
 pub mod pubsub;
+pub mod pulsar;
 pub mod redis;
+pub mod stomp;
 pub mod ws;
 
 use std::collections::HashMap;
@@ -72,14 +76,28 @@ pub enum Kind {
     PubSub,
     /// A WebSocket, which keeps nothing.
     Ws,
+    /// Of ActiveMQ, Artemis and RabbitMQ.
+    Stomp,
+    Pulsar,
+    /// A hub of Mercure.
+    Mercure,
+    /// MuleSoft's.
+    AnypointMq,
 }
 
 impl Kind {
     /// What a place on it is called.
     pub fn place(self) -> &'static str {
         match self {
-            Kind::Mqtt | Kind::Mqtt5 | Kind::Kafka | Kind::Sns | Kind::PubSub => "topic",
-            Kind::Sqs => "queue",
+            Kind::Mqtt
+            | Kind::Mqtt5
+            | Kind::Kafka
+            | Kind::Sns
+            | Kind::PubSub
+            | Kind::Pulsar
+            | Kind::Mercure => "topic",
+            Kind::Sqs | Kind::AnypointMq => "queue",
+            Kind::Stomp => "destination",
             Kind::Amqp1 => "address",
             Kind::Ws => "path",
             Kind::Amqp => "queue, or an exchange and a routing key (`\"orders/placed.eu\"`)",
@@ -96,6 +114,7 @@ impl Kind {
             Kind::Mqtt => Some("a message of MQTT 3.1.1"),
             Kind::RedisChannel => Some("a message of a Redis channel"),
             Kind::Ws => Some("a message of a WebSocket"),
+            Kind::Mercure => Some("a message of a Mercure hub"),
             _ => None,
         }
     }
@@ -103,7 +122,10 @@ impl Kind {
     /// Whether a place that is heard may be several, by a sign of the
     /// broker's.
     pub fn has_filters(self) -> bool {
-        matches!(self, Kind::Mqtt | Kind::Mqtt5 | Kind::Amqp | Kind::Nats)
+        matches!(
+            self,
+            Kind::Mqtt | Kind::Mqtt5 | Kind::Amqp | Kind::Nats | Kind::Stomp
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -120,12 +142,16 @@ impl Kind {
             Kind::Sns => "Amazon SNS",
             Kind::PubSub => "Google Cloud Pub/Sub",
             Kind::Ws => "WebSocket",
+            Kind::Stomp => "STOMP",
+            Kind::Pulsar => "Pulsar",
+            Kind::Mercure => "Mercure",
+            Kind::AnypointMq => "Anypoint MQ",
         }
     }
 }
 
 /// The schemes, whether each is TLS, and the port of one that names none.
-const SCHEMES: [(&str, Kind, bool, u16); 25] = [
+const SCHEMES: [(&str, Kind, bool, u16); 33] = [
     ("mqtt", Kind::Mqtt, false, 1883),
     ("mqtts", Kind::Mqtt, true, 8883),
     ("mqtt5", Kind::Mqtt5, false, 1883),
@@ -151,10 +177,18 @@ const SCHEMES: [(&str, Kind, bool, u16); 25] = [
     ("pubsub+http", Kind::PubSub, false, 80),
     ("ws", Kind::Ws, false, 80),
     ("wss", Kind::Ws, true, 443),
+    ("stomp", Kind::Stomp, false, 61613),
+    ("stomps", Kind::Stomp, true, 61614),
+    ("pulsar", Kind::Pulsar, false, 6650),
+    ("pulsar+ssl", Kind::Pulsar, true, 6651),
+    ("mercure", Kind::Mercure, true, 443),
+    ("mercure+http", Kind::Mercure, false, 80),
+    ("anypointmq", Kind::AnypointMq, true, 443),
+    ("anypointmq+http", Kind::AnypointMq, false, 80),
 ];
 
 /// The names of the schemes, for a message.
-pub const NAMES: &str = "`mqtt`, `mqtts`, `mqtt5`, `mqtt5s`, `amqp`, `amqps`, `amqp1`, `amqp1s`, `nats`, `tls` (NATS), `kafka`, `kafkas`, `redis`, `rediss`, `redis+pubsub`, `rediss+pubsub`, `sqs`, `sns`, `pubsub` (Google's), `ws`, `wss`";
+pub const NAMES: &str = "`mqtt`, `mqtts`, `mqtt5`, `mqtt5s`, `amqp`, `amqps`, `amqp1`, `amqp1s`, `nats`, `tls` (NATS), `kafka`, `kafkas`, `redis`, `rediss`, `redis+pubsub`, `rediss+pubsub`, `sqs`, `sns`, `pubsub` (Google's), `ws`, `wss`, `stomp`, `stomps`, `pulsar`, `pulsar+ssl`, `mercure`, `anypointmq`";
 
 /// Which broker an address is of, or none: a web address.
 pub fn kind_of(url: &str) -> Option<Kind> {
@@ -183,6 +217,9 @@ pub struct Address {
     pub password: Option<String>,
     /// What the variable of `key:` holds, as it stands.
     pub key: Option<String>,
+    /// A token it was given where the block signs in (`oauth`). It is the
+    /// password too, where a protocol knows none.
+    pub token: Option<String>,
     /// What the program may speak to (`egress`).
     pub fence: Option<crate::data_policy::Fence>,
     /// What it shows of itself, and whom it believes, where the program
@@ -200,6 +237,17 @@ pub struct Ws {
     pub first: Vec<String>,
     /// An event goes whole, as CloudEvents has it.
     pub whole: bool,
+}
+
+/// What a client says where the broker does not know the program, or not by
+/// this key.
+pub(crate) const NOT_IN: &str = "it does not let this program in";
+
+/// Whether a connection was refused for what the program says it is, and not
+/// for what it may do.
+pub(crate) fn kept_out(why: &str) -> bool {
+    let not = [NOT_IN, "Authorization Violation"];
+    not.iter().any(|n| why.contains(n)) && !why.contains("403")
 }
 
 /// Whether a password may cross a network in clear text: said once, by who
@@ -269,6 +317,7 @@ impl Address {
             user,
             password,
             key: key.map(String::from),
+            token: None,
             fence: None,
             certs: Default::default(),
             ws: Ws::default(),
@@ -298,10 +347,28 @@ impl Address {
             Kind::Sns => "sns://",
             Kind::PubSub => "pubsub://",
             Kind::Ws => "wss://",
+            Kind::Stomp => "stomps://",
+            Kind::Pulsar => "pulsar+ssl://",
+            Kind::Mercure => "mercure://",
+            Kind::AnypointMq => "anypointmq://",
         };
         Err(format!(
             "the password would go to {host} in clear text, and anyone on the way could read it: use `{with}`, or, on a network you trust, set `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes`"
         ))
+    }
+
+    /// It is let in by a token: where a protocol knows none, that is the
+    /// password, and the name is the address's, if it says one.
+    pub fn signs_in(&mut self, token: String) {
+        self.password = Some(token.clone());
+        if matches!(
+            self.kind,
+            Kind::Amqp | Kind::Amqp1 | Kind::Mqtt | Kind::Mqtt5
+        ) {
+            self.user.get_or_insert_default();
+        }
+        self.key = Some(token.clone());
+        self.token = Some(token);
     }
 
     /// Whether it may be spoken to with what it holds: asked before a server
@@ -601,6 +668,8 @@ pub struct Who {
     /// What several servers share the messages under, where the program names
     /// it (`group:`).
     pub group: Option<String>,
+    /// Where it writes down how far it heard, of a broker that does not know.
+    pub keeps: Option<std::path::PathBuf>,
 }
 
 impl Who {
@@ -621,6 +690,10 @@ pub fn sender(a: &Address, who: &Who) -> Result<Box<dyn Sender>, String> {
         Kind::Sqs | Kind::Sns => Box::new(aws::Sending::open(a)?),
         Kind::PubSub => Box::new(pubsub::Sending::open(a)?),
         Kind::Ws => Box::new(ws::Sending::open(a)?),
+        Kind::Stomp => Box::new(stomp::Sending::open(a)?),
+        Kind::Pulsar => Box::new(pulsar::Sending::open(a)?),
+        Kind::Mercure => Box::new(mercure::Sending::open(a)?),
+        Kind::AnypointMq => Box::new(anypoint::Sending::open(a)?),
     })
 }
 
@@ -636,6 +709,10 @@ pub fn hearer(a: &Address, topics: &[String], who: &Who) -> Result<Box<dyn Heare
         Kind::Sqs | Kind::Sns => Box::new(aws::Hearing::open(a, topics, who)?),
         Kind::PubSub => Box::new(pubsub::Hearing::open(a, topics, who)?),
         Kind::Ws => Box::new(ws::Hearing::open(a, topics)?),
+        Kind::Stomp => Box::new(stomp::Hearing::open(a, topics, who)?),
+        Kind::Pulsar => Box::new(pulsar::Hearing::open(a, topics, who)?),
+        Kind::Mercure => Box::new(mercure::Hearing::open(a, topics, who)?),
+        Kind::AnypointMq => Box::new(anypoint::Hearing::open(a, topics, who)?),
     })
 }
 
@@ -661,8 +738,11 @@ pub fn bad_part(kind: Kind, part: &str) -> Option<String> {
         Kind::Mqtt | Kind::Mqtt5 => &['/', '+', '#'],
         Kind::Nats => &['.', '*', '>'],
         Kind::Amqp => &['.', '*', '#', '/'],
-        Kind::Amqp1 => &['.', '*', '#', '>', '/', ':'],
-        Kind::Kafka | Kind::Sqs | Kind::Sns | Kind::PubSub => &['/'],
+        Kind::Amqp1 | Kind::Stomp => &['.', '*', '#', '>', '/', ':'],
+        Kind::Pulsar => &['/', ':'],
+        Kind::Kafka | Kind::Sqs | Kind::Sns | Kind::PubSub | Kind::AnypointMq => &['/'],
+        // (A topic there is most often an address.)
+        Kind::Mercure => &['/', '?', '#', '%', ':'],
         Kind::Redis | Kind::RedisChannel => &[':'],
         // (It is written as a part of an address is.)
         Kind::Ws => &[],
@@ -679,9 +759,16 @@ pub fn fits(kind: Kind, filter: &str, topic: &str) -> bool {
         Kind::Mqtt | Kind::Mqtt5 => mqtt::fits(filter, topic),
         Kind::Nats => crate::transport::subject_matches(filter, topic),
         Kind::Amqp => amqp::fits(filter, topic),
-        Kind::Kafka | Kind::Redis | Kind::Sqs | Kind::Sns | Kind::Amqp1 | Kind::Ws => {
-            filter == topic
-        }
+        Kind::Stomp => stomp::fits(filter, topic),
+        Kind::Kafka
+        | Kind::Redis
+        | Kind::Sqs
+        | Kind::Sns
+        | Kind::Amqp1
+        | Kind::Ws
+        | Kind::Pulsar
+        | Kind::Mercure
+        | Kind::AnypointMq => filter == topic,
         Kind::PubSub => filter.split('/').next() == Some(topic),
         Kind::RedisChannel => redis::fits(filter, topic),
     }
@@ -696,7 +783,7 @@ pub fn may_fit(kind: Option<Kind>, filter: &str, topic: &str) -> bool {
     }
 }
 
-const ALL: [Kind; 12] = [
+const ALL: [Kind; 16] = [
     Kind::Mqtt,
     Kind::Mqtt5,
     Kind::Amqp,
@@ -709,6 +796,10 @@ const ALL: [Kind; 12] = [
     Kind::Sns,
     Kind::PubSub,
     Kind::Ws,
+    Kind::Stomp,
+    Kind::Pulsar,
+    Kind::Mercure,
+    Kind::AnypointMq,
 ];
 
 /// What is wrong with the name of a place to send to, or to hear at.
@@ -745,6 +836,12 @@ pub fn bad_place(kind: Kind, place: &str, hears: bool) -> Option<String> {
         }
         Kind::Ws => ws::bad_path(place),
         Kind::Amqp1 => amqp1::bad_address(place, hears),
+        Kind::Stomp => stomp::bad_place(place, hears),
+        Kind::Pulsar => pulsar::bad_place(place),
+        Kind::Mercure => mercure::bad_place(place),
+        Kind::AnypointMq if place.contains(['/', '?', '#']) || place.len() > 127 => {
+            Some("a queue there is one name, of at most 127 characters".into())
+        }
         Kind::Sqs | Kind::Sns | Kind::PubSub => cloud::bad_name(kind, place, hears),
         Kind::Amqp if place.len() > 400 => Some("it is too long".into()),
         _ => None,

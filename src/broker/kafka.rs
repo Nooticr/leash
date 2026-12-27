@@ -70,6 +70,7 @@ impl Broker {
         // and it says which it does.
         let mut ways =
             match (&a.user, &a.password) {
+                _ if a.token.is_some() => vec!["OAUTHBEARER"],
                 (None, None) => vec![],
                 (Some(_), Some(_)) => vec!["SCRAM-SHA-512", "SCRAM-SHA-256", "PLAIN"],
                 _ => return Err(
@@ -98,8 +99,12 @@ impl Broker {
                         if let Some(m) = refused {
                             return Err(m);
                         }
+                        let by = match a.token {
+                            Some(_) => "a token (`OAUTHBEARER`)",
+                            None => "a password",
+                        };
                         return Err(format!(
-                            "{host}: it lets nobody in by a password (it takes {})",
+                            "{host}: it lets nobody in by {by} (it takes {})",
                             theirs.join(", ")
                         ));
                     }
@@ -153,6 +158,22 @@ impl Broker {
             }
             Ok(g.bytes()?.to_vec())
         };
+        if way == "OAUTHBEARER" {
+            a.clear(&self.line.host)?;
+            let got = say(
+                self,
+                format!("n,,\x01auth=Bearer {password}\x01\x01").as_bytes(),
+            )?;
+            if got.is_empty() {
+                return Ok(());
+            }
+            // (It says why, and is to be told that this was read before it
+            // says no.)
+            let _ = say(self, b"\x01");
+            let v: serde_json::Value = serde_json::from_slice(&got).unwrap_or_default();
+            let why = v["status"].as_str().unwrap_or("its token");
+            return Err(format!("{}: {}: {why}", self.line.host, super::NOT_IN));
+        }
         if way == "PLAIN" {
             a.clear(&self.line.host)?;
             return say(self, format!("\0{user}\0{password}").as_bytes()).map(|_| ());

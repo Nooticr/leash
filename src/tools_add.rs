@@ -463,11 +463,14 @@ mod tests {
                 r#"tool read_page(lang: Text, path: Text) -> Text resource "docs://{lang}/{+path}" "The page path""#
             )
         );
-        // An address no input of a tool can fill.
+        // A part that may be left out is an input that may be none.
         assert_eq!(
-            line(json!({"uriTemplate": "docs://x{?q,lang}", "name": "x"})),
-            None
+            line(json!({"uriTemplate": "docs://x{?q,lang}", "name": "x"})).as_deref(),
+            Some(
+                r#"tool read_x(q: Text? = none, lang: Text? = none) -> Text resource "docs://x{?q,lang}" "Read x""#
+            )
         );
+        // An address no input of a tool can fill.
         assert_eq!(line(json!({"uri": "docs://{odd}", "name": "x"})), None);
     }
 }

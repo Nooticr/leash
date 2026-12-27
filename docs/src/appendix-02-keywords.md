@@ -253,6 +253,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `webhook`, `from`, `any` | an address GitHub, Stripe, Slack and others call; each call says a signal | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
 | `verify` | in a `webhook`: the word a service first asks with, to know the address is yours | [Serving](ch15-02-serving.md#what-another-service-says-webhook) |
 | `events`, `send`, `to` | where the program's signals go besides: a web address, or a message broker | [Serving](ch15-02-serving.md#events-between-programs-cloudevents) |
+| `operation` | after `to` or `hear` in an `events` block: a place by the name of an operation of the AsyncAPI document | [Serving](ch15-02-serving.md#an-operation-by-its-name) |
 | `hear`, `group` | in an `events` block: what the program listens to at a broker (Kafka, RabbitMQ, MQTT, SQS and others), and the servers that share it | [Serving](ch15-02-serving.md#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others) |
 | `data`, `registry`, `subscribe` | in an `events` block: values in Avro or Protobuf, the registry of their schemas, and what is said first over a WebSocket | [Serving](ch15-02-serving.md#avro-protobuf-and-a-schema-registry) |
 | `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |

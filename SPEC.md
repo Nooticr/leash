@@ -15219,12 +15219,16 @@ The same block with a broker's address. The program speaks to it itself, with no
 | `sqs://sqs.eu-west-1.amazonaws.com/123456789012` | Amazon SQS | a queue, `orders`, `orders.fifo` | a queue |
 | `sns://sns.eu-west-1.amazonaws.com/123456789012` | Amazon SNS | a topic | not there: SNS gives to a queue, which is heard |
 | `pubsub://pubsub.googleapis.com/my-project` | Google Cloud Pub/Sub | a topic, `orders` | a topic, for which it makes a subscription of its own; or `orders/desk`, one that has a name |
+| `stomp://`, `stomps://` (`/vhost` after the host) | STOMP 1.1 and 1.2: RabbitMQ, ActiveMQ | what the broker calls it: `/queue/orders`, `/topic/orders.eu`, `/exchange/shop/orders.eu` of RabbitMQ | the same; in a topic `*` is one word between points, `#` (RabbitMQ) or `>` (ActiveMQ) the rest |
+| `pulsar://`, `pulsar+ssl://` (several hosts, with commas between) | Apache Pulsar | a topic, `orders`, or whole, `persistent://shop/desk/orders` | a topic, whole; one of several parts too |
+| `mercure://hub.example/.well-known/mercure` | a Mercure hub, 1.0 or before | a topic, `https://shop.example/orders/7` | a topic, whole |
+| `anypointmq://mq-eu-central-1.anypoint.mulesoft.com/ORGANIZATION/ENVIRONMENT` | Anypoint MQ of MuleSoft | a queue or an exchange, `orders` | a queue |
 | `ws://`, `wss://` | a WebSocket of a service, which keeps nothing | a path of the address, `/orders` | a path, `/feed?of=eur`: each is a connection |
 
 - *`to`* is needed for each `send`. It is one text. What it reads of the value, `o`, is one word of the place: a
   value that holds the broker's own signs (`/`, `+`, `#`; `.`, `*`, `>`; `:` in Redis) or a blank is not sent, and written down as refused. Nobody who writes a value chooses another topic with it.
-- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says; `form: plain` sends the value alone, and `headers { … }` after `to` says headers of its own (neither over MQTT 3.1.1, a channel of Redis or a WebSocket, which have none). In a stream of Redis the headers are names of the entry, and the body is its `data`.
-  The attribute `partitionkey` of a signal is Kafka's key: events with one key stay in order.
+- *What is sent* is the same CloudEvent, whole in the message; `form: headers` puts its attributes in the message's headers as the binding of that broker says; `form: plain` sends the value alone, and `headers { … }` after `to` says headers of its own (neither over MQTT 3.1.1, a channel of Redis, a Mercure hub or a WebSocket, which have none). In a stream of Redis the headers are names of the entry, and the body is its `data`.
+  The attribute `partitionkey` of a signal is the key of Kafka and of Pulsar: events with one key stay in order. An update of a Mercure hub is private, so that only who may read its topic is given it; `?private=off` in the address makes them public.
   It is sent once the broker says that it has it (`PUBACK`, a confirm, an `ack`), at least once and in order, as over HTTP. A topic, queue or exchange that is not there is waited for.
 - *`hear`* says the place, or several, and as which role. Its lines are those of a [webhook](#what-another-service-says-webhook): the first whose event and `where` fit says the signal, and what no
   line hears is passed over. A message that is a CloudEvent, in either form, is known by its `type`. Any other is an event of the name of its topic, and its value is what is in it, JSON or a text.
@@ -15234,12 +15238,15 @@ The same block with a broker's address. The program speaks to it itself, with no
 - *A message that cannot be read* as the line's type is written, whole and with the reason, in `runs/events/<name>.refused.jsonl`, and the next one comes. RabbitMQ is told that it was refused, and puts it where dead letters go.
 - *Who hears.* `leash serve`; of several servers over one folder, one at a time, and another when it is gone. The broker keeps the place under a name of the folder's own (`runs/events/<name>.id`): what comes while the
   server is down is heard when it is back; a channel of Redis and a WebSocket keep nothing, and a server says so. It begins with what is sent from the first time it listens. With `group:`, all the servers that name it share what comes, each message going to one. A
-  NATS subject that no stream keeps is heard only while the server runs, and a server says so. A queue of SQS or of AMQP 1.0 is shared by all who hear it, with no `group`. What comes belongs to the default tenant.
+  NATS subject that no stream keeps is heard only while the server runs, and a server says so. A queue of SQS, of AMQP 1.0, of STOMP or of Anypoint MQ is shared by all who hear it, with no `group`; a hub of Mercure and a channel of Redis give each message to all, and have no `group` either.
+  A Mercure hub keeps nobody's place: the server writes the last update it took in `runs/events/<name>.<…>.last`, and asks for what came after it, as far back as the hub's history goes. What comes belongs to the default tenant.
 - *What is in it is a stranger's*, as with a webhook, and so is its id.
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
   clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`, or for that broker alone in a [`tls` block](#a-certificate-of-ones-own-tls), which shows it a certificate too.
   Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), or [`aws { … }`](#requests-that-are-signed-one-by-one-aws-oci) in its place; it signs each request and is not sent, and the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
-  `Authorization: Bearer`, or in the header that `header:` names. A WebSocket may also be signed in to with `oauth` or `basic`, as [over HTTP](#where-signals-go-besides-events), each time a connection is made; the other brokers take a `key` alone.
+  `Authorization: Bearer`, or in the header that `header:` names. Mercure's is the token (a JWT) that the hub knows, and Anypoint MQ's the id and the secret of a client app, `id:secret`.
+- *Signed in with a token.* `oauth { … }` stands in place of the `key`, as [over HTTP](#where-signals-go-besides-events), for every broker but Amazon's: the token goes where each takes one (`OAUTHBEARER` of Kafka, the password of RabbitMQ and MQTT, the `auth_token` of NATS, a bearer beside a web request). It is had each time a connection is made,
+  and another when the broker says that it does not let that one in. `basic { … }` is a name and a password. `digest`, `aws` and `oci` sign a web request, and are refused for a broker that is none (`aws` is for SQS and SNS).
 - *`subscribe:`* is what is said to a WebSocket as each connection begins, one text or a list of them, as it stands: `subscribe: r"""{"op": "subscribe", "to": ["eur"]}"""`.
 - `policy { egress allow […] }` holds each host, those that a cluster names included. The connection is a direct one: no `HTTPS_PROXY` is asked.
 - A signal that goes to a place where the program hears it and says it again is refused by the compiler: whoever listens would be told twice.
@@ -15286,16 +15293,19 @@ events desk {
 }
 ```
 
+- *By the name of an operation.* `send order_placed o to operation "placeOrder" { city: o.city }` and `hear operation "onMoved" as carrier { … }` name an operation of the document (`operations` in 3.x, an `operationId` in 2.x) in place of a place. Its address is the place, the exchange, the queue, Kafka's topic or Pulsar's namespace of its
+  bindings with it. `{ … }` gives each part of the address: a value of the signal for a `send`, a text for a `hear`. A part not said is what the document says it usually is; where something is heard, it is any word, if the broker can hear so (`+`, `*`). The messages are those of the operation alone.
+- *From one side.* A document says what its service sends and what it receives. A block is that service, or somebody who uses it, and not both: once a line of it does what the service does, a line that does what its users do is refused, with the line that settled it. The other side has a block of its own, with the same document. An operation of either way at a place lets both do it, and a channel with none holds nobody.
 - *Where the broker is.* A block with no `url` speaks to the server that `server:` names, or to the only one there is. A variable of its address that is not said is what the document says it usually is, and is one of its `enum`. The protocols are `mqtt`,
-  `mqtts` (`secure-mqtt`), `mqtt5`, `amqp`, `amqps`, `amqp1`, `nats`, `kafka`, `kafka-secure`, `redis`, `rediss`, `sqs`, `sns`, `googlepubsub`, `ws`, `wss`, `http` and `https`. `jms`, `ibmmq` and `solace` do not say how the broker is spoken to, and need a `url` of the block's own. Any other is refused by name. A `url` of the block's own wins, and is of a protocol that a server of the document speaks. Where the server asks for a sign-in, a block without a `key` is refused.
+  `mqtts` (`secure-mqtt`), `mqtt5`, `amqp`, `amqps`, `amqp1`, `nats`, `kafka`, `kafka-secure`, `redis`, `rediss`, `sqs`, `sns`, `googlepubsub`, `stomp`, `stomps`, `pulsar`, `mercure`, `anypointmq`, `ws`, `wss`, `http` and `https`. `jms`, `ibmmq` and `solace` do not say how the broker is spoken to, and need a `url` of the block's own. Any other is refused by name. A `url` of the block's own wins, and is of a protocol that a server of the document speaks. Where the server asks for a sign-in, a block without a `key` is refused.
 - *Which places there are.* Each `to` is the address of a channel, a part of the value standing where the address has a parameter (and one that is written out is one of the parameter's `enum`). Each `hear` takes in one channel at least. The exchange, the queue and the Kafka topic of a channel's
   bindings are read.
 - *What a message holds.* The type of a signal that goes to a channel, and that of each line that hears one, is held to the payload of one of its messages, as the [types of an `api`](#held-to-an-openapi-document) are to an OpenAPI document; a line `on "…"` to those of its type or its place.
   A message whose payload has `specversion`, or whose content type says so, is a CloudEvent: its `type` and its `data` are held to, and the block leaves `form` out. To any other goes `form: plain`, or `form: headers`. A header that the message `required`s is said.
   A payload in Avro or Protobuf asks for a block with that `data:`. Avro's schema is compared with the program's by the rules by which one is read as the other; of a `.proto`, it is asked that it has the message.
-- *Not held to:* which way a message goes, since a document may be written from either side; a channel whose address is `null`; what the document says of `correlationId`, replies and bindings beside those above.
+- *Not held to:* a channel whose address is `null`; what the document says of `correlationId`, replies and bindings beside those above.
 
-Not spoken: STOMP, Pulsar, Mercure and Amazon's EventBridge and Kinesis: by a bridge, or by an `api`.
+Not spoken: JMS, which is no protocol (a broker of it speaks AMQP 1.0 or STOMP), IBM MQ's and Solace's own, and Amazon's EventBridge and Kinesis: by a bridge, or by an `api`. Of Pulsar, a message that its sender encrypted comes as its bytes, with the attribute `pulsarencrypted`, and Pulsar's own schemas are not read. Of Mercure, a topic is heard by its whole name.
 
 ### A workflow reached from outside: `expose`
 
@@ -16759,10 +16769,10 @@ prints the command if it is not; `leash deploy` never stores credentials.
   whether a payment is lawful is for whoever runs the program.
 
 - **Message brokers** ([§12](#12-the-server), `events`). Tried for real against mosquitto (MQTT 3.1.1 and 5), NATS with
-  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0), ActiveMQ (AMQP 1.0), Kafka and Redis, and against a schema registry, on one machine; Amazon SQS
-  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Azure Service Bus against nothing. What is heard is given at least
-  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, STOMP, Pulsar, Solace, IBM MQ, Anypoint
-  MQ and Mercure are not spoken: a gateway that speaks one of those above stands between.
+  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0, STOMP), ActiveMQ (AMQP 1.0, STOMP), Kafka, Pulsar, Redis and Mercure hubs, and against a schema registry, on one machine; Amazon SQS
+  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Anypoint MQ against a stand-in written from what MuleSoft publishes, Azure Service Bus against nothing. A token (`oauth`) was taken by RabbitMQ, Kafka and Pulsar, given by a stand-in. What is heard is given at least
+  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, Solace's and IBM MQ's own protocols
+  are not spoken: the brokers speak AMQP 1.0 or STOMP too, or a gateway stands between.
 - **Containers** ([§3](#3-tools-and-the-applications-code), `image:`) are run by Docker or Podman on Linux. They have no network or the
   whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
 - **Sign-ins** (`oauth`, `signed_in`, `introspect`, [§3](#3-tools-and-the-applications-code), [§12](#12-the-server)) were tried against stand-ins written from the
@@ -16917,9 +16927,9 @@ prints the command if it is not; `leash deploy` never stores credentials.
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka and Redis they
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka, Pulsar, STOMP, a Mercure hub and Redis they
   went through the brokers themselves on one machine. Google Pub/Sub was tried with Google's own emulator, Amazon's SQS and SNS with a stand-in (moto), a WebSocket with a service written with another
-  library; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
+  library, Anypoint MQ with a stand-in; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
 - **Avro and Protobuf values** in an `events` block went both ways through each of those brokers, and through Kafka with Confluent's own Python library and a schema registry of Apicurio's. 24,000 random schemas and values of Avro
   were written and read as the library `fastavro` does. No registry in service was asked. Files of Avro, the marks of AWS Glue and Azure, and CloudEvents that are themselves in Avro or Protobuf are not read.
 - **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.

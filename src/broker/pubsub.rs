@@ -372,6 +372,7 @@ mod tests {
         let of = |own: &str, group: Option<&str>| Who {
             own: own.into(),
             group: group.map(String::from),
+            keeps: None,
         };
         let one = super::own(&of("leash-ab/c d", None), "orders");
         assert!(one.starts_with("leash-ab_c_d-"), "{one}");

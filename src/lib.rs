@@ -1027,17 +1027,20 @@ fn merge_read(
             let ears: Vec<&ast::Webhook> = f.webhooks.iter().filter(|h| h.of(&d.name)).collect();
             let read = asyncapi::read(d, &ears, p_dir, &file_root).and_then(|read| {
                 let url = match (&d.url, &d.url_var) {
-                    (None, None) => Some(read.address(d)?),
+                    (None, None) => Some(read.address(d).map_err(|why| (None, why))?),
                     _ => None,
                 };
                 Ok((std::sync::Arc::new(read), url))
             });
-            let (read, url) = read.map_err(|why| {
-                vec![format!(
-                    "{shown}:{}: `asyncapi: {:?}`: {why}",
-                    of.line % FILE_SPAN,
-                    of.path
-                )]
+            let (read, url) = read.map_err(|(line, why)| {
+                vec![match line {
+                    Some(l) => format!("{shown}:{}: events {}: {why}", l % FILE_SPAN, d.name),
+                    None => format!(
+                        "{shown}:{}: `asyncapi: {:?}`: {why}",
+                        of.line % FILE_SPAN,
+                        of.path
+                    ),
+                }]
             })?;
             given_texts.extend(read.files.iter().map(|(_, text)| text.clone()));
             brokers.insert((p.clone(), d.name.clone()), (read, url));
@@ -1414,6 +1417,18 @@ fn merge_read(
             of.read = Some(std::sync::Arc::clone(read));
             if d.url.is_none() && d.url_var.is_none() {
                 d.url = url.clone();
+            }
+            // What names an operation goes where that is.
+            for (line, place) in &read.places {
+                let its = f.webhooks.iter_mut().filter(|h| h.of(&d.name));
+                match (line, place) {
+                    (asyncapi::Line::Send(i), place) => d.sends[*i].to = Some(place.clone()),
+                    (asyncapi::Line::Hear(i), ast::Expr::Lit(serde_json::Value::String(place))) => {
+                        let heard = its.skip(*i).find_map(|h| h.heard.as_mut());
+                        heard.unwrap().topics.push(place.clone());
+                    }
+                    _ => {}
+                }
             }
         }
         // What was written out of a schema is where the program names it.

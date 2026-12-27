@@ -6,8 +6,10 @@
 //! two are put together when the program is read, and `leash check` holds
 //! what the program says to what the document does.
 //!
-//! A document is written from the side of the service or of who speaks to it,
-//! and does not say which: which way a message goes is not held to.
+//! A document says which way each message goes, as its service sees it: what
+//! the service sends, whoever uses it hears. A program may be the one or the
+//! other. It does not say which, and an `events` block cannot be both: once a
+//! line of it speaks as the service, each of them does.
 
 use crate::ast::{EventsDecl, Expr, File, Form, Part, Type, Webhook};
 use crate::broker::Kind;
@@ -24,8 +26,41 @@ pub struct Document {
     pub path: String,
     /// `server: "production" { region: "eu" }`: which of its servers.
     pub server: Option<(String, Vec<(String, String)>)>,
+    /// The lines of the block that name one of its operations, and no place.
+    pub operations: Vec<Named>,
     pub read: Option<Arc<Read>>,
     pub line: usize,
+}
+
+/// `send order_placed o to operation "placeOrder" { city: o.city }`, or `hear
+/// operation "onParcel" as carrier { ... }`.
+#[derive(Debug, Clone)]
+pub struct Named {
+    pub name: String,
+    pub of: Line,
+    /// The parts of the address that it fills in.
+    pub given: Vec<(String, Expr)>,
+    pub line: usize,
+}
+
+/// Which line of a block: its `send`s and its `hear`s are counted apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    Send(usize),
+    Hear(usize),
+}
+
+impl Named {
+    /// As the program writes it.
+    fn what(&self, d: &EventsDecl) -> String {
+        match self.of {
+            Line::Send(i) => format!(
+                "`send {} to operation \"{}\"`",
+                d.sends[i].signal, self.name
+            ),
+            Line::Hear(_) => format!("`hear operation \"{}\"`", self.name),
+        }
+    }
 }
 
 /// What the program needs of it.
@@ -35,6 +70,21 @@ pub struct Read {
     pub files: Vec<(PathBuf, String)>,
     servers: Vec<Server>,
     channels: Vec<Channel>,
+    operations: Vec<Operation>,
+    /// Where the lines that name an operation go.
+    pub places: Vec<(Line, Expr)>,
+}
+
+/// What the service does at a channel.
+#[derive(Debug)]
+struct Operation {
+    name: Option<String>,
+    /// The service sends there; else it receives.
+    sends: bool,
+    /// The place of its channel among them, and of its messages among those of
+    /// the channel; none where it says no more than the channel.
+    channel: usize,
+    messages: Option<Vec<usize>>,
 }
 
 #[derive(Debug)]
@@ -56,8 +106,11 @@ struct Channel {
     address: Option<String>,
     /// What a parameter of the address may be, where it says.
     params: Vec<(String, Vec<String>)>,
+    /// And what one is where nobody says it.
+    usual: Vec<(String, String)>,
     exchange: Option<String>,
-    /// The queue, or the Kafka topic, where that is not the address.
+    /// The queue, or the topic of Kafka or Pulsar, where that is not the
+    /// address.
     other: Option<String>,
     messages: Vec<Message>,
 }
@@ -81,23 +134,32 @@ const VERSIONS: &str =
 
 /// Reads the document a program names. `dir` is the folder of the file that
 /// names it, and nothing outside `root` is read but what was fetched.
-pub fn read(d: &EventsDecl, ears: &[&Webhook], dir: &Path, root: &Path) -> Result<Read, String> {
+///
+/// An error has its line, where that is not the line of the document.
+pub fn read(
+    d: &EventsDecl,
+    ears: &[&Webhook],
+    dir: &Path,
+    root: &Path,
+) -> Result<Read, (Option<usize>, String)> {
     let Some(of) = &d.document else {
         return Ok(Read::default());
     };
-    let (whole, key, files) = crate::openapi::held::joined(&of.path, dir, root)?;
+    let whole = crate::openapi::held::joined(&of.path, dir, root);
+    let (whole, key, files) = whole.map_err(|why| (None, why))?;
     let doc = &whole["files"][&key];
     let version = match &doc["asyncapi"] {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
-        _ => return Err(VERSIONS.into()),
+        _ => return Err((None, VERSIONS.into())),
     };
     let new = match version.split('.').next() {
         Some("2") => false,
         Some("3") => true,
         _ => {
-            return Err(format!(
-                "it is of AsyncAPI {version}, and 2.x and 3.x are read"
+            return Err((
+                None,
+                format!("it is of AsyncAPI {version}, and 2.x and 3.x are read"),
             ))
         }
     };
@@ -107,28 +169,46 @@ pub fn read(d: &EventsDecl, ears: &[&Webhook], dir: &Path, root: &Path) -> Resul
         each.map(|(k, v)| (k.clone(), on.at(v).clone())).collect()
     };
     let servers = all(&doc["servers"]);
-    let servers = servers.iter().map(|(k, s)| on.server(k, s)).collect();
+    // Whose topics they are, on a Pulsar.
+    let tenant = (servers.iter())
+        .find_map(|(_, s)| on.at(&s["bindings"]["pulsar"])["tenant"].as_str())
+        .unwrap_or("public");
+    let channels = all(&doc["channels"]);
     let mut out = Read {
         files,
-        servers,
-        channels: vec![],
+        servers: servers.iter().map(|(k, s)| on.server(k, s)).collect(),
+        channels: (channels.iter())
+            .map(|(k, c)| on.channel(k, c, new, tenant))
+            .collect(),
+        ..Read::default()
     };
     let kind = out.kind(d);
+    out.operations = match new {
+        true => on.operations(doc, &channels),
+        false => on.ways(&channels),
+    };
     let mut asked = vec![];
-    for (name, c) in all(&doc["channels"]) {
-        let mut channel = on.channel(&name, &c, new);
+    for (i, (_, c)) in channels.iter().enumerate() {
+        let channel = &out.channels[i];
         // Of one that the program does not name, nothing more is needed.
         let sent = d.sends.iter().any(|s| {
             (s.to.as_ref().and_then(held_place)).is_some_and(|p| channel.is_at(kind, &p, false))
         });
         let heard = (ears.iter().flat_map(|h| &h.heard).flat_map(|h| &h.topics))
             .any(|t| channel.is_at(kind, t, true));
-        if sent || heard {
-            for (name, m) in on.messages(&c, new) {
-                channel.messages.push(on.message(name, &m, &mut asked));
-            }
+        let named = (of.operations.iter())
+            .filter_map(|n| out.operation(&n.name))
+            .any(|o| o.channel == i);
+        if sent || heard || named {
+            let all = on.messages(c, new).into_iter();
+            let all = all.map(|(name, m)| on.message(name, &m, &mut asked));
+            out.channels[i].messages = all.collect();
         }
-        out.channels.push(channel);
+    }
+    for n in &of.operations {
+        let place = out.place(d, n, kind);
+        let place = place.map_err(|why| (Some(n.line), format!("{}: {why}", n.what(d))))?;
+        out.places.push((n.of, place));
     }
     // Each kind of message, as the answer of a request of a document that has
     // them all.
@@ -237,6 +317,14 @@ impl<'d> On<'d> {
             "googlepubsub" => Some("pubsub"),
             "ws" => Some("ws"),
             "wss" => Some("wss"),
+            "stomp" => Some("stomp"),
+            "stomps" => Some("stomps"),
+            "pulsar" => Some("pulsar"),
+            "pulsar+ssl" => Some("pulsar+ssl"),
+            // (Two web services, which a document may say with `https://`.)
+            "mercure" if given.as_deref() == Some("http") => Some("mercure+http"),
+            "mercure" => Some("mercure"),
+            "anypointmq" => Some("anypointmq"),
             "http" => Some("http"),
             "https" => Some("https"),
             _ => None,
@@ -246,7 +334,10 @@ impl<'d> On<'d> {
         let scheme = match (scheme, given.as_deref()) {
             (Some("mqtt5"), Some(g)) if g.ends_with('s') => Some("mqtt5s".into()),
             (Some("amqp1"), Some(g)) if g.ends_with('s') => Some("amqp1s".into()),
-            (Some(p), Some(g)) if of(p) == of(g) && (g.ends_with('s') || g.contains("+http")) => {
+            (Some(p), Some(g))
+                if of(p) == of(g)
+                    && (g.ends_with('s') || g.contains("+http") || g.contains("+ssl")) =>
+            {
                 Some(g.to_string())
             }
             (Some("nats"), Some("tls")) => Some("tls".into()),
@@ -281,30 +372,105 @@ impl<'d> On<'d> {
         }
     }
 
-    fn channel(&self, name: &str, c: &Value, new: bool) -> Channel {
+    fn channel(&self, name: &str, c: &Value, new: bool, tenant: &str) -> Channel {
         let bind = |of: &str| self.at(&c["bindings"][of]).clone();
-        let (amqp, kafka) = (bind("amqp"), bind("kafka"));
+        let (amqp, kafka, pulsar) = (bind("amqp"), bind("kafka"), bind("pulsar"));
         let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(String::from);
+        let address = match new {
+            true => word(&c["address"]),
+            false => Some(name.to_string()),
+        };
+        // `persistent://shop/desk/orders`, of which it says the last word.
+        let whole = |at: &String| {
+            let space = pulsar["namespace"].as_str()?;
+            let kept = pulsar["persistence"].as_str().unwrap_or("persistent");
+            (!at.contains("://")).then(|| format!("{kept}://{tenant}/{space}/{at}"))
+        };
+        let topic = address.as_ref().and_then(whole);
         let params = c["parameters"].as_object().into_iter().flatten();
         let params = params.map(|(k, p)| {
             let p = self.at(p);
-            let may = match new {
-                true => texts(&p["enum"]),
-                false => texts(&self.at(&p["schema"])["enum"]),
+            let of = match new {
+                true => p,
+                false => self.at(&p["schema"]),
             };
-            (k.clone(), may)
+            (k.clone(), texts(&of["enum"]), word(&of["default"]))
         });
+        let params: Vec<_> = params.collect();
         Channel {
             name: name.to_string(),
-            address: match new {
-                true => word(&c["address"]),
-                false => Some(name.to_string()),
-            },
-            params: params.collect(),
+            address,
+            usual: (params.iter())
+                .filter_map(|(k, _, d)| Some((k.clone(), d.clone()?)))
+                .collect(),
+            params: params.into_iter().map(|(k, may, _)| (k, may)).collect(),
             exchange: word(&amqp["exchange"]["name"]),
-            other: word(&amqp["queue"]["name"]).or(word(&kafka["topic"])),
+            other: word(&amqp["queue"]["name"])
+                .or(word(&kafka["topic"]))
+                .or(topic),
             messages: vec![],
         }
+    }
+
+    /// The operations of 3.x, which stand by themselves.
+    fn operations(&self, doc: &'d Value, channels: &[(String, Value)]) -> Vec<Operation> {
+        let all = doc["operations"].as_object().into_iter().flatten();
+        let all = all.filter_map(|(k, o)| {
+            let o = self.at(o);
+            // (By what it is: a channel may be named by way of another file.)
+            let its = self.at(&o["channel"]);
+            let last = o["channel"]["$ref"].as_str()?.rsplit('/').next()?;
+            let last = last.replace("~1", "/").replace("~0", "~");
+            let same = |c: &(String, Value)| c.1 == *its;
+            let named = channels.iter().position(|c| c.0 == last && same(c));
+            let channel = named.or_else(|| channels.iter().position(same))?;
+            let held = self.messages(&channels[channel].1, true);
+            let own = o["messages"].as_array().map(|all| {
+                let all = all.iter().map(|m| self.at(m));
+                all.filter_map(|m| held.iter().position(|(_, h)| h == m))
+                    .collect()
+            });
+            Some(Operation {
+                name: Some(k.clone()),
+                sends: o["action"] == "send",
+                channel,
+                messages: own,
+            })
+        });
+        all.collect()
+    }
+
+    /// Those of 2.x, each under its channel. `publish` is what others may do
+    /// there, and so what the service receives.
+    fn ways(&self, channels: &'d [(String, Value)]) -> Vec<Operation> {
+        let mut all = vec![];
+        for (i, (_, c)) in channels.iter().enumerate() {
+            let held = self.messages(c, false);
+            for way in ["publish", "subscribe"] {
+                let o = self.at(&c[way]);
+                if o.is_null() {
+                    continue;
+                }
+                let own = self.of_way(o).map(|m| self.at(m));
+                let own = own.filter_map(|m| held.iter().position(|(_, h)| h == m));
+                let own: Vec<usize> = own.collect();
+                all.push(Operation {
+                    name: o["operationId"].as_str().map(String::from),
+                    sends: way == "subscribe",
+                    channel: i,
+                    messages: (!own.is_empty()).then_some(own),
+                });
+            }
+        }
+        all
+    }
+
+    /// The messages of one way of a channel of 2.x: one, or several.
+    fn of_way(&self, o: &'d Value) -> impl Iterator<Item = &'d Value> {
+        let m = &o["message"];
+        let several = self.at(m)["oneOf"].as_array();
+        let one = (several.is_none() && !m.is_null()).then_some(m);
+        several.into_iter().flatten().chain(one)
     }
 
     /// The messages of a channel, each with its name.
@@ -331,12 +497,8 @@ impl<'d> On<'d> {
             return all;
         }
         for way in ["publish", "subscribe"] {
-            let m = &self.at(&c[way])["message"];
-            match self.at(m)["oneOf"].as_array() {
-                Some(several) => several.iter().for_each(|m| put("message", m)),
-                None if m.is_null() => {}
-                None => put("message", m),
-            }
+            self.of_way(self.at(&c[way]))
+                .for_each(|m| put("message", m));
         }
         all
     }
@@ -476,6 +638,8 @@ fn is_place(
     };
     let rest = match kind {
         Some(Kind::Nats) => first == ">",
+        // (RabbitMQ's sign, and ActiveMQ's.)
+        Some(Kind::Stomp) => first == "#" || first == ">",
         Some(k) if !k.has_filters() => false,
         Some(_) => first == "#",
         None => first == "#" || first == ">",
@@ -537,7 +701,192 @@ impl Channel {
     }
 }
 
+/// Whose side a line of a block takes, of a document: that of the service it
+/// is about, or of who uses that.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Service,
+    User,
+}
+
 impl Read {
+    fn operation(&self, name: &str) -> Option<&Operation> {
+        let is = |o: &&Operation| o.name.as_deref() == Some(name);
+        self.operations.iter().find(is)
+    }
+
+    /// The operation that a line of the block names, if it names one.
+    fn named(&self, d: &EventsDecl, line: Line) -> Option<&Operation> {
+        let all = &d.document.as_ref()?.operations;
+        self.operation(&all.iter().find(|n| n.of == line)?.name)
+    }
+
+    /// The channels that a line speaks of, each with the messages it may be
+    /// one of there.
+    fn at(
+        &self,
+        d: &EventsDecl,
+        line: Line,
+        places: &[&str],
+        kind: Option<Kind>,
+    ) -> Vec<(&Channel, Vec<&Message>)> {
+        if let Some(o) = self.named(d, line) {
+            let c = &self.channels[o.channel];
+            let own = |i: &usize| o.messages.as_ref().is_none_or(|m| m.contains(i));
+            let its = c.messages.iter().enumerate().filter(|(i, _)| own(i));
+            return vec![(c, its.map(|(_, m)| m).collect())];
+        }
+        let hears = matches!(line, Line::Hear(_));
+        let its = |t: &&str| {
+            let here = self.channels.iter();
+            let here = here.filter(|c| c.is_at(kind, t, hears));
+            here.map(|c| (c, c.messages.iter().collect()))
+                .collect::<Vec<_>>()
+        };
+        places.iter().flat_map(its).collect()
+    }
+
+    /// Whose side a line may take: both, where the document does not say who
+    /// does what there.
+    fn sides(&self, d: &EventsDecl, line: Line, at: &[(&Channel, Vec<&Message>)]) -> Vec<Side> {
+        let of = |o: &Operation| match o.sends == matches!(line, Line::Send(_)) {
+            true => Side::Service,
+            false => Side::User,
+        };
+        if let Some(o) = self.named(d, line) {
+            return vec![of(o)];
+        }
+        let mut out = vec![];
+        for (c, _) in at {
+            let its = (self.operations.iter())
+                .filter(|o| std::ptr::eq(&self.channels[o.channel], *c))
+                .map(of);
+            let its: Vec<Side> = its.collect();
+            match its.is_empty() {
+                true => return vec![Side::Service, Side::User],
+                false => out.extend(its),
+            }
+        }
+        out
+    }
+
+    /// Where a line that names an operation goes.
+    fn place(&self, d: &EventsDecl, n: &Named, kind: Option<Kind>) -> Result<Expr, String> {
+        let Some(o) = self.operation(&n.name) else {
+            let all: Vec<&str> = (self.operations.iter())
+                .filter_map(|o| o.name.as_deref())
+                .collect();
+            let near = crate::check::near(&n.name, all.iter().copied());
+            return Err(match (all.is_empty(), near.is_empty()) {
+                (true, _) => {
+                    "the document names no operation: say the place, between quotes".into()
+                }
+                (_, true) => {
+                    let more = if all.len() > 12 { ", …" } else { "" };
+                    let some: Vec<String> =
+                        all.iter().take(12).map(|n| format!("\"{n}\"")).collect();
+                    format!(
+                        "the document has no such operation. It has {}{more}",
+                        some.join(", ")
+                    )
+                }
+                _ => format!("the document has no such operation{near}"),
+            });
+        };
+        let hears = matches!(n.of, Line::Hear(_));
+        let c = &self.channels[o.channel];
+        let web = |s: &Server| s.url.as_ref().is_ok_and(|u| u.starts_with("http"));
+        let web = match &d.url {
+            Some(url) => url.starts_with("http"),
+            None => d.url_var.is_none() && self.servers.iter().any(web),
+        };
+        let at = match (&c.address, &c.other, &c.exchange) {
+            (a, Some(own), None) if matches!(kind, Some(Kind::Amqp | Kind::Kafka | Kind::Pulsar)) || a.is_none() => own.clone(),
+            (_, Some(queue), _) if hears && kind == Some(Kind::Amqp) => queue.clone(),
+            (Some(a), _, Some(x)) if kind == Some(Kind::Amqp) && !a.contains('/') => format!("{x}/{a}"),
+            (Some(a), ..) if web && !a.starts_with('/') => format!("/{a}"),
+            (Some(a), ..) => a.clone(),
+            _ => return Err("the document says no address for it, for it is known only while the service runs: say the place, between quotes".into()),
+        };
+        let fills = |part: &str| match n.of {
+            Line::Send(i) => {
+                let s = &d.sends[i];
+                let b = s.bind.as_deref().unwrap_or("it");
+                format!(
+                    "`send {} {b} to operation \"{}\" {{ {part}: {b}.{part} }}`",
+                    s.signal, n.name
+                )
+            }
+            Line::Hear(_) => format!("`hear operation \"{}\" {{ {part}: \"...\" }}`", n.name),
+        };
+        let names = at.split('{').skip(1).filter_map(|p| p.split_once('}'));
+        let names: Vec<&str> = names.map(|(n, _)| n).collect();
+        if let Some((k, _)) = n.given.iter().find(|(k, _)| !names.contains(&k.as_str())) {
+            let near = crate::check::near(k, names.iter().copied());
+            return Err(format!("its address, \"{at}\", has no part `{k}`{near}"));
+        }
+        let (mut parts, mut rest) = (vec![], at.as_str());
+        while let Some((before, more)) = rest.split_once('{') {
+            let Some((part, after)) = more.split_once('}') else {
+                break;
+            };
+            parts.push(Part::Lit(before.to_string()));
+            let given = n.given.iter().find(|(k, _)| k == part).map(|(_, v)| v);
+            let usual = c.usual.iter().find(|(k, _)| k == part);
+            let whole = {
+                let sign = |c: char| matches!(c, '/' | '.');
+                (before.is_empty() || before.ends_with(sign))
+                    && (after.is_empty() || after.starts_with(sign))
+            };
+            let may = c.params.iter().find(|(k, _)| k == part).map(|(_, m)| m);
+            parts.push(match (given, usual) {
+                (Some(Expr::Lit(Value::String(v))), _) => {
+                    if let Some(may) = may.filter(|m| !m.is_empty() && !m.contains(v)) {
+                        return Err(format!(
+                            "its `{part}` is one of {}, not \"{v}\"",
+                            may.join(", ")
+                        ));
+                    }
+                    Part::Lit(v.clone())
+                }
+                (Some(v), _) => Part::Expr(v.clone()),
+                (None, _) if hears && whole && kind.is_some_and(Kind::has_filters) => Part::Lit(
+                    if matches!(kind, Some(Kind::Mqtt | Kind::Mqtt5)) {
+                        "+"
+                    } else {
+                        "*"
+                    }
+                    .into(),
+                ),
+                (None, Some((_, v))) => Part::Lit(v.clone()),
+                (None, None) => {
+                    let why = match (hears, kind) {
+                        (false, _) => "",
+                        (true, None) => {
+                            ", and which broker it is is not known here (`server: \"...\"` says it)"
+                        }
+                        (true, Some(_)) => ", and here a place is heard by its whole name",
+                    };
+                    return Err(format!(
+                        "its address, \"{at}\", has a part `{part}`{why}: {}",
+                        fills(part)
+                    ));
+                }
+            });
+            rest = after;
+        }
+        parts.push(Part::Lit(rest.to_string()));
+        if parts.iter().all(|p| matches!(p, Part::Lit(_))) {
+            let all = parts.iter().map(|p| match p {
+                Part::Lit(s) => s.as_str(),
+                Part::Expr(_) => "",
+            });
+            return Ok(Expr::Lit(Value::String(all.collect())));
+        }
+        parts.retain(|p| !matches!(p, Part::Lit(s) if s.is_empty()));
+        Ok(Expr::Str(parts))
+    }
+
     /// Which broker the block speaks to, as far as it is known.
     fn kind(&self, d: &EventsDecl) -> Option<Kind> {
         if let Some(url) = &d.url {
@@ -694,16 +1043,16 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
         .channels
         .iter()
         .any(|c| c.address.is_none() && c.other.is_none());
-    for s in &d.sends {
+    // Whose side the lines before this one take, and by which of them.
+    let mut side: Option<(Side, usize)> = None;
+    for (i, s) in d.sends.iter().enumerate() {
         let Some(place) = s.to.as_ref().and_then(held_place) else {
             continue;
         };
         let what = format!("`send {}`", s.signal);
-        let its = read
-            .channels
-            .iter()
-            .filter(|c| c.is_at(kind, &place, false));
-        let its: Vec<&Channel> = its.collect();
+        let its = read.at(d, Line::Send(i), &[&place], kind);
+        let sides = read.sides(d, Line::Send(i), &its);
+        out.extend(turned(&mut side, &sides, &what, "sends", s.line, &its));
         if its.is_empty() {
             if !unknown {
                 out.push((s.line, format!("{what}: {}", read.no_place())));
@@ -738,7 +1087,8 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
             }
             held(f, d, m, ty, true)
         };
-        let all: Vec<&Message> = its.iter().flat_map(|c| &c.messages).collect();
+        let all: Vec<&Message> = its.iter().flat_map(|(_, m)| m).copied().collect();
+        let its: Vec<&Channel> = its.iter().map(|(c, _)| *c).collect();
         let said = all.iter().map(|m| (*m, fits(m)));
         let bad: Vec<(&Message, String)> = match all.is_empty() {
             true => vec![],
@@ -752,19 +1102,23 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
         };
         out.extend(told(&what, &its, &bad).map(|m| (s.line, m)));
     }
-    for h in f.webhooks.iter().filter(|h| h.of(&d.name)) {
+    let ears = f.webhooks.iter().filter(|h| h.of(&d.name));
+    for (i, h) in ears.enumerate() {
         let topics: Vec<&String> = h.heard.iter().flat_map(|x| &x.topics).collect();
-        let mut its: Vec<&Channel> = vec![];
+        let mut its: Vec<(&Channel, Vec<&Message>)> = vec![];
         for t in topics {
-            let here = read.channels.iter().filter(|c| c.is_at(kind, t, true));
-            let before = its.len();
-            its.extend(here);
-            if its.len() == before && !unknown {
+            let here = read.at(d, Line::Hear(i), &[t], kind);
+            if here.is_empty() && !unknown {
                 out.push((h.line, format!("`hear \"{t}\"`: {}", read.no_place())));
             }
+            let sides = read.sides(d, Line::Hear(i), &here);
+            let named = of.operations.iter().find(|n| n.of == Line::Hear(i));
+            let what = named.map_or_else(|| format!("`hear \"{t}\"`"), |n| n.what(d));
+            out.extend(turned(&mut side, &sides, &what, "hears", h.line, &here));
+            its.extend(here);
         }
         let all: Vec<(&Channel, &Message)> = (its.iter())
-            .flat_map(|c| c.messages.iter().map(|m| (*c, m)))
+            .flat_map(|(c, all)| all.iter().map(|m| (*c, *m)))
             .collect();
         if all.is_empty() {
             continue;
@@ -810,6 +1164,42 @@ pub fn misfits(f: &File, d: &EventsDecl) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+/// A line that takes the other side than those before it.
+fn turned(
+    side: &mut Option<(Side, usize)>,
+    sides: &[Side],
+    what: &str,
+    does: &str,
+    line: usize,
+    at: &[(&Channel, Vec<&Message>)],
+) -> Option<(usize, String)> {
+    let first = *sides.first()?;
+    if sides.iter().any(|s| *s != first) {
+        return None;
+    }
+    let Some((was, by)) = *side else {
+        *side = Some((first, line));
+        return None;
+    };
+    if was == first {
+        return None;
+    }
+    let who = |s: Side| match s {
+        Side::Service => "the service",
+        Side::User => "whoever uses the service",
+    };
+    let place = at.first().map(|(c, _)| c.shown()).unwrap_or_default();
+    Some((
+        line,
+        format!(
+            "{what}: by the document it is {} that {does} at {place}, and line {} of this block speaks as {}. A block is one of the two: the other has a block of its own, with the same document",
+            who(first),
+            by % crate::FILE_SPAN,
+            who(was),
+        ),
+    ))
 }
 
 /// A header that a CloudEvent brings itself.
@@ -911,6 +1301,7 @@ mod tests {
     fn at(kind: Kind, place: &str, address: &str, hears: bool) -> bool {
         let c = Channel {
             name: "c".into(),
+            usual: vec![],
             address: Some(address.into()),
             params: vec![("region".into(), vec!["eu".into(), "us".into()])],
             exchange: Some("shop".into()),

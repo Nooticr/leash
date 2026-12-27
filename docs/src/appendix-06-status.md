@@ -169,10 +169,10 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   whether a payment is lawful is for whoever runs the program.
 
 - **Message brokers** ([[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server), `events`). Tried for real against mosquitto (MQTT 3.1.1 and 5), NATS with
-  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0), ActiveMQ (AMQP 1.0), Kafka and Redis, and against a schema registry, on one machine; Amazon SQS
-  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Azure Service Bus against nothing. What is heard is given at least
-  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, STOMP, Pulsar, Solace, IBM MQ, Anypoint
-  MQ and Mercure are not spoken: a gateway that speaks one of those above stands between.
+  JetStream, RabbitMQ (AMQP 0-9-1 and 1.0, STOMP), ActiveMQ (AMQP 1.0, STOMP), Kafka, Pulsar, Redis and Mercure hubs, and against a schema registry, on one machine; Amazon SQS
+  and SNS against a stand-in, Google Pub/Sub against Google's own emulator, Anypoint MQ against a stand-in written from what MuleSoft publishes, Azure Service Bus against nothing. A token (`oauth`) was taken by RabbitMQ, Kafka and Pulsar, given by a stand-in. What is heard is given at least
+  once, never exactly once; a partition added to a Kafka topic later is read from its end. JMS, Solace's and IBM MQ's own protocols
+  are not spoken: the brokers speak AMQP 1.0 or STOMP too, or a gateway stands between.
 - **Containers** ([[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), `image:`) are run by Docker or Podman on Linux. They have no network or the
   whole of it, not a list of hosts, and a folder of the program's as a volume, not a named one.
 - **Sign-ins** (`oauth`, `signed_in`, `introspect`, [[§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)](#3-tools-and-the-applications-code), [[§12](https://github.com/nooticr/leash/blob/main/SPEC.md#12-the-server)](#12-the-server)) were tried against stand-ins written from the
@@ -327,9 +327,9 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   service that signs another way (Twilio, Discord, or Standard Webhooks with a public key) is not heard: something
   else must hear it, and say the signal.
 - **CloudEvents** 1.0 are heard and sent over HTTP, in JSON, in its three forms, tried between two programs of
-  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka and Redis they
+  Leash and against the examples the format publishes, and with no broker or cloud in service. Over MQTT (3.1.1 and 5), AMQP (RabbitMQ's and 1.0, with ActiveMQ), NATS, Kafka, Pulsar, STOMP, a Mercure hub and Redis they
   went through the brokers themselves on one machine. Google Pub/Sub was tried with Google's own emulator, Amazon's SQS and SNS with a stand-in (moto), a WebSocket with a service written with another
-  library; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
+  library, Anypoint MQ with a stand-in; none in its cloud, and Azure Service Bus not at all. Over gRPC they are not spoken. Data that is no JSON is heard as a text, but for Avro and Protobuf.
 - **Avro and Protobuf values** in an `events` block went both ways through each of those brokers, and through Kafka with Confluent's own Python library and a schema registry of Apicurio's. 24,000 random schemas and values of Avro
   were written and read as the library `fastavro` does. No registry in service was asked. Files of Avro, the marks of AWS Glue and Azure, and CloudEvents that are themselves in Avro or Protobuf are not read.
 - **An OpenAPI document** a program names is held to: 5,585 requests of 190 published documents, written out by `leash tools add` and named by their operation, were the same request both ways.

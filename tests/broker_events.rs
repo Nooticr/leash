@@ -974,8 +974,14 @@ fn what_a_broker_brings_is_untrusted() {
 fn through(var: &str, url: &str, places: [&String; 4], n: &str, form: &str, data: &str) {
     use leash::broker::{self, Address, Out, Who};
     let [hear, one, send, sent] = places;
+    let key = std::env::var(format!("{var}_KEY")).ok();
+    let own = match key {
+        Some(_) => "url: BROKER_URL\n  key: BROKER_KEY",
+        None => "url: BROKER_URL",
+    };
     let var = &format!("{var}{data}");
     let mut src = SHOP
+        .replace("url: BROKER_URL", own)
         .replace("parcels/#", hear)
         .replace("orders/{o.id}/placed", send)
         .replace("source:", &format!("form: {form}\n  source:"));
@@ -989,9 +995,12 @@ fn through(var: &str, url: &str, places: [&String; 4], n: &str, form: &str, data
     let who = |own: &str| Who {
         own: format!("{n}{own}"),
         group: None,
+        keeps: None,
     };
-    let a = Address::read(url, None).unwrap();
-    let _held = serve(&d, &[("BROKER_URL", url)]);
+    let a = Address::read(url, key.as_deref()).unwrap();
+    let key = key.unwrap_or_default();
+    let vars = [("BROKER_URL", url), ("BROKER_KEY", key.as_str())];
+    let _held = serve(&d, &vars);
     std::thread::sleep(Duration::from_secs(4));
     let mut out = broker::sender(&a, &who("s")).unwrap();
     let parcel: &[u8] = match data {
@@ -1057,7 +1066,7 @@ fn through(var: &str, url: &str, places: [&String; 4], n: &str, form: &str, data
     let inputs = r#"{"order":{"id":"A-17","customer":"Ana"}}"#;
     let args = ["run", ".", "--workflow", "place", "--as", "shop"];
     let args = [&args[..], &["--runs", "runs", "--input", inputs]].concat();
-    let (code, said) = leash(&d, &args, &[("BROKER_URL", url)]);
+    let (code, said) = leash(&d, &args, &vars);
     assert_eq!(code, 0, "{var}: {said}");
     let end = Instant::now() + Duration::from_secs(20);
     let m = loop {
@@ -1189,6 +1198,34 @@ fn the_same_with_each_real_broker() {
             format!("{n}-orders-{{o.id}}"),
             format!("{n}-orders-A-17"),
         ),
+        (
+            "LEASH_TEST_STOMP",
+            format!("/topic/{n}.parcels.*"),
+            format!("/topic/{n}.parcels.7"),
+            format!("/topic/{n}.orders.{{o.id}}"),
+            format!("/topic/{n}.orders.A-17"),
+        ),
+        (
+            "LEASH_TEST_STOMP_ACTIVE",
+            format!("/queue/{n}.parcels"),
+            format!("/queue/{n}.parcels"),
+            format!("/queue/{n}.orders.{{o.id}}"),
+            format!("/queue/{n}.orders.A-17"),
+        ),
+        (
+            "LEASH_TEST_PULSAR",
+            format!("{n}-parcels"),
+            format!("{n}-parcels"),
+            format!("{n}-orders-{{o.id}}"),
+            format!("{n}-orders-A-17"),
+        ),
+        (
+            "LEASH_TEST_MERCURE",
+            format!("https://shop.example/{n}/parcels"),
+            format!("https://shop.example/{n}/parcels"),
+            format!("https://shop.example/{n}/orders/{{o.id}}"),
+            format!("https://shop.example/{n}/orders/A-17"),
+        ),
     ] {
         let Some(url) = of(var) else { continue };
         tried += 1;
@@ -1215,8 +1252,10 @@ fn the_same_with_each_real_broker() {
         }
         for (i, data) in ["", "avro", "protobuf"].into_iter().enumerate() {
             let kind = Address::read(&url, None).unwrap().kind;
-            // MQTT 3 has no headers, and what goes over SQS is text.
-            let whole = kind == broker::Kind::Mqtt || (i > 0 && kind == broker::Kind::Sqs);
+            // MQTT 3 and an update of a hub have no headers, and what goes
+            // over SQS is text.
+            let bare = matches!(kind, broker::Kind::Mqtt | broker::Kind::Mercure);
+            let whole = bare || (i > 0 && kind == broker::Kind::Sqs);
             let form = ["headers", "whole"][whole as usize];
             let places = [&hear, &one, &send, &sent];
             through(var, &url, places, &format!("{n}{i}"), form, data);

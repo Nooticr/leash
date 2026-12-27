@@ -182,7 +182,7 @@ impl Conn {
             _ => None,
         };
         if let Some(Err(m)) = said {
-            return Err(format!("it does not let us in: {m}"));
+            return Err(format!("{}: {m}", super::NOT_IN));
         }
         let db = self.a.path.trim_matches('/').to_string();
         if !db.is_empty() && db != "0" {

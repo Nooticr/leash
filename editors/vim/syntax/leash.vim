@@ -100,7 +100,9 @@ syn match   leashKeyword     "\<begin\s\+at\s\+once\>"
 syn match   leashKeyword     "^\s*\zsevents\>\ze\s\+\w\+\s*{"
 syn match   leashKeyword     "^\s*\zssend\>\ze\s\+\w"
 " `hear "parcels/#" as carrier { ... }` in it, at a message broker.
-syn match   leashKeyword     "^\s*\zshear\>\ze\s\+\""
+syn match   leashKeyword     "^\s*\zshear\>\ze\s\+\%(\"\|operation\>\)"
+" `send order_placed o to operation "placeOrder" { ... }`.
+syn match   leashKeyword     "\<operation\>\ze\s\+\""
 " `handoffs: [billing] up to 4`, `task t hands over to billing then says "..."`.
 syn match   leashKeyword     "\<\%(handoffs\|speakers\|questions\)\>\ze\s*:"
 syn match   leashKeyword     "\<hands\s\+over\s\+to\>"

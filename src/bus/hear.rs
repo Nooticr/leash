@@ -157,6 +157,7 @@ impl Ears {
         let who = Who {
             own: own(&self.runs, &self.decl.name, "in")?,
             group: self.decl.group.clone(),
+            keeps: Some(folder(&self.runs).join(&self.decl.name)),
         };
         let h = crate::broker::hearer(&a, &topics, &who).inspect_err(|why| {
             super::turned_away(&self.live, &self.decl, door.as_deref(), why);

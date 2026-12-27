@@ -47,15 +47,48 @@ impl Web {
         body: &[u8],
         wait: Duration,
     ) -> Result<Option<(u16, String)>, String> {
+        let client = ureq::AgentBuilder::new().timeout(wait);
+        let Some(r) = self.answer(client, method, path, headers, body)? else {
+            return Ok(None);
+        };
+        let code = r.status();
+        let mut text = vec![];
+        use std::io::Read;
+        // (Ten messages come in one answer.)
+        let most = 12 * super::MOST as u64;
+        (r.into_reader().take(most).read_to_end(&mut text))
+            .map_err(|e| format!("{}: {e}", self.host()))?;
+        Ok(Some((code, String::from_utf8_lossy(&text).into_owned())))
+    }
+
+    /// Sends a request whose answer is read as it comes, and may be silent
+    /// for this long.
+    pub fn open(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        silent: Duration,
+    ) -> Result<ureq::Response, String> {
+        let client = ureq::AgentBuilder::new().timeout_read(silent);
+        (self.answer(client, method, path, headers, b"")?)
+            .ok_or_else(|| format!("{} does not answer", self.host()))
+    }
+
+    fn answer(
+        &self,
+        client: ureq::AgentBuilder,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Option<ureq::Response>, String> {
         let url = format!("{}{path}", self.base);
         let _pin = match &self.fence {
             Some(f) => f.url("the broker", &url).map_err(|r| r.why)?,
             None => None,
         };
-        let client = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(super::CONNECT)
-            .timeout(wait);
+        let client = (client.redirects(0)).timeout_connect(super::CONNECT);
         let client = match crate::egress::pinned(&url) {
             Some(addrs) if !crate::egress::proxied(&url) => {
                 client.resolver(move |_: &str| Ok(addrs.clone()))
@@ -68,24 +101,20 @@ impl Web {
         for (k, v) in headers {
             req = req.set(k, v);
         }
-        let r = match req.send_bytes(body) {
-            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        let said = match method {
+            "GET" => req.call(),
+            _ => req.send_bytes(body),
+        };
+        match said {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => Ok(Some(r)),
             Err(ureq::Error::Transport(t)) => {
                 let m = t.to_string();
                 if t.kind() == ureq::ErrorKind::Io && m.contains("timed out") {
                     return Ok(None);
                 }
-                return Err(format!("{}: {m}{}", self.host(), crate::net::way(&url)));
+                Err(format!("{}: {m}{}", self.host(), crate::net::way(&url)))
             }
-        };
-        let code = r.status();
-        let mut text = vec![];
-        use std::io::Read;
-        // (Ten messages come in one answer.)
-        let most = 12 * super::MOST as u64;
-        (r.into_reader().take(most).read_to_end(&mut text))
-            .map_err(|e| format!("{}: {e}", self.host()))?;
-        Ok(Some((code, String::from_utf8_lossy(&text).into_owned())))
+        }
     }
 }
 

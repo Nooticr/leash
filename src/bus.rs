@@ -267,11 +267,25 @@ fn address(
         Some(_) => Some("Authorization".to_string()),
         None => d.header.clone(),
     };
+    let theirs = crate::broker::kind_of(url);
+    let mut token = None;
     let key = match door {
-        Some(said) => Some(said),
+        Some(said) => match (theirs, said.split_once(' ')) {
+            // (A WebSocket is told it as it stands.)
+            (Some(Kind::Ws), _) => Some(said),
+            (_, Some(("Bearer", t))) => {
+                token = Some(t.to_string());
+                None
+            }
+            (_, Some(("Basic", b))) => Some(told(b)?),
+            _ => Some(said),
+        },
         None => hear::key(d)?,
     };
     let mut a = Address::read(url, key.as_deref())?;
+    if let Some(t) = token {
+        a.signs_in(t);
+    }
     a.fence = Some(crate::data_policy::Fence::new(file, None, true));
     a.certs = crate::tls::Certs::of(file);
     // The region a program says, for an address that does not.
@@ -288,6 +302,14 @@ fn address(
         whole: d.form == Form::Whole,
     };
     Ok(a)
+}
+
+/// The name and the password that `Authorization: Basic` says.
+fn told(b: &str) -> Result<String, String> {
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD.decode(b);
+    let b = b.ok().and_then(|b| String::from_utf8(b).ok());
+    b.ok_or_else(|| "the name and the password are no text".into())
 }
 
 /// How a block signs in, in the word that says so.
@@ -309,8 +331,7 @@ pub fn fixed(to: &Expr) -> Option<String> {
     }
 }
 
-/// What a block that signs in says of itself: at a WebSocket, as it opens one,
-/// and to Amazon's queues.
+/// What a block that signs in says of itself, as it opens a connection.
 fn door(live: &crate::live::LiveHost, d: &EventsDecl, url: &str) -> Result<Option<String>, String> {
     let Some(door) = &d.door else { return Ok(None) };
     if door.signed.is_some() {
@@ -320,10 +341,9 @@ fn door(live: &crate::live::LiveHost, d: &EventsDecl, url: &str) -> Result<Optio
     Ok(said.into_iter().next().map(|(_, v)| v))
 }
 
-/// A WebSocket did not open: a token it did not let in is not shown again.
+/// A connection did not open: a token that was not let in is not shown again.
 fn turned_away(live: &crate::live::LiveHost, d: &EventsDecl, said: Option<&str>, why: &str) {
-    let out = why.contains(crate::broker::ws::NOT_IN) && why.contains(" 401");
-    if let (Some(door), true) = (&d.door, out) {
+    if let (Some(door), true) = (&d.door, crate::broker::kept_out(why)) {
         live.asks_again(door, said, &[]);
     }
 }
@@ -365,6 +385,12 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
             "`group`: a WebSocket gives each message to all who listen, and keeps none".into(),
         );
     }
+    if let (Some(_), Kind::Mercure) = (&d.group, kind) {
+        return Some("`group`: a Mercure hub gives each message to all who listen: the servers of a group would each take it".into());
+    }
+    if let (Some(_), Kind::AnypointMq) = (&d.group, kind) {
+        return Some("`group`: servers share the messages of an Anypoint MQ queue as it is: each of them hears the same one".into());
+    }
     if !d.subscribe.is_empty() && (kind != Kind::Ws || d.hears == 0) {
         return Some(match kind {
             Kind::Ws => "`subscribe` is what is said first where the program listens, and it hears nothing: `hear \"/feed\" as feed { ... }`".into(),
@@ -376,9 +402,19 @@ pub fn misfit(file: &File, d: &EventsDecl, url: &str) -> Option<String> {
         let aws = e.signed.as_ref().is_some_and(|s| s.word == "aws");
         aws && matches!(kind, Kind::Sqs | Kind::Sns)
     };
-    if let Some(door) = d.door.as_deref().filter(|e| kind != Kind::Ws && !theirs(e)) {
+    // A token, or a name and a password, a broker of any kind is told; the
+    // rest is written beside a web request.
+    let said = |e: &Endpoint| {
+        let told = e.oauth.is_some() || word_of(e) == "basic";
+        kind == Kind::Ws || (told && !matches!(kind, Kind::Sqs | Kind::Sns))
+    };
+    if let Some(door) = d.door.as_deref().filter(|e| !said(e) && !theirs(e)) {
+        let instead = match kind {
+            Kind::Sqs | Kind::Sns => "with keys: `aws { ... }`, or `key: EVENTS_KEY`, a variable that holds `id:secret`",
+            _ => "with `oauth { ... }`, or with a name and a password as its `key`: `key: EVENTS_KEY`, a variable that holds `name:password`",
+        };
         return Some(format!(
-            "`{}`: a broker of {} is no web address, and is signed in to with a name and a password as its `key`: `key: EVENTS_KEY`, a variable that holds `name:password`",
+            "`{}`: a broker of {} is no web address, and is signed in to {instead}",
             word_of(door),
             kind.name(),
         ));
@@ -903,8 +939,12 @@ impl Bus {
                 false => hear::own(&self.runs, &self.decl.name, "out").map_err(yet)?,
             },
             group: None,
+            keeps: None,
         };
-        let mut out = crate::broker::sender(&a, &who).map_err(yet)?;
+        let mut out = crate::broker::sender(&a, &who).map_err(|why| {
+            turned_away(&self.live, &self.decl, door.as_deref(), &why);
+            yet(why)
+        })?;
         let said = out.send(m);
         if let Err(crate::broker::Not::Yet(why)) = &said {
             turned_away(&self.live, &self.decl, door.as_deref(), why);

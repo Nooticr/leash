@@ -11495,6 +11495,7 @@ impl<'s> Parser<'s> {
             line,
         };
         let mut hears = vec![];
+        let mut operations = vec![];
         let mut door = Endpoint {
             name: format!("events {}", d.name),
             line,
@@ -11641,6 +11642,12 @@ impl<'s> Parser<'s> {
                         fixed(&what, "type", k, l, "what differs from one to the next is of the value, or stands in the `subject` or the `attributes` of the signal")?;
                     }
                     let to = match self.eat_kw("to") {
+                        true if self.is_kw("operation") => {
+                            let at = crate::asyncapi::Line::Send(d.sends.len());
+                            let one = self.operation(at)?;
+                            operations.push(one);
+                            None
+                        }
                         true if matches!(self.peek(), Tok::Str(_)) => {
                             let to = self.expr()?;
                             if !matches!(to, Expr::Lit(_) | Expr::Str(_)) {
@@ -11682,7 +11689,9 @@ impl<'s> Parser<'s> {
                     }
                 }
             } else if self.is_kw("hear") {
-                hears.push(self.hear(&d.name)?);
+                let (h, of) = self.hear(&d.name, d.hears)?;
+                hears.push(h);
+                operations.extend(of);
                 d.hears += 1;
             } else {
                 return Err(format!(
@@ -11695,6 +11704,12 @@ impl<'s> Parser<'s> {
         if let Some(of) = d.document.as_ref().filter(|x| x.path.is_empty()) {
             let name = of.server.as_ref().map_or("", |(n, _)| n);
             return Err(format!("line {line}: {what}: `server: \"{name}\"` is one of an AsyncAPI document, and none is named: `asyncapi: \"shop.yaml\"`"));
+        }
+        if let Some(one) = operations.first().filter(|_| d.document.is_none()) {
+            return Err(format!("line {}: {what}: `operation \"{}\"` is one of an AsyncAPI document, and none is named: `asyncapi: \"shop.yaml\"`", one.line, one.name));
+        }
+        if let Some(of) = &mut d.document {
+            of.operations = operations;
         }
         if d.url.is_none() && d.url_var.is_none() && d.document.is_none() {
             return Err(format!("line {line}: {what} says where they go: {FORM}"));
@@ -11715,13 +11730,21 @@ impl<'s> Parser<'s> {
 
     /// `hear "parcels/#" as carrier { on "com.carrier.parcel" p: Parcel emit
     /// parcel_arrived(p) }`, in an `events` block.
-    fn hear(&mut self, block: &str) -> PResult<Webhook> {
+    fn hear(
+        &mut self,
+        block: &str,
+        count: usize,
+    ) -> PResult<(Webhook, Option<crate::asyncapi::Named>)> {
         const FORM: &str =
             "`hear \"parcels/#\" as carrier { on any p: Parcel emit parcel_arrived(p) }`";
         let line = self.line();
         self.bump();
         let mut topics = vec![];
-        loop {
+        let operation = match self.is_kw("operation") {
+            true => Some(self.operation(crate::asyncapi::Line::Hear(count))?),
+            false => None,
+        };
+        while operation.is_none() {
             if !matches!(self.peek(), Tok::Str(_)) {
                 return self.stop(&format!(
                     "`hear` names the topic, the queue or the subject, between quotes, and as whom the program hears it: {FORM}"
@@ -11742,9 +11765,13 @@ impl<'s> Parser<'s> {
         }
         let role = self.ident()?;
         let named: Vec<String> = topics.iter().map(|t| format!("\"{t}\"")).collect();
+        let named = match &operation {
+            Some(o) => format!("operation \"{}\"", o.name),
+            None => named.join(", "),
+        };
         let mut h = Webhook {
             // (No address of the server begins so.)
-            path: format!("{block}, hear {}", named.join(", ")),
+            path: format!("{block}, hear {named}"),
             from: crate::webhook::BROKER.into(),
             header: String::new(),
             event: None,
@@ -11772,7 +11799,50 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
-        Ok(h)
+        Ok((h, operation))
+    }
+
+    /// `operation "placeOrder" { city: o.city }`: a place by what the document
+    /// of the broker calls it, and what fills in its address.
+    fn operation(&mut self, of: crate::asyncapi::Line) -> PResult<crate::asyncapi::Named> {
+        let line = self.line();
+        self.bump();
+        if !matches!(self.peek(), Tok::Str(_)) {
+            return self.stop("`operation` is named between quotes, as the AsyncAPI document of the block names it: `operation \"placeOrder\"`");
+        }
+        let name = self.string()?;
+        let hears = matches!(of, crate::asyncapi::Line::Hear(_));
+        let mut given: Vec<(String, Expr)> = vec![];
+        // (After `hear` it stands before `as`, and never before what is heard.)
+        if self.eat_sym("{") {
+            while !self.is_sym("}") {
+                let l = self.line();
+                let k = match self.peek() {
+                    Tok::Str(_) => self.string()?,
+                    _ => self.ident()?,
+                };
+                self.expect_sym(":")?;
+                let v = self.expr()?;
+                let v = crate::bus::fixed(&v).map_or(v, |s| Expr::Lit(Value::String(s)));
+                if hears && !matches!(v, Expr::Lit(_)) {
+                    return Err(format!("line {l}: `hear operation \"{name}\"`: `{k}` is a text between quotes: what is heard is the same for as long as the server runs"));
+                }
+                if given.iter().any(|(x, _)| *x == k) {
+                    return Err(format!(
+                        "line {l}: `operation \"{name}\"`: `{k}` is given twice"
+                    ));
+                }
+                given.push((k, v));
+                self.eat_sym(",");
+            }
+            self.expect_sym("}")?;
+        }
+        Ok(crate::asyncapi::Named {
+            name,
+            of,
+            given,
+            line,
+        })
     }
 
     /// One line of a `webhook`, after its `on`.

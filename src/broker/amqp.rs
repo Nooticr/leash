@@ -344,15 +344,16 @@ impl Channel {
                 .read(ANSWER)
                 .map_err(|m| match m.contains("closed the connection") {
                     true => format!(
-                        "{}: it does not let `{user}` in (the name, or the password)",
-                        c.line.host
+                        "{}: {} as `{user}` (the name, or the password)",
+                        c.line.host,
+                        super::NOT_IN
                     ),
                     false => m,
                 })?;
             match got {
                 Some(Frame::Method(TUNE, args)) => break args,
                 Some(Frame::Method(SECURE, _)) | None => {
-                    return Err(format!("{}: it does not let `{user}` in", c.line.host))
+                    return Err(format!("{}: {} as `{user}`", c.line.host, super::NOT_IN))
                 }
                 Some(_) => {}
             }
