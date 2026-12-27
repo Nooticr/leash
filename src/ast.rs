@@ -5017,6 +5017,8 @@ impl Hearing {
 #[derive(Debug, Clone)]
 pub struct Trip {
     pub at: TripAt,
+    /// `trip over 20% of all`: so many may fail, and one more stops it.
+    pub over: bool,
     /// Written, or worked out as the loop begins.
     pub n: Width,
 }
@@ -5050,9 +5052,17 @@ impl TripAt {
     }
 }
 
+impl Trip {
+    /// As it is written, with this for its number.
+    pub fn said(&self, n: &dyn std::fmt::Display) -> String {
+        let over = if self.over { "over " } else { "" };
+        format!("{over}{}", self.at.said(n))
+    }
+}
+
 /// `trip 5 or 40%`, as the loop says it.
 pub fn trip_said(all: &[Trip]) -> String {
-    let each: Vec<String> = all.iter().map(|t| t.at.said(&t.n)).collect();
+    let each: Vec<String> = all.iter().map(|t| t.said(&t.n)).collect();
     format!("trip {}", each.join(" or "))
 }
 
@@ -7119,7 +7129,9 @@ impl Endpoint {
         let named = named.chain(said.map(|(_, k)| &k.var));
         let named: Vec<&str> = named.map(String::as_str).collect();
         let lined = self.headers.iter();
-        let lined = lined.filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]));
+        let named_so = |h: &&Header| h.var.as_deref().is_some_and(crate::net::names_a_secret);
+        let lined =
+            lined.filter(|h| crate::net::carries_a_key(&[(&h.name, String::new())]) || named_so(h));
         let env = self.env_set.iter().filter_map(|h| h.var.as_ref());
         let env = env
             .chain(&self.env)

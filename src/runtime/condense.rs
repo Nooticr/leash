@@ -6,6 +6,7 @@
 use super::*;
 use crate::condense::{self, Condense};
 use crate::data_policy::Sieve;
+use crate::desks;
 
 /// The step whose agent reads: its address and path, the task, the agent, and
 /// the attempt; and the goal it works at.
@@ -219,6 +220,70 @@ impl<'a> Runtime<'a, '_> {
         *sent_upto = moved(*sent_upto);
         known.already = true;
         Ok(())
+    }
+
+    /// `long_conversation`, of a task that changes hands: what was said in it
+    /// before the last times it did is summed up once it is long enough. How
+    /// many stretches that is, and what stands for them.
+    pub(super) fn talk_summed(
+        &mut self,
+        d: &desk::Desk<'_>,
+        who: &Reader<'_, 'a>,
+        spot: &mut crate::hardening::Spotlight,
+    ) -> Result<Option<(usize, String)>, Fault> {
+        let Some(c) = &who.agent.long_conversation else {
+            return Ok(None);
+        };
+        let me = who.agent.name.as_str();
+        let (led, legs) = (d.hands.led, &d.legs[..]);
+        // What was summed up of them already: a talk that begins anew, as
+        // the task goes up to another agent, has nothing of the one before.
+        let ups = |j: &mut Journal| {
+            j.at(who.at.0)
+                .filter(|e| e["kind"] == "task.escalated")
+                .count()
+        };
+        let head = format!("{}talk:{}:{me}:", condense::KEY, self.journal.with(ups));
+        let done = self.journal.with(|j| {
+            let its = |e: &&Value| {
+                let key = e["data"]["key"].as_str().unwrap_or("");
+                e["kind"] == "context.summed" && key.starts_with(&head)
+            };
+            let all = j.at(who.at.0).filter(its).map(as_it_was);
+            all.map(|e| e["data"].clone()).collect::<Vec<_>>()
+        });
+        let good = done.iter().rev().find(|d| d["summary"].is_string());
+        let mut to = good.map_or(0, |d| d["legs"].as_u64().unwrap_or(0) as usize);
+        let mut summary = good.map(|d| d["summary"].as_str().unwrap_or("").to_string());
+        if to > legs.len() {
+            return Ok(None);
+        }
+        let had = summary.as_deref().map_or(0, |s| s.chars().count());
+        let size = |l: &[desks::Leg]| desks::told_on(l, me, led).0.chars().count();
+        // What was summed up is as long as its summary now.
+        let over = c.over.saturating_sub(if c.turns { 0 } else { had });
+        let rest = Condense { over, ..c.clone() };
+        if let Some(more) = desks::old(&rest, &legs[to..], &size) {
+            let next = to + more;
+            let mut said = desks::told_on(&legs[to..next], me, led).0;
+            if let Some(s) = &summary {
+                said = format!("Before that, summed up:\n{s}\n\n{said}");
+            }
+            let turns = legs[to..next].iter().filter(|l| !l.back && !l.ends);
+            let data = json!({"what": "talk", "legs": next, "turns": turns.count()});
+            if let Some(s) = self.summed(c, who, &said, &format!("{head}{next}"), data)? {
+                (to, summary) = (next, Some(s));
+            }
+        }
+        let Some(s) = summary else { return Ok(None) };
+        let s = spot.hold(&s, None);
+        let mut note = format!("(What was said and done here before, summed up:)\n{s}");
+        let people = desks::told_on(&legs[..to], me, led).1;
+        if !people.is_empty() {
+            note.push_str("\n\n");
+            note.push_str(&people.join("\n\n"));
+        }
+        Ok(Some((to, note)))
     }
 
     /// Turns of an agent as a text: what it wrote, what it called, and what

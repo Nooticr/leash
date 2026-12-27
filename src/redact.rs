@@ -109,12 +109,14 @@ pub fn lacking() -> Option<String> {
 }
 
 /// This run uses this key of its tenant: it is never written down either.
+/// (One that opens two services is each one's: `said_back` asks for them by
+/// name.)
 pub fn register_tenant_key(name: &str, value: &str) {
     if value.len() < SHORTEST {
         return;
     }
     Theirs::now().with(|t| {
-        if !t.keys.iter().any(|(_, v)| v == value) {
+        if !t.keys.iter().any(|(n, v)| n == name && v == value) {
             t.keys.push((name.to_string(), value.to_string()));
         }
     });

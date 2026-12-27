@@ -445,6 +445,22 @@ fn nobody_home(url: &str, e: &ureq::Error) -> bool {
     here && e.to_string().to_lowercase().contains("connection refused")
 }
 
+/// Who answers there is not who the address says, or does not take this
+/// program for one it knows: the next request ends the same way.
+fn no_stranger(e: &ureq::Error) -> bool {
+    let said = e.to_string().to_lowercase();
+    let alert = said.contains("received fatal alert: ");
+    said.contains("invalid peer certificate")
+        || said.contains("invalidcontenttype")
+        || alert && (said.contains("certificate") || said.contains("unknownca"))
+        || alert && (said.contains("accessdenied") || said.contains("protocolversion"))
+}
+
+/// Whether it is worth asking there once more.
+fn asks_on(url: &str, e: &ureq::Error) -> bool {
+    !nobody_home(url, e) && !no_stranger(e)
+}
+
 /// An address that could not be reached, in words that say what to do: the
 /// address once (the transport's own words repeat it), and the usual cause.
 pub(crate) fn unreachable(url: &str, e: &ureq::Error) -> String {
@@ -482,12 +498,26 @@ fn broke_off(url: &str) -> String {
     )
 }
 
-/// An answer that stopped at the model's limit is not an answer: what is
-/// missing is its end, and nothing in it says so.
 /// Why the newest Claude models stop where what they write never fits the
 /// shape asked for.
 const UNSHAPED: &str = "schema_enforcement_failed";
 
+/// OpenAI's own service, which refuses a field it does not know.
+fn hosted(a: &AgentDecl) -> bool {
+    let own = |u: &str| u.contains("api.openai.com");
+    a.provider == "openai" && a.url.as_deref().is_none_or(own)
+}
+
+/// A server that knows no chat template refused the request for what is said
+/// to it: that is taken out, and the request may go again.
+fn no_template(body: &mut Value, e: &str) -> bool {
+    let word = "chat_template_kwargs";
+    let refused = ["HTTP 400 ", "HTTP 422 "].iter().any(|c| e.contains(c));
+    refused && e.contains(word) && (body.as_object_mut()).is_some_and(|m| m.remove(word).is_some())
+}
+
+/// An answer that stopped at the model's limit is not an answer: what is
+/// missing is its end, and nothing in it says so.
 fn cut_short(a: &AgentDecl) -> String {
     let limit = match a.max_tokens {
         Some(n) => format!("`max_tokens: {n}`"),
@@ -1299,7 +1329,7 @@ impl LiveHost {
                         "HTTP {code} from {method} {shown}: {short}{after}"
                     )));
                 }
-                Err(e) if tries < most.min(3) && !nobody_home(&url, &e) => {
+                Err(e) if tries < most.min(3) && asks_on(&url, &e) => {
                     self.goes_again(tries, &crate::net::hide_in(&unreachable(to, &e)));
                     self.nap(tries * 2)
                 }
@@ -1569,7 +1599,7 @@ impl LiveHost {
                         }));
                     }
                 }
-                Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => {
+                Err(e) if tries < most.saturating_sub(1) && asks_on(url, &e) => {
                     self.goes_again(tries, &crate::net::hide_in(&unreachable(url, &e)));
                     tries * 2
                 }
@@ -2622,8 +2652,14 @@ impl LiveHost {
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
-        if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
-            body["reasoning_effort"] = json!(level);
+        match a.thinking.as_deref() {
+            None => {}
+            // As a server of one's own is told it: its chat template.
+            Some("off") if !newer && !hosted(a) => {
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
+            }
+            Some("off") => {}
+            Some(level) => body["reasoning_effort"] = json!(level),
         }
         if let Some(n) = a.max_tokens {
             body["max_completion_tokens"] = json!(n);
@@ -2640,11 +2676,16 @@ impl LiveHost {
         let mut headers = self.lets_in(a)?;
         headers.extend(beside(a)?);
         let url = format!("{base}/chat/completions");
-        let v = match self.in_pieces(req) {
-            true if newer => self.responded(req, base, &headers, &body, true, Wait::Pieces)?,
-            false if newer => self.responded(req, base, &headers, &body, true, Wait::Whole)?,
-            true => self.openai_streamed(req, &url, &headers, &body, true)?,
-            false => self.post_json(&url, &headers, &body)?,
+        let pieces = self.in_pieces(req);
+        let ask = |body: &Value| match pieces {
+            true if newer => self.responded(req, base, &headers, body, true, Wait::Pieces),
+            false if newer => self.responded(req, base, &headers, body, true, Wait::Whole),
+            true => self.openai_streamed(req, &url, &headers, body, true),
+            false => self.post_json(&url, &headers, body),
+        };
+        let v = match ask(&body) {
+            Err(e) if no_template(&mut body, &e) => ask(&body)?,
+            said => said?,
         };
         let msg = &v["choices"][0]["message"];
         if !msg.is_object() {
@@ -2801,10 +2842,7 @@ impl LiveHost {
         // cores: a sorting turn wrote 280 tokens of thinking before a 50-token
         // answer, 44 seconds where it takes 10. OpenAI's own API refuses a
         // field it does not know, so it is not sent there.
-        let hosted = a.provider == "openai"
-            && a.url
-                .as_deref()
-                .is_none_or(|u| u.contains("api.openai.com"));
+        let hosted = hosted(a);
         let newer = a.interface.as_deref() == Some("responses");
         match a.thinking.as_deref() {
             Some("off") if hosted || newer => {}
@@ -2833,6 +2871,7 @@ impl LiveHost {
         //   0  `json_schema` (OpenAI, Ollama, llama.cpp's server)
         //   1  `json_object` with a `schema` (llama-cpp-python)
         //   2  `json_object` alone: the shape is only asked for in words
+        //   3  none of them: that it is JSON is only asked for in words too
         let url = format!("{base}/chat/completions");
         let server = format!("{base} {}", a.model);
         let settled = self
@@ -2846,6 +2885,12 @@ impl LiveHost {
             }
             1 => json!({"type": "json_object", "schema": shape}),
             _ => json!({"type": "json_object"}),
+        };
+        let asked_as = |body: &mut Value, level: u8| match level {
+            0..=2 => body["response_format"] = said(level),
+            _ => {
+                body.as_object_mut().map(|m| m.remove("response_format"));
+            }
         };
         // A refusal of the request as it is written: not a key that is
         // wrong, not a server that is busy.
@@ -2879,8 +2924,9 @@ impl LiveHost {
             // Asked in words, and answered in words: no shape is asked for.
             _ if worded => ask(&body)?,
             Some(level) => {
-                body["response_format"] = said(level);
+                asked_as(&mut body, level);
                 match ask(&body) {
+                    Err(e) if no_template(&mut body, &e) => ask(&body)?,
                     // A server that does not take a temperature: asked
                     // again without one, rather than failing the attempt on
                     // a help it did not need.
@@ -2897,7 +2943,7 @@ impl LiveHost {
                 let mut level = 0u8;
                 let mut first: Option<String> = None;
                 let v = loop {
-                    body["response_format"] = said(level);
+                    asked_as(&mut body, level);
                     // Asked once: a refusal here is an answer. Anything
                     // else (busy, not reached) is asked again patiently.
                     // A limit on silence asks as it always does: what fell
@@ -2914,7 +2960,8 @@ impl LiveHost {
                     };
                     match asked {
                         Ok(v) => break v,
-                        Err(e) if level < 2 && refused(&e) => {
+                        Err(e) if no_template(&mut body, &e) => {}
+                        Err(e) if level < 3 && refused(&e) => {
                             first.get_or_insert(e);
                             level += 1;
                         }
@@ -4597,11 +4644,15 @@ impl LiveHost {
                 service: get("service")?,
             },
             _ => {
-                let var = s.told().find(|(k, _)| *k == "key");
-                let var = var.map_or("key", |(_, k)| k.var.as_str());
+                let own = s.told().find(|(k, _)| *k == "key");
+                let var = own.map_or("key", |(_, k)| k.var.as_str());
+                let key = match own {
+                    Some((_, k)) => self.private(all("key")?, k)?,
+                    None => all("key")?,
+                };
                 Held::Oci {
                     id: [all("tenancy")?, all("user")?, all("fingerprint")?].join("/"),
-                    key: crate::login::Key::read(&all("key")?, var)?,
+                    key: crate::login::Key::read(&key, var)?,
                 }
             }
         };
@@ -4876,6 +4927,23 @@ impl LiveHost {
         })
     }
 
+    /// Whether what this variable holds was put there by whoever runs the
+    /// program, and not by one of its tenants: only that may name a file.
+    fn of_machine(&self, k: &KeyVar) -> bool {
+        !k.per_tenant || self.tenant == crate::tenant::DEFAULT
+    }
+
+    /// A private key, or the path of the file it is in.
+    fn private(&self, held: String, k: &KeyVar) -> Result<String, String> {
+        let path = std::path::Path::new(held.trim());
+        let named = !held.contains("-----") && self.of_machine(k) && path.is_file();
+        if !named {
+            return Ok(held);
+        }
+        std::fs::read_to_string(path)
+            .map_err(|e| format!("the file that {} says holds the key: {e}", k.var))
+    }
+
     /// What the engine signs in to a set with, for the tenant it works for.
     fn sign_in(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
         use crate::oauth::Behalf;
@@ -4920,12 +4988,12 @@ impl LiveHost {
             secret: o.secret.as_ref().map(held).transpose()?,
             secret_in: o.secret_in,
             signs: match &o.signs {
-                Some(k) => Some((held(k)?, k.var.clone())),
+                Some(k) => Some((self.private(held(k)?, k)?, k.var.clone())),
                 None => None,
             },
             kid: o.kid.clone(),
             given: match &o.given {
-                Some(k) => Some(crate::oauth::given(held(k)?, k)?),
+                Some(k) => Some(crate::oauth::given(held(k)?, k, self.of_machine(k))?),
                 None => None,
             },
             passed: (o.given.iter()).any(|k| k.var == crate::ast::PER_RUN),
@@ -5066,7 +5134,7 @@ impl LiveHost {
                     continue;
                 }
                 Err(ureq::Error::Status(_, r)) => r,
-                Err(e) if tries < 3 && !nobody_home(url, &e) => {
+                Err(e) if tries < 3 && asks_on(url, &e) => {
                     self.nap(tries);
                     continue;
                 }

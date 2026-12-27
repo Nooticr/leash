@@ -223,9 +223,9 @@ agent small {
   when `max_tokens` is not given; a result cut short says so and is not
   read.
 - **What the engine does not need.** A server that ignores
-  `response_format` is asked in words, as one that refuses it is.
-  `chat_template_kwargs` (how `thinking: off` is said) is honoured by vLLM
-  and harmlessly ignored by others.
+  `response_format` is asked in words, as one that refuses every form of it is.
+  `chat_template_kwargs` (how `thinking: off` is said, with tool calls and without) is honoured by vLLM
+  and harmlessly ignored by most others; where a server refuses it, the request goes again without.
 - **Readiness.** The server is ready when `GET /v1/models` answers; a
   request made while it is loading is tried again a few times, then fails
   the attempt.

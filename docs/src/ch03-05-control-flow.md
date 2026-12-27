@@ -525,6 +525,7 @@ all): the loop begins no more items and the run fails.
 | `trip 5 in all` | five failed, wherever they stand |
 | `trip 40%` | that share of the items that ended failed, looked at once five have ended |
 | `trip 10% of all` | that share of the whole list failed |
+| `trip over 10% of all` | more than that share failed: two of twenty may, and the third stops it |
 | `trip 5 or 10% of all` | one of the two came |
 
 The number may be a value of the run, `trip most in all`. The failure has the code `tripped`, so that what

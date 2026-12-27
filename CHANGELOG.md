@@ -42,6 +42,8 @@ What stopped the others, and what else a program may meet:
   shape the program does not have is asked for again in the same attempt: `expect event output.rejected`, where it was `task.attempt_failed`.
   A test's clock stands still but for its waits and what it says (`later`, `clock`), where a test of one run went by the machine's: what it finds of a limit over time, or of `now()`, was a matter of milliseconds.
 - *In an `eval`.* A score that calls a function the program does not have, or gives neither a yes or no nor a number, is refused at `leash check`; it was a miss on every case.
+- *In an address.* A password or a key written into a `url:` (`https://ana:word@…`, `?api_key=…`) is refused: keep the address in a variable, or name the key beside it.
+- *In a `parallel`.* Two of its steps that write one note are refused at `leash check`, and a test fails where two of its branches do, as every real run did: use `+=`, a `hold`, or write it after the block.
 - *In a text.* `{{name}}` is refused: a value stands in a text between single braces, `{name}`. For a brace of the text itself, write `\{`.
 - *In the tools of an MCP server.* A tool the program names in `use` that the server does not list fails its task, and `leash tools lock` refuses an input whose type is not the server's.
 - *In a loop.* More than `parallel 1000` is refused. `trip 40%` is read as the fifth item ends whether it failed or passed: a loop three of whose first five items failed goes no further, where it went on if the fifth had passed.
@@ -2231,6 +2233,21 @@ A variant that says `tools: none` of an `openai` agent is asked for its result d
 **One conversation for all the steps of a workflow: `conversation: talk` in its head.** ([One conversation for a whole workflow](docs/src/ch12-01-memory.md#one-conversation-for-a-whole-workflow)) Each task is told what was asked, answered, said and decided before it, without
 `reads:`, `history:` and `remembers:` on each. A workflow it plays goes on in it where it says the same; `conversation: talk(ticket)` goes on from run to run; `conversation: none` keeps a step out. With `names` in the session,
 a turn keeps who spoke, and one agent is not told that it said itself what another did.
+
+**A loop that puts up with so many: `trip over 20% of all`, `trip over 2 in all`.** ([Several items at once](docs/src/ch03-05-control-flow.md#several-items-at-once)) `trip 20% of all` stops at a fifth of the items; `over` stops at one more. `over 0` and `over 100%` are taken.
+
+**An id of chance alone: `uuid(4)`.** ([uuid()](docs/src/ch12-04-locks.md#a-name-nobody-else-has-uuid)) `uuid()` begins with the time; this one tells nobody when it was made.
+
+**What the twenty-first round's readers found.**
+- *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
+- *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.
+- *Certificates.* A service whose certificate is not believed is asked once, not three times.
+- *Talks.* `long_conversation` sums up a talk with `speakers` or `handoffs`, and what was said in one is part of the conversation the workflow shares.
+- *Tests.* Branches and items that are played side by side read a note as it stood when all began, so a test finds two that write one.
+- *Servers of one's own.* `thinking: off` is told to one also where it calls tools natively; one that takes no `response_format` at all is asked in words.
+- *Databases.* A JSON column of SQLite or MySQL is read as the record, list or map the program says.
+- *Traces.* What a workflow run in a loop or with `on fail` does hangs under it, not under its caller.
+- *Words.* An agent whose result misses a rule is told the rule, where it was told of a form that was right. `leash check` answers `Int.from_json(…)`, `x: Int = try { … }`, `uuid(5)`, a field `a: Int as "b"`, a `rule` outside its `policy`, `proceed` in an `if` and `cases from "https://…"` with what is written instead.
 
 ## 2.8.0 (2026-12-22)
 

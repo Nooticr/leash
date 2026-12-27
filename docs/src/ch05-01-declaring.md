@@ -354,6 +354,9 @@ counts turns.
   the agent reads what it would have read without the setting.
 - Your checks still read the whole answer of a tool, not its summary.
 - What a person told the agent while it worked stays word for word.
+- In a talk (`speakers`, `handoffs`), what everyone said so far is summed up, by turns or by characters.
+- What a [session](ch12-01-memory.md) or a `history:` brings from before is not part of it. A session is
+  `summarized` by itself.
 - The journal keeps each summary as `context.summed`. A run that died and is
   played again reads it there, and pays for it once.
 

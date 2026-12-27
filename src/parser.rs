@@ -2489,6 +2489,9 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.file_policy(&mut f)?;
             } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                if self.is_kw_at(2, "for") {
+                    return self.stop("a `rule ... for` a tool says what an agent may do by itself, and stands in the policy: `policy { rule refunds for desk.refund { ask owner when amount > 100.00  auto otherwise } }`. A `rule` at the top of a file is a condition with a name: `rule small(amount: Money) = amount <= 100.00`");
+                }
                 self.file_rule(&mut f)?;
             } else if self.is_kw("public") || self.is_kw("private") {
                 // `public workflow send(...)`: what comes next may be reached
@@ -3587,7 +3590,15 @@ impl<'s> Parser<'s> {
     fn place(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
         let line = self.line();
         match self.peek().clone() {
-            Tok::Str(_) => Ok((Some(self.string()?), None)),
+            Tok::Str(_) => {
+                let said = self.string()?;
+                if let Some(what) = crate::net::key_in(&said) {
+                    return Err(format!(
+                        "line {line}: {what}, and a key is never written in a program: the whole address can be the value of a variable (`SERVICE_URL`), or the key goes beside it, by the name of the variable that holds it (`key: SERVICE_KEY`, `basic {{ user: SERVICE_USER  password: SERVICE_PASSWORD }}`)"
+                    ));
+                }
+                Ok((Some(said), None))
+            }
             Tok::Ident(var)
                 if var.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
                     && var.chars().next().is_some_and(|c| c.is_ascii_uppercase()) =>
@@ -8362,7 +8373,15 @@ impl<'s> Parser<'s> {
                             ev.cases_input = Some(n);
                             EvalCases::File(String::new())
                         }
-                        None => EvalCases::File(self.string()?),
+                        None => {
+                            let at = self.string()?;
+                            if at.contains("://") {
+                                return Err(format!(
+                                    "line {l}: the cases of an eval are a file of the program, so that each time it is played by the same: `cases from \"evals/cases.json\"`. What stands at `{at}` is fetched into one first"
+                                ));
+                            }
+                            EvalCases::File(at)
+                        }
                     }
                 } else {
                     EvalCases::List(self.expr()?)
@@ -8903,6 +8922,12 @@ impl<'s> Parser<'s> {
             let f = self.field_name()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
+            if let (true, Tok::Str(name)) = (self.is_kw("as"), self.peek_n(1).clone()) {
+                return self.stop(&format!(
+                    "a field has one name, the one it is sent under, in quotes where it is none of the language's: `\"{name}\": {}`, read as `x.\"{name}\"`",
+                    crate::expr::type_name(&fields[fields.len() - 1].1)
+                ));
+            }
             let (marked, labels) = self.eat_marks()?;
             if self.eat_sym("=") {
                 held.defaults.push((f.clone(), self.expr()?));
@@ -12823,7 +12848,7 @@ impl<'s> Parser<'s> {
                 .unwrap_or("")
                 .replace('*', "calls");
             return Err(format!(
-                "line {line}: `approve` asks a person of every call. To ask of some, write a rule: `rule {name} for {pattern} {{ ask {who} when ...  auto otherwise }}`"
+                "line {line}: `approve` asks a person of every call. To ask of some, write a rule, here in the `policy`: `rule {name} for {pattern} {{ ask {who} when ...  auto otherwise }}`"
             ));
         }
         let role = match (&role, &quorum) {
@@ -13790,6 +13815,14 @@ impl<'s> Parser<'s> {
                 let w = self.written().to_string();
                 return self.stop(&format!(
                     "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                ));
+            } else if matches!(v.last(), Some(Action::Retry(1)))
+                && matches!(self.peek(), Tok::Ident(_))
+                && matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "retry")
+            {
+                let w = self.written().to_string();
+                return self.stop(&format!(
+                    "how many tries is written out (`retry 3`), and is not worked out in the run: `{w}` cannot say it. How long it is tried can be: `retry for (minutes * 1m) backoff 5s`"
                 ));
             } else {
                 return self.err(
@@ -14820,6 +14853,44 @@ impl<'s> Parser<'s> {
                 quiet: None,
                 shared: None,
                 metadata: None,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }));
+        }
+        // `let id = uuid(4)`: of a version that is asked for by its number.
+        if self.is_kw("uuid")
+            && matches!(self.peek_n(1), Tok::Sym("("))
+            && !matches!(self.peek_n(2), Tok::Sym(")"))
+            && !self.has_fn("uuid")
+        {
+            let of = match self.peek_n(2) {
+                Tok::Int(n @ (4 | 7)) => *n,
+                _ => {
+                    return Err(format!(
+                        "line {line}: `uuid()` gives an id of version 7, which begins with the time; `uuid(4)` one that is chance alone.. It takes nothing else"
+                    ))
+                }
+            };
+            if !matches!(self.peek_n(3), Tok::Sym(")"))
+                || self.goes_on(4)
+                || ty.as_ref().is_some_and(|t| *t != Type::Text)
+            {
+                return Err(format!(
+                    "line {line}: `uuid({of})` is a step of its own, and what it gives is a Text kept with the run: `let {name} = uuid({of})`; what is made of it is on the next line"
+                ));
+            }
+            for _ in 0..4 {
+                self.bump();
+            }
+            return some(Step::Made(Made {
+                name,
+                what: Making::Id,
+                args: match of {
+                    4 => vec![Expr::Lit(Value::from(4))],
+                    _ => vec![],
+                },
+                keys: vec![],
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),
@@ -19136,13 +19207,24 @@ impl<'s> Parser<'s> {
 
     // ---- expressions ----
 
-    /// `trip 5`, `trip n in all or 40%`, `trip 10% of all`, `trip never`.
+    /// `trip 5`, `trip n in all or 40%`, `trip 10% of all`, `trip over 20% of all`,
+    /// `trip never`.
     fn trips(&mut self, line: usize) -> PResult<Vec<Trip>> {
         if self.eat_kw("never") {
             return Ok(vec![]);
         }
         let mut all: Vec<Trip> = vec![];
         loop {
+            // (Unless that is the name of a value: `trip over in all`.)
+            let over = self.is_kw("over")
+                && match self.peek_n(1) {
+                    Tok::Int(_) | Tok::Sym("(") => true,
+                    Tok::Ident(w) => !matches!(w.as_str(), "in" | "or"),
+                    _ => false,
+                };
+            if over {
+                self.bump();
+            }
             let n = match self.peek().clone() {
                 Tok::Int(n) => {
                     self.bump();
@@ -19159,6 +19241,11 @@ impl<'s> Parser<'s> {
                     Width::Of(e, self.src[start..end].to_string())
                 }
             };
+            if let Tok::Sym(sign @ ("+" | "-" | "*" | "/")) = self.peek() {
+                return self.stop(&format!(
+                    "a number worked out stands in brackets after `trip`: `trip (n {sign} 1) in all`"
+                ));
+            }
             let share = self.eat_sym("%");
             let whole = self.eat_kw(if share { "of" } else { "in" });
             if whole {
@@ -19171,6 +19258,14 @@ impl<'s> Parser<'s> {
                 (true, true) => TripAt::ShareOfAll,
             };
             match n.fixed() {
+                Some(n) if over && (n < 0 || share && n > 100) => {
+                    return Err(format!(
+                        "line {line}: `trip over {}` is {} that may fail before the loop stops",
+                        at.said(&n),
+                        if share { "the share, from 0% to 100%," } else { "how many" }
+                    ))
+                }
+                Some(_) if over => {}
                 Some(n) if share && !(1..=100).contains(&n) => {
                     return Err(format!(
                         "line {line}: `trip {n}%` is a share of the items, from 1% to 100%"
@@ -19186,13 +19281,14 @@ impl<'s> Parser<'s> {
                 _ => {}
             }
             if let Some(t) = all.iter().find(|t| t.at == at) {
+                let now = Trip { at, over, n };
                 return Err(format!(
                     "line {line}: `trip {} or {}` counts the same twice: the smaller of them stops the loop",
-                    t.at.said(&t.n),
-                    at.said(&n)
+                    t.said(&t.n),
+                    now.said(&now.n)
                 ));
             }
-            all.push(Trip { at, n });
+            all.push(Trip { at, over, n });
             if !self.eat_kw("or") {
                 return Ok(all);
             }

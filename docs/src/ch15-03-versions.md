@@ -485,8 +485,9 @@ are under way.
 
 ### Which Leash it is written for
 
-`leash: "2.8"` says the version of Leash the program needs. A later one plays it,
-2.9 or 2.12, and an earlier one refuses it in one line instead of twenty errors
+`leash: "2.8"` says the version of Leash the program needs. A later one takes it,
+2.9 or 2.12 (what a later version refuses that an earlier one let pass is at the top of its part of the
+[changelog](https://github.com/nooticr/leash/blob/main/CHANGELOG.md)), and an earlier one refuses it in one line instead of twenty errors
 about words it does not know:
 
 ```text

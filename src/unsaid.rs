@@ -184,8 +184,15 @@ fn steps<'a>(
                         let when = match t.at {
                             TripAt::InARow => format!("{n} failing in a row"),
                             TripAt::InAll => format!("{n} failing in all"),
+                            TripAt::Share if t.over => {
+                                format!("{n}% of those that ended failing, once five have")
+                            }
                             TripAt::Share => format!("once five have ended, {n}% of them failing"),
                             TripAt::ShareOfAll => format!("{n}% of all its items failing"),
+                        };
+                        let when = match t.over {
+                            true => format!("more than {when}"),
+                            false => when,
                         };
                         out.push(format!("{pad}    but {when}, counted in the order of the list, stop it: no item after is begun and the run fails"));
                     }

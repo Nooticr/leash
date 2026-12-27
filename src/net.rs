@@ -202,6 +202,37 @@ pub fn names_a_secret(var: &str) -> bool {
         .any(|w| var.ends_with(w))
 }
 
+/// What of an address that a program writes out is a key: the password in
+/// `https://ana:word@shop.example`, or `?api_key=word`.
+pub fn key_in(url: &str) -> Option<String> {
+    let of = url::Url::parse(url).ok()?;
+    // (Of a database it is said in its own words: where its rows are is the
+    // whole of its connection string.)
+    if matches!(of.scheme(), "postgres" | "postgresql" | "mysql" | "mariadb") {
+        return None;
+    }
+    if of
+        .password()
+        .is_some_and(|p| !p.is_empty() && !p.contains('{'))
+    {
+        return Some(format!("{} holds a password", hide(url)));
+    }
+    let names = |k: &str| {
+        let k = k.to_ascii_lowercase().replace('-', "_");
+        matches!(
+            k.as_str(),
+            "key" | "api_key" | "apikey" | "token" | "secret" | "password" | "passwd" | "sig"
+        ) || k.ends_with("access_token")
+            || k.ends_with("client_secret")
+            || k.ends_with("_api_key")
+    };
+    let its = |(k, v): &(std::borrow::Cow<str>, std::borrow::Cow<str>)| {
+        names(k) && !v.is_empty() && !v.contains('{') && !v.contains("%7B")
+    };
+    let (k, _) = of.query_pairs().find(its)?;
+    Some(format!("{} holds a key (`{k}`)", hide(url)))
+}
+
 /// Whether a request's headers carry a key.
 pub fn carries_a_key(headers: &[(&str, String)]) -> bool {
     headers.iter().any(|(k, _)| {

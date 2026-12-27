@@ -974,7 +974,8 @@ test "every part of the handling has the same claim before it" {
 - A run begins with the notes as they are declared, and nobody else reads or writes them: not the next run,
   and not one it begins with `spawn` or `begin again`, which are cases of their own and are given what they need.
 - Every workflow it plays, by `run` or as a tool of an agent, reads them as they stand when it begins, and
-  what it wrote is read after it. Branches read their own while they are side by side, `+=` adds up what
+  what it wrote is read after it. Branches read their own while they are side by side, and two that write one
+  note fail, in a test too, unless each does it inside a `hold`. `+=` adds up what
   all of them write, and `wait until` waits for what another writes, as `warn` does here.
 - They are on the run's journal and on no board. A run that is played on in another process goes on with
   them, `leash status RUN.jsonl` shows them (`notes`, in JSON), and a [fork](ch15-01-runs.md) has them

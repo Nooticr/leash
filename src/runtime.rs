@@ -1260,6 +1260,9 @@ pub struct Runtime<'a, 'h> {
     /// that is `one per` something, the one of what this run is of.
     holder: String,
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
+    /// In a test, the blocks of steps side by side that these are in, from
+    /// the outermost, and which of the steps they are.
+    sides: Vec<notes::Beside>,
     /// Held while a note is written and its line put on the journal.
     noting: Arc<Mutex<()>>,
     /// The notes that are this run's alone (`notes claim per run`).
@@ -1535,6 +1538,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             kept_wf: String::new(),
             holder: String::new(),
             note_versions: Default::default(),
+            sides: vec![],
             noting: Default::default(),
             case: Default::default(),
             active: Default::default(),
@@ -1977,6 +1981,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             holder: self.holder.clone(),
             // Its own: what another branch writes meanwhile it has not read.
             note_versions: self.versions_alone(),
+            sides: self.sides.clone(),
             noting: self.noting.clone(),
             case: self.case.clone(),
             active: self.active.clone(),
@@ -6023,6 +6028,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     flow => return Ok(flow),
                 },
                 Step::Parallel(list, _) => {
+                    // Which step of the block an address belongs to.
+                    let places: Vec<crate::race::Places> = (list.iter())
+                        .map(|s| crate::race::Places::under(std::slice::from_ref(s), addr, idx))
+                        .collect();
+                    let sides = self.sides(&places);
+                    let depth = self.sides.len();
                     let mut forks: Vec<Box<dyn Host + '_>> = vec![];
                     for _ in 0..list.len() {
                         match self.host.fork() {
@@ -6053,9 +6064,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // One that waits is looked at again while another is
                         // at work: what it waits for may come before that one
                         // has ended (`src/runtime/looks.rs`).
-                        let places: Vec<crate::race::Places> = (list.iter())
-                            .map(|s| crate::race::Places::under(std::slice::from_ref(s), addr, idx))
-                            .collect();
                         let lane = |a: &str| places.iter().position(|p| p.has(a));
                         let stop = AtomicBool::new(false);
                         let looks = looks::Looks::new(stops, list.len(), &stop);
@@ -6067,6 +6075,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             for (i, (seed, host)) in seeds.into_iter().zip(hosts).enumerate() {
                                 let (slots, over, looks, lane, stop, ends) =
                                     (&slots, &over, &looks, &lane, &stop, &ends);
+                                let sides = &sides;
                                 let at_work = sc.spawn(move || {
                                     let _unwinding = LetGoOnPanic(stop);
                                     let mut next = Some(looks::Waits::new(i));
@@ -6075,6 +6084,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         w.beside = beside;
                                         w.halt = w.halt.clone().or(over.halt());
                                         w.walk(looks, &mut it);
+                                        w.as_side(sides, it.lane, depth);
                                         w.scopes.push(HashMap::new());
                                         let step = std::slice::from_ref(&list[it.lane]);
                                         let r = w.steps(step, addr, path, idx);
@@ -6114,10 +6124,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         drop(forks);
                         let kept = self.notes_kept();
-                        for step in list {
+                        for (i, step) in list.iter().enumerate() {
                             // One after the other, yet as blind to each
                             // other as if they ran together.
                             self.notes_again(&kept);
+                            self.as_side(&sides, i, depth);
                             self.scopes.push(HashMap::new());
                             let r = self.steps(std::slice::from_ref(step), addr, path, idx);
                             let produced = self.scopes.pop().unwrap_or_default();
@@ -6127,6 +6138,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 break;
                             }
                         }
+                        self.sides.truncate(depth);
                     }
                     // Told to stop while they worked: that is how the whole
                     // ends, whatever each of them was doing. Unless it was
@@ -6483,6 +6495,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (wide.unwrap_or(1).max(1) as usize).min(items.len());
+                    let sides = f.parallel.is_some().then(|| {
+                        self.sides(&[crate::race::Places::of([f.steps.as_slice()], addr, idx)])
+                    });
+                    let (sides, depth) = (&sides.flatten(), self.sides.len());
                     let mut forks: Vec<Box<dyn Host + '_>> = vec![];
                     if width > 1 {
                         // In a test, one after the other in the order of the
@@ -6663,6 +6679,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                         w.reached = w.reached.max(w.skew_ms);
                                         w.skew_ms = starts;
                                         w.notes_again(kept);
+                                        w.as_side(sides, i, depth);
                                         w.begin_item(held, i);
                                         let mut scope =
                                             HashMap::from([(f.var.clone(), items[i].clone())]);
@@ -6843,6 +6860,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 self.notes_again(kept);
                             }
                             let i = numbers.as_ref().map_or(i, |(n, _)| n[i]);
+                            self.as_side(sides, i, depth);
                             begun_at.push(i);
                             self.begin_item(&held, i);
                             let mut scope = carry(&left);
@@ -10656,7 +10674,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What was said and done by whoever had the task before.
         if let Some(d) = &desk {
             let opens = messages.len();
-            d.before(&agent.name, &mut messages);
+            let summed = match (&agent.long_conversation, d.legs.is_empty()) {
+                (Some(_), false) => {
+                    let plain = spot.plain(&goal);
+                    let who = condense::Reader {
+                        at: (a, p),
+                        task: t,
+                        agent,
+                        attempt,
+                        goal: &plain,
+                    };
+                    self.talk_summed(d, &who, &mut spot)?
+                }
+                _ => None,
+            };
+            d.before(&agent.name, summed, &mut messages);
             for m in &mut messages[opens..] {
                 let Msg::Earlier { calls, .. } = m else {
                     continue;
@@ -13131,16 +13163,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     ..Failure::of_output(m)
                 };
                 // A record sent as text (its JSON, or the parts of a tool
-                // call) is that record, when it is one of the type.
-                let handed = expr::read_as(&handed, &t.out_type, self.file).unwrap_or(handed);
+                // call) is that record, when it is one of the type. And of
+                // one that is not, what is said is what is wrong with it, not
+                // that a field with a default was left out.
+                let handed = match expr::read_as(&handed, &t.out_type, self.file) {
+                    Some(read) => read,
+                    None => expr::whole(handed, &t.out_type, self.file),
+                };
                 if let Some(was) = sent_as.filter(|was| was.is_string() || !handed_in.is_empty()) {
                     if was != handed {
+                        let whole = expr::whole(was.clone(), &t.out_type, self.file) == handed;
+                        let by = match whole {
+                            true => "the engine: read as its type says",
+                            false => "the engine: a record sent as text",
+                        };
                         self.emit(
                             a,
                             p,
                             "output.fixed",
                             attempt,
-                            json!({"from": was, "to": handed, "by": "the engine: a record sent as text"}),
+                            json!({"from": was, "to": handed, "by": by}),
                         );
                     }
                 }
@@ -18097,14 +18139,16 @@ struct Breaker {
     /// The reason of the last failure.
     last: Option<String>,
     open: bool,
-    /// The one of them that it tripped at.
-    at: Option<TripAt>,
+    /// The one of them that it tripped at, and whether that is one `over`.
+    at: Option<(TripAt, bool)>,
 }
 
 /// One of the things a loop trips at, its number worked out.
 #[derive(Clone)]
 pub(crate) struct Trips {
     at: TripAt,
+    /// It takes more than that.
+    over: bool,
     n: f64,
     said: String,
 }
@@ -18113,10 +18157,12 @@ impl Trips {
     /// How many failures it takes, at the least: how far past the first item
     /// not counted yet the others may begin.
     fn at_least(&self, count: usize) -> usize {
-        match self.at {
-            TripAt::InARow | TripAt::InAll => self.n as usize,
-            TripAt::Share => TRIP_SHARE_AFTER,
-            TripAt::ShareOfAll => (self.n * count as f64 / 100.0).ceil() as usize,
+        let of_all = self.n * count as f64 / 100.0;
+        match (self.at, self.over) {
+            (TripAt::InARow | TripAt::InAll, over) => self.n as usize + usize::from(over),
+            (TripAt::Share, _) => TRIP_SHARE_AFTER,
+            (TripAt::ShareOfAll, false) => of_all.ceil() as usize,
+            (TripAt::ShareOfAll, true) => of_all.floor() as usize + 1,
         }
     }
 }
@@ -18154,17 +18200,19 @@ impl Breaker {
     /// The first of what the loop trips at that has come. The share of those
     /// that ended is read once so many have, which one that passed may be the
     /// last of.
-    fn too_many(&self) -> Option<TripAt> {
-        let come = |t: &&Trips| match t.at {
-            TripAt::InARow => self.in_a_row as f64 >= t.n,
-            TripAt::InAll => self.lost as f64 >= t.n,
-            TripAt::Share => {
-                self.ended >= TRIP_SHARE_AFTER
-                    && self.lost as f64 * 100.0 >= t.n * self.ended as f64
-            }
-            TripAt::ShareOfAll => self.lost as f64 * 100.0 >= t.n * self.count as f64,
+    fn too_many(&self) -> Option<(TripAt, bool)> {
+        let lost = self.lost as f64;
+        let come = |t: &&Trips| {
+            let (has, most) = match t.at {
+                TripAt::InARow => (self.in_a_row as f64, t.n),
+                TripAt::InAll => (lost, t.n),
+                TripAt::Share if self.ended < TRIP_SHARE_AFTER => return false,
+                TripAt::Share => (lost * 100.0, t.n * self.ended as f64),
+                TripAt::ShareOfAll => (lost * 100.0, t.n * self.count as f64),
+            };
+            has > most || has == most && !t.over
         };
-        self.trips.iter().find(come).map(|t| t.at)
+        self.trips.iter().find(come).map(|t| (t.at, t.over))
     }
 
     /// An item passed: whether the breaker is open now. Once open it is
@@ -18215,15 +18263,20 @@ impl Breaker {
 
     /// Why the loop fails, if the breaker is open.
     fn tripped(&self, f: &For, not_begun: usize) -> Option<String> {
-        let at = self.at?;
+        let (at, over) = self.at?;
         let cause = "which is taken for a cause every item would meet, not one item's";
-        let enough = "as many as the loop puts up with";
+        let enough = match over {
+            false => "and at so many the loop stops",
+            true => "more than the loop puts up with",
+        };
         let how = match at {
+            TripAt::InARow if self.in_a_row == 1 => format!("1 item failed, {cause}"),
             TripAt::InARow => format!("{} items failed in a row, {cause}", self.in_a_row),
             TripAt::Share => format!(
                 "{} of the {} items that ended failed, {cause}",
                 self.lost, self.ended
             ),
+            TripAt::InAll if self.lost == 1 => format!("1 item failed, {enough}"),
             TripAt::InAll => format!("{} items failed, {enough}", self.lost),
             TripAt::ShareOfAll => {
                 format!("{} of all {} items failed, {enough}", self.lost, self.count)

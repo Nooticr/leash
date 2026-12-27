@@ -189,8 +189,10 @@ impl<'f> Agents<'f> {
         }
         let mut out: Vec<&'f Workflow> = vec![];
         for a in who.iter().filter_map(|n| self.f.agent(n)) {
-            // With nothing to call, there is nothing long to read.
-            let calls = !(t.tools.is_empty() && a.tools.is_empty() && a.skills.is_empty());
+            // With nothing to call, and nobody to talk with, there is nothing
+            // long to read.
+            let alone = t.tools.is_empty() && t.hands.is_none();
+            let calls = !(alone && a.tools.is_empty() && a.skills.is_empty());
             for (_, c) in of(a).filter(|_| calls) {
                 if let Some(w) = self.f.workflow(&c.by) {
                     if !out.iter().any(|x| x.name == w.name) {

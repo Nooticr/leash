@@ -4926,7 +4926,7 @@ main {
 ### for
 
 ```leash,fragment
-[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind | with failure] [trip <N> [in all] | trip <P>% [of all] [or ...] | trip never]] {
+[<name> =] for <item> in <list> [parallel <N>] [first <N>] [isolated as <lost> [with kind | with failure] [trip [over] <N> [in all] | trip [over] <P>% [of all] [or ...] | trip never]] {
   <steps>
   yield <value>
 }
@@ -4965,7 +4965,8 @@ yields, in the order of the list, whatever order they finish in.
   warned of by `leash check`, and has their number sent to those who decide.
 - `trip`: when failures are the loop's and not an item's: `trip N` in a
   row, `trip N in all`, `trip P%` of the items that ended (once five have),
-  `trip P% of all` the items of the list; several joined by `or`. `N` and `P` may be a
+  `trip P% of all` the items of the list; several joined by `or`. The loop stops at so
+  many, and with `trip over N` at one more. `N` and `P` may be a
   name, a field or a sum in brackets. When it trips,
   no item after is begun, `loop.tripped` is written and the run fails, with the code `tripped`.
   Without it (or with `trip never`) every failure is set aside.
@@ -5830,10 +5831,11 @@ workflow pay(from: Text, to: Text) -> Text {
 
 ```leash,fragment
 let <name> = uuid()
+let <name> = uuid(4)
 ```
 
 **Meaning.** A version 7 UUID, as a `Text`: random, and beginning with the
-time. A step of its own, written on the journal (`uuid.made`): a run played
+time. `uuid(4)` gives one of version 4: chance alone. A step of its own, written on the journal (`uuid.made`): a run played
 again reads the same one. It stands alone in a `let` of a workflow, not in
 an `fn`, a rule or another value. In a test it is the same each time, or what
 the test says: `given id = "t-1"`, or `given id = ["a", "b"]` for the ones
@@ -6584,7 +6586,7 @@ is refused.
 | Kind | What it is | Read from |
 |---|---|---|
 | `transient` | passing: later it works | 408, 425, 5xx, a timeout, a dropped connection |
-| `auth` | the credential is missing, expired or refused | 401, 403, 407 |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407; a sign-in turned down (`invalid_client`, `invalid_grant`) |
 | `quota` | a limit is reached; room later | 402, 429, "rate limit"; a 402 that names a price is `validation` |
 | `validation` | the call was malformed | 400, 409, 413, 415, 422 |
 | `capability` | the tool cannot do this | 404, 405, 410, 501 |

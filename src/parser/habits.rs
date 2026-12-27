@@ -594,7 +594,7 @@ impl Parser<'_> {
             {
                 format!("there is no `{w}`: steps a run goes between, forwards or back, stand under names in `stages`: `{}`", super::STAGES)
             }
-            "proceed" => format!("`proceed` is the step itself, in an `around`: `{}`", super::AROUND),
+            "proceed" => format!("`proceed` is the step itself, once, among the steps of an `around` and in no block of them (whether they stand around a step at all is said by its `when`): `{}`", super::AROUND),
             "middleware" | "interceptor" | "intercept" | "extension" | "extend" | "wrap" | "decorate"
             | "aspect"
                 if matches!(next, Tok::Ident(_) | Tok::Str(_) | Tok::Sym("{")) =>
@@ -832,7 +832,10 @@ impl Parser<'_> {
                 return a_step();
             };
             if let Tok::Ident(k) = self.peek_n(n + 1) {
-                if matches!(k.as_str(), "race" | "for" | "repeat" | "if" | "match") {
+                if matches!(
+                    k.as_str(),
+                    "race" | "for" | "repeat" | "if" | "match" | "try" | "hold"
+                ) {
                     return untyped(w, k);
                 }
             }

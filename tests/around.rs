@@ -526,7 +526,10 @@ fn what_is_refused() {
             "before task { run told(\"b\", \"x\") }",
             "once, in an `around`",
         ),
-        ("proceed", "`proceed` is the step itself, in an `around`"),
+        (
+            "proceed",
+            "`proceed` is the step itself, once, among the steps of an `around` and in no block",
+        ),
     ] {
         refused(&of(around), &[words]);
     }

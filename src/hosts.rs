@@ -275,7 +275,10 @@ pub fn shown(ep: &Endpoint, url: String, full: &str, args: &Value) -> String {
 
 /// Where a call signs in, as far as it can be filled in.
 pub fn signs_in_at(ep: &Endpoint, full: &str, args: &Value) -> Option<String> {
-    let at = ep.oauth.as_ref()?.at().now()?;
+    // Who signs people in to a server that says so itself is held to the
+    // policy where the server says it (`src/accounts/leads.rs`).
+    let o = ep.oauth.as_ref().filter(|o| !o.discovers)?;
+    let at = o.at().now()?;
     match (at.contains('{'), args.as_object()) {
         (true, Some(args)) => Some(fill(&at, full, args).unwrap_or(at)),
         _ => Some(at),

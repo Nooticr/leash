@@ -795,6 +795,7 @@ main/revise  (agent planner, attempt 1)
 ```
 
 - A task adds its goal and its answer, a `say` its text, and an `ask` its label, what it shows and what the person answered.
+- A task with [`speakers` or `handoffs`](ch08-05-together.md) also adds what each of them said on the way.
 - A task or an `ask` with `conversation: none` is told nothing of it and adds nothing, as `title` above.
 - A workflow played with `run` takes part only if its head says the same session. One that says nothing is told nothing.
 - Steps side by side (`parallel`) are told what was said before they began, not what the others are saying.

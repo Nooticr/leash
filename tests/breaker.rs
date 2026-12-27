@@ -810,9 +810,7 @@ fn a_loop_can_count_its_failures_in_all() {
         let (out, _, j) = play(&p, &format!("in-all-{}.jsonl", par.len()), every_third);
         let why = failed(out);
         assert!(
-            why.contains(
-                "(`trip 5 or 3 in all`): 3 items failed, as many as the loop puts up with; "
-            ),
+            why.contains("(`trip 5 or 3 in all`): 3 items failed, and at so many the loop stops; "),
             "{why}"
         );
         let t = tripped(&j);
@@ -843,7 +841,7 @@ fn a_share_can_be_of_all_the_items_there_are() {
         let (out, _, _) = play(&p, &format!("share-all-{}.jsonl", par.len()), first_two);
         let why = failed(out);
         assert!(
-            why.contains("2 of all 20 items failed, as many as the loop puts up with"),
+            why.contains("2 of all 20 items failed, and at so many the loop stops"),
             "{why}"
         );
     }

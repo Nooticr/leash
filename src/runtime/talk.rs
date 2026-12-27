@@ -19,6 +19,41 @@ fn told(text: &str) -> Value {
     json!({"user": "", "assistant": text})
 }
 
+/// One stretch of a task that changed hands, in a conversation: the words of a
+/// person are what the agents hear, those of an agent what they say. `first`:
+/// whose task it is; `names`: whether each turn says who spoke.
+fn said_on_the_floor(turns: &mut Vec<Value>, l: &crate::desks::Leg, (first, names): (&str, bool)) {
+    let words = l.why.trim();
+    if words.is_empty() {
+        return;
+    }
+    if l.person {
+        let mut turn = heard(words);
+        if names {
+            turn["from"] = json!(l.who.as_deref().unwrap_or(&l.by));
+        }
+        turns.push(turn);
+        return;
+    }
+    // Without names, another agent's words say whose they are.
+    let said = match names || l.by == first {
+        true => words.to_string(),
+        false => format!("({}) {words}", l.by),
+    };
+    let mut turn = match turns.pop() {
+        Some(t) if t["assistant"] == "" => t,
+        before => {
+            turns.extend(before);
+            heard("")
+        }
+    };
+    turn["assistant"] = json!(said);
+    if names {
+        turn["by"] = json!(l.by);
+    }
+    turns.push(turn);
+}
+
 impl<'a, 'h> Runtime<'a, 'h> {
     /// The first step of a workflow that shares a conversation: its key,
     /// decided once. One that says what it is of has that; one that says
@@ -225,7 +260,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let all = self.eval(&Expr::Var(list.clone())).unwrap_or(Value::Null);
             answer = all[n.saturating_sub(1)].clone();
         }
-        let mut turn = json!({"user": asked.trim(), "assistant": expr::text(&answer)});
+        // What was said in the task itself, where it changed hands: to the
+        // people who had the floor, and by them.
+        let mut turns = vec![heard(asked.trim())];
+        if let Some(h) = &t.hands {
+            let names = self.names_who();
+            let of = |j: &mut Journal| crate::desks::legs(j.at(a), h.leader.is_some());
+            let first = done["data"]["by"].as_str().unwrap_or("");
+            for l in self.journal.with(of) {
+                said_on_the_floor(&mut turns, &l, (first, names));
+            }
+        }
+        let answer = expr::text(&answer);
+        match turns.last_mut() {
+            Some(t) if t["assistant"] == "" => t["assistant"] = json!(answer),
+            _ => turns.push(told(&answer)),
+        }
+        let mut turn = turns.pop().unwrap_or(Value::Null);
         let calls = |(s, _): &(String, String)| self.file.session(s).is_some_and(|s| s.calls);
         if self.talk.as_ref().is_some_and(calls) {
             let made = self.journal.with(|j| crate::work::calls(j, a));
@@ -236,7 +287,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let (true, Some(by)) = (self.names_who(), done["data"]["by"].as_str()) {
             turn["by"] = json!(by);
         }
-        self.adds(a, p, |_| vec![turn.clone()])
+        turns.push(turn);
+        self.adds(a, p, |_| turns.clone())
     }
 
     /// `say "..."`: what the program says to whoever it speaks with.

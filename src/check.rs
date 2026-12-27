@@ -8372,6 +8372,45 @@ impl<'a> Checker<'a> {
         self.around = around;
     }
 
+    /// Two steps of a `parallel` that both write a note, each of what it was
+    /// when they began: the second to do so is refused, in every run.
+    fn one_note(&mut self, steps: &[Step]) {
+        fn written<'s>(s: &'s Step, out: &mut Vec<(String, usize)>) {
+            match s {
+                Step::Keep(k) => {
+                    if let crate::ast::KeepOp::Note {
+                        set,
+                        name,
+                        add: false,
+                        anyway: false,
+                        ..
+                    } = &k.op
+                    {
+                        let set = set.as_ref().map(|s| format!("{s}."));
+                        out.push((format!("{}{name}", set.unwrap_or_default()), k.line));
+                    }
+                }
+                Step::Seq(all) => all.iter().for_each(|s| written(s, out)),
+                _ => {}
+            }
+        }
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for (i, step) in steps.iter().enumerate() {
+            let mut its = vec![];
+            written(step, &mut its);
+            for (note, line) in its {
+                if *seen.entry(note.clone()).or_insert(i) != i {
+                    self.err(
+                        line,
+                        format!(
+                            "two steps of this `parallel` write the note `{note}`: neither has read what the other wrote, and the second is refused in every run. Write it in one of them, or after the block; `note {note} += ...` adds to what is there, and `note {note} = ... anyway` writes over it"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     /// A `yield` in an `if`, a `race` or a `hold` with no name goes to the
     /// block around it: one that stands in the workflow itself has nobody to
     /// hand a value to.
@@ -8379,7 +8418,8 @@ impl<'a> Checker<'a> {
         for s in steps.iter().filter(|s| s.hands_on()) {
             let word = match s {
                 Step::If(_) => "if",
-                Step::Race(_) => "race",
+                Step::Race(r) if r.limit.is_none() => "race",
+                Step::Race(_) | Step::For(_) => "try",
                 _ => "hold",
             };
             let mut said = false;
@@ -9780,6 +9820,7 @@ impl<'a> Checker<'a> {
                     if steps.iter().filter(side).count() < 2 {
                         self.err(*line, "a `parallel` block needs at least two steps".into());
                     }
+                    self.one_note(steps);
                     // Each step sees what was there before the block, never
                     // what its neighbours are producing at the same moment.
                     let mut produced: Vec<String> = vec![];

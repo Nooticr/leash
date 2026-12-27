@@ -814,6 +814,16 @@ fn fit(v: Value, ty: &Type) -> Value {
         (Type::List(t), Value::Array(a)) => {
             Value::Array(a.iter().cloned().map(|x| fit(x, t)).collect())
         }
+        // SQLite and MySQL hand their JSON columns over as texts, and none is
+        // a text where the program says a record, a list or a map.
+        (Type::Named(_) | Type::List(_) | Type::Map(_), Value::String(s))
+            if s.trim_start().starts_with(['{', '[']) =>
+        {
+            match serde_json::from_str::<Value>(s) {
+                Ok(read) => fit(read, ty),
+                Err(_) => v,
+            }
+        }
         _ => v,
     }
 }

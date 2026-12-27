@@ -217,8 +217,8 @@ What was called before is not called again.
 ### A conversation that stays where it went
 
 A customer who was passed to billing expects billing to answer the next message
-too. `work(reply).by` is the agent that did the task, and a later task may be `by`
-it:
+too. `work(reply).by` is the agent that did the task, or `none` where a person did it or it was left out, and a
+later task may be `by` it:
 
 *Listing 8-27: whoever answered last answers next (main.leash)*
 

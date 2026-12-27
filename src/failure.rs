@@ -671,6 +671,20 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
     if crate::rest::said(msg) {
         return (FailKind::Unavailable, None);
     }
+    // A sign-in that knows neither the program nor what it showed, or whose
+    // token is not one of those that are taken: with 400 as often as 401.
+    if let Some((_, said)) = msg.split_once("the sign-in at ") {
+        let who = [
+            "invalid_client",
+            "invalid_grant",
+            "unauthorized_client",
+            "access_denied",
+        ];
+        let its = |e: &&str| said.contains(&format!(": {e}"));
+        if who.iter().any(|e| its(&e)) || said.contains("`issued_by` takes") {
+            return (FailKind::Auth, status);
+        }
+    }
     // The providers' own words for it, as a test may write them.
     let by_agent = msg
         .strip_prefix("agent `")

@@ -220,7 +220,7 @@ impl Key {
     /// (`PRIVATE KEY`, `RSA PRIVATE KEY`), of RSA or of the curve P-256.
     pub fn read(text: &str, var: &str) -> Result<Key, String> {
         let no = || {
-            format!("{var} is no private key a sign-in is signed with: one of RSA (2048 bits or more) or of the curve P-256, in PEM (`-----BEGIN PRIVATE KEY-----`)")
+            format!("{var} is no private key a sign-in is signed with: one of RSA (2048 bits or more) or of the curve P-256, in PEM (`-----BEGIN PRIVATE KEY-----`), or the path of the file that holds it")
         };
         // On one line in some places a variable is written, with `\n`.
         let text = text.trim().replace("\\n", "\n");

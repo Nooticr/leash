@@ -511,6 +511,8 @@ each other.
 `let ref = uuid()` makes an id no other run makes, on any machine:
 `01a29a7a-bb33-7f07-9a23-86b5f5f9be68`. It is a `Text`. It begins with the time
 it was made, to the millisecond, so ids sort in the order of those times.
+Where nobody is to read the time in it, or a service asks for version 4, `let
+ref = uuid(4)` makes one of chance alone.
 
 Look at the journal of the run that was killed: the id it had before is the id
 it returned after. `uuid()` is a **step**. The id is written on the journal

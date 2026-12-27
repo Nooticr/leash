@@ -10,7 +10,7 @@ use crate::desks;
 pub(super) struct Desk<'a> {
     pub hands: &'a Hands,
     /// The stretches that ended in other hands.
-    legs: Vec<desks::Leg>,
+    pub legs: Vec<desks::Leg>,
     /// Whom it may go to from here.
     to: Vec<String>,
     left: u32,
@@ -87,9 +87,9 @@ impl<'a> Desk<'a> {
         calls.map(|c| c.tool.clone()).collect()
     }
 
-    /// Puts what was said before `me` into the conversation. Answers whose
-    /// calls are shown in it.
-    pub fn before(&self, me: &str, messages: &mut Vec<Msg>) {
+    /// Puts what was said before `me` into the conversation: that of the
+    /// first stretches as it was `summed` up, where it was.
+    pub fn before(&self, me: &str, summed: Option<(usize, String)>, messages: &mut Vec<Msg>) {
         let last = self.to.is_empty();
         let now = match (self.hands.led, self.speaks) {
             (false, _) => desks::As::Next { last },
@@ -97,7 +97,11 @@ impl<'a> Desk<'a> {
             (true, false) if self.hands.leader.is_some() => desks::As::Closer,
             (true, false) => desks::As::Leader { last },
         };
-        desks::before(messages, &self.legs, me, now);
+        let from = summed.as_ref().map_or(0, |(to, _)| *to);
+        if let Some((_, said)) = summed {
+            desks::say(messages, false, &said);
+        }
+        desks::before(messages, &self.legs[from..], me, now);
     }
 
     /// Whether what was called in a stretch of this agent's is read by `me`.

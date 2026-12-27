@@ -27,6 +27,47 @@ impl Case {
     }
 }
 
+/// Of steps played side by side: which of them these are, and the shared
+/// notes as they stood when all of them began.
+///
+/// A test plays them one after the other, and a workflow begun in the second
+/// would read what the first wrote: in a run both have begun by then, neither
+/// has read the other, and the second write is refused.
+#[derive(Clone)]
+pub(super) struct Beside {
+    at: Arc<Sides>,
+    mine: usize,
+}
+
+pub(super) struct Sides {
+    lanes: Vec<crate::race::Places>,
+    /// By name (`desk.taken`): `{"value", "version"}`.
+    began: HashMap<String, Value>,
+}
+
+impl Beside {
+    /// Which of them a step at this place is of.
+    fn side(&self, addr: &str) -> Option<usize> {
+        match &self.at.lanes[..] {
+            [items] if items.begin().all(|p| p.ends_with('[')) => items.lane(addr),
+            all => all.iter().position(|p| p.has(addr)),
+        }
+    }
+}
+
+/// What a step waited for before it went on: it is not beside the others any
+/// more, but after what it heard of.
+const AFTER: [&str; 8] = [
+    "lock.taken",
+    "wait.done",
+    "until.held",
+    "signal.received",
+    "ask.answered",
+    "listen.round",
+    "follow.done",
+    "watch.done",
+];
+
 /// The notes some steps hold, and the version of each.
 pub(super) struct Kept {
     values: Vec<(String, Value)>,
@@ -264,6 +305,72 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.globals.insert(name.clone(), v.clone());
         }
         (*self.note_versions.lock().unwrap()).clone_from(&kept.versions);
+    }
+
+    /// The shared notes as steps that are to be played side by side find them:
+    /// in a test, where they are played in turn.
+    pub(super) fn sides(&mut self, lanes: &[crate::race::Places]) -> Option<Arc<Sides>> {
+        if !self.no_sleep || self.file.shared_notes.is_empty() {
+            return None;
+        }
+        let file = self.file;
+        let mut began = HashMap::new();
+        for set in &file.shared_notes {
+            let prefix = format!("{}.", set.name);
+            // One that cannot be read says so where it is.
+            let Ok(mut held) = self.read_notes(&set.name, &set.notes, &prefix) else {
+                continue;
+            };
+            self.not_seen(&prefix, &mut held);
+            began.extend(held.into_iter().map(|(n, v)| (format!("{prefix}{n}"), v)));
+        }
+        let lanes = lanes.to_vec();
+        Some(Arc::new(Sides { lanes, began }))
+    }
+
+    /// Goes on as this one of them, from what stood around them all.
+    pub(super) fn as_side(&mut self, of: &Option<Arc<Sides>>, mine: usize, depth: usize) {
+        self.sides.truncate(depth);
+        if let Some(at) = of.clone() {
+            self.sides.push(Beside { at, mine });
+        }
+    }
+
+    /// Of notes just read (`{"desk.taken": {"value", "version"}}`), what steps
+    /// beside these wrote: these have not seen it, and hold what stood there
+    /// as all of them began.
+    pub(super) fn not_seen(&self, prefix: &str, notes: &mut serde_json::Map<String, Value>) {
+        if self.sides.is_empty() {
+            return;
+        }
+        for (name, n) in notes.iter_mut() {
+            let full = match name.starts_with(prefix) {
+                true => name.clone(),
+                false => format!("{prefix}{name}"),
+            };
+            let wrote = self.journal.with(|j| {
+                let mut all = j.of_kind("note.written").rev();
+                let last = all.find(|e| e["data"]["note"] == full.as_str());
+                last.map(|e| e["addr"].as_str().unwrap_or("").to_string())
+            });
+            let Some(wrote) = wrote else { continue };
+            for b in self.sides.iter().rev() {
+                let Some(side) = b.side(&wrote) else { continue };
+                let waited = || {
+                    self.journal.with(|j| {
+                        let its = |e: &Value| b.side(e["addr"].as_str().unwrap_or(""));
+                        let after = |k: &&str| j.of_kind(k).any(|e| its(e) == Some(b.mine));
+                        AFTER.iter().any(after)
+                    })
+                };
+                if side != b.mine && !waited() {
+                    if let Some(was) = b.at.began.get(&full) {
+                        *n = was.clone();
+                    }
+                }
+                break;
+            }
+        }
     }
 
     /// Something is asked of the notes as they stand now, on the board, and

@@ -429,27 +429,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut all = vec![];
         for t in &f.trip {
             let (n, said) = match &t.n {
-                Width::Fixed(n) => (*n as f64, t.at.said(n)),
+                Width::Fixed(n) => (*n as f64, t.said(n)),
                 Width::Of(e, src) => {
                     let got = self.ev(e)?;
                     let n = got.as_f64().unwrap_or(0.0);
-                    let takes = match t.at.is_share() {
-                        true if n > 0.0 && n <= 100.0 => None,
-                        true => Some("a share of the items, more than 0% and no more than 100%"),
-                        false if n >= 1.0 || count == 0 => None,
-                        false => Some("a count of failures, 1 or more"),
+                    let takes = match (t.at.is_share(), t.over) {
+                        (true, false) if n > 0.0 && n <= 100.0 => None,
+                        (true, true) if (0.0..=100.0).contains(&n) => None,
+                        (true, false) => {
+                            Some("a share of the items, more than 0% and no more than 100%")
+                        }
+                        (true, true) => Some("a share of the items, from 0% to 100%"),
+                        (false, false) if n >= 1.0 || count == 0 => None,
+                        (false, true) if n >= 0.0 => None,
+                        (false, false) => Some("a count of failures, 1 or more"),
+                        (false, true) => Some("a count of failures, 0 or more"),
                     };
                     if let Some(takes) = takes {
                         return Err(nap::not_taken(format!(
                             "`for {} in ... trip {}`: it is {takes}, not {got}",
                             f.var,
-                            t.at.said(src)
+                            t.said(src)
                         )));
                     }
-                    (n, t.at.said(&got))
+                    (n, t.said(&got))
                 }
             };
-            all.push(Trips { at: t.at, n, said });
+            let (at, over) = (t.at, t.over);
+            all.push(Trips { at, over, n, said });
         }
         Ok(all)
     }

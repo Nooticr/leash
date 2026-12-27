@@ -7,8 +7,13 @@ use crate::host::{EarlierCall, Msg};
 use serde_json::{json, Value};
 
 /// What stands before an answer that answers nothing the model is shown:
-/// several models refuse a conversation the agent begins.
-const BEFORE: &str = "(What was said before this is not shown.)";
+/// several models refuse a conversation the agent begins. (The agent did
+/// begin it, or what came before was left out: it holds for both.)
+const BEFORE: &str = "(The conversation, from here on:)";
+
+/// In the place of words, where a turn is kept with none before what the
+/// agent called.
+const NO_WORDS: &str = "(No words are kept of this turn.)";
 
 /// What stands before the calls an agent made in an earlier turn.
 const CALLED: &str = "(What you called then, before you answered:)";
@@ -194,7 +199,7 @@ fn of_turns(turns: &[Value]) -> (Vec<Msg>, Option<String>) {
                     // the answer they were made for.
                     Called::Read(left_out, calls) => {
                         let text = match (text, agent) {
-                            ("", false) => BEFORE,
+                            ("", false) => NO_WORDS,
                             (text, _) => text,
                         };
                         let said = format!("{text}{}", left_out_said(left_out));
@@ -211,7 +216,7 @@ fn of_turns(turns: &[Value]) -> (Vec<Msg>, Option<String>) {
                 match called(&turn["calls"]) {
                     Called::Read(left_out, calls) => {
                         let user = match user {
-                            "" => BEFORE,
+                            "" => NO_WORDS,
                             user => user,
                         };
                         let said = format!("{user}{}", left_out_said(left_out));

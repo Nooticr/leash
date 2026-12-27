@@ -4512,7 +4512,17 @@ impl<'a> Typer<'a> {
                         false
                     }
                     None => {
-                        self.err(line, format!("type `{t}` is not declared"));
+                        let read = match t {
+                            "Int" => Some("to_int"),
+                            "Number" => Some("to_number"),
+                            _ => None,
+                        };
+                        let known = matches!(t, "Text" | "Bool" | "Url" | "Duration");
+                        self.err(line, match (read, known) {
+                            (Some(m), _) => format!("`{t}.{name}` reads a record, a list or a `Json` out of a text; one value is read by a method of the text: `text.{m}`"),
+                            (_, true) => format!("`{t}.{name}` reads a record, a list or a `Json` out of a text: `Json.from_json(text)` reads any JSON, and what is in it is taken as what it is by a `let` with its type (`let x: {t} = json.at(\"x\")`)"),
+                            _ => format!("type `{t}` is not declared"),
+                        });
                         false
                     }
                 };

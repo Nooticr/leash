@@ -479,9 +479,10 @@ pub fn address_in(at: &str, v: &str, of: &str) -> Result<String, String> {
 
 /// The statement that a variable holds, or the file it says it is in
 /// (`AZURE_FEDERATED_TOKEN_FILE`): a machine writes a new one there before
-/// the old one is over, so it is read each time.
-pub fn given(held: String, k: &KeyVar) -> Result<String, String> {
-    let text = match k.var.ends_with("_FILE") {
+/// the old one is over, so it is read each time. `ours`: the variable is this
+/// machine's; what a tenant gave names no file of it.
+pub fn given(held: String, k: &KeyVar, ours: bool) -> Result<String, String> {
+    let text = match ours && k.var.ends_with("_FILE") {
         false => held,
         true => std::fs::read_to_string(held.trim())
             .map_err(|e| format!("the file that {} says holds the statement: {e}", k.var))?,

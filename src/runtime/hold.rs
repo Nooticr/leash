@@ -672,7 +672,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         true => crate::keep::stamp(self.clock()),
                         false => crate::keep::stamp_ms(self.clock()),
                     }),
-                    Making::Id => self.said_or(u, |me| me.new_id(&a).map(Value::from))?,
+                    Making::Id => {
+                        let of_chance = !u.args.is_empty();
+                        self.said_or(u, |me| me.new_id(&a, of_chance).map(Value::from))?
+                    }
                     Making::Run => self.said_or(u, |me| Ok(Value::from(me.own_id())))?,
                     Making::Version => {
                         self.said_or(u, |me| Ok(Value::from(me.journal.with(|j| j.plan.clone()))))?
@@ -1014,8 +1017,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         made.unwrap_or_else(|_| super::new_run_id())
     }
 
-    fn new_id(&self, a: &str) -> R<String> {
-        self.made_id(self.no_sleep.then(|| self.seed(a)))
+    fn new_id(&self, a: &str, of_chance: bool) -> R<String> {
+        let seed = self.no_sleep.then(|| self.seed(a));
+        if of_chance {
+            let made = crate::uuid::chance(seed.as_deref());
+            return made.map_err(|m| Stop::Failed(format!("`uuid(4)`: {m}")));
+        }
+        self.made_id(seed)
     }
 
     fn made_id(&self, seed: Option<String>) -> R<String> {

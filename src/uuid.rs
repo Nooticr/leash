@@ -16,6 +16,17 @@ pub fn new(ms: u64, seed: Option<&str>) -> Result<String, String> {
     Ok(written(b, 0x70))
 }
 
+/// One of chance alone (version 4): it tells nothing of when it was made.
+pub fn chance(seed: Option<&str>) -> Result<String, String> {
+    let mut b = [0u8; 16];
+    match seed {
+        Some(s) => b.copy_from_slice(&Sha256::digest(s.as_bytes())[..16]),
+        None => ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b)
+            .map_err(|_| "no randomness to make it from".to_string())?,
+    }
+    Ok(written(b, 0x40))
+}
+
 /// One that is always the same for the same words (version 8: made in a way of
 /// its own).
 pub fn of(words: &str) -> String {

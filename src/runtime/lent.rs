@@ -58,8 +58,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let Some(set) = self.file.shared(name) else {
                         continue;
                     };
-                    match self.read_notes(&set.name, &set.notes, &format!("{}.", set.name)) {
-                        Ok(n) => {
+                    let prefix = format!("{}.", set.name);
+                    match self.read_notes(&set.name, &set.notes, &prefix) {
+                        Ok(mut n) => {
+                            self.not_seen(&prefix, &mut n);
                             held.insert(set.name.clone(), Value::Object(n));
                         }
                         Err(why) => {

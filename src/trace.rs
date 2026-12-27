@@ -63,10 +63,10 @@ pub fn read(journal: &str) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-/// The address a step's parent has: `1.2.3[1]` is a step of `1.2`.
+/// The address a step's parent has: `1.2.3[1]` is a step of `1.2`, and
+/// `1.2[0].1` one of the workflow that was begun at `1.2[0]`.
 fn parent_addr(addr: &str) -> Option<String> {
-    let bare = addr.split('[').next().unwrap_or(addr);
-    bare.rsplit_once('.').map(|(up, _)| up.to_string())
+    addr.rsplit_once('.').map(|(up, _)| up.to_string())
 }
 
 /// What a path calls a step: `main/reply[1]` is `reply`.

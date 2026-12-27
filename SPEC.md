@@ -1592,7 +1592,9 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
     is handed over, an earlier summary with it. Their calls and answers leave
     the conversation, and the summary stands in their place. The task itself
     (its goal, its inputs, its checks) stays, and so does, word for word, what a
-    person told the agent meanwhile.
+    person told the agent meanwhile. In a task with `speakers` or `handoffs` it is
+    what each said that is handed over, by turns or by characters. What a session or a
+    `history:` brings from before is not of it: a session is `summarized` by itself.
   - **The workflow** takes what is long in its first input that is a `Text`, and
     the goal of the task in one that is named `goal`, if it has one; any other
     input needs a default. It returns a `Text`. It is played **inside the run**,
@@ -1809,7 +1811,8 @@ tool declares, of its type, and nothing else.
 A `url:` is the address, or the NAME of a variable of the machine that holds
 it (`url: CRM_URL`), for a server that is not at the same place on every
 machine: a container, a staging copy. It is listed by `leash doctor` and
-needed by `run` and `serve`, as a key is.
+needed by `run` and `serve`, as a key is. No key stands in one that is written out: a password
+(`https://ana:word@…`), or a name like `api_key`, `token` or `password` with its value in the query, is refused.
 
 A tool of an `api` is one HTTP request, and a tool like any other: an agent is
 offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
@@ -2770,8 +2773,9 @@ the SQL.
   text. A query that answers more than 1000 rows fails: it lacks a `limit`.
   What JSON cannot hold is said here: a number too large for it (a
   Postgres `numeric` past 1e308) fails the call, SQLite's infinity is `null`,
-  a MySQL `DECIMAL` past 15 digits is rounded and its `JSON` columns are text;
-  cast in the query (`amount::text`) where the exact digits matter.
+  a MySQL `DECIMAL` past 15 digits is rounded; cast in the query
+  (`amount::text`) where the exact digits matter. SQLite and MySQL hand a JSON column over as a text:
+  it is read where the program says a record, a list or a map, and is a text where it says `Text` or `Json`.
 - **The connection string is a secret.** `url:` names the variable that holds
   it, read like a key; written out, it may only be a file (`url:
   "sqlite:data/shop.db"`, from the program's directory; `sqlite:///var/...`
@@ -4455,7 +4459,7 @@ agent small {
   `response_format` and ignores it is asked in words, as one that refuses
   it is: the model is shown the shape and the object is read from its
   answer. `chat_template_kwargs` is honoured by vLLM and harmlessly ignored
-  by a server that does not know it.
+  by most servers that do not know it; where one refuses it, the request goes again without.
 - **What it does need.** `model` is the name the server serves (vLLM
   answers 404 for any other). A model compiled for Neuron has a fixed
   length (often 2048 or 4096 tokens, the prompt and the answer together),
@@ -7349,10 +7353,11 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   five failures wherever they stand; `trip 40%` takes that
   share of the items that have ended, read once five have, whether the fifth failed or passed;
   `trip 10% of all` takes that share of all the items the list holds, as soon as so many have failed. Joined by `or`
-  (`trip 5 or 10% of all`), each once, the first of them that comes stops the loop. The number may be a
+  (`trip 5 or 10% of all`), each once, the first of them that comes stops the loop. The loop stops at the number;
+  `trip over 10% of all`, `trip over 2 in all` put up with so many and stop at one more. The number may be a
   value of the run, worked out as the loop begins: a name, a field, or a sum in
   brackets (`trip most in all`, `trip (n / 4) or limits.share%`). A count is 1
-  or more, a share more than 0 and no more than 100: anything else fails the
+  or more, a share more than 0 and no more than 100 (after `over`, 0 is one too): anything else fails the
   loop before its first item (`expression`). No item after is
   begun, `loop.tripped` is written (how many ended, failed and in a row, the
   rule, the last reason), and the run fails with the code `tripped`, saying the loop, the rule, how
@@ -7426,6 +7431,9 @@ parallel {
   (below): the workflow has failed, and what its other branches would still do
   is not paid for. (In a test the others go on to where they end or wait: the
   test sees the same each time.) A `let`, an `ensure` or a `yield` there is refused: it would follow nothing.
+  None reads a note that another writes either, so that two of them that write one are a mistake: the second is
+  refused as the block is played, in a test as in a run, also where a workflow it `run`s writes it. Where the two stand in
+  the block itself, `leash check` says so. `+=` adds, `anyway` writes over, and a `hold` around each lets one after the other.
 - **`parallel { … } and { … }`**: the same, where each branch is a block whose
   steps follow one another. The block ends when the last branch has. What a
   branch names is read after the block by that name, by no other branch before,
@@ -9098,7 +9106,7 @@ on fail { retry 2  notify owner "…"  abort }          // every other failure, 
 | Kind | What it is | Read from |
 |---|---|---|
 | `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, a model's answer that broke off before its end, "try again", "overloaded"; what went `quiet`, or was not done `within` its time (§3) |
-| `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect" |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect"; a sign-in answered with `invalid_client`, `invalid_grant`, `unauthorized_client` or `access_denied` |
 | `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required". A 402 that names a price (x402) is `validation` |
 | `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
 | `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
@@ -11766,6 +11774,9 @@ same each time the test is played, and differs from one step to another; `given 
 no step made fails the test, which speaks of another way through the program. A
 program that has an `fn uuid` of its own keeps it.
 
+An id that begins with the time tells whoever sees it when it was made. `let id = uuid(4)` makes one of version 4, which is
+chance alone, for a service that asks for that version or a reader who is not to know the time; `uuid(7)` is `uuid()`.
+
 `let at = now()` is made the same way: the moment the step is reached, a text in
 UTC to the second (`"2027-01-01T23:30:00Z"`), on the journal (`now.read`) and the
 same when the run is played again. `now("ms")` is to the millisecond (`"2027-01-01T23:30:00.250Z"`). `started` is the moment the run began. In a
@@ -12139,7 +12150,8 @@ main(topic: Text) -> Text {
   untrusted, and all that is said of a session read by hand holds. It reads them as they are when it begins, so that
   branches side by side hear what was said before they began, and not each other. A task that says a `history:`, reads the
   session or adds a turn of it itself is left as it is written. One given to a `remote` agent, or to one that hears, speaks or draws, is sent none; its turn is added.
-- **What is added.** After a task: its goal, as it was sent, and what it handed in. After a `say` that has neither a name nor somebody it is for:
+- **What is added.** After a task: its goal, as it was sent, and what it handed in; of one with `speakers` or `handoffs`, what
+  each said on the way too, people and agents, in that order. After a `say` that has neither a name nor somebody it is for:
   its text. After an `ask`: its label and what it shows, and then what the person answered (`Approved.`, `Rejected: <why>`, or the value). What the
   agent has just answered is not written again where the program says it, or shows it to a person. A task skipped or failed adds nothing, and of `explore: N` the one that is kept
   is what was answered. A `notify` is no part of it.

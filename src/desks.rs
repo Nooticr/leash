@@ -516,6 +516,9 @@ pub struct Leg {
     /// The same, as the log of the task has it: `(editor, to critic) well?`.
     pub line: String,
     pub said: Vec<Said>,
+    /// It was a person's, and who that was, where they said it.
+    pub person: bool,
+    pub who: Option<String>,
     /// Whom it named beside, in the same turn, and why: one has the floor at a
     /// time, and these were not asked.
     pub waits: Vec<(String, String)>,
@@ -598,6 +601,8 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>, keeps: bool) -> Vec
                     back: d["back"] == true,
                     ends: d["ends"] == true,
                     line: line(d),
+                    person: d["person"] == true,
+                    who: d["who"].as_str().map(String::from),
                     said: d["said"]
                         .as_array()
                         .into_iter()
@@ -613,6 +618,52 @@ pub fn legs<'e>(events: impl IntoIterator<Item = &'e Value>, keeps: bool) -> Vec
         }
     }
     out
+}
+
+/// Where the stretches end that are old enough to be summed up, once there is
+/// enough of them: a turn of a talk begins as the floor is given, and one of a
+/// task that is handed on as it is handed. `size` is what these take.
+pub fn old(
+    c: &crate::condense::Condense,
+    legs: &[Leg],
+    size: &dyn Fn(&[Leg]) -> usize,
+) -> Option<usize> {
+    let gives = |i: &usize| !legs[*i].back && !legs[*i].ends;
+    let turns: Vec<usize> = (0..legs.len()).filter(gives).collect();
+    let to = *turns.get(turns.len().checked_sub(c.keep.max(1))?)?;
+    let long = match c.turns {
+        true => turns.len() > c.over,
+        false => size(legs) > c.over && size(&legs[..to]) >= c.over / 4,
+    };
+    (long && to > 0).then_some(to)
+}
+
+/// These stretches as a text, for whoever sums them up: what `me` reads of
+/// them. The words that people told an agent meanwhile are given apart.
+pub fn told_on(legs: &[Leg], me: &str, led: bool) -> (String, Vec<String>) {
+    let (mut out, mut people) = (vec![], vec![]);
+    for leg in legs {
+        for s in leg.said.iter().filter(|_| leg.by == me || !led) {
+            if s.person {
+                people.push(s.text.clone());
+                continue;
+            }
+            // Its last words, given back, stand in the line below.
+            if !s.text.trim().is_empty() && !(leg.back && s.text.trim() == leg.why) {
+                out.push(format!("({}) {}", leg.by, s.text.trim()));
+            }
+            for c in &s.calls {
+                let how = if c.failed { "failed" } else { "was answered" };
+                let args = crate::expr::one_line(&crate::expr::short(&c.args, 2000));
+                out.push(format!(
+                    "{} called {} with {args}, which {how}:\n{}",
+                    leg.by, c.tool, c.answer
+                ));
+            }
+        }
+        out.push(leg.line.clone());
+    }
+    (out.join("\n\n"), people)
 }
 
 /// The words of people (by their place among the run's) that stand in what
@@ -646,7 +697,7 @@ pub fn stands<'e>(
 
 /// Adds what one side said: two messages of the same side running are more
 /// than some models are made to read.
-fn say(out: &mut Vec<Msg>, theirs: bool, said: &str) {
+pub fn say(out: &mut Vec<Msg>, theirs: bool, said: &str) {
     let said = said.trim();
     if said.is_empty() {
         return;
