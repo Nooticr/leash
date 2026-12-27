@@ -3434,8 +3434,24 @@ fn cmd_prepare(path: &str, rebuild: bool) -> Result<i32, String> {
 fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let needs = program.needs();
-    if needs.is_empty() {
+    let sets = program.file.tools.iter().map(|e| ("tools", &e.name, e));
+    let agents =
+        (program.file.agents.iter()).filter_map(|a| Some(("agent", &a.name, a.door.as_deref()?)));
+    let events =
+        (program.file.events.iter()).filter_map(|d| Some(("events", &d.name, d.door.as_deref()?)));
+    let machine: Vec<_> = (sets.chain(agents).chain(events))
+        .filter_map(|(kind, name, e)| Some((format!("{kind} {name}"), e.as_the_machine()?)))
+        .collect();
+    if needs.is_empty() && machine.is_empty() {
         println!("this program names no key and no variable");
+    }
+    for (what, (cloud, profile)) in &machine {
+        let of = format!("this machine, at {}", leash::identity::maker(cloud));
+        let state = leash::identity::found(cloud, profile.as_deref());
+        println!(
+            "{what:<24} {of:<26} {}",
+            state.unwrap_or_else(|why| format!("NOT known: {why}"))
+        );
     }
     for n in &needs {
         let from = n.from.as_ref().map(|f| format!("set, from {f}"));

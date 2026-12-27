@@ -1714,7 +1714,7 @@ impl Told {
     /// The text, or what the variable holds now: none where it is not set.
     pub fn now(&self) -> Option<String> {
         match self {
-            Told::Text(t) => Some(t.clone()),
+            Told::Text(t) => Some(t.clone()).filter(|t| !t.is_empty()),
             Told::Var(v) | Told::Own(v) => std::env::var(v)
                 .ok()
                 .map(|t| t.trim().to_string())
@@ -6617,6 +6617,12 @@ pub struct OAuth {
     /// `renew: "https://..."`: where a refresh token is given for another
     /// token, where that is not where the first one was asked for.
     pub renew: Option<Told>,
+    /// `credentials: GOOGLE_CREDENTIALS`: the file that Google gives with an
+    /// account says who asks and where, or the path of it.
+    pub file: Option<KeyVar>,
+    /// `identity: google`, `identity: azure`: the one that the cloud gives
+    /// the machine this runs on (`src/identity.rs`).
+    pub identity: Option<&'static str>,
     pub line: usize,
 }
 
@@ -6645,10 +6651,16 @@ impl OAuth {
             self.password.as_ref(),
             self.subject.as_ref().map(|(k, _)| k),
             self.actor.as_ref().map(|(k, _)| k),
+            self.file.as_ref(),
         ]
         .into_iter()
         .flatten()
         .collect()
+    }
+
+    /// Whether a cloud says where one signs in, and the program does not.
+    pub fn of_a_cloud(&self) -> bool {
+        self.file.is_some() || self.identity.is_some()
     }
 
     /// The address that is said, of the sign-in or of who says where it is.
@@ -7082,6 +7094,20 @@ impl Endpoint {
             false => ("basic", l.line),
         });
         o.or(l).or(self.signed.as_ref().map(|s| (s.word, s.line)))
+    }
+
+    /// Whether it is signed in to as this machine, or as its tools do: at
+    /// which cloud, and by which profile of its tools.
+    pub fn as_the_machine(&self) -> Option<(&'static str, Option<String>)> {
+        let signed = self
+            .signed
+            .as_ref()
+            .filter(|s| crate::clouds::of_machine(s));
+        match (self.oauth.as_ref().and_then(|o| o.identity), signed) {
+            (Some(cloud), _) => Some((cloud, None)),
+            (None, Some(s)) => Some((s.word, crate::clouds::said(s, "profile"))),
+            _ => None,
+        }
     }
 
     /// Whether each request to it is signed by itself, over what it says.

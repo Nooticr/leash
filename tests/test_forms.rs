@@ -901,7 +901,7 @@ test "wrong" {
     }
     refused(
         &src.replace("by owner, refused skip", "by owner when order > 5"),
-        "To ask of some, write a rule: `rule cancel for shop.cancel { ask owner when ...",
+        "To ask of some, write a rule, here in the `policy`: `rule cancel for shop.cancel { ask owner when ...",
     );
     refused(
         &src.replace("ensure said.words < 9", "unchecked: ok"),

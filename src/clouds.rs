@@ -2,7 +2,9 @@
 //! AWS_SECRET_ACCESS_KEY }` (Amazon's Signature Version 4) and `oci { tenancy:
 //! ...  user: ...  fingerprint: ...  key: OCI_KEY }` (Oracle's HTTP
 //! signatures). No request holds the secret: it holds a signature of this very
-//! request, good for some minutes, worked out as it leaves.
+//! request, good for some minutes, worked out as it leaves. With `identity:
+//! machine` or `profile: "work"` the keys are those that the cloud gives the
+//! machine, or that its own tools have been told (`src/identity.rs`).
 
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -28,20 +30,86 @@ const fn setting(name: &'static str, written: bool, must: bool, like: &'static s
 /// The words of requests that are signed.
 pub const WORDS: [&str; 2] = ["aws", "oci"];
 
-const AWS: [Setting; 5] = [
+const AWS: [Setting; 7] = [
     setting("id", false, true, "AWS_ACCESS_KEY_ID"),
     setting("secret", false, true, "AWS_SECRET_ACCESS_KEY"),
     setting("session", false, false, "AWS_SESSION_TOKEN"),
     setting("region", true, false, "\"eu-west-1\""),
     setting("service", true, false, "\"execute-api\""),
+    setting("identity", true, false, "machine"),
+    setting("profile", true, false, "\"work\""),
 ];
 
-const OCI: [Setting; 4] = [
+const OCI: [Setting; 7] = [
     setting("tenancy", true, true, "OCI_TENANCY"),
     setting("user", true, true, "OCI_USER"),
     setting("fingerprint", true, true, "OCI_FINGERPRINT"),
     setting("key", false, true, "OCI_KEY"),
+    setting("token", false, true, "OCI_TOKEN"),
+    setting("identity", true, false, "machine"),
+    setting("profile", true, false, "\"DEFAULT\""),
 ];
+
+/// The words that a block of this name may hold.
+pub fn words(word: &str) -> Vec<&'static str> {
+    holds(word).iter().map(|s| s.name).collect()
+}
+
+/// The ways to say who asks, each by all that it takes.
+fn ways(word: &str) -> &'static [&'static [&'static str]] {
+    match word {
+        "aws" => &[&["id", "secret"], &["identity"], &["profile"]],
+        _ => &[
+            &["tenancy", "user", "fingerprint", "key"],
+            &["token", "key"],
+            &["identity"],
+            &["profile"],
+        ],
+    }
+}
+
+/// What is wrong with who a block says is asking: `there` tells what it has.
+pub fn who(word: &str, there: &dyn Fn(&str) -> bool) -> Option<String> {
+    let all = ways(word);
+    // The way it began to say, by the first word that is of no other.
+    let of = |s: &str| all.iter().filter(|w| w.contains(&s)).count();
+    let said = |w: &&&[&str]| w.iter().any(|s| of(s) == 1 && there(s));
+    let begun: Vec<_> = all.iter().filter(said).collect();
+    let name = |w: &[&str]| {
+        let one = w.iter().find(|s| of(s) == 1 && there(s)).unwrap_or(&w[0]);
+        format!("`{one}`")
+    };
+    match begun.as_slice() {
+        [a, b, ..] => Some(format!(
+            "says who asks in two ways, with {} and with {}",
+            name(a),
+            name(b)
+        )),
+        [one] => {
+            let lacks = one.iter().find(|s| !there(s));
+            let beside = |s: &&&str| there(s) && !one.contains(s);
+            let told = |s: &&&str| one.len() == 1 && beside(s);
+            let odd = ["session", "key"].iter().find(told);
+            match (lacks, odd) {
+                (Some(x), _) => Some(format!("does not say its `{x}`")),
+                (_, Some(x)) => Some(format!(
+                    "has a `{x}`, which goes with a key that is told, and {} says where the key is",
+                    name(one)
+                )),
+                _ => None,
+            }
+        }
+        [] => {
+            let first = all[0].iter().find(|s| !there(s)).unwrap_or(&all[0][0]);
+            Some(format!("does not say its `{first}`"))
+        }
+    }
+}
+
+/// Whether it goes by who this machine is, and not by what the program names.
+pub fn of_machine(s: &crate::ast::Signed) -> bool {
+    (s.says.iter()).any(|(k, _)| ["identity", "profile"].contains(k))
+}
 
 /// What the block of this word holds.
 pub fn holds(word: &str) -> &'static [Setting] {
@@ -53,7 +121,8 @@ pub fn holds(word: &str) -> &'static [Setting] {
 
 /// The least that is written of one: `aws { id: AWS_ACCESS_KEY_ID ... }`.
 pub fn form(word: &str) -> String {
-    let all = holds(word).iter().filter(|s| s.must);
+    let its = |n: &&str| holds(word).iter().find(|s| s.name == *n);
+    let all = ways(word)[0].iter().filter_map(its);
     let all: Vec<String> = all.map(|s| format!("{}: {}", s.name, s.like)).collect();
     all.join("  ")
 }
@@ -88,7 +157,7 @@ pub fn unsaid(s: &crate::ast::Signed, url: Option<&str>) -> Option<String> {
     })
 }
 
-/// Whether nothing is signed without it.
+/// Whether nothing is signed without it, where it is named.
 pub fn must(setting: &str) -> bool {
     AWS.iter().chain(&OCI).all(|s| s.name != setting || s.must)
 }
@@ -107,7 +176,7 @@ pub fn said(s: &crate::ast::Signed, setting: &str) -> Option<String> {
 
 /// Whether what it holds opens something.
 pub fn hides(setting: &str) -> bool {
-    ["secret", "session", "key"].contains(&setting)
+    ["secret", "session", "key", "token"].contains(&setting)
 }
 
 /// What one signs with, its variables read.
@@ -122,7 +191,7 @@ pub enum Held {
         service: Option<String>,
     },
     Oci {
-        /// `tenancy/user/fingerprint`.
+        /// `tenancy/user/fingerprint`, or `ST$` and a token.
         id: String,
         key: crate::login::Key,
     },
@@ -372,14 +441,38 @@ pub fn aws(
     own
 }
 
+/// What goes with a machine's own question to Oracle, for a token: signed as
+/// any request is, but for its host.
+pub fn asks_oracle(
+    by: (&str, &crate::login::Key),
+    url: &str,
+    kind: &(String, String),
+    body: &[u8],
+) -> Result<Vec<(String, String)>, String> {
+    let url = Url::parse(url).map_err(|e| format!("{}: {e}", crate::net::hide(url)))?;
+    let (kind, now) = (std::slice::from_ref(kind), chrono::Utc::now());
+    oci_of(by, ("POST", &url), kind, body, now, false)
+}
+
+fn oci(
+    by: (&str, &crate::login::Key),
+    to: (&str, &Url),
+    headers: &[(String, String)],
+    body: &[u8],
+    at: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<(String, String)>, String> {
+    oci_of(by, to, headers, body, at, true)
+}
+
 /// Oracle's: over the line of the request, the host and the hour, and, of one
 /// that brings something, over what it brings.
-fn oci(
+fn oci_of(
     (id, key): (&str, &crate::login::Key),
     (method, url): (&str, &Url),
     headers: &[(String, String)],
     body: &[u8],
     at: chrono::DateTime<chrono::Utc>,
+    with_host: bool,
 ) -> Result<Vec<(String, String)>, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let method = method.to_ascii_lowercase();
@@ -388,11 +481,10 @@ fn oci(
         None => format!("{method} {}", url.path()),
     };
     let date = at.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
-    let mut over = vec![
-        ("date", date.clone()),
-        ("(request-target)", target),
-        ("host", host(url)),
-    ];
+    let mut over = vec![("date", date.clone()), ("(request-target)", target)];
+    if with_host {
+        over.push(("host", host(url)));
+    }
     let mut own = vec![("date".to_string(), date)];
     if matches!(method.as_str(), "post" | "put" | "patch") {
         let sum = STANDARD.encode(Sha256::digest(body));

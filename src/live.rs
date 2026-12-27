@@ -4559,6 +4559,10 @@ impl LiveHost {
             return Ok(Some(token));
         }
         if let Some(o) = &ep.oauth {
+            if let Some(token) = self.of_the_machine(ep, o)? {
+                crate::redact::register_tenant_key(&format!("{} token", ep.name), &token);
+                return Ok(Some(token));
+            }
             let asks = self.sign_in(ep, o)?;
             // With the program, for whichever run comes next, and with the
             // runs, which may outlive this copy of it. A tenant's is in the
@@ -4635,7 +4639,40 @@ impl LiveHost {
             Some((_, Written::Var(k))) => self.own_key(ep, &k.var, k.per_tenant),
         };
         let all = |setting: &str| get(setting).map(Option::unwrap_or_default);
+        // The keys of the machine, or of its cloud's own tools.
+        let far = |url: &str, headers: &[(String, String)], body: &[u8]| {
+            self.asks_cloud(ep, url, headers, body)
+        };
+        let its_own = crate::clouds::of_machine(s);
+        let hides = |what: &str, held: &str| {
+            crate::redact::register_tenant_key(&format!("{} {what}", ep.name), held);
+        };
         let by = match s.word {
+            "aws" if its_own => {
+                let (profile, region) = (get("profile")?, get("region")?);
+                let k = crate::identity::aws(profile.as_deref(), region.as_deref(), &far);
+                let k = k.map_err(|why| format!("`{}`: {why}", ep.name))?;
+                hides("secret", &k.secret);
+                k.session.iter().for_each(|s| hides("session", s));
+                Held::Aws {
+                    id: k.id,
+                    secret: k.secret,
+                    session: k.session,
+                    region,
+                    service: get("service")?,
+                }
+            }
+            "oci" if its_own => {
+                let (id, key) = crate::identity::oci(get("profile")?.as_deref(), &far)
+                    .map_err(|why| format!("`{}`: {why}", ep.name))?;
+                id.strip_prefix("ST$")
+                    .into_iter()
+                    .for_each(|t| hides("token", t));
+                Held::Oci {
+                    id,
+                    key: crate::login::Key::read(&key, "the key of this machine")?,
+                }
+            }
             "aws" => Held::Aws {
                 id: all("id")?,
                 secret: all("secret")?,
@@ -4650,8 +4687,12 @@ impl LiveHost {
                     Some((_, k)) => self.private(all("key")?, k)?,
                     None => all("key")?,
                 };
+                let token = s.told().find(|(k, _)| *k == "token");
                 Held::Oci {
-                    id: [all("tenancy")?, all("user")?, all("fingerprint")?].join("/"),
+                    id: match token {
+                        Some((_, k)) => crate::identity::shows(&self.private(all("token")?, k)?),
+                        None => [all("tenancy")?, all("user")?, all("fingerprint")?].join("/"),
+                    },
                     key: crate::login::Key::read(&key, var)?,
                 }
             }
@@ -4661,6 +4702,19 @@ impl LiveHost {
 
     /// `id:secret` or `id:secret:session`, as a queue of Amazon's is told.
     pub(crate) fn keys_of(&self, ep: &Endpoint) -> Result<String, String> {
+        if let Some(s) = ep.signed.as_ref().filter(|s| crate::clouds::of_machine(s)) {
+            let far = |url: &str, headers: &[(String, String)], body: &[u8]| {
+                self.asks_cloud(ep, url, headers, body)
+            };
+            let (profile, region) = (
+                crate::clouds::said(s, "profile"),
+                crate::clouds::said(s, "region"),
+            );
+            let k = crate::identity::aws(profile.as_deref(), region.as_deref(), &far)?;
+            crate::redact::register_tenant_key(&format!("{} secret", ep.name), &k.secret);
+            let all = [Some(k.id), Some(k.secret), k.session];
+            return Ok(all.into_iter().flatten().collect::<Vec<_>>().join(":"));
+        }
         let mut all = vec![];
         for setting in ["id", "secret", "session"] {
             let told = ep.signed.iter().flat_map(|s| s.told());
@@ -4944,9 +4998,144 @@ impl LiveHost {
             .map_err(|e| format!("the file that {} says holds the key: {e}", k.var))
     }
 
+    /// The token that the cloud gives this machine, where the program says that
+    /// it goes by that. None: it signs in, and `sign_in` says how.
+    fn of_the_machine(&self, ep: &Endpoint, o: &OAuth) -> Result<Option<String>, String> {
+        use crate::identity;
+        let far = |url: &str, headers: &[(String, String)], body: &[u8]| {
+            self.asks_cloud(ep, url, headers, body)
+        };
+        let said = |r: Result<String, String>| {
+            r.map(Some)
+                .map_err(|why| format!("`{}` signs in as this machine: {why}", ep.name))
+        };
+        match o.identity {
+            Some("azure") => {
+                let of = o.resource.as_ref().or(o.scopes.first());
+                let of = of.map_or("", |r| r.strip_suffix("/.default").unwrap_or(r));
+                let client = match o.client.var.is_empty() {
+                    true => None,
+                    false => Some(self.held(ep, &o.client)?),
+                };
+                said(identity::azure(of, client.as_deref(), &far))
+            }
+            Some(_) if identity::google_here()?.is_none() => said(identity::google(&o.scopes)),
+            _ => Ok(None),
+        }
+    }
+
+    /// How the account of a file of Google's signs in.
+    fn by_google(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
+        use crate::identity::Google;
+        use crate::oauth::{Asks, Behalf};
+        let (text, what) = match &o.file {
+            Some(k) => (self.private(self.held(ep, k)?, k)?, format!("`{}`", k.var)),
+            None => crate::identity::google_here()?.unwrap_or_default(),
+        };
+        let user = o.user.as_ref().map(|k| self.held(ep, k)).transpose()?;
+        let mut asks = Asks {
+            scopes: o.scopes.clone(),
+            ..Default::default()
+        };
+        match crate::identity::google_file(&text, &what)? {
+            Google::Account {
+                email,
+                kid,
+                key,
+                at,
+            } => {
+                asks.at = at;
+                asks.to = Some(crate::identity::GOOGLE);
+                asks.client = email;
+                asks.kid = kid;
+                asks.signs = Some((key, format!("the `private_key` of {what}")));
+                asks.behalf = Behalf::Signed(user);
+            }
+            Google::Person {
+                client,
+                secret,
+                refresh,
+                at,
+            } => {
+                if user.is_some() {
+                    return Err(format!("{what} is of somebody who signed in, and only the account of a service acts for a `user`"));
+                }
+                asks.at = at;
+                asks.client = client;
+                asks.secret = Some(secret);
+                asks.secret_in = crate::ast::SecretIn::Form;
+                asks.behalf = Behalf::Refresh(refresh);
+            }
+        }
+        self.lets_out(ep, &asks.at)?;
+        Ok(asks)
+    }
+
+    /// Whether the policy lets this set's sign-in go where no program wrote
+    /// that it goes.
+    fn lets_out(&self, ep: &Endpoint, url: &str) -> Result<(), String> {
+        let rules = crate::egress::rules(&self.file, None);
+        let looked = || {
+            let look = rules
+                .deny_private
+                .then(|| crate::egress::resolve_public(url));
+            look.and_then(Result::err)
+        };
+        match rules.refuses_url(url).or_else(looked) {
+            Some(why) => Err(format!(
+                "`{}` signs in at {}: {why}",
+                ep.name,
+                crate::net::hide(url)
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks a cloud, outside of this machine, who the machine is there.
+    fn asks_cloud(
+        &self,
+        ep: &Endpoint,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(u16, String), String> {
+        crate::net::guard(url, true)?;
+        self.lets_out(ep, url)?;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut req = self.agent_for(url)?.post(url);
+            for (k, v) in headers {
+                req = req.set(k, v);
+            }
+            let r = match req.timeout(Duration::from_secs(30)).send_bytes(body) {
+                Err(ureq::Error::Status(429 | 500 | 502 | 503 | 504, _)) if tries < 4 => {
+                    self.nap(tries);
+                    continue;
+                }
+                Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+                Err(e) if tries < 3 && asks_on(url, &e) => {
+                    self.nap(tries);
+                    continue;
+                }
+                Err(e) => return Err(unreachable(url, &e)),
+            };
+            if let Some(why) = crate::net::redirected(url, &r) {
+                return Err(why);
+            }
+            let status = r.status();
+            let shown = crate::net::hide(url);
+            let body = crate::quiet::body_of(r).map_err(|e| format!("{shown}: {e}"))?;
+            return Ok((status, body));
+        }
+    }
+
     /// What the engine signs in to a set with, for the tenant it works for.
     fn sign_in(&self, ep: &Endpoint, o: &OAuth) -> Result<crate::oauth::Asks, String> {
         use crate::oauth::Behalf;
+        if o.of_a_cloud() {
+            return self.by_google(ep, o);
+        }
         let held = |k: &KeyVar| self.held(ep, k);
         let token = |(k, kind): &(KeyVar, String)| held(k).map(|t| (t, kind.clone()));
         let user = o.user.as_ref().map(held).transpose()?;
@@ -4980,6 +5169,7 @@ impl LiveHost {
                     self.may_lead(ep, &at).map(|()| at)
                 })
                 .transpose()?,
+            to: None,
             // The name it was given there is kept with each account.
             client: match o.registers {
                 true => String::new(),
@@ -5103,6 +5293,9 @@ impl LiveHost {
             return its.is_ok_and(|(runs, whose)| {
                 crate::accounts::refused(runs, ep.account(), whose, token)
             });
+        }
+        if ep.as_the_machine().is_some() && crate::identity::forget(token) {
+            return true;
         }
         let Some(asks) = ep.oauth.as_ref().and_then(|o| self.sign_in(ep, o).ok()) else {
             return false;

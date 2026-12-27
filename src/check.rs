@@ -8375,7 +8375,7 @@ impl<'a> Checker<'a> {
     /// Two steps of a `parallel` that both write a note, each of what it was
     /// when they began: the second to do so is refused, in every run.
     fn one_note(&mut self, steps: &[Step]) {
-        fn written<'s>(s: &'s Step, out: &mut Vec<(String, usize)>) {
+        fn written(s: &Step, out: &mut Vec<(String, usize)>) {
             match s {
                 Step::Keep(k) => {
                     if let crate::ast::KeepOp::Note {

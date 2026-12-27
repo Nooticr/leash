@@ -742,7 +742,7 @@ test "an order is told" {
 | `anypointmq://mq-eu-central-1.anypoint.mulesoft.com/ORG/ENV` (MuleSoft) | `"orders"`: a queue or an exchange | `"parcels"`: a queue |
 | `wss://feed.example/v1` (a WebSocket) | `"/orders"` | `"/feed?of=eur"` |
 
-The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, or `aws { id: …  secret: … }` stands in its place, for Google's the JSON of a service account, for Anypoint MQ the id and the secret of a client app, and for a WebSocket or a Mercure hub the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
+The key is `name:password`. For Amazon's it is `ACCESS_KEY_ID:SECRET`, or `aws { id: …  secret: … }` stands in its place, for Google's the JSON of a service account, and on a machine of that cloud `aws { identity: machine }` or `oauth { identity: google  scopes: […] }` needs none; for Anypoint MQ the id and the secret of a client app, and for a WebSocket or a Mercure hub the token it wants. Use the address with the `s` (for NATS, `tls://`): a server does not begin when a password would cross a network in clear text.
 
 A broker that wants a token from your company's sign-in takes `oauth { … }` in place of the `key`, with the same words as an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key):
 

@@ -5278,6 +5278,16 @@ impl<'s> Parser<'s> {
             self.bump();
             self.bump();
             let said = match self.peek() {
+                Tok::Ident(w) if its.name == "identity" && w == "machine" => {
+                    self.bump();
+                    Written::Text("machine".into())
+                }
+                _ if its.name == "identity" => {
+                    return Err(format!(
+                        "line {at}: `identity: machine` signs as the machine this runs on, which its cloud knows. Keys that you were given are {}",
+                        crate::clouds::form(word)
+                    ));
+                }
                 Tok::Str(_) if its.written => {
                     let text = self.string()?;
                     let odd = |c: char| c.is_whitespace() || c.is_control() || "/\"{}".contains(c);
@@ -5303,10 +5313,9 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         let there = |x: &str| s.says.iter().any(|(k, _)| *k == x);
-        if let Some(x) = all.iter().find(|x| x.must && !there(x.name)) {
+        if let Some(why) = crate::clouds::who(word, &there) {
             return Err(format!(
-                "line {line}: {who} does not say its `{}`: `{word} {{ {} }}`",
-                x.name,
+                "line {line}: {who} {why}: `{word} {{ {} }}`, or `{word} {{ identity: machine }}`",
                 crate::clouds::form(word)
             ));
         }
@@ -5463,6 +5472,58 @@ impl<'s> Parser<'s> {
         Ok(true)
     }
 
+    /// What is wrong with an `oauth` that has `credentials` or an `identity`.
+    fn of_a_cloud(&self, o: &OAuth) -> Option<String> {
+        let azure = o.identity == Some("azure");
+        let word = match o.identity {
+            Some(_) if o.file.is_some() => {
+                return Some("has both `credentials` and an `identity`: the account is that of a file, or that of the machine".into())
+            }
+            Some(cloud) => format!("`identity: {cloud}`"),
+            None => "`credentials`".into(),
+        };
+        let more = [
+            (o.token != Told::default(), "token"),
+            (o.issuer.is_some() || o.discovers, "issuer"),
+            (!azure && !o.client.var.is_empty() || o.registers, "client"),
+            (o.secret.is_some(), "secret"),
+            (o.secret_in != SecretIn::Any, "secret_in"),
+            (o.signs.is_some(), "signs"),
+            (o.kid.is_some(), "kid"),
+            (o.refresh.is_some(), "refresh"),
+            (o.user.is_some() && o.identity.is_some(), "user"),
+            (o.password.is_some(), "password"),
+            (o.subject.is_some(), "subject"),
+            (o.actor.is_some(), "actor"),
+            (o.assertion, "grant"),
+            (!o.audience.is_empty(), "audience"),
+            (o.resource.is_some() && !azure, "resource"),
+            (o.each, "account"),
+            (o.authorize.is_some(), "authorize"),
+            (o.revoke.is_some(), "revoke"),
+            (o.register.is_some(), "register"),
+            (o.renew.is_some(), "renew"),
+            (o.given.is_some(), "assertion"),
+            (o.json, "body"),
+            (!o.issued_by.is_empty(), "issued_by"),
+            (o.pkce, "pkce"),
+        ];
+        if let Some((_, w)) = more.iter().find(|(there, _)| *there) {
+            return Some(format!(
+                "has {word} and a `{w}`: the one says who asks and where, and leaves nothing of that to say"
+            ));
+        }
+        match azure {
+            true => match (&o.resource, o.scopes.as_slice()) {
+                (Some(_), []) | (None, [_]) => None,
+                _ => Some("has an `identity: azure`, which is given a token for one service: `resource: \"https://cognitiveservices.azure.com\"`, or `scopes: [\"api://orders/.default\"]`".into()),
+            },
+            false => o.scopes.is_empty().then(|| {
+                format!("has {word} and does not say what for: `scopes: [\"https://www.googleapis.com/auth/cloud-platform\"]`, or a narrower one")
+            }),
+        }
+    }
+
     /// `oauth { token: "https://auth.example.com/token"  client: SHOP_CLIENT_ID
     ///   secret: SHOP_CLIENT_SECRET  refresh: SHOP_REFRESH per tenant
     ///   scopes: ["orders:write"] }`: how the engine signs in to the set.
@@ -5524,37 +5585,9 @@ impl<'s> Parser<'s> {
                 p.expect_sym("]")?;
                 Ok(all)
             };
-            const HOLDS: [&str; 26] = [
-                "token",
-                "issuer",
-                "client",
-                "secret",
-                "secret_in",
-                "signs",
-                "kid",
-                "refresh",
-                "user",
-                "password",
-                "subject",
-                "actor",
-                "grant",
-                "scopes",
-                "audience",
-                "resource",
-                "account",
-                "authorize",
-                "revoke",
-                "register",
-                "renew",
-                "assertion",
-                "body",
-                "issued_by",
-                "documents",
-                "pkce",
-            ];
-            if !HOLDS.contains(&key.as_str()) {
+            if !crate::oauth::HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, and `register` and `renew` addresses where those are of their own"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `credentials: GOOGLE_CREDENTIALS` is the file Google gives with an account, and `identity: google` or `azure` the account of the machine, in place of all these; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, and `register` and `renew` addresses where those are of their own"
                 ));
             }
             self.bump();
@@ -5647,6 +5680,18 @@ impl<'s> Parser<'s> {
                     }
                 },
                 "scopes" => o.scopes = texts(self)?,
+                "identity" => {
+                    o.identity = match self.peek() {
+                        Tok::Ident(w) if w == "google" => Some("google"),
+                        Tok::Ident(w) if w == "azure" => Some("azure"),
+                        _ => {
+                            return Err(format!(
+                                "line {at}: `identity` says which cloud gives this machine its account: `identity: google` or `identity: azure`. (Amazon and Oracle have requests signed: `aws {{ identity: machine }}`, `oci {{ identity: machine }}`.)"
+                            ))
+                        }
+                    };
+                    self.bump();
+                }
                 "subject" | "actor" => {
                     let k = self.key_var_or_the_runs()?;
                     let kind = match self.eat_kw("as") {
@@ -5691,6 +5736,7 @@ impl<'s> Parser<'s> {
                         "client" => o.client = k,
                         "secret" => o.secret = Some(k),
                         "signs" => o.signs = Some(k),
+                        "credentials" => o.file = Some(k),
                         "assertion" => o.given = Some(k),
                         "user" => o.user = Some(k),
                         "password" => o.password = Some(k),
@@ -5702,6 +5748,12 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         let said = |m: String| Err(format!("line {line}: {who} {m}"));
+        if o.of_a_cloud() {
+            return match self.of_a_cloud(&o) {
+                Some(why) => said(why),
+                None => Ok(o),
+            };
+        }
         let no_token = o.token == Told::default();
         let nameless = o.client.var.is_empty() && !o.registers && o.token.var().is_some();
         if let (true, Some(at)) = (nameless, held) {

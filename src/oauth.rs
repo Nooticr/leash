@@ -19,7 +19,40 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// What an `oauth { ... }` may say.
+pub const HOLDS: [&str; 28] = [
+    "credentials",
+    "identity",
+    "token",
+    "issuer",
+    "client",
+    "secret",
+    "secret_in",
+    "signs",
+    "kid",
+    "refresh",
+    "user",
+    "password",
+    "subject",
+    "actor",
+    "grant",
+    "scopes",
+    "audience",
+    "resource",
+    "account",
+    "authorize",
+    "revoke",
+    "register",
+    "renew",
+    "assertion",
+    "body",
+    "issued_by",
+    "documents",
+    "pkce",
+];
+
 /// Who asks, for what, with the values in hand.
+#[derive(Default)]
 pub struct Asks {
     /// The sign-in address (the token endpoint).
     pub at: String,
@@ -47,6 +80,9 @@ pub struct Asks {
     /// The service the token is for (RFC 8707), and as others call it.
     pub resource: Option<String>,
     pub audience: Vec<String>,
+    /// Whom a signed statement is for, where that is not the address it is
+    /// sent to.
+    pub to: Option<&'static str>,
 }
 
 /// In whose name it asks.
@@ -165,8 +201,9 @@ impl Asks {
             (None, None) => return Err("there is nothing to sign with".into()),
         };
         let now = crate::inbox::now_ms() / 1000;
+        let to = self.to.unwrap_or(&self.at);
         let mut claims = serde_json::json!({
-            "iss": self.client, "sub": user.unwrap_or(&self.client), "aud": self.at,
+            "iss": self.client, "sub": user.unwrap_or(&self.client), "aud": to,
             "iat": now, "exp": now + 300, "jti": crate::login::own_number(),
         });
         if let Some(s) = scope.filter(|s| !s.is_empty()) {

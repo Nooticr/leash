@@ -697,6 +697,7 @@ test "a question is answered" {
 - `clerk` is Claude in Amazon's cloud. Each request is signed with an access key, and the key is not sent. The region is read off the host.
 - `sorter` is a model in Google's. The engine signs who it is with the private key of a service account, is given a token for an hour, and renews it.
 - `basic`, `digest` and `oci` stand there too, or the name of a sign-in, as `aws: cloud` here. A variable may be `per tenant`.
+- On a machine of that cloud, neither needs a key: `aws { identity: machine }`, and `oauth { identity: google  scopes: ["https://www.googleapis.com/auth/cloud-platform"] }`. [A program on a cloud's own machine](ch08-01-declaring.md#a-program-on-a-clouds-own-machine) says how.
 - An agent that starts `from` another is let in as it is.
 
 ### An agent built with something else

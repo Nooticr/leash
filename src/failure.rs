@@ -681,7 +681,7 @@ pub fn classify(msg: &str, rules: &[FailRule]) -> (FailKind, Option<u16>) {
             "access_denied",
         ];
         let its = |e: &&str| said.contains(&format!(": {e}"));
-        if who.iter().any(|e| its(&e)) || said.contains("`issued_by` takes") {
+        if who.iter().any(its) || said.contains("`issued_by` takes") {
             return (FailKind::Auth, status);
         }
     }

@@ -606,6 +606,16 @@ pub struct Dest {
     pub line: usize,
 }
 
+/// Where a sign-in is, with the variable that says so: a file of Google's
+/// says it itself.
+fn signs_in_at(o: &crate::ast::OAuth) -> Option<(String, Option<String>)> {
+    match &o.file {
+        Some(k) if k.per_tenant => None,
+        Some(k) => Some((crate::identity::google_at(&k.var)?, Some(k.var.clone()))),
+        None => Some((o.at().now()?, o.at().var().map(String::from))),
+    }
+}
+
 /// Every address the program names for its tools, handlers and agents.
 pub fn destinations(f: &File) -> Vec<Dest> {
     let mut out = vec![];
@@ -637,19 +647,15 @@ pub fn destinations(f: &File) -> Vec<Dest> {
     }
     for (e, o) in f.tools.iter().filter_map(|e| Some((e, e.oauth.as_ref()?))) {
         // Where a server leads is held to the rules when it has said so.
-        for at in [o.at()]
-            .into_iter()
-            .filter(|_| !o.discovers)
-            .chain(&o.revoke)
-            .chain(&o.register)
-            .chain(&o.renew)
-        {
-            let Some(url) = at.now() else { continue };
+        let more = o.revoke.iter().chain(&o.register).chain(&o.renew);
+        let more = more.filter_map(|at| Some((at.now()?, at.var().map(String::from))));
+        let first = signs_in_at(o).filter(|_| !o.discovers);
+        for (url, var) in first.into_iter().chain(more) {
             out.push(Dest {
                 what: format!("tools {} (its sign-in)", e.name),
                 url,
-                literal: at.var().is_none(),
-                var: at.var().map(String::from),
+                literal: var.is_none(),
+                var,
                 agent: None,
                 line: o.line,
             });
@@ -700,12 +706,14 @@ pub fn destinations(f: &File) -> Vec<Dest> {
     }
     // Where the program's signals go.
     for (a, o) in (f.agents.iter()).filter_map(|a| Some((a, a.door.as_ref()?.oauth.as_ref()?))) {
-        let Some(url) = o.at().now() else { continue };
+        let Some((url, var)) = signs_in_at(o) else {
+            continue;
+        };
         out.push(Dest {
             what: format!("agent {}, its sign-in", a.name),
             url,
-            literal: o.at().var().is_none(),
-            var: o.at().var().map(str::to_string),
+            literal: var.is_none(),
+            var,
             agent: None,
             line: o.line,
         });
@@ -728,13 +736,12 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             line: d.line,
         });
         let oauth = d.door.iter().filter_map(|e| e.oauth.as_ref());
-        for at in oauth.map(|o| o.at()) {
-            let Some(url) = at.now() else { continue };
+        for (url, var) in oauth.filter_map(signs_in_at) {
             out.push(Dest {
                 what: format!("events {}, its sign-in", d.name),
                 url,
-                literal: at.var().is_none(),
-                var: at.var().map(str::to_string),
+                literal: var.is_none(),
+                var,
                 agent: None,
                 line: d.line,
             });

@@ -51,6 +51,9 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 sha3 = { version = "0.12", default-features = false }
+# A key made for an hour, which a machine of Oracle's shows to be given a token (`src/identity.rs`): `ring` signs with one and makes none.
+rsa = { version = "0.10", default-features = false, features = ["encoding", "std"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
 # Messages of a Kafka topic that others pressed with zstd (`src/broker`).
 ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"] }
 # A service that speaks gRPC: its `.proto` (`src/proto.rs`), and HTTP/2 (`src/grpc.rs`).

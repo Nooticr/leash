@@ -1409,6 +1409,14 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 ]);
                 return out.0;
             }
+            (_, "oauth") => {
+                out.words(&crate::oauth::HOLDS);
+                return out.0;
+            }
+            (_, "aws" | "oci") => {
+                out.words(&crate::clouds::words(place));
+                return out.0;
+            }
             (_, "db") => {
                 out.words(&["url", "kind", "tool", "timeout", "tenant"]);
                 return out.0;

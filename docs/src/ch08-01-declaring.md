@@ -979,6 +979,8 @@ test "what is left is collected" {
 | a client that signs who it is | `signs: PRIVATE_KEY  kid: "…"` in place of `secret:` |
 | a client whom somebody else vouches for (a machine of a cloud) | `assertion: STATEMENT` in place of `secret:`. In a variable named `…_FILE`, where the file with it is |
 | an account of the service (Google, Salesforce) | `signs: PRIVATE_KEY  grant: assertion`, and `user: WHOM` if it acts for one |
+| the file that Google gives with an account | `oauth { credentials: GOOGLE_ACCOUNT  scopes: ["…"] }` |
+| the machine itself, which its cloud knows | `aws { identity: machine }`, `oci { identity: machine }`, `oauth { identity: google  … }`, `oauth { identity: azure  … }`: [below](#a-program-on-a-clouds-own-machine) |
 | a certificate of yours, before anything is said | `tls bank { hosts: […]  cert: …  key: … }`: [below](#a-service-that-wants-a-certificate-tls) |
 
 With `aws` and `oci` no key is sent: each request carries a signature of itself, good for some minutes. A machine whose clock is wrong is refused for that.
@@ -1004,6 +1006,65 @@ An [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) sign
 Every name in capitals is a variable of the machine, and may be `per tenant`. A password or a private key written in the program is
 refused. The token is asked for once, kept in memory while it is good, and is on no journal, unless it has fewer than eight characters: one so short is not looked for, for it would be found in ordinary words. A tool server
 (`tools`), an agent that is a service (`a2a: yes`) and [a model behind a sign-in](ch05-02-providers.md#a-model-behind-a-sign-in) take the same blocks. In a test nothing is signed in to: `tool left returns 12` answers.
+
+### A program on a cloud's own machine
+
+A machine at Amazon, Google, Microsoft or Oracle has an identity there, and is given a key that lasts an hour or so. A program that runs on one needs no key of its own: it says that it goes by the machine.
+
+*Listing 8-46: a counter at Amazon, a sheet at Google and a store at Microsoft (main.leash)*
+
+```leash
+use roles { owner }
+
+api counters {
+  url: "https://a1b2c3.execute-api.eu-west-1.amazonaws.com/prod"
+  aws { identity: machine }
+  tool left(sku: Text) -> Int get "/left/{sku}" "How many are left."
+}
+
+api sheets {
+  url: "https://sheets.googleapis.com/v4"
+  oauth { identity: google  scopes: ["https://www.googleapis.com/auth/spreadsheets"] }
+  tool add(sheet: Text, sku: Text, left: Int) -> Json once post "/spreadsheets/{sheet}/rows" "Adds a row."
+}
+
+api store {
+  url: "https://acme.blob.core.windows.net"
+  oauth { identity: azure  resource: "https://storage.azure.com" }
+  tool page(name: Text) -> Text get "/pages/{name}" "One page of the shop."
+}
+
+main(sku: Text = "lamp") -> Text {
+  access { run: [owner] }
+  call left(sku: sku) -> n: Int
+  call page(name: "{sku}.txt") -> words: Text
+  call add(sheet: "stock", sku: sku, left: n) -> row: Json
+  return "{sku}: {n} left. {words}"
+}
+
+test "three clouds, and no key" {
+  tool left returns 12
+  tool page returns "A lamp of brass."
+  tool add returns {}
+  run main() as owner
+  expect result == "lamp: 12 left. A lamp of brass."
+}
+```
+
+On your own computer the same program goes by what you told the cloud's tools there: `aws configure`, `gcloud auth application-default login`. Among the rest, `leash doctor` says for each service which of them it found:
+
+```text
+$ leash doctor main.leash
+tools counters           this machine, at Amazon    the profile `default`
+tools sheets             this machine, at Google    /home/ana/.config/gcloud/application_default_credentials.json
+tools store              this machine, at Microsoft what the machine itself is told there, once it is asked
+```
+
+- `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by one profile of the tools of Amazon or Oracle, by its name.
+- `oauth { credentials: GOOGLE_ACCOUNT  scopes: ["…"] }` goes by the file that Google gives with an account. The variable holds the file, or the path of it.
+- An [agent](ch05-02-providers.md#a-model-behind-a-sign-in), a tool server and an [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) say it in the same way.
+- An [`egress allow`](ch08-03-data.md#where-the-engine-may-go-egress) of your policy lists the address where a token is given too, such as `oauth2.googleapis.com`.
+- A package may not go by your machine: it would act as you. It asks for a variable.
 
 ### A service that wants a certificate: `tls`
 

@@ -79,6 +79,7 @@ pub mod host;
 pub mod hosts;
 pub mod house;
 pub mod hub;
+pub mod identity;
 pub mod inbox;
 pub mod journal;
 pub(crate) mod jq;

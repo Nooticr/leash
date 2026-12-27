@@ -2238,6 +2238,10 @@ a turn keeps who spoke, and one agent is not told that it said itself what anoth
 
 **An id of chance alone: `uuid(4)`.** ([uuid()](docs/src/ch12-04-locks.md#a-name-nobody-else-has-uuid)) `uuid()` begins with the time; this one tells nobody when it was made.
 
+**A program on a cloud's own machine needs no key: `identity`.** ([A program on a cloud's own machine](docs/src/ch08-01-declaring.md#a-program-on-a-clouds-own-machine)) `aws { identity: machine }`, `oci { identity: machine }`, `oauth { identity: google  scopes: […] }` and
+`oauth { identity: azure  resource: "…" }` sign in as the machine the program runs on, for a set of tools, an agent and an `events` block. `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by a profile of Amazon's or Oracle's tools, and `oauth { credentials: GOOGLE_ACCOUNT  scopes: […] }`
+by the file that Google gives with an account. `leash doctor` says what it found. Tried against stand-ins that the clouds' own libraries sign in to as well, and with none of the clouds themselves.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

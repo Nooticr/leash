@@ -9766,6 +9766,7 @@ fn a_request_refused_for_another_reason_does_not_cost_a_server_its_shape() {
         json!({"refuse": 400}),
         json!({"refuse": 400}),
         json!({"refuse": 400}),
+        json!({"refuse": 400}),
         said(r#"{"note": "a note"}"#),
         said(r#"{"note2": "a note"}"#),
     ]);
@@ -9798,6 +9799,7 @@ workflow main() -> Text {{
             "json_schema",
             "json_object",
             "json_object",
+            "",
             "json_schema",
             "json_schema"
         ]

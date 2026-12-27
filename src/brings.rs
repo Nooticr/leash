@@ -196,6 +196,9 @@ impl Reach {
             r.hosts.push("*".into());
         }
         if let Some(o) = &e.oauth {
+            if o.file.is_some() {
+                r.url(Some(&crate::identity::GOOGLE.to_string()));
+            }
             // Its server says where people sign in: anywhere.
             if o.discovers {
                 r.hosts.push("*".into());
@@ -253,6 +256,18 @@ pub(crate) fn check(file: &File) -> Vec<String> {
         let own = |name: &str| package_of(file, name) == Some(p.name.as_str());
         let mut all: Vec<(String, Reach)> = vec![];
         let sets = file.tools.iter().chain(&file.handler_sets);
+        let doors = file.agents.iter().filter(|a| own(&a.name));
+        let doors = doors.filter_map(|a| Some((&a.name, a.door.as_deref()?)));
+        let of_sets = sets.clone().filter(|e| own(&e.name)).map(|e| (&e.name, e));
+        if let Some((name, _)) = of_sets
+            .chain(doors)
+            .find(|(_, e)| e.as_the_machine().is_some())
+        {
+            errs.push(format!(
+                "line {}: package {}: `{name}` signs in as the machine the program runs on (`identity`, `profile`), and that is not a package's to use: it is given a key by its variable, in `env: [...]`",
+                p.line, p.name
+            ));
+        }
         for e in sets.filter(|e| own(&e.name)) {
             all.push((format!("`{}`", e.name), Reach::of_set(e)));
         }

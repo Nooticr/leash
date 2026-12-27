@@ -382,7 +382,7 @@ fn spoken_to(f: &File) -> (Vec<String>, bool) {
         || f.screens.iter().any(|s| s.url_var.is_some())
         || doors
             .clone()
-            .any(|o| o.discovers || !o.address_vars().is_empty())
+            .any(|o| o.discovers || o.of_a_cloud() || !o.address_vars().is_empty())
         || (doors.clone()).any(|o| o.written().any(|u| u.contains('{')));
     let mut hosts: Vec<String> = all.iter().map(|d| crate::net::host_of(&d.url)).collect();
     hosts.extend((f.screens.iter().filter_map(|s| s.url.as_deref())).map(crate::net::host_of));

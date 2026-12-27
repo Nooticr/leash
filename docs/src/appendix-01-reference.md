@@ -2569,9 +2569,13 @@ api <name> {
   url: "<base address, with {input}>" | <VARIABLE>   // "{at}", with hosts: the whole address is an input; or hosts alone: ["<host>" | "*.<domain>" | "https://<host>/<path>/", ...]
   [key: <VARIABLE> [per tenant]
    | basic { user: <VARIABLE> | "<name>"  password: <VARIABLE> } | digest { user: ...  password: ... }
-   | aws { id: <VARIABLE>  secret: <VARIABLE>  [session: <VARIABLE>] [region: "<region>" | <VARIABLE>] [service: "<service>" | <VARIABLE>] }
-   | oci { tenancy: "<ocid>" | <VARIABLE>  user: "<ocid>" | <VARIABLE>  fingerprint: "<fingerprint>" | <VARIABLE>  key: <VARIABLE> }
+   | aws { id: <VARIABLE>  secret: <VARIABLE>  [session: <VARIABLE>], or identity: machine, or profile: "<name>"
+           [region: "<region>" | <VARIABLE>] [service: "<service>" | <VARIABLE>] }
+   | oci { tenancy: "<ocid>" | <VARIABLE>  user: "<ocid>" | <VARIABLE>  fingerprint: "<fingerprint>" | <VARIABLE>  key: <VARIABLE>,
+           or token: <VARIABLE>  key: <VARIABLE>, or identity: machine, or profile: "<name>" }
    | oauth: <name> | basic: <name> | digest: <name> | aws: <name> | oci: <name>
+   | oauth { identity: google  scopes: ["<scope>", ...] } | oauth { credentials: <VARIABLE>  scopes: ["<scope>", ...] [user: <VARIABLE>] }
+   | oauth { identity: azure  resource: "<address>" [client: <VARIABLE>] }
    | oauth { token: "<sign-in address, with {input}>" | <VARIABLE> [per tenant], or issuer: "<address>" | <VARIABLE> [per tenant]
              client: <VARIABLE>  [secret: <VARIABLE> [secret_in: header | form | signature] | signs: <VARIABLE> [kid: "<name>"] | assertion: <VARIABLE>]
              [refresh: <VARIABLE> | user: <VARIABLE> password: <VARIABLE> | subject: <VARIABLE> [as <kind>] [actor: <VARIABLE> [as <kind>]]

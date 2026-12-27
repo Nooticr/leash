@@ -2107,7 +2107,9 @@ For the services of Amazon's and of Oracle's clouds, and those that check reques
   They have a name in the same way: `aws cloud { … }` at the top of a file, and `aws: cloud` in a set.
 - A clock that is minutes wrong is the usual reason for a refusal: the time is signed too.
 - `leash check` refuses them beside another way in, for a service that speaks gRPC, a WebSocket and a server started on this machine.
-- **Not there**: the keys of the machine's own role, or of a file of Amazon's or Oracle's command line: they come from variables. A body that is sent in signed pieces.
+- In place of keys that the program names, they take those of the [machine it runs on, or of a profile](#as-the-machine-it-runs-on-identity-credentials-profile): `aws { identity: machine }`, `oci { profile: "DESK" }`. `oci { token: OCI_TOKEN  key: OCI_KEY }` signs with a token
+  that Oracle gave for a while and its key, or the paths of their files.
+- **Not there**: a body that is sent in signed pieces.
 
 ### A certificate of one's own: `tls`
 
@@ -2208,6 +2210,44 @@ address it names must be on `https://`, and the policy's `egress` holds it as on
   the folder of the runs (a tenant's in its own folder, and nowhere else).
   Runs side by side take turns at it. A new value in the variable begins anew.
 - **Not done**: the engine asks no service about a token that it holds itself: it learns that one is over by its time, or by a 401. (It does ask about its callers', below: `introspect`, §12.)
+
+### As the machine it runs on: `identity`, `credentials`, `profile`
+
+```
+agent sorter {
+  provider: openai
+  model:    "google/gemini-2.5-flash"
+  url:      "https://europe-west1-aiplatform.googleapis.com/v1/projects/acme/locations/europe-west1/endpoints/openapi"
+  oauth { identity: google  scopes: ["https://www.googleapis.com/auth/cloud-platform"] }
+}
+api vault   { url: "https://acme.vault.azure.net"   oauth { identity: azure  resource: "https://vault.azure.net" }   tool names() -> Json get "/secrets?api-version=7.4" "What is kept." }
+api counters { url: "https://a1b2c3.execute-api.eu-west-1.amazonaws.com/prod"   aws { identity: machine }   tool left(sku: Text) -> Int get "/left/{sku}" "How many are left." }
+api sheets  { url: "https://sheets.googleapis.com/v4"   oauth { credentials: SHEETS_ACCOUNT  scopes: ["https://www.googleapis.com/auth/spreadsheets"] }   tool sheet(id: Text) -> Json get "/spreadsheets/{id}" "One sheet." }
+```
+
+A cloud knows its own machines, and gives each of them a key that is good for an hour or so. A program that says `identity` names no key: it is let in as the machine it runs on. It is looked for where the cloud's own tools look, in their order, and the first
+that is there is taken:
+
+| Written | Looked for |
+|---|---|
+| `aws { identity: machine }` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (with `AWS_SESSION_TOKEN`); the role `AWS_ROLE_ARN` for the token in `AWS_WEB_IDENTITY_TOKEN_FILE` (Kubernetes); the profile `AWS_PROFILE`, or `default`, of `~/.aws`; what a container is told (`AWS_CONTAINER_CREDENTIALS_…`); the role of the machine (version 2 of its metadata service) |
+| `oci { identity: machine }` | what Oracle's functions and containers are told (`OCI_RESOURCE_PRINCIPAL_…`, version 2.2); the machine's certificate, for which Oracle gives a token |
+| `oauth { identity: google  scopes: […] }` | the file `GOOGLE_APPLICATION_CREDENTIALS`; the one that `gcloud auth application-default login` left; the account of the machine |
+| `oauth { identity: azure  resource: "…" }` | the token in `AZURE_FEDERATED_TOKEN_FILE` (Kubernetes); what an app is told (`IDENTITY_ENDPOINT`); the identity of the machine. `client: DESK_IDENTITY` says which, where it has several; `scopes: ["…/.default"]` stands in place of `resource` |
+
+Where a program is to go by what somebody put on the machine, it says so:
+
+- **`credentials: SHEETS_ACCOUNT`** in an `oauth` is a variable that holds the JSON file Google gives with an account, or the path of it: that of a service (`service_account`), which may act for somebody with `user: WHOM`, or of
+  somebody who signed in with Google's tools (`authorized_user`). The file says who asks and where, so nothing else is said but the `scopes`. It may be `per tenant`, and then it is the text and no path. A file of another type is refused.
+- **`profile: "desk"`** in `aws` is a profile of `~/.aws/credentials` and `~/.aws/config` that holds keys, and in `oci` one of `~/.oci/config` (`tenancy`, `user`, `fingerprint` and `key_file`, or a `security_token_file`).
+  `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE` and `OCI_CONFIG_FILE` name other files. A profile that has a `role_arn`, a single sign-on or a `credential_process`, and a key locked with a pass phrase, are refused, saying so.
+
+- What a cloud gives is held in memory until shortly before it is over, and asked for once for all the steps that need it. A service that turns it down (`401`) is shown another, once. It is on no journal, and taken out of what a service says back.
+- The machine's own service (`169.254.169.254`, `metadata.google.internal`) is asked straight, never through a proxy, and stands outside the policy's `egress`: it is this machine. An address beyond it, where a token is given for a file or a
+  certificate, is held to the policy as the service's own is: `sts.eu-west-1.amazonaws.com`, `oauth2.googleapis.com`, `login.microsoftonline.com`, `auth.eu-frankfurt-1.oraclecloud.com`.
+- `leash doctor` says for each set which of these it found, without asking the cloud. If none is there, the call fails and says where it looked.
+- A [package](#packages-code-from-another-repository) may not go by the machine's identity, or a profile: it would act as whoever runs it. It names a variable, as for a key. Tools that run on this machine (`command:`) are given their keys with `env: […]`.
+- **Not there**: accounts that another company vouches for (`external_account` of Google), roles taken on after the first (`AssumeRole`), single sign-on.
 
 ### A sign-in with a name
 
@@ -15336,7 +15376,7 @@ The same block with a broker's address. The program speaks to it itself, with no
 - *What is in it is a stranger's*, as with a webhook, and so is its id.
 - *The key* is `name:password`; a password alone, where the address holds the name; for NATS also an NKey seed or the text of a `.creds` file. Kafka is signed in to with SCRAM-SHA-512, SCRAM-SHA-256 or PLAIN. A password does not cross a network in
   clear text: a server does not begin, unless `LEASH_BROKER_ALLOW_CLEARTEXT_AUTH=yes` says that the network is yours. Another authority's certificates are named in `SSL_CERT_FILE`, or for that broker alone in a [`tls` block](#a-certificate-of-ones-own-tls), which shows it a certificate too.
-  Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), or [`aws { … }`](#requests-that-are-signed-one-by-one-aws-oci) in its place; it signs each request and is not sent, and the role of the machine is not read. Google's is the JSON of a service account, or an access token. A WebSocket's goes as
+  Amazon's is `ACCESS_KEY_ID:SECRET` (or with `:SESSION_TOKEN`), or [`aws { … }`](#requests-that-are-signed-one-by-one-aws-oci) in its place; it signs each request and is not sent. `aws { identity: machine }` and `oauth { identity: google  scopes: […] }` go by [who the machine is](#as-the-machine-it-runs-on-identity-credentials-profile). Google's is the JSON of a service account, or an access token. A WebSocket's goes as
   `Authorization: Bearer`, or in the header that `header:` names. Mercure's is the token (a JWT) that the hub knows, and Anypoint MQ's the id and the secret of a client app, `id:secret`.
 - *Signed in with a token.* `oauth { … }` stands in place of the `key`, as [over HTTP](#where-signals-go-besides-events), for every broker but Amazon's: the token goes where each takes one (`OAUTHBEARER` of Kafka, the password of RabbitMQ and MQTT, the `auth_token` of NATS, a bearer beside a web request). It is had each time a connection is made,
   and another when the broker says that it does not let that one in. `basic { … }` is a name and a password. `digest`, `aws` and `oci` sign a web request, and are refused for a broker that is none (`aws` is for SQS and SNS).
