@@ -742,10 +742,15 @@ fn steps(
                         &e.signal,
                         "emit",
                         "emit    ",
-                        if who.is_empty() {
-                            "nobody listens".to_string()
-                        } else {
-                            format!("begins {}", who.join(", "))
+                        {
+                            let mut says = match who.is_empty() {
+                                true => "nobody listens".to_string(),
+                                false => format!("begins {}", who.join(", ")),
+                            };
+                            if let Some(w) = &e.sent {
+                                says += &format!(", sent within {}", w.time);
+                            }
+                            says
                         },
                         depth,
                         e.line,
@@ -1051,13 +1056,14 @@ fn touched(events: &[Value]) -> Vec<(String, &'static str)> {
         let state = match e["kind"].as_str().unwrap_or("") {
             "wait.started" | "lock.waiting" | "until.waiting" => "waiting",
             "follow.started" | "watch.looked" | "follow.looked" | "lock.taken" => "running",
-            "undo.ready" | "call.done" | "said" | "signal.emitted" | "wait.done"
-            | "run.spawned" | "metric.posted" | "note.written" | "follow.done" | "watch.done"
-            | "lock.released" | "lock.timeout" | "until.held" | "until.timeout" | "uuid.made"
-            | "now.read" | "events.counted" | "random.drawn" | "turn.given" | "least.given"
-            | "worked.counted" | "run.named" | "version.read" | "branch.stopped" | "env.read"
-            | "text.sealed" | "text.unsealed" | "text.signed" | "mark.checked" | "run.shown"
-            | "run.looked" | "run.stopped" | "runs.stopped" | "run.spoken" => "done",
+            "undo.ready" | "call.done" | "said" | "signal.emitted" | "signal.sent"
+            | "wait.done" | "run.spawned" | "metric.posted" | "note.written" | "follow.done"
+            | "watch.done" | "lock.released" | "lock.timeout" | "until.held" | "until.timeout"
+            | "uuid.made" | "now.read" | "events.counted" | "random.drawn" | "turn.given"
+            | "least.given" | "worked.counted" | "run.named" | "version.read"
+            | "branch.stopped" | "env.read" | "text.sealed" | "text.unsealed" | "text.signed"
+            | "mark.checked" | "run.shown" | "run.looked" | "run.stopped" | "runs.stopped"
+            | "run.spoken" => "done",
             k if k.starts_with("queue.") => "done",
             _ => continue,
         };

@@ -469,7 +469,7 @@ pub struct Journal {
     /// starts on a line of its own.
     ragged: bool,
     out: Option<std::fs::File>,
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     /// How far the file has been read, and the hash the next line follows
     /// (see `chain.rs`).
     tail: Tail,
@@ -2282,6 +2282,11 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),
         "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
         "tools.together" => words(&d["tools"]),
+        "signal.sent" => format!("{}  by {}", s(&d["signal"]), words(&d["to"])),
+        "signal.unsent" => match d["kind"].as_str() {
+            Some(kind) => format!("{kind}: {}", s(&d["reason"])),
+            None => s(&d["reason"]),
+        },
         "signal.emitted" => format!(
             "{}  -> {}",
             short(&d["value"], 60),

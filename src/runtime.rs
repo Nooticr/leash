@@ -43,6 +43,7 @@ mod race;
 mod reuse;
 mod room;
 mod rubric;
+mod sent;
 mod several;
 use several::received;
 mod stops;
@@ -1340,6 +1341,10 @@ pub struct Runtime<'a, 'h> {
     on_signal: Option<SignalWatcher<'a>>,
     /// Where a signal goes besides this program: its workspace's other members.
     beyond: Option<Beyond<'a>>,
+    /// The `events` blocks, for the steps that wait until one has sent a
+    /// signal; and the name of this program in its workspace.
+    buses: sent::Buses,
+    pub member: String,
     seen: Option<Arc<dyn crate::events::Seen + 'a>>,
     /// The names each enclosing `repeat` condition reads.
     round_reads: Vec<Vec<String>>,
@@ -1572,6 +1577,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             inbox: None,
             on_signal: None,
             beyond: None,
+            buses: Default::default(),
+            member: String::new(),
             seen: None,
             rounds: vec![],
             round_measures: vec![],
@@ -2015,6 +2022,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             inbox: self.inbox.clone(),
             on_signal: self.on_signal.clone(),
             beyond: self.beyond.clone(),
+            buses: self.buses.clone(),
+            member: self.member.clone(),
             seen: self.seen.clone(),
             rounds: self.rounds.clone(),
             round_measures: self.round_measures.clone(),
@@ -5739,16 +5748,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Emit(em) => {
                     let a = format!("{addr}.{}{idx}", em.num);
                     let p = format!("{path}/{}{idx}", em.signal);
-                    if self.journal.recorded(&a, "signal.emitted", 0).is_some() {
+                    let is_said = self.journal.recorded(&a, "signal.emitted", 0).is_some();
+                    if is_said && (em.sent.is_none() || self.seen_off(&a)?) {
                         continue;
                     }
                     self.stop_here()?;
-                    let said = self.spoken(em)?;
-                    if self.gathers() {
-                        self.would_say(&em.signal, &said)?;
-                        continue;
+                    let buses = match em.sent {
+                        Some(_) => self.buses_for(&em.signal)?,
+                        None => vec![],
+                    };
+                    if !is_said {
+                        let said = self.spoken(em)?;
+                        if self.gathers() {
+                            self.would_say(&em.signal, &said)?;
+                            continue;
+                        }
+                        self.send_signal(&a, &p, &em.signal, said, Some(em.def))?;
                     }
-                    self.send_signal(&a, &p, &em.signal, said, Some(em.def))?;
+                    if em.sent.is_some() {
+                        self.see_off(em, buses, (&a, &p))?;
+                    }
                 }
                 Step::WaitSignal(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);

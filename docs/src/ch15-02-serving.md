@@ -602,6 +602,7 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
   less and less often, and those after it wait their turn. The run is not held up: it went on as soon as it had said it.
 - **It may come twice**, after a crash at the wrong moment, with the same `id`: whoever hears it can tell.
 - **An event the other side cannot read** (it answers `400`, `413`, `415` or `422`) is not sent again. The server says why, and `runs/events/parcels.jsonl` keeps it.
+  To have the run wait, and hear when it cannot go, write [`sent within`](#until-it-has-gone-sent-within).
 - `leash run` sends what its run said before it ends, and says what it could not send.
 - `form: headers` puts the attributes in `ce-` headers. `header: "aeg-sas-key"` puts the key in a header of the service's own.
 - **A place that is signed in to**: `oauth { … }`, `basic { … }`, `digest { … }`, `aws { … }` or `oci { … }` in place of the `key`, as in an [`api`](ch08-01-declaring.md#a-service-that-wants-more-than-a-key), or `oauth: erp`, a sign-in with a name.
@@ -611,6 +612,62 @@ in `ce-` headers, or one of several: you write nothing for it. The same event se
 - **What is no JSON** says so: `emit label(xml) { attributes: Map { "datacontenttype": "application/xml", "dataschema": "https://…" } }`, of a `signal label: Text`, sends the text as it is.
   An event you hear has the same two in `received(o).attributes`, and a signal declared as a `Text` is given its data as they came, unread.
 - A signal [taken back](ch11-01-signals.md#what-a-signal-says-of-itself) before it went is not sent.
+
+### Until it has gone: `sent within`
+
+An `emit` is done as soon as the signal is on the journal. Where the next step must know that the other side has it, say how long
+it may take. The step then ends once the event was taken, and fails if it could not be:
+
+*Listing 15-3m: a shop that rings the warehouse when it cannot tell it (told/main.leash)*
+
+```leash
+use roles { desk, owner }
+
+type Order { id: Text, city: Text }
+signal order_placed: Order
+
+events warehouse {
+  url:    WAREHOUSE_URL
+  source: "https://shop.example"
+  send order_placed as "com.example.order.placed"
+}
+
+main(o: Order) -> Text {
+  access { run: [desk] }
+  told = try {
+    emit order_placed(o) { id: o.id } sent within 10s
+    yield true
+  } on fail { retry 1 then skip }
+  if told == none {
+    notify owner "The warehouse was not told of {o.id}: {work(told).failure?.reason ?? ""}"
+    return "ring the warehouse"
+  }
+  return "on its way to {o.city}"
+}
+
+test "the warehouse has it at the second try" {
+  events warehouse fails "503" then sends
+  run main(o: Order { id: "A7", city: "Lyon" }) as desk
+  expect result == "on its way to Lyon"
+}
+
+test "the warehouse is down" {
+  events warehouse fails "503"
+  run main(o: Order { id: "A7", city: "Lyon" }) as desk
+  expect result == "ring the warehouse"
+  expect notified owner "not told of A7"
+}
+```
+
+- **What was given up does not go later.** The owner may ring the warehouse and be sure that no event comes after the call. This holds too when the run is cancelled while it waits, or the time of a `try within` around it is over.
+- **An event the other side cannot read** ends the step at once, with the kind `validation`. Anything else is tried again until the time is over: after a quarter of a second, then less and less often. A try that is under way at that moment is waited for, half a minute at most.
+- **Give it an `id` where it may be said again.** The second try above then says the same event, and a workflow of this program that listens for `order_placed` begins once. Without an `id` it is another signal.
+- **What failed is a value**, as for a `call`: `work(told).failure?` has the `kind`, the `status`, the `reason`, and as `step` the signal's name.
+- It works with a [broker](#a-message-broker-kafka-rabbitmq-mqtt-sqs-and-others) as well. The event is taken once the broker says so, not once somebody has read it.
+- Two blocks that send one signal are given it one after the other, in the same time. If the second cannot, the first has it all the same.
+- In a test an `events` block sends whatever it is given. `events warehouse fails "503" then sends` says what becomes of each one that a step waits for, and the last stands from then on.
+
+`leash check` refuses it where no `events` block sends the signal, inside `together { }`, whose signals are said when all of it is kept, and in what `on fail` does.
 
 ### From one program to the next: `trail: shared`
 

@@ -585,6 +585,11 @@ pub trait Host: Send {
     fn id_given(&mut self, _name: &str) -> Option<Value> {
         None
     }
+    /// In a test: whether an `events` block hands over what a step waits to
+    /// see sent (`events shop fails "503" then sends`).
+    fn hands_over(&mut self, _block: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// The same of what is a list as a whole (`given all = [PersonWork
     /// {...}]`).
     fn given_whole(&mut self, _name: &str) -> Option<Value> {

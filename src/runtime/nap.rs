@@ -97,7 +97,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.lasts(&w.how, &w.time, "within", MOST_MS, takes)
     }
 
-    fn limit_of(&mut self, word: &str, w: Option<&Within>) -> R<Option<u64>> {
+    pub(super) fn limit_of(&mut self, word: &str, w: Option<&Within>) -> R<Option<u64>> {
         let Some(w) = w else { return Ok(None) };
         let takes = "a limit is of 10ms to 1 day";
         let (ms, said) = self.lasts(&w.how, &w.time, word, 86_400_000, takes)?;

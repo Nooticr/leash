@@ -492,6 +492,26 @@ impl TestHost<'_> {
         Some((*v, (**why).clone().unwrap_or_default(), *sure))
     }
 
+    /// What the test says of the next signal that a step waits to see sent by
+    /// this block: the last it says stands from then on.
+    fn sent_by(&self, block: &str) -> Result<(), String> {
+        let line = self.test.steps.iter().find_map(|s| match s {
+            TestStep::Sends(b, says, _) if b == block => Some(says),
+            _ => None,
+        });
+        let Some(says) = line else { return Ok(()) };
+        let nth = {
+            let mut asked = self.asked.lock().unwrap();
+            let n = asked.entry(format!("events\u{0}{block}")).or_insert(0usize);
+            *n += 1;
+            *n - 1
+        };
+        match &says[nth.min(says.len() - 1)] {
+            None => Ok(()),
+            Some(e) => Err(as_a_service(text_in(self.file, e, &Value::Null)?)),
+        }
+    }
+
     /// The run asked for something the test does not answer.
     fn met(&self, what: String) {
         let mut seen = self.unscripted.lock().unwrap();
@@ -1356,6 +1376,13 @@ impl Host for TestHost<'_> {
 
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         open_spec(full)
+    }
+
+    fn hands_over(&mut self, block: &str) -> Result<(), String> {
+        match &self.tape {
+            Some(tape) => tape.lock().unwrap().hands_over(block),
+            None => self.sent_by(block),
+        }
     }
 
     fn writes_files(&self) -> bool {
@@ -4897,6 +4924,7 @@ fn play_run<'f>(
         let words: Vec<&Expr> = match s {
             TestStep::Tool(_, says, _) => says.iter().filter_map(|s| s.fails()).collect(),
             TestStep::Task(_, tries, _) => tries.iter().filter_map(|t| t.fails.as_ref()).collect(),
+            TestStep::Sends(_, says, _) => says.iter().flatten().collect(),
             _ => vec![],
         };
         let said = words

@@ -63,6 +63,9 @@ $ leash run .
 This is the point of a signal: the workflow that knows what happened does not
 have to know who cares. Adding a listener later changes nothing in it.
 
+The step is done once the signal is on record. It does not wait for anybody to hear it. Where an [`events`](ch15-02-serving.md#events-between-programs-cloudevents)
+block sends the signal to another program, `emit signup_spike(s) sent within 10s` waits until that has happened, and [fails where it cannot](ch15-02-serving.md#until-it-has-gone-sent-within).
+
 ## Listening: `on signal`
 
 Now add a listener, and rename `main` to `count`, since the program has two

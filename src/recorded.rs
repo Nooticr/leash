@@ -148,6 +148,9 @@ pub(crate) struct Tape {
     /// The order in which things side by side ended may have told (`ordered`).
     ordered: bool,
     votes: Vec<Vote>,
+    /// What became of each signal that a step waited to see sent: the
+    /// `events` block, and why it could not.
+    sent: Vec<(String, Option<String>)>,
     picks: Vec<(String, String, usize, String, bool)>,
     outside: Vec<Outside>,
     at: usize,
@@ -449,6 +452,14 @@ impl Tape {
                     match slot {
                         Some((_, _, all)) => all.push(says),
                         None => tape.tools.push((short(full).to_string(), args, vec![says])),
+                    }
+                }
+                "signal.sent" | "signal.unsent" => {
+                    let to = d["to"].as_array().into_iter().flatten();
+                    tape.sent.extend(to.map(|b| (text(b).to_string(), None)));
+                    if let Some(why) = d["why"].as_str() {
+                        tape.sent
+                            .push((text(&d["source"]).to_string(), Some(why.into())));
                     }
                 }
                 "judge.voted" => {
@@ -815,6 +826,15 @@ impl Tape {
         }
     }
 
+    pub(crate) fn hands_over(&mut self, block: &str) -> Result<(), String> {
+        let nth = self.nth(format!("events\u{0}{block}"));
+        let mut all = self.sent.iter().filter(|(b, _)| b == block);
+        match all.nth(nth) {
+            Some((_, Some(why))) => Err(why.clone()),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn judge(&mut self, judge: &str, task: &str) -> Option<(bool, String, bool)> {
         let next = self
             .votes
@@ -896,6 +916,7 @@ impl Tape {
                         signal: name,
                         value: crate::ast::Expr::Lit(value),
                         said: about.again(),
+                        sent: None,
                         line: 0,
                         num: 0,
                         def: 0,
@@ -1806,6 +1827,26 @@ impl Writer<'_> {
         }
     }
 
+    /// `events shop fails "503" then sends`.
+    fn sent(&mut self, tape: &Tape, out: &mut Vec<String>) {
+        let mut done: Vec<&str> = vec![];
+        for (block, _) in tape.sent.iter().filter(|(_, why)| why.is_some()) {
+            if done.contains(&block.as_str()) {
+                continue;
+            }
+            done.push(block);
+            let of = tape.sent.iter().filter(|(b, _)| b == block);
+            let mut all: Vec<String> = of
+                .map(|(_, why)| match why {
+                    None => "sends".into(),
+                    Some(why) => format!("fails {}", quoted(why)),
+                })
+                .collect();
+            once_over(&mut all);
+            out.push(format!("events {block} {}", all.join(" then ")));
+        }
+    }
+
     fn judges(&mut self, tape: &Tape, out: &mut Vec<String>) {
         let mut by: Vec<(String, Option<String>, Vec<Verdict>)> = vec![];
         for v in tape.votes.iter().filter(|v| v.used) {
@@ -2553,6 +2594,7 @@ pub fn written(
     w.tools(&tape, &mut said);
     w.tasks(&tape, &mut said);
     w.judges(&tape, &mut said);
+    w.sent(&tape, &mut said);
     lines.extend(said);
     lines.extend(tape.lines.iter().cloned());
     lines.extend(expected(file, events, &played.journal, &begin, &mut w));

@@ -291,6 +291,11 @@ fn run_id_of(first: &Value) -> String {
 
 /// The signals a journal says, as messages to publish.
 pub fn emitted(member: &str, text: &str) -> Vec<Envelope> {
+    said_in(member, text, None)
+}
+
+/// The same, with what this step says even where another run had said it.
+pub fn said_in(member: &str, text: &str, by: Option<&str>) -> Vec<Envelope> {
     let mut run = None;
     let mut out = vec![];
     for line in text.lines() {
@@ -300,7 +305,8 @@ pub fn emitted(member: &str, text: &str) -> Vec<Envelope> {
         };
         let run = run.get_or_insert_with(|| run_id_of(&e)).clone();
         // (One that another run had said already is said once.)
-        if e["kind"] != "signal.emitted" || e["data"]["duplicate"] == true {
+        let again = e["data"]["duplicate"] == true && by != e["addr"].as_str();
+        if e["kind"] != "signal.emitted" || again {
             continue;
         }
         let (Some(signal), Some(addr)) = (e["data"]["signal"].as_str(), e["addr"].as_str()) else {

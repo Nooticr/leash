@@ -15316,6 +15316,13 @@ cloudevents`), Knative, Amazon EventBridge, Azure Event Grid, Google Eventarc an
   wait. One that a stop leaves in doubt is sent again with the same `id`. An event past its `expires` is not sent.
 - *Who sends.* `leash serve`, as they are said (those that another process left are looked for every five seconds); `leash run`, at its end, with those of that run. What it could not send, it says, and a server over the same folder sends it. Signals said before the block was there are not
   sent. Tests, `eval`s and replays send nothing.
+- *`emit order_placed(o) sent within 10s`* is a step that is done once each block that sends the signal has handed it over, and that fails where one could not. Unsaid, the run goes on at once and never hears of it. The time (10ms to a day, or
+  worked out: `n * 1s`) counts from when the signal was said, and is held to that of a `try within` around the step; a run that is picked up again has what is left of it, and one try. A block tries at once, then after 0.25, 0.5, 1 … 5 seconds; a try that is under way when
+  the time is over is waited for. **What was given up is not sent later**, by this run or by a server: not when the time was over, nor when the run was cancelled or another way of a race came first. (A run that is paused goes on waiting when it goes on.) Only where another
+  process is sending it at that very moment, and for more than a minute, does the failure say that it may yet go. Said again under the same `id`, by a `try` that is tried again or by another run, it is sent again, and begins none of the workflows that listen a second time.
+  An event the other side cannot read fails the step at once, as `validation`. The failure is read as that of a call (`kind`, `status`, `code`, `reason`), with the signal's name as its `step`. Several blocks that send it are given it one after the other within the same time: where the
+  second cannot, the first has it. On record are `signal.sent` with the blocks it went by (`to`), or `signal.unsent` with the `source`, the `kind` and the `reason`. Refused where no block sends the signal, in `together` (whose signals are said once all of it is kept), and in what an `on fail` or a hook of
+  one line does. In a test each block sends; `events shop fails "503" then sends` says what becomes of each signal that a step waits for, in turn, and is refused where no step waits for one of that block.
 - *Whose they are.* A tenant's events carry its name in the attribute `tenant`. In a workspace, each member sends what its own runs say.
 - `policy { egress allow […] }` holds the address as it holds any other, `leash doctor` lists it with its variables, and a server does not begin while one of them is not set.
 

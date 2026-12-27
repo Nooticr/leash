@@ -29,7 +29,7 @@ mod registry;
 use crate::ast::{Endpoint, EventsDecl, Expr, File, Form, Part, Sends};
 use crate::broker::{Address, Kind, Out, Sender, Who};
 use crate::cloudevents::Sent;
-use crate::transport::{emitted, own_id, Envelope};
+use crate::transport::{emitted, own_id, said_in, Envelope};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -51,6 +51,61 @@ pub fn folder(runs: &Path) -> PathBuf {
     runs.join("events")
 }
 
+/// What became of a signal that a step waits to see sent.
+pub enum Fate {
+    Taken,
+    /// The other side does not read it, or it was taken back.
+    Refused(String),
+    /// It could not be handed over in time, and is not sent any more.
+    Late(String),
+    /// The same, but that another process is sending it: it may yet go.
+    Unsure(String),
+}
+
+/// The signal that a step waits for: its own id, and who says it.
+#[derive(Clone, Copy)]
+pub struct Awaited<'a> {
+    pub id: &'a str,
+    pub run: &'a str,
+    pub step: &'a str,
+}
+
+/// An event that was not taken: why, and by whose saying.
+struct Unsent {
+    fate: fn(String) -> Fate,
+    why: String,
+    run: String,
+    step: String,
+    back: bool,
+}
+
+impl Unsent {
+    /// It is what became of the signal as this step said it. (Said again
+    /// under the id it has, by a step that is tried again, it is sent again.)
+    fn is_of(&self, a: &Awaited) -> bool {
+        self.back || (self.run == a.run && self.step == a.step)
+    }
+}
+
+/// The steps of a program that wait until a signal has gone out.
+pub fn waited_for(file: &File) -> impl Iterator<Item = &crate::ast::Emit> {
+    let mut all = vec![];
+    let mut open: Vec<&[crate::ast::Step]> =
+        file.workflows.iter().map(|w| &w.body.steps[..]).collect();
+    while let Some(steps) = open.pop() {
+        for s in steps {
+            open.extend(s.blocks());
+            if let crate::ast::Step::Workflow(w) = s {
+                open.push(&w.body.steps);
+            }
+            if let crate::ast::Step::Emit(e) = s {
+                all.extend(e.sent.is_some().then_some(e));
+            }
+        }
+    }
+    all.into_iter()
+}
+
 /// What has been done with each event of a block, on disk.
 #[derive(Default)]
 struct Ledger {
@@ -58,6 +113,8 @@ struct Ledger {
     /// Signals said before the block was there are not sent.
     from: u64,
     done: HashSet<String>,
+    /// Those that were not taken.
+    not: HashMap<String, Unsent>,
     read: u64,
 }
 
@@ -97,7 +154,29 @@ impl Ledger {
                 self.from = from;
             }
             if let Some(id) = v["id"].as_str() {
+                self.not.remove(id);
+                if v["again"] == true {
+                    self.done.remove(id);
+                    continue;
+                }
                 self.done.insert(id.to_string());
+                let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                let back = v["back"] == true;
+                let (fate, why): (fn(String) -> Fate, _) = match () {
+                    _ if back => (Fate::Refused, "it was taken back before it went".into()),
+                    _ if v["refused"].is_string() => (Fate::Refused, text("refused")),
+                    _ if v["late"].is_string() => (Fate::Late, text("late")),
+                    _ => continue,
+                };
+                let (run, step) = (text("run"), text("step"));
+                let not = Unsent {
+                    fate,
+                    why,
+                    run,
+                    step,
+                    back,
+                };
+                self.not.insert(id.to_string(), not);
             }
         }
         self.read += whole as u64;
@@ -582,7 +661,7 @@ impl Bus {
             Err(m) if crate::durable::busy(&m) && only.is_none() => return Ok(0),
             Err(m) => return Err((0, m, None)),
         };
-        let said = self.send_held(&paths, &mut n);
+        let said = self.send_held(&paths, None, &mut n);
         let _ = held.unlock();
         match said {
             Ok(()) => Ok(n),
@@ -623,6 +702,7 @@ impl Bus {
     fn send_held(
         &mut self,
         paths: &[PathBuf],
+        by: Option<&Awaited>,
         n: &mut usize,
     ) -> Result<(), (String, Option<Duration>)> {
         self.ledger.look().map_err(|m| (m, None))?;
@@ -635,7 +715,11 @@ impl Bus {
             };
             let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
             let text = String::from_utf8_lossy(&bytes[..whole]);
-            out.extend(self.wanted(emitted(&self.member, &text)));
+            let mut all = said_in(&self.member, &text, by.map(|a| a.step));
+            if let Some(a) = by {
+                all.retain(|e| e.own_id() != a.id || e.step == a.step);
+            }
+            out.extend(self.wanted(all));
             if whole == bytes.len() {
                 read.push((path.clone(), bytes.len() as u64));
             }
@@ -643,6 +727,10 @@ impl Bus {
         out.sort_by_key(|e| e.at);
         let kept = crate::inbox::FileInbox(self.runs.join("signals"));
         for env in out {
+            // Said twice under one id, it is one event.
+            if self.ledger.done.contains(&env.id) {
+                continue;
+            }
             let mut line = json!({"id": env.id, "signal": env.signal, "run": env.run,
                                   "step": env.step, "at": crate::inbox::now_ms()});
             // Taken back while it waited: it does not go. That is written
@@ -677,6 +765,140 @@ impl Bus {
         Ok(())
     }
 
+    /// Sends what this journal says, and answers once the signal of this id
+    /// is among what was taken, or cannot be. None if it is not to be waited
+    /// for any more.
+    pub fn see_off(
+        &mut self,
+        journal: &Path,
+        a: Awaited,
+        until: std::time::Instant,
+        goes_on: &mut dyn FnMut() -> bool,
+    ) -> Option<Fate> {
+        let lock = self.ledger.path.with_extension("lock");
+        let mut pause = SHORTEST;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            // (Whoever else sends what the folder says may be about to send
+            // this one.)
+            let wait = left.clamp(SHORTEST, Duration::from_secs(1));
+            let held = crate::durable::hold(&lock, wait, "the sending of events");
+            let why = match held {
+                Err(m) => m,
+                Ok(held) => {
+                    let from = [journal.to_path_buf()];
+                    let said = (self.anew(&a).map_err(|m| (m, None)))
+                        .and_then(|()| self.send_held(&from, Some(&a), &mut 0));
+                    let _ = held.unlock();
+                    match said {
+                        Err((m, _)) => m,
+                        Ok(()) => GONE_BY.into(),
+                    }
+                }
+            };
+            if let Some(fate) = self.became(&a) {
+                return Some(fate);
+            }
+            if !goes_on() {
+                return None;
+            }
+            if std::time::Instant::now() >= until {
+                return Some(self.let_go(a, why));
+            }
+            if !rested(&mut pause, until, goes_on) {
+                return None;
+            }
+        }
+    }
+
+    /// Nobody sends it from here on. Who sends it at this moment is waited
+    /// for: it may have gone.
+    pub fn let_go(&mut self, a: Awaited, why: String) -> Fate {
+        let lock = self.ledger.path.with_extension("lock");
+        let Ok(held) = crate::durable::hold(&lock, ANSWER * 2, "the sending of events") else {
+            return Fate::Unsure(why);
+        };
+        let gone = self.became(&a);
+        let kept = match gone {
+            None => {
+                let line = json!({"id": format!("{}:{}", self.member, a.id), "run": a.run,
+                    "step": a.step, "late": why, "at": crate::inbox::now_ms()});
+                self.ledger.add(line)
+            }
+            Some(_) => Ok(()),
+        };
+        let _ = held.unlock();
+        match (gone, kept) {
+            (Some(gone), _) => gone,
+            (None, Ok(())) => Fate::Late(why),
+            (None, Err(m)) => Fate::Unsure(format!("{why} ({m})")),
+        }
+    }
+
+    /// The same for a run that is kept nowhere: `lines` are the first of what
+    /// it says and the one that says the signal.
+    pub fn see_said(
+        &mut self,
+        lines: &[Value],
+        a: Awaited,
+        until: std::time::Instant,
+        goes_on: &mut dyn FnMut() -> bool,
+    ) -> Option<Fate> {
+        let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+        let all = said_in(&self.member, &text.join("\n"), Some(a.step));
+        if all.iter().any(|e| self.ledger.done.contains(&e.id)) {
+            return Some(Fate::Taken);
+        }
+        let Some(env) = self.wanted(all).pop() else {
+            return Some(Fate::Late(GONE_BY.into()));
+        };
+        let mut pause = SHORTEST;
+        loop {
+            let why = match self.one(&env) {
+                Ok(_) => {
+                    self.ledger.done.insert(env.id);
+                    return Some(Fate::Taken);
+                }
+                Err(Not::Refused(why)) => return Some(Fate::Refused(why)),
+                Err(Not::Yet(why, _)) => why,
+            };
+            if !goes_on() {
+                return None;
+            }
+            if std::time::Instant::now() >= until {
+                return Some(Fate::Late(why));
+            }
+            if !rested(&mut pause, until, goes_on) {
+                return None;
+            }
+        }
+    }
+
+    /// What the record says of one, if anything yet.
+    fn became(&mut self, a: &Awaited) -> Option<Fate> {
+        let _ = self.ledger.look();
+        let id = format!("{}:{}", self.member, a.id);
+        if !self.ledger.done.contains(&id) {
+            return None;
+        }
+        match self.ledger.not.get(&id) {
+            None => Some(Fate::Taken),
+            Some(not) if not.is_of(a) => Some((not.fate)(not.why.clone())),
+            Some(_) => None,
+        }
+    }
+
+    /// One that an earlier saying gave up is sent again.
+    fn anew(&mut self, a: &Awaited) -> Result<(), String> {
+        self.ledger.look()?;
+        let id = format!("{}:{}", self.member, a.id);
+        if self.ledger.not.get(&id).is_none_or(|not| not.is_of(a)) {
+            return Ok(());
+        }
+        (self.ledger).add(json!({"id": id, "again": true, "at": crate::inbox::now_ms()}))?;
+        self.ledger.look()
+    }
+
     /// Those this block sends and has not sent.
     fn wanted(&self, all: Vec<Envelope>) -> Vec<Envelope> {
         let now = crate::inbox::now_ms();
@@ -694,7 +916,14 @@ impl Bus {
     /// another time.
     pub fn send_said(&mut self, events: &[Value]) -> Result<usize, String> {
         let text: Vec<String> = events.iter().map(Value::to_string).collect();
-        let all = self.wanted(emitted(&self.member, &text.join("\n")));
+        let mut all = self.wanted(emitted(&self.member, &text.join("\n")));
+        // (Those that a step waited for have gone, or are not to go.)
+        let seen = |e: &&Value| e["kind"] == "signal.sent" || e["kind"] == "signal.unsent";
+        let seen: HashSet<&str> = (events.iter().filter(seen))
+            .filter_map(|e| e["addr"].as_str())
+            .collect();
+        let mut ids = HashSet::new();
+        all.retain(|env| !seen.contains(env.step.as_str()) && ids.insert(env.id.clone()));
         let n = all.len();
         for env in all {
             self.one(&env).map_err(|not| match not {
@@ -962,6 +1191,33 @@ impl Bus {
             self.line = None;
         }
     }
+}
+
+/// Why a signal is not there to be sent.
+const GONE_BY: &str = "it is out of date (`expires`), or was said before this block was there";
+
+/// The first pause between two tries of a step that waits.
+const SHORTEST: Duration = Duration::from_millis(250);
+
+/// Waits a while, and the next time longer; whether it was let.
+fn rested(
+    pause: &mut Duration,
+    until: std::time::Instant,
+    goes_on: &mut dyn FnMut() -> bool,
+) -> bool {
+    let next = (std::time::Instant::now() + *pause).min(until);
+    loop {
+        let left = next.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+        if !goes_on() {
+            return false;
+        }
+    }
+    *pause = (*pause * 2).min(LOOK);
+    true
 }
 
 /// Sends, for as long as the server runs: at once when `wake` says that a run

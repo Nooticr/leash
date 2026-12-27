@@ -7486,7 +7486,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     engine = engine.stream(sink);
                 }
                 let who = lock(&server.starters).get(&id).cloned();
-                engine = engine.tenant(&server.tenant);
+                engine = engine.tenant(&server.tenant).member(&server.me);
                 if let Some(p) = lock(&server.profiles).remove(&id) {
                     engine = engine.tenant_profile(p);
                 }

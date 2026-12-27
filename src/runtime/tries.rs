@@ -352,6 +352,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 step(&mut d, e);
                 return Some(d);
             }
+            // A signal that a step waited to see sent, and was not.
+            if let Some(e) = &of(j, "signal.unsent", "reason") {
+                let mut d = e["data"].clone();
+                step(&mut d, e);
+                return Some(d);
+            }
             let refused = |e: &&Value| e["data"]["ok"] == false && ends(e, "result");
             let tool = j.of_kind("tool.returned").rev().find(refused)?;
             let mut d = tool["data"].clone();

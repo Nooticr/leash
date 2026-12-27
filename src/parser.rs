@@ -7961,6 +7961,27 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
+            } else if self.is_kw("events")
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "fails" || w == "sends")
+            {
+                self.bump();
+                let block = self.ident()?;
+                let mut says = vec![];
+                loop {
+                    says.push(match self.eat_kw("sends") {
+                        true => None,
+                        false if self.eat_kw("fails") => Some(self.expr()?),
+                        false => {
+                            return self.err(
+                                "an `events` block of a test `sends` or `fails`: `events shop fails \"503\" then sends`",
+                            )
+                        }
+                    });
+                    if !self.eat_kw("then") {
+                        break;
+                    }
+                }
+                t.steps.push(TestStep::Sends(block, says, l));
             } else if (self.is_kw("webhook") && matches!(self.peek_n(1), Tok::Str(_)))
                 || (self.is_kw("events") && matches!(self.peek_n(2), Tok::Str(_)))
             {
@@ -11530,6 +11551,7 @@ impl<'s> Parser<'s> {
             signal,
             value,
             said,
+            sent: None,
             line,
             num: 0,
             def: 0,
@@ -13848,6 +13870,10 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("emit") {
                 let line = self.line();
                 match self.step_emit(&mut 0, line)? {
+                    Step::Emit(e) if e.sent.is_some() => return Err(format!(
+                        "line {line}: what is done when something fails does not wait until a signal is sent: `emit {}(...)` alone, or a step of the workflow",
+                        e.signal
+                    )),
                     Step::Emit(e) => v.push(Action::Emit(e)),
                     _ => unreachable!(),
                 }
@@ -14644,10 +14670,17 @@ impl<'s> Parser<'s> {
         let signal = self.ident()?;
         let value = self.one_value(&format!("emit {signal}"))?;
         let said = self.said_of_it(&signal)?;
+        let mut sent = None;
+        if self.is_kw("sent") && self.is_kw_at(1, "within") {
+            self.bump();
+            self.bump();
+            sent = Some(Box::new(self.within("sent within")?));
+        }
         Ok(Step::Emit(Emit {
             signal,
             value,
             said,
+            sent,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -15829,6 +15862,14 @@ impl<'s> Parser<'s> {
         let steps = self.block(n)?;
         if steps.is_empty() {
             return Err(format!("line {line}: `together {{ }}` has no step"));
+        }
+        if let Some(Step::Emit(e)) =
+            (steps.iter()).find(|s| matches!(s, Step::Emit(e) if e.sent.is_some()))
+        {
+            return Err(format!(
+                "line {}: a signal of a `together` is said once all of it is kept, and nothing of it fails after that: `emit {}(...) sent within ...` stands after the block",
+                e.line, e.signal
+            ));
         }
         let beside = self.pos > 0 && self.toks[self.pos - 1].line == self.line();
         if beside && self.is_kw("on") && self.is_kw_at(1, "fail") {

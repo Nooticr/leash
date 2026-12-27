@@ -305,12 +305,17 @@ impl Emit {
     /// All that is worked out as it is said: the value, and what is said of it.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
         let said = self.said.iter().flat_map(|s| s.exprs());
-        [&self.value].into_iter().chain(said.map(|(_, e)| e))
+        let long = self.sent.iter().filter_map(|w| w.how.value());
+        [&self.value]
+            .into_iter()
+            .chain(said.map(|(_, e)| e))
+            .chain(long)
     }
 
     pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
         let said = self.said.iter_mut().flat_map(|s| s.exprs_mut());
-        [&mut self.value].into_iter().chain(said)
+        let long = self.sent.iter_mut().filter_map(|w| w.how.value_mut());
+        [&mut self.value].into_iter().chain(said).chain(long)
     }
 
     /// What it says of itself, worked out.

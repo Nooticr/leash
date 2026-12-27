@@ -2463,6 +2463,9 @@ pub struct Emit {
     pub value: Expr,
     /// `{ id: order.id  expires: 30m }`: what it says beside its value.
     pub said: Option<Box<crate::attributes::Said>>,
+    /// `sent within 10s`: the step is done once the `events` blocks that send
+    /// the signal have handed it over, and fails when one could not in time.
+    pub sent: Option<Box<Within>>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -7773,6 +7776,10 @@ pub enum TestStep {
     /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
     /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
     GivenQueue(String, Expr, usize),
+    /// `events shop fails "503" then sends`: what becomes of each signal that
+    /// a step waits to see sent (`emit x(v) sent within 10s`), in turn: why it
+    /// is not, or none where it is.
+    Sends(String, Vec<Option<Expr>>, usize),
     /// `given account("A-17") held`, `given prices held shared for 5m`: a
     /// lock another run holds before the run, for ever or for a time.
     GivenHeld(HoldOn, Option<String>, usize),

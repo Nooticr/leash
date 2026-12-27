@@ -533,6 +533,9 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                             go(s.expr_mut(), f);
                         }
                     }
+                    TestStep::Sends(_, says, _) => {
+                        says.iter_mut().flatten().for_each(|e| go(e, f));
+                    }
                     TestStep::GivenKept(_, k, e) => {
                         go(k, f);
                         go(e, f);

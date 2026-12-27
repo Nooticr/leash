@@ -181,7 +181,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 194] = [
+pub const EVENT_KINDS: [&str; 196] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -217,6 +217,8 @@ pub const EVENT_KINDS: [&str; 194] = [
     "fork.held",
     "call.done",
     "signal.emitted",
+    "signal.sent",
+    "signal.unsent",
     "signal.waiting",
     "until.waiting",
     "when.began",
@@ -6485,6 +6487,18 @@ impl<'a> Checker<'a> {
                             _ => {}
                         }
                     }
+                    TestStep::Sends(b, _, line) => match self.f.events.iter().find(|d| d.name == *b) {
+                        None => {
+                            let all = self.f.events.iter().map(|d| d.name.as_str());
+                            let hint = near(b, all);
+                            self.err(*line, format!("test \"{}\": `events {b}`: no `events` block of that name{hint}", t.name))
+                        }
+                        Some(d) if !crate::bus::waited_for(self.f).any(|e| d.sends(&e.signal).is_some()) => self.err(
+                            *line,
+                            format!("test \"{}\": no step waits until `events {b}` has sent something, so none hears that it fails: `emit {}(...) sent within 10s`", t.name, d.sends.first().map_or("it", |s| s.signal.as_str())),
+                        ),
+                        Some(_) => {}
+                    },
                     TestStep::GivenQueue(q, _, line) if self.f.queue(q).is_none() => self.err(
                         *line,
                         format!(
@@ -6929,6 +6943,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     TestStep::Signal(s) => values.extend(s.exprs().map(|e| (e, s.line))),
+                    TestStep::Sends(_, says, line) => {
+                        values.extend(says.iter().flatten().map(|e| (e, *line)))
+                    }
                     TestStep::GivenQueue(_, e, line) | TestStep::Tenant(_, Some(e), line) => {
                         values.push((e, *line))
                     }
@@ -8102,6 +8119,23 @@ impl<'a> Checker<'a> {
             self.err(
                 e.line,
                 format!("`emit {}`: no signal of that name{hint}", e.signal),
+            );
+        }
+        let sends = |d: &&crate::ast::EventsDecl| d.sends(&e.signal).is_some();
+        if e.sent.is_some() && !self.f.events.iter().any(|d| sends(&d)) {
+            let to = match self.f.events.first() {
+                Some(d) => format!(
+                    "`events {}` does not send it: `send {} as \"com.example.it\"` in it",
+                    d.name, e.signal
+                ),
+                None => "the program has no `events` block, which says where its signals go".into(),
+            };
+            self.err(
+                e.line,
+                format!(
+                    "`emit {}(...) sent within ...` waits until the signal has gone out, and {to}",
+                    e.signal
+                ),
             );
         }
     }

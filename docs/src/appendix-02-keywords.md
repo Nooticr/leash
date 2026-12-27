@@ -85,6 +85,7 @@ every word below as taken.
 | `connect` | acts on a person's own account at a service, once they have signed in there; `connect shop with token`: with a key the run is given | [On a person's own account](ch08-06-accounts.md), [With a key the run is given](ch08-07-given-keys.md) |
 | `per run` | in the place of a key's variable: the run is given it | [With a key the run is given](ch08-07-given-keys.md) |
 | `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
+| `sent within` | after an `emit`: the step waits until the signal has gone out, and fails if it cannot | [Until it has gone](ch15-02-serving.md#until-it-has-gone-sent-within) |
 | `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
 | `try`, `try within` | several steps that are one piece of work, tried again together or gone on without; and how long they may take | [`on fail`](ch10-01-on-fail.md#several-steps-that-are-one-piece-of-work-try) |
 | `fail` | stops the workflow, failed, with a reason, and with `as <kind> code "…"` where it says them | [`on fail`](ch10-01-on-fail.md) |
@@ -316,6 +317,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
 | `takes`, `so_far` | `task draft takes 5m so_far "Dear" returns …`: how long an answer is in coming, and what is written meanwhile | [Side by side](ch11-05-side-by-side.md) |
 | `when` | a line that answers only where its condition holds | [Tests](ch14-01-tests.md#a-task-in-a-loop-when) |
+| `events … fails`, `sends` | whether an `events` block hands over what a step waits to see sent | [Until it has gone](ch15-02-serving.md#until-it-has-gone-sent-within) |
 | `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
 | `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
 | `snapshot`, `of` | after `expect`: the value is the one kept in a file of `snapshots/` | [Tests](ch14-01-tests.md#snapshots-expect-snapshot) |

@@ -5678,7 +5678,7 @@ emit <signal>(<value>) [{
   [id: <Text>] [type: <Text>] [subject: <Text>] [source: <Text>] [time: <moment>]
   [attributes: <Map of texts>]
   [expires: <30m | number * 1h | a date | a moment>]
-}]
+}] [sent within <10s | number * 1s>]
 ```
 
 **Meaning.** Says that something happened. Every workflow with
@@ -5693,6 +5693,9 @@ change.
 
 In braces is what the signal says of itself, read with `received(<name>)` where it is heard. A second one of the same `id` is the same event, whichever run says it.
 After it `expires`, nobody hears it.
+
+With `sent within`, the step ends once each [`events` block](ch15-02-serving.md#until-it-has-gone-sent-within) that sends the signal has handed it over, and fails
+where one could not in that time (10ms to a day). What was given up is not sent later.
 
 **Example.**
 
@@ -9077,6 +9080,7 @@ never asked for.
 | `away <name> [until "<date>" \| for <duration>] [cover <name>] [fresh] [as <role> who <name>]`, `back <name>` | somebody is not there, from this line on; and is there again ([Somebody is away](ch11-08-people.md#somebody-is-away)) |
 | `answer q when <condition> with …` | answers each question `q` the condition holds for (the loop's item, `round` …, and the inputs of the call it is about: `when order == 2`); a line without a `when` leaves those to it |
 | `run ...` (a second one) | a second run, on what the first left (notes, memories, sessions, queues, locks); the lines under it are about it ([Several runs in one test](ch14-01-tests.md#several-runs-in-one-test)) |
+| `events b sends`, `fails "<words>" then sends` | what becomes of each signal that a step waits to see sent by that block (`emit x(v) sent within 10s`), in turn; the last stands from then on. Unsaid, each is sent |
 | `later <duration>` | time goes by, stopping at each moment something waits for on the way (200 at most): a timeout or a wait comes; after the run, the board looks at its handoffs again |
 | `run wf from webhook "<path>" ["<event>"] <body \| "<file>">` | the run that this call of another service begins, as the role that listens ([webhook](#webhook)); `expect refused` when it begins nothing |
 | `webhook "<path>" ["<event>"] <body \| "<file>">` | that call arrives while the run waits |

@@ -2915,6 +2915,7 @@ pub struct Engine<'a> {
     on_signal: Option<runtime::SignalWatcher<'a>>,
     on_stopped: Option<Told<'a>>,
     beyond: Option<runtime::Beyond<'a>>,
+    member: String,
     seen: Option<std::sync::Arc<dyn events::Seen + 'a>>,
     skew_ms: u64,
     origin: Value,
@@ -2950,6 +2951,7 @@ impl<'a> Engine<'a> {
             on_signal: None,
             on_stopped: None,
             beyond: None,
+            member: String::new(),
             seen: None,
             skew_ms: 0,
             origin: Value::Null,
@@ -3176,6 +3178,13 @@ impl<'a> Engine<'a> {
         f: impl Fn(&inbox::Signal) -> Result<Vec<Value>, String> + Send + Sync + 'a,
     ) -> Self {
         self.beyond = Some(std::sync::Arc::new(f));
+        self
+    }
+
+    /// The name of this program in its workspace: part of the ids that its
+    /// signals go out under.
+    pub fn member(mut self, name: &str) -> Self {
+        self.member = name.to_string();
         self
     }
 
@@ -3502,6 +3511,7 @@ impl<'a> Engine<'a> {
         if let Some(f) = self.beyond {
             rt.beyond(f);
         }
+        rt.member = self.member;
         if let Some(f) = self.on_signal {
             rt.on_signal(f);
         }

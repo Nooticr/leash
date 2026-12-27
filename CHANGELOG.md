@@ -2242,6 +2242,9 @@ a turn keeps who spoke, and one agent is not told that it said itself what anoth
 `oauth { identity: azure  resource: "…" }` sign in as the machine the program runs on, for a set of tools, an agent and an `events` block. `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by a profile of Amazon's or Oracle's tools, and `oauth { credentials: GOOGLE_ACCOUNT  scopes: […] }`
 by the file that Google gives with an account. `leash doctor` says what it found. Tried against stand-ins that the clouds' own libraries sign in to as well, and with none of the clouds themselves.
 
+**An `emit` that waits until the signal has gone: `sent within`.** ([Until it has gone](docs/src/ch15-02-serving.md#until-it-has-gone-sent-within)) `emit order_placed(o) sent within 10s` ends once the service or the broker of the `events` block has taken the event, and fails if it could not in that
+time, so that a `try` can do something else. What was given up is not sent later. In a test, `events shop fails "503" then sends`. Tried with MQTT, NATS, RabbitMQ, Kafka, Redis and Pulsar on one machine, there and not there.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

@@ -1062,6 +1062,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         read(s.expr(), test.line, &mut t);
                     }
                 }
+                TestStep::Sends(_, says, line) => {
+                    says.iter().flatten().for_each(|e| read(e, *line, &mut t));
+                }
                 TestStep::GivenQueue(q, e, line) => {
                     if let Some(q) = f.queue(q) {
                         let own = crate::testing::own_fields(f, q);
@@ -6647,6 +6650,9 @@ impl<'a> Typer<'a> {
         }
         if let Some(said) = &e.said {
             self.said_with(&e.signal, said, scopes, e.line);
+        }
+        if let Some(w) = &e.sent {
+            self.lasts(&w.how, scopes, e.line, "a signal may take to go out");
         }
     }
 
