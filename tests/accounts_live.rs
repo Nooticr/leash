@@ -142,6 +142,21 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
             Some(d) => (200, d.clone()),
             None => (404, json!({})),
         },
+        // The same of the service itself, which is no MCP server: its
+        // refusal says where that is.
+        ("GET", "/about") => match &held.document {
+            Some(d) => {
+                let mut d = d.clone();
+                d["resource"] = json!(url);
+                (200, d)
+            }
+            None => (404, json!({})),
+        },
+        ("GET", "/") if held.document.is_some() => {
+            held.asked.push(json!({"method": "GET", "auth": auth}));
+            asks = format!("WWW-Authenticate: Bearer resource_metadata=\"{url}/about\", scope=\"events:read\"\r\n");
+            (401, json!({}))
+        }
         ("POST", "/mcp") => {
             let asked: Value = serde_json::from_str(&body).unwrap();
             let token = auth.strip_prefix("Bearer ").unwrap_or("");
@@ -190,6 +205,16 @@ fn answers(url: &str, held: &Mutex<Held>, s: TcpStream) -> std::io::Result<()> {
             (_, _, None) => (401, json!({"error": "who are you?"})),
             ("GET", "/events", Some(who)) => {
                 (200, json!(held.has.get(&who).cloned().unwrap_or_default()))
+            }
+            ("POST", "/events", Some(_))
+                if held.document.is_some() && {
+                    let token = auth.strip_prefix("Bearer ").unwrap_or("");
+                    let allowed = held.allows.get(token).cloned().unwrap_or_default();
+                    !allowed.split(' ').any(|s| s == "events:write")
+                } =>
+            {
+                asks = "WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"events:write\"\r\n".into();
+                (403, json!({"error": "not that"}))
             }
             ("POST", "/events", Some(who)) => {
                 let v: Value = serde_json::from_str(&body).unwrap();
@@ -400,6 +425,9 @@ fn written(name: &str, service: &Service) -> PathBuf {
         "sure" => PROGRAM
             .replace("PLACE", &service.url)
             .replace("account: per person", "account: per person  pkce: required"),
+        "led" => PROGRAM
+            .replace("issuer: \"PLACE\"", "issuer: discover")
+            .replace("  scopes: [\"events\"]", ""),
         // Every address is the program's to say: no place says any.
         "said" => PROGRAM.replace(
             "issuer: \"PLACE\"",
@@ -1242,6 +1270,39 @@ fn a_server_says_itself_where_people_sign_in() {
     // Taken away, the service is told of it where it was made.
     let (status, v) = s.owner("DELETE", "/accounts/notes/u-7", None);
     assert_eq!((status, &v["told"]), (200, &json!(true)), "{v}");
+}
+
+/// A service that is no MCP server says it the same way, and is asked for
+/// nothing but the address it stands at.
+#[test]
+fn any_service_may_say_where_people_sign_in() {
+    let service = a_server();
+    let s = serve("led", &service, &[]);
+    let book = json!({"person": "u-7", "title": "Tea"});
+    let run = s.begins("book", book.clone());
+    let link = s.links(&run, 1).remove(0).1;
+    let mut ana = Browser::default();
+    let page = ana.goes(&link);
+    let shown = "It asks for: events:read, offline_access.";
+    assert!(page.text.contains(shown), "{}", page.text);
+    let first = service.held().asked[0].clone();
+    assert_eq!(first, json!({"method": "GET", "auth": ""}));
+    assert_eq!(ana.signs_in(&service, &link, "ana").status, 200);
+    assert_eq!(service.held().sent[0]["resource"], service.url);
+    // What they allowed is too little for this call, and it says so; the
+    // next `connect` asks them for the rest.
+    let run = s.over(&run);
+    assert_eq!(run["state"], "failed", "{run}");
+    let why = run["reason"].as_str().unwrap_or("");
+    assert!(why.contains("not allowed `events:write`"), "{run}");
+    let run = s.begins("book", book);
+    let link = s.links(&run, 1).remove(0).1;
+    let page = ana.goes(&link);
+    let shown = "It asks for: events:read, offline_access, events:write.";
+    assert!(page.text.contains(shown), "{}", page.text);
+    assert_eq!(ana.signs_in(&service, &link, "ana").status, 200);
+    let run = s.over(&run);
+    assert_eq!(run["output"], json!(["Tea"]), "{run}");
 }
 
 /// The code of another place is never shown to this one (RFC 9207).

@@ -454,25 +454,34 @@ impl Sending {
         )?;
         let kind = m.headers.iter().find(|(k, _)| k == "content-type");
         let kind = kind.map_or("application/json", |(_, v)| v.as_str());
-        let more = m.headers.iter().filter(|(k, _)| k != "content-type");
+        // A short text of this protocol holds 255 bytes.
+        let whose = m.own("correlation-id", |v| v.len() < 256);
+        let reply = m.own("reply-to", |v| v.len() < 256);
+        let own = [whose, reply].map(|o| o.map(|(at, _)| at));
+        let more = m.headers.iter().enumerate();
+        let more = more.filter(|(at, (k, _))| k != "content-type" && !own.contains(&Some(*at)));
         let more: Vec<(String, &str)> = more
-            .map(|(k, v)| match k.strip_prefix("ce-") {
+            .map(|(_, (k, v))| match k.strip_prefix("ce-") {
                 Some(rest) => (format!("cloudEvents:{rest}"), v.as_str()),
                 None => (k.clone(), v.as_str()),
             })
             .collect();
         // The kind of its content, its headers, that it is to outlive the
-        // broker, and its id.
-        let flags = 1 << 15 | 1 << 13 | 1 << 12 | 1 << 7;
-        let head = Words::default()
+        // broker, what it belongs to, where its answer goes, and its id.
+        let mut flags = 1 << 15 | 1 << 13 | 1 << 12 | 1 << 7;
+        flags |= u16::from(whose.is_some()) << 10 | u16::from(reply.is_some()) << 9;
+        let mut head = Words::default()
             .short(60)
             .short(0)
             .longlong(m.body.len() as u64)
             .short(flags)
             .text(kind)
             .table(more.iter().map(|(k, v)| (k.as_str(), *v)))
-            .byte(2)
-            .text(m.id);
+            .byte(2);
+        for (_, v) in [whose, reply].into_iter().flatten() {
+            head = head.text(v);
+        }
+        let head = head.text(m.id);
         self.c.frame(HEADER, 1, &head.0)?;
         for part in m.body.chunks(self.c.most - 8) {
             self.c.frame(BODY, 1, part)?;

@@ -219,6 +219,9 @@ One tool is one statement. What changes several tables together, or has rules th
 The connection string says the rest. Over a network, use TLS: `postgres://…/shop?sslmode=verify-full` goes nowhere without it, and holds the certificate to an authority this
 machine trusts and to the name of the host. `sslrootcert=/path/ca.pem` names an authority of your own. For MySQL it is `?ssl=true`.
 
+Without the word, Postgres is reached over TLS where the server offers it, and in clear where it does not (`prefer`, and `allow` is the same). `require` and `verify-ca` go nowhere without TLS, like `verify-full`.
+Whichever you write, a certificate that is shown is held to the authority and to the name: here `require` is as strict as `verify-full`, where Postgres's own tools would look at neither.
+
 Some databases let in only who shows a certificate. For Postgres, the string names its files as Postgres's own tools do: `sslcert=/path/client.crt&sslkey=/path/client.key`, and `sslcrl=/path/revoked.crl` for
 the certificates that were taken back. Or the program says it once for the host, whichever database is there, in a [`tls` block](appendix-01-reference.md#tls):
 

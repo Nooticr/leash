@@ -1012,6 +1012,57 @@ fn postgres_rows(text: &str) -> Result<Vec<Map<String, Value>>, String> {
     Ok(rows.into_iter().map(one).collect())
 }
 
+/// Whether this database has the word that the call of this key was done.
+/// Only read: a database that was never written to has no table of them.
+pub fn done(
+    (dsn, certs): (&str, &Certs),
+    root: Option<&std::path::Path>,
+    tenant: &str,
+    limit: Duration,
+    (full, key): (&str, &str),
+) -> Result<bool, String> {
+    let id = once_id(tenant, full, key);
+    match kind(dsn)? {
+        Kind::Postgres => {
+            let mut c = postgres_at(dsn, certs, limit)?;
+            let q = format!("select to_regclass('{ONCE}') is not null");
+            let there = c.query_one(&q, &[]).map_err(|e| said(e, dsn))?;
+            if !there.get::<_, bool>(0) {
+                return Ok(false);
+            }
+            let q = format!("select 1 from {ONCE} where id = $1");
+            let row = c.query_opt(&q, &[&id]).map_err(|e| said(e, dsn))?;
+            Ok(row.is_some())
+        }
+        Kind::MySql => {
+            use mysql::prelude::Queryable;
+            let mut c = mysql_at(dsn, certs, limit)?;
+            let there: Option<u8> = c.query_first(mysql_has_once()).map_err(|e| said(e, dsn))?;
+            if there.is_none() {
+                return Ok(false);
+            }
+            let q = format!("select 1 from {ONCE} where id = ?");
+            let row: Option<u8> = c.exec_first(q, (id,)).map_err(|e| said(e, dsn))?;
+            Ok(row.is_some())
+        }
+        Kind::Sqlite => {
+            let c = sqlite_at(dsn, root, limit, false)?;
+            let count = |q: &str, v: &str| c.query_row(q, [v], |r| r.get::<_, i64>(0));
+            let of = "select count(*) from sqlite_master where type = 'table' and name = ?1";
+            if count(of, ONCE).map_err(|e| e.to_string())? == 0 {
+                return Ok(false);
+            }
+            let q = format!("select count(*) from {ONCE} where id = ?1");
+            Ok(count(&q, &id).map_err(|e| e.to_string())? > 0)
+        }
+    }
+}
+
+/// Asks MySQL whether the table is there.
+fn mysql_has_once() -> String {
+    format!("select 1 from information_schema.tables where table_schema = database() and table_name = '{ONCE}'")
+}
+
 fn no_once(kind: Kind, m: String) -> String {
     format!("the table that says which calls were done could not be made, which a tool done `once` needs: {m}. Make it yourself: {}", once_table(kind))
 }
@@ -1196,11 +1247,7 @@ fn mysql_change(
     let refused = |e: mysql::Error| format!("the database refused its query: {}", said(e, dsn));
     if how.once.is_some() {
         // Asked first: `if not exists` wants the right to make it all the same.
-        let there: Option<u8> = conn
-            .query_first(format!(
-                "select 1 from information_schema.tables where table_schema = database() and table_name = '{ONCE}'"
-            ))
-            .map_err(refused)?;
+        let there: Option<u8> = conn.query_first(mysql_has_once()).map_err(refused)?;
         if there.is_none() {
             conn.query_drop(once_table(Kind::MySql))
                 .map_err(|e| no_once(Kind::MySql, said(e, dsn)))?;

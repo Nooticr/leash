@@ -21,6 +21,9 @@ const BYE: u8 = 0xE0;
 
 /// Properties of version 5.
 const CONTENT_TYPE: u8 = 0x03;
+/// Where an answer is to go, and what an answer is to.
+const REPLY_TO: u8 = 0x08;
+const CORRELATION: u8 = 0x09;
 const KEPT_FOR: u8 = 0x11;
 const ALIVE_FOR: u8 = 0x13;
 const WHY: u8 = 0x1f;
@@ -290,7 +293,19 @@ impl Sending {
 /// their own names, as CloudEvents has it for this protocol.
 fn beside(m: &Out) -> Vec<u8> {
     let mut props = vec![];
-    for (k, v) in m.headers {
+    let whose = m.own("correlation-id", |_| true);
+    // (A broker ends the connection at a topic that is none.)
+    let reply = m.own("reply-to", |v| !v.contains(['+', '#', '\0']));
+    for (place, own) in [(CORRELATION, whose), (REPLY_TO, reply)] {
+        if let Some((_, v)) = own {
+            props.push(place);
+            props.extend(text(v));
+        }
+    }
+    for (at, (k, v)) in m.headers.iter().enumerate() {
+        if [whose, reply].iter().flatten().any(|(own, _)| *own == at) {
+            continue;
+        }
         if k == "content-type" {
             props.push(CONTENT_TYPE);
             props.extend(text(v));
@@ -454,6 +469,8 @@ fn beside_it(props: Vec<Prop>) -> HashMap<String, String> {
     for p in props {
         match p.is {
             CONTENT_TYPE => all.insert("content-type".into(), p.a),
+            CORRELATION => all.insert("correlation-id".into(), p.a),
+            REPLY_TO => all.insert("reply-to".into(), p.a),
             OF_USER if event && p.a != "partitionkey" => {
                 all.insert(format!("ce-{}", p.a.to_ascii_lowercase()), p.b)
             }
@@ -648,6 +665,37 @@ mod tests {
         assert_eq!(all[1].n, 128);
         let h = beside_it(all);
         assert_eq!(h["ce-type"], "x.z");
+        assert!(!h.contains_key("correlation-id"));
+        // Two that have a place of their own, sent and read again.
+        let sent = |reply: &str| {
+            let heads = [
+                ("x-shop", "7"),
+                ("Correlation-Id", "c-9"),
+                ("reply-to", reply),
+            ];
+            let heads = heads.map(|(k, v)| (k.to_string(), v.to_string()));
+            let m = Out {
+                to: "t",
+                key: None,
+                id: "i",
+                headers: &heads,
+                body: b"",
+            };
+            properties(&beside(&m)).unwrap().0
+        };
+        let props = sent("desk/answers");
+        let users = props.iter().filter(|p| p.is == OF_USER).count();
+        assert_eq!((props.len(), users), (3, 1), "{props:?}");
+        let read = beside_it(props);
+        assert_eq!(read["correlation-id"], "c-9");
+        assert_eq!(
+            (&*read["reply-to"], &*read["x-shop"]),
+            ("desk/answers", "7")
+        );
+        // One that is no topic goes as any other header.
+        let props = sent("desk/#");
+        assert_eq!(props.iter().filter(|p| p.is == OF_USER).count(), 2);
+        assert_eq!(beside_it(props)["reply-to"], "desk/#");
         assert_eq!(h["content-type"], "text/plain");
         // Cut short anywhere, it is none: nothing is read past its end.
         for n in 0..end {

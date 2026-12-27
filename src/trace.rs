@@ -139,6 +139,8 @@ struct Tracer {
     models: HashMap<String, String>,
     /// And the provider of each.
     providers: HashMap<String, String>,
+    /// What the agent of each task says of how its model writes.
+    settings: HashMap<String, Value>,
     /// The place a workflow started as a tool is played at -> its
     /// `workflow.called` line, and once begun, its span.
     called: HashMap<String, Value>,
@@ -250,6 +252,23 @@ impl Tracer {
         let v = v.into();
         if !v.is_null() {
             self.spans[s].attrs.push((key.to_string(), v));
+        }
+    }
+
+    /// What the agent says of how its model writes: `temperature: 0.3`.
+    fn asked_with(&mut self, s: usize, settings: &Value) {
+        for (k, v) in settings.as_object().into_iter().flatten() {
+            let name = match k.as_str() {
+                "stop" => "gen_ai.request.stop_sequences".to_string(),
+                "temperature" | "top_p" | "top_k" | "seed" | "max_tokens" | "frequency_penalty"
+                | "presence_penalty" => format!("gen_ai.request.{k}"),
+                _ => format!("leash.request.{k}"),
+            };
+            let v = match v.is_object() || v.is_array() && k != "stop" {
+                true => v.to_string().into(),
+                false => v.clone(),
+            };
+            self.attr(s, &name, v);
         }
     }
 
@@ -627,6 +646,7 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
         noted: HashMap::new(),
         models: HashMap::new(),
         providers: HashMap::new(),
+        settings: HashMap::new(),
         called: HashMap::new(),
         offered: HashMap::new(),
         within: String::new(),
@@ -840,6 +860,8 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                     t.models.insert(addr.to_string(), m.to_string());
                     t.attr(task, "gen_ai.request.model", m);
                 }
+                t.asked_with(task, &d["settings"]);
+                t.settings.insert(addr.to_string(), d["settings"].clone());
                 if let Some(tools) = d["tools"].as_array().filter(|all| !all.is_empty()) {
                     let one = |n: &Value| json!({"type": "function", "name": n});
                     let all: Vec<Value> = tools.iter().map(one).collect();
@@ -961,6 +983,11 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                 if !provider.is_empty() {
                     t.attr(s, "gen_ai.provider.name", provider);
                 }
+                let its = match d["judge"] == true {
+                    true => d["settings"].clone(),
+                    false => t.settings.get(addr).cloned().unwrap_or_default(),
+                };
+                t.asked_with(s, &its);
                 if d["resent"].is_object() {
                     t.attr(s, "leash.tries", d["resent"]["times"].clone());
                     t.attr(s, "leash.tried_again_for", d["resent"]["why"].clone());
@@ -1361,6 +1388,30 @@ fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value)
                     let own = t.conversation.clone();
                     t.attr(root, "gen_ai.conversation.id", own);
                 }
+            }
+            // What is kept of a conversation, or of anything else, has grown.
+            "memory.written" | "memory.forgotten" => {
+                let s = t.owner(addr);
+                let mut attrs = vec![
+                    ("leash.memory", d["memory"].clone()),
+                    ("leash.memory.kind", d["kind"].clone()),
+                    ("leash.memory.version", d["version"].clone()),
+                ];
+                if t.words {
+                    attrs.push(("leash.memory.key", d["key"].clone()));
+                    let gave = match d["kind"] == "session" {
+                        true => (d["value"]["turns"].as_array())
+                            .and_then(|all| all.last().cloned())
+                            .unwrap_or_default(),
+                        false => d["value"].clone(),
+                    };
+                    if !gave.is_null() {
+                        let gave = crate::expr::text(&crate::journal::brief(&gave));
+                        attrs.push(("leash.memory.value", cut(&gave).into()));
+                    }
+                }
+                attrs.retain(|(_, v)| !v.is_null());
+                t.event(s, ts, kind, attrs);
             }
             "until.waiting" => {
                 let parent = t.owner(addr);

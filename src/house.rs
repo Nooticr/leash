@@ -883,6 +883,25 @@ pub enum Door {
     Custom,
 }
 
+/// How the agent says that its model is to write, for the record: nothing,
+/// where it leaves all of it to the model's own defaults.
+pub fn said_settings(a: &AgentDecl) -> Option<serde_json::Value> {
+    use serde_json::{json, Value};
+    let mut said = json!({});
+    sampling(&mut said, a, Door::Custom);
+    let mut s = said["settings"].take();
+    if s.is_null() {
+        s = json!({});
+    }
+    if let Some(n) = a.max_tokens {
+        s["max_tokens"] = json!(n);
+    }
+    if let Some(level) = &a.thinking {
+        s["thinking"] = json!(level);
+    }
+    (s != json!({})).then_some(s).filter(Value::is_object)
+}
+
 /// `temperature`, `top_p`, `stop` and `seed`, put in a request body as the
 /// provider spells them. What the agent leaves unsaid is left out, so the
 /// model's own default stands.

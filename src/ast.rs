@@ -8922,7 +8922,11 @@ impl AgentDecl {
         }
         let url = match &self.url_var {
             Some(of) => std::env::var(of).ok().or_else(|| Some(String::new())),
-            None => self.url.clone(),
+            // One the run says (`url: at`) is not known before.
+            None => (self.url.clone()).or_else(|| {
+                let said = self.given.iter().any(|(k, _)| k == "url");
+                said.then(String::new)
+            }),
         };
         let own = url.is_none_or(|u| {
             url::Url::parse(u.trim()).is_ok_and(|u| {

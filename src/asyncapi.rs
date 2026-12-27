@@ -798,7 +798,7 @@ impl Read {
         let web = |s: &Server| s.url.as_ref().is_ok_and(|u| u.starts_with("http"));
         let web = match &d.url {
             Some(url) => url.starts_with("http"),
-            None => d.url_var.is_none() && self.servers.iter().any(web),
+            None => d.url_var.is_none() && self.chosen(d).any(web),
         };
         let at = match (&c.address, &c.other, &c.exchange) {
             (a, Some(own), None) if matches!(kind, Some(Kind::Amqp | Kind::Kafka | Kind::Pulsar)) || a.is_none() => own.clone(),
@@ -888,14 +888,17 @@ impl Read {
     }
 
     /// Which broker the block speaks to, as far as it is known.
+    /// The server the program names, or all where it names none.
+    fn chosen<'s>(&'s self, d: &'s EventsDecl) -> impl Iterator<Item = &'s Server> {
+        let named = d.document.as_ref().and_then(|x| x.server.as_ref());
+        (self.servers.iter()).filter(move |s| named.is_none_or(|(n, _)| *n == s.name))
+    }
+
     fn kind(&self, d: &EventsDecl) -> Option<Kind> {
         if let Some(url) = &d.url {
             return crate::broker::kind_of(url);
         }
-        let named = d.document.as_ref().and_then(|x| x.server.as_ref());
-        let its = self.servers.iter();
-        let its = its.filter(|s| named.is_none_or(|(n, _)| *n == s.name));
-        let mut kinds: Vec<Kind> = its
+        let mut kinds: Vec<Kind> = (self.chosen(d))
             .filter_map(|s| crate::broker::kind_of(s.url.as_ref().ok()?))
             .collect();
         kinds.dedup();

@@ -811,6 +811,83 @@ fn what_failed_is_told_by_its_kind_unless_words_are_asked_for() {
 
 /// What the policy masks before a model is not in a trace of the words, and
 /// the journal says so once, where the run began.
+/// How a model was asked to write stands on each call of it, and a turn that
+/// a conversation gains on the task it is of.
+#[test]
+fn a_trace_says_the_settings_and_the_turns_of_a_conversation() {
+    let src = r#"
+use roles { owner }
+agent clerk {
+  provider: openai  url: "http://127.0.0.1:9/v1"  model: "m-1"
+  temperature: 0.3  max_tokens: 400  stop: ["END", "STOP"]
+  parameters: { frequency_penalty: 0.5, logit_bias: { "50256": -100 } }
+}
+agent plain { provider: anthropic  model: "m-2" }
+session talk by who { window 50 turns  keep 30d }
+main(who: Text) -> Text {
+  access { run: [owner] }
+  task answer -> line: Text { by: clerk  goal: "After {talk}, say a line."  reads: [talk(who)]  remembers: talk(who) { user: "Hello?", assistant: line }  ensure line.words >= 1 }
+  task other -> b: Text { by: plain  goal: "Say another."  ensure b.words >= 1 }
+  return line
+}
+test "a" {
+  run main(who: "ana") as owner
+  task answer returns "Hello there."
+  task other returns "Hi."
+  expect done
+}
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    let r = p.test().remove(0);
+    assert!(r.failures.is_empty(), "{:#?}", r.failures);
+    let spans = |words: bool| {
+        let t = leash::trace::otlp_with(&r.journal, "desk", words).unwrap();
+        let all = t["resourceSpans"][0]["scopeSpans"][0]["spans"].clone();
+        all.as_array().unwrap().clone()
+    };
+    let has = |of: &Value, key: &str| -> Value {
+        let all = of["attributes"].as_array().unwrap().iter();
+        let mut all = all.filter(|a| a["key"] == key);
+        all.next().map_or(Value::Null, |a| a["value"].clone())
+    };
+    for (with, name) in [(false, "without words"), (true, "with words")] {
+        let all = spans(with);
+        let asked: Vec<&Value> = all
+            .iter()
+            .filter(|s| s["name"].as_str().unwrap().starts_with("chat"))
+            .collect();
+        assert_eq!(asked.len(), 2, "{name}");
+        let of = |key: &str| has(asked[0], key);
+        assert_eq!(
+            of("gen_ai.request.temperature"),
+            json!({"doubleValue": 0.3})
+        );
+        assert_eq!(of("gen_ai.request.max_tokens"), json!({"intValue": "400"}));
+        let stop = json!([{"stringValue": "END"}, {"stringValue": "STOP"}]);
+        let stops = of("gen_ai.request.stop_sequences");
+        assert_eq!(stops, json!({"arrayValue": {"values": stop}}));
+        let penalty = of("gen_ai.request.frequency_penalty");
+        assert_eq!(penalty, json!({"doubleValue": 0.5}));
+        let own = of("leash.request.logit_bias");
+        assert_eq!(own, json!({"stringValue": "{\"50256\":-100}"}));
+        // One that says nothing of it: its model's own defaults.
+        assert_eq!(has(asked[1], "gen_ai.request.temperature"), Value::Null);
+
+        let task = all.iter().find(|s| s["name"] == "invoke_agent answer");
+        let grown: Vec<&Value> = all
+            .iter()
+            .flat_map(|s| s["events"].as_array().into_iter().flatten())
+            .filter(|e| e["name"] == "memory.written")
+            .collect();
+        assert_eq!(grown.len(), 1, "{name}: {task:#?}");
+        let kind = has(grown[0], "leash.memory.kind");
+        assert_eq!(kind, json!({"stringValue": "session"}));
+        let turn = has(grown[0], "leash.memory.value").to_string();
+        assert_eq!(turn.contains("Hello there."), with, "{name}: {turn}");
+        assert_eq!(has(grown[0], "leash.memory.key").is_null(), !with);
+    }
+}
+
 #[test]
 fn a_trace_of_the_words_masks_what_the_policy_masks() {
     let p = leash::Program::parse(

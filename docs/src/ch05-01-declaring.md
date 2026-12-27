@@ -345,7 +345,8 @@ Page 1: tea is drunk.
 `long_conversation` does the same with what was said and answered so far. When a
 turn would read more than 60000 characters, all but the last 3 turns go to
 `digest`, together with the summary from before, if there is one. `over 20 turns`
-counts turns.
+counts turns. Until the next time it is too long, the turns after the summary stay
+whole: at least 3, and more as the conversation goes on.
 
 - `digest` is **a workflow like any other**. Its first `Text` input takes what is
   long. An input named `goal` takes the goal of the task, so that it knows what

@@ -7730,6 +7730,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(j, input, output_tokens),
         });
+        if let Some(s) = crate::house::said_settings(j) {
+            turn["settings"] = s;
+        }
         if kit.sure {
             turn["sure"] = json!(sure);
         }
@@ -9670,6 +9673,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(&j, input, output_tokens),
         });
+        if let Some(s) = crate::house::said_settings(&j) {
+            turn["settings"] = s;
+        }
         if let Some((n, _)) = &usable {
             turn["pick"] = json!(n);
         }
@@ -9863,6 +9869,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A task that makes candidates begins once, with its first.
         if self.picking.cand <= 1 {
             let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "provider": agent.provider, "system": system, "goal": as_written, "tools": task_tools});
+            if let Some(s) = crate::house::said_settings(&agent) {
+                said["settings"] = s;
+            }
             if let Some(l) = &t.label {
                 said["label"] = json!(l);
             }

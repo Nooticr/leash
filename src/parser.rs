@@ -5910,7 +5910,7 @@ impl<'s> Parser<'s> {
             ),
             (
                 no_token && !named && o.each && o.authorize.is_none(),
-                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for an MCP server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
+                "does not say where people sign in: `issuer: \"https://...\"` (`issuer: discover` for a server that says who it is), or `authorize: \"https://...\"` and `token: \"https://...\"`",
             ),
             (
                 no_token && !named,
@@ -11730,6 +11730,11 @@ impl<'s> Parser<'s> {
         self.bump();
         let signal = self.ident()?;
         let value = self.one_value(&format!("signal {signal}"))?;
+        if self.is_kw("as") {
+            return self.stop(&format!(
+                "a test says no role with a signal: `signal {signal}(...)` is enough, and who hears it is written where it is waited for"
+            ));
+        }
         let said = self.said_of_it(&signal)?;
         Ok(Emit {
             signal,
@@ -14076,7 +14081,7 @@ impl<'s> Parser<'s> {
             } else if matches!(self.peek(), Tok::Ident(w) if habits::STEPS.contains(&w.as_str())) {
                 let w = self.written().to_string();
                 return self.stop(&format!(
-                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`; when steps fail, around them: `try {{ ... }} on fail {{ ... }}`"
+                    "`{w}` is a step, and here stand actions: `log`, `notify`, `emit`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask`, `skip` or `abort`. What is to be done step by step is written in the workflow, before or after the task; before or after each step of a kind, once, in an `around`: `{AROUND}`. For steps when others fail, let the policy go on and look at what came of it: `done = try {{ ...  yield \"done\" }} on fail {{ skip }}`, then `if done == none {{ {w} ... }}`"
                 ));
             } else if matches!(v.last(), Some(Action::Retry(1)))
                 && matches!(self.peek(), Tok::Ident(_))
@@ -19872,6 +19877,11 @@ impl<'s> Parser<'s> {
                             return Err(format!(
                                 "line {}: `.with(...)` is of a map, `m.with(key, value)`: a record like another, with one field changed, is written `Order {{ ...order, {field}: ... }}`, with the name of its type",
                                 self.line()
+                            ));
+                        }
+                        if crate::members::takes_nothing(&name) {
+                            return self.stop(&format!(
+                                "`.{name}` is given nothing: `.{name}`, with no brackets after it"
                             ));
                         }
                         return Err(format!(

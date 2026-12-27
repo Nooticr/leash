@@ -525,6 +525,12 @@ pub trait Host: Send {
     fn every_tool(&mut self, set: &str) -> Result<Vec<crate::whole::Named>, String> {
         Err(format!("nothing answers for `{set}` here"))
     }
+    /// Whether the database of a tool that writes `once` has the word that
+    /// the call of this key was done. None: it is no such tool, or there is
+    /// nobody to ask.
+    fn in_database(&mut self, _full: &str, _key: &str) -> Option<bool> {
+        None
+    }
     /// The tools of such a set, for the run that is about to be played.
     fn knows(&mut self, _set: &str, _names: &[crate::whole::Named]) {}
     /// Asked before an agent's first turn at a task: whatever the agent

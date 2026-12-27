@@ -2221,7 +2221,7 @@ api orders {
 In place of `key:`, for a service that wants a token that lasts an hour and not
 a key that lasts for ever. The engine asks the sign-in address for one (OAuth,
 the client credentials grant, or another of the table below), sends it as `Authorization: Bearer`, or in the `header:` an api
-names, and asks for the next a minute before it runs out. A service that
+names, and asks for the next a minute before it runs out (halfway, for one that is good for less than two). A service that
 answers 401 is sent another token once. Steps side by side share one.
 
 In whose name it asks is known by what the block holds, one way at a time:
@@ -2396,7 +2396,7 @@ their own browser.
   Elsewhere the service is asked for a name once (RFC 7591), and it is kept. Where, its `issuer` says (`registration_endpoint`), or the program: `register: "https://…/register"`.
 - **Who answers**: an answer that says it is from another place than the one the person was sent to is not taken (`iss`, RFC 9207), nor one that says nothing where the place always does.
 - **What is kept**: a file for each person and set in `accounts/`, in the folder of the runs (a tenant's in its own), for the server's user alone; under a key in `LEASH_ACCOUNTS_KEY` (32 bytes, in base64 or hexadecimal) it is sealed (AES-256-GCM).
-  A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out, once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
+  A wrong key is said as the server begins. Several servers that share the folder share them. The token is renewed a minute before it runs out (halfway, if it is good for less than two), once for every run that wants it. A service that takes it no longer (`invalid_grant`, or a 401 to a fresh one)
   ends it: that call fails with kind `auth`, and the next `connect` asks again.
 - **Taken away**: `leash accounts <program> drop calendar u-7`, or `DELETE /accounts/calendar/u-7`, forgets it and tells the service, where its `issuer` says how (`revocation_endpoint`), or the
   program does: `revoke: "https://…/revoke"`.

@@ -201,11 +201,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 by: by.to_string(),
                 value,
             },
-            Some(r) if r["state"] == "done" => self.once_found(a, p, n, name, full, by, &value, &r),
+            Some(r) if r["state"] == "done" && self.is_there(full, &r) => {
+                self.once_found(a, p, n, name, full, by, &value, &r)
+            }
             Some(r) if r["state"] == "sent" && r["run"] != self.run_id.as_str() => {
                 Ahead::Refused(busy(name, full, by, &value, &r))
             }
-            // Sent by this run and cut, or failed: the same call again.
+            // Sent by this run and cut, failed, or done in another database
+            // than the one the program has now: the same call again.
             Some(r) => Ahead::Send {
                 key: r["key"].as_str().unwrap_or("").to_string(),
                 by: by.to_string(),
@@ -259,6 +262,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ahead::Done { told, answer, fit }
     }
 
+    /// Whether what is said to be done is done where the program looks. A
+    /// database keeps the word beside the change, so it is the one to say:
+    /// this one may be another than the change was made in, or the same one
+    /// made anew. (What a test or a person said is done has no key.)
+    fn is_there(&mut self, full: &str, r: &Value) -> bool {
+        match r["key"].as_str() {
+            Some(key) if !key.is_empty() => self.host.in_database(full, key).unwrap_or(true),
+            _ => true,
+        }
+    }
+
     /// Right before the call goes: the thing is claimed for this run, or,
     /// if another run got there meanwhile, found.
     #[allow(clippy::too_many_arguments)]
@@ -280,8 +294,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
         };
         let with = self.once_with(full);
-        let run = &self.run_id;
-        match crate::once::take(&*board, full, by, value, run, key, args, with.as_deref()) {
+        let run = &self.run_id.clone();
+        let take = |void| {
+            crate::once::take(
+                &*board,
+                full,
+                by,
+                value,
+                run,
+                key,
+                args,
+                with.as_deref(),
+                void,
+            )
+        };
+        let mut taken = take(None);
+        if let Ok(Taken::Found(r)) = &taken {
+            if !self.is_there(full, r) {
+                taken = take(r["version"].as_u64());
+            }
+        }
+        match taken {
             Ok(Taken::Go { key, version }) => {
                 self.emit(
                     a,

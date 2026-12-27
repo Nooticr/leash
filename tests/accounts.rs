@@ -171,7 +171,7 @@ fn a_set_says_that_people_sign_in_to_it() {
     );
 }
 
-/// `issuer: discover`: only an MCP server says who signs people in to it, and
+/// `issuer: discover`: a server over HTTP says who signs people in to it, and
 /// what is the program's own goes nowhere by a server's word.
 #[test]
 fn a_server_may_say_who_signs_people_in() {
@@ -221,13 +221,14 @@ fn a_server_may_say_who_signs_people_in() {
         ),
         (
             "account: per person client: register",
-            "`issuer: discover` for an MCP server",
+            "`issuer: discover` for a server that says who it is",
         ),
     ] {
         refused(&body(mcp, &format!("oauth {{ {oauth} }}")), why);
     }
+    accepted(&body("api notes { url: \"https://n.example.com\"", whole));
     refused(
-        &body("api notes { url: \"https://n.example.com\"", whole),
+        &body("tools notes { command: \"notes\"", whole),
         "only the server of a `tools` block",
     );
 }

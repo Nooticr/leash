@@ -1809,7 +1809,7 @@ impl<'a> Checker<'a> {
         let whose = |h: &crate::ast::Header| h.name.eq_ignore_ascii_case(COMPARTMENT);
         let said = a.parameters.iter().find(|(k, _)| k == "apiFormat");
         let form = Form::of(&a.model, said.map(|(_, v)| v));
-        let why = if a.url.is_none() {
+        let why = if a.url.is_none() && a.url_var.is_none() {
             "it needs the `url` of the service in one's region: `url: \"https://inference.generativeai.us-chicago-1.oci.oraclecloud.com\"`".to_string()
         } else if !a.headers.iter().any(whose) {
             format!("each request says whose compartment it is of: `headers {{ {COMPARTMENT:?}: OCI_COMPARTMENT }}`")
@@ -8753,13 +8753,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `issuer: discover`: a server says who signs people in to it. There is
-    /// one server, at one address, and it speaks the protocol that has this.
+    /// `issuer: discover`: a server says who signs people in to it, as one of
+    /// MCP does and any other that has the document for it (RFC 9728). There
+    /// is one server, at one address.
     fn says_who(&mut self, e: &Endpoint, line: usize) {
         let name = &e.name;
         let here = e.command.is_some() || e.cli || e.builtin || e.hub;
-        if here || !e.apis.is_empty() || e.a2a.is_some() || e.db {
-            self.err(line, format!("`{name}`: `issuer: discover`: only the server of a `tools` block, which speaks MCP, says who signs people in to it: name the place here, `issuer: \"https://...\"`"));
+        if here || e.proto.is_some() || e.a2a.is_some() || e.db {
+            self.err(line, format!("`{name}`: `issuer: discover`: only the server of a `tools` block, which speaks MCP, or of an `api` over HTTP says who signs people in to it: name the place here, `issuer: \"https://...\"`"));
         } else if e.url.as_deref().is_some_and(|u| u.contains('{')) || !e.hosts.is_empty() {
             self.err(line, format!("`{name}`: `issuer: discover`: its address comes with each call, and a person signs in for one server: name the place here, `issuer: \"https://...\"`"));
         }
@@ -11471,7 +11472,7 @@ impl<'a> Checker<'a> {
         ];
         if let Some((_, step)) = steps.iter().find(|(n, _)| *n == name) {
             let or = match name {
-                "now" => ", or `let ms = now(\"ms\")` for a number",
+                "now" => " (`now(\"ms\")` is to the millisecond)",
                 _ => "",
             };
             return Some(format!(

@@ -602,6 +602,17 @@ pub struct Out<'v> {
     pub body: &'v [u8],
 }
 
+impl<'v> Out<'v> {
+    /// A header that the protocol has a place of its own for: which it is,
+    /// and what it says, if that `fits` there.
+    fn own(&self, name: &str, fits: impl Fn(&str) -> bool) -> Option<(usize, &'v str)> {
+        let named = |(k, _): &(String, String)| k.eq_ignore_ascii_case(name);
+        let at = self.headers.iter().position(named)?;
+        let v = self.headers[at].1.as_str();
+        (!v.is_empty() && fits(v)).then_some((at, v))
+    }
+}
+
 /// Why a message was not taken.
 #[derive(Debug)]
 pub enum Not {

@@ -423,7 +423,9 @@ test "an address of the machine's own network is refused" {
 
 The second test has the agent pass the cloud metadata address. The call is
 refused (`tool.denied`, reason `egress`), and the task fails at once, as at
-a shut gate, with no retry. `leash doctor` lists each host the program
+a shut gate, with no retry. (Where the agent itself says where a call goes, as
+the `to` of `post "{to}"`, it is told of the refusal and may try another
+address.) `leash doctor` lists each host the program
 names and what the policy says of it:
 
 ```bash

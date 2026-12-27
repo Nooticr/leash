@@ -345,15 +345,30 @@ impl Turned {
             .map(|w| format!(" (retry after {w}s)"))
             .unwrap_or_default();
         let short = cut(&self.text);
-        let lacks = match self.lacks.as_slice() {
-            [] => String::new(),
-            all => format!(" (it is not allowed `{}`)", all.join("`, `")),
-        };
+        let lacks = not_allowed(&self.lacks);
         crate::redact::text(&format!(
             "HTTP {} from {}: {short}{lacks}{after}",
             self.code,
             crate::net::hide(url)
         ))
+    }
+}
+
+/// The scopes that a service says a token lacks for what it was asked.
+fn lacking(code: u16, r: &ureq::Response) -> Vec<String> {
+    let asks = r.all("www-authenticate");
+    let asks: Vec<String> = asks.into_iter().map(String::from).collect();
+    let asked = crate::accounts::leads::challenge(&asks);
+    match asked.too_little && code == 403 {
+        true => asked.scopes,
+        false => vec![],
+    }
+}
+
+fn not_allowed(scopes: &[String]) -> String {
+    match scopes {
+        [] => String::new(),
+        all => format!(" (it is not allowed `{}`)", all.join("`, `")),
     }
 }
 
@@ -1346,6 +1361,8 @@ impl LiveHost {
                         .map(|w| format!(" (retry after {w}s)"))
                         .unwrap_or_default();
                     let head = Head::of(&r);
+                    let lacks = lacking(code, &r);
+                    self.wants_more(ep, &lacks);
                     let text = r.into_string().unwrap_or_default();
                     // `fails 409 as ok`: that is the answer, whole.
                     if crate::failure::done(Some(code), &text, &tool.fails) {
@@ -1359,8 +1376,9 @@ impl LiveHost {
                     let short = cut(&text);
                     // Services echo the key they were given, and the address
                     // with it.
+                    let lacks = not_allowed(&lacks);
                     return Err(crate::redact::text(&format!(
-                        "HTTP {code} from {method} {shown}: {short}{after}"
+                        "HTTP {code} from {method} {shown}: {short}{lacks}{after}"
                     )));
                 }
                 Err(e) if tries < most.min(3) && asks_on(&url, &e) => {
@@ -1617,13 +1635,7 @@ impl LiveHost {
                         self.goes_again(tries, &format!("HTTP {code}"));
                         wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
-                        let asks = r.all("www-authenticate");
-                        let asks: Vec<String> = asks.into_iter().map(String::from).collect();
-                        let asked = crate::accounts::leads::challenge(&asks);
-                        let lacks = match asked.too_little && code == 403 {
-                            true => asked.scopes,
-                            false => vec![],
-                        };
+                        let lacks = lacking(code, &r);
                         *self.lacks.borrow_mut() = lacks.clone();
                         return Ok(Err(Turned {
                             code,
@@ -3211,12 +3223,29 @@ impl LiveHost {
         body: &[u8],
         limit: Duration,
     ) -> Result<Said, String> {
+        self.asks_bytes("POST", url, headers, with_key, body, limit)
+    }
+
+    /// The same with another method: a GET sends no body.
+    fn asks_bytes(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        with_key: bool,
+        body: &[u8],
+        limit: Duration,
+    ) -> Result<Said, String> {
         crate::net::guard(url, with_key)?;
-        let mut req = self.agent_for(url)?.post(url).timeout(limit);
+        let mut req = self.agent_for(url)?.request(method, url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
         }
-        let r = match req.send_bytes(body) {
+        let said = match method {
+            "GET" => req.call(),
+            _ => req.send_bytes(body),
+        };
+        let r = match said {
             Ok(r) | Err(ureq::Error::Status(_, r)) => r,
             Err(e) => return Err(unreachable(url, &e)),
         };
@@ -5618,18 +5647,7 @@ impl LiveHost {
                 .iter()
                 .find(|t| t.name == name)
                 .ok_or_else(|| format!("db `{set}` has no tool `{name}`"))?;
-            let dsn = match self.key_for(ep)? {
-                Some(k) => k,
-                None => match (&ep.url, &ep.key) {
-                    (Some(u), _) => u.clone(),
-                    (None, Some(var)) => {
-                        return Err(format!(
-                            "db `{set}`: the variable {var} is not set: it holds the database's connection string"
-                        ))
-                    }
-                    (None, None) => return Err(format!("db `{set}` has no `url`")),
-                },
-            };
+            let dsn = self.database(set, ep)?;
             // The database the program said it is: its queries were checked
             // as that one reads them, so a connection string to another is
             // not one they may run on.
@@ -5804,7 +5822,34 @@ impl LiveHost {
     }
 }
 
+impl LiveHost {
+    /// The connection string of a `db`.
+    fn database(&self, set: &str, ep: &Endpoint) -> Result<String, String> {
+        if let Some(k) = self.key_for(ep)? {
+            return Ok(k);
+        }
+        match (&ep.url, &ep.key) {
+            (Some(u), _) => Ok(u.clone()),
+            (None, Some(var)) => Err(format!(
+                "db `{set}`: the variable {var} is not set: it holds the database's connection string"
+            )),
+            (None, None) => Err(format!("db `{set}` has no `url`")),
+        }
+    }
+}
+
 impl Host for LiveHost {
+    fn in_database(&mut self, full: &str, key: &str) -> Option<bool> {
+        let (set, _) = full.split_once('.')?;
+        let ep = self.tools.get(set).filter(|e| e.db)?;
+        let dsn = self.database(set, ep).ok()?;
+        let root = self.file.root.as_deref();
+        let of = (dsn.as_str(), &self.certs);
+        // One that does not answer is asked by the call itself, which fails
+        // as any call of it does.
+        let done = crate::db::done(of, root, &self.tenant, call_limit(ep), (full, key));
+        Some(done.unwrap_or(false))
+    }
     fn live(&self) -> bool {
         true
     }

@@ -422,6 +422,9 @@ fn an_answer_that_did_not_end_well_fails_as_what_it_was() {
 fn what_oracle_would_refuse_is_refused_before() {
     let ok = program("https://a.example", "meta.llama", "", HALVES);
     assert!(Program::parse(&ok).is_ok());
+    // The address may stand in a variable, as any agent's.
+    let held = ok.replace(r#""https://a.example""#, "ORACLE_URL");
+    assert!(Program::parse(&held).is_ok(), "{held}");
     let refused = |src: String, why: &str| {
         let said = Program::parse(&src)
             .err()

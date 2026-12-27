@@ -828,8 +828,8 @@ The server asks for the token, shows it to Kafka, RabbitMQ, Pulsar or another of
 - **Some keep nothing.** NATS keeps messages where you made a stream for the subject. Where there is none, and with a channel of Redis or a WebSocket, only who listens at that moment hears. The server says so as it begins.
 
 What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can write. `received(p)?.attributes?.get("topic")` says where a message came.
-Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (In a workflow that begins with `on signal`, or after
-`wait for signal`, there always was a message: write `received(p).attributes.get("topic")`.)
+Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (The `?.` is there because a run can also be begun
+by hand, and a wait can end with nothing.)
 
 ### A message that is its value alone
 
