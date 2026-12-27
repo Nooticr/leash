@@ -517,6 +517,7 @@ fn probe(file: &File) -> Vec<String> {
         untraced: false,
         metadata: vec![],
         reuse: None,
+        reuse_most: None,
         ensures: vec![exists(OUT)],
         best: None,
         on_fail: None,

@@ -212,6 +212,27 @@ fn a_result_whose_time_has_passed_is_asked_for_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn the_last_results_are_kept_as_many_as_the_task_says() {
+    let (url, asked) = model();
+    let dir = scratch("few");
+    let few = source(&url).replace("reuse: 30d", "reuse: 30d at most 2");
+    std::fs::write(dir.join("main.leash"), few).unwrap();
+    for (i, note) in ["a", "b", "c", "b", "a"].iter().enumerate() {
+        run(&dir, &format!("r{i}"), json!({"note": note}));
+    }
+    // `a` was let go of when `c` came; `b` was there still.
+    assert_eq!(asked.lock().unwrap().len(), 4);
+    let _ = std::fs::remove_dir_all(dir);
+    for (n, ok) in [("0", false), ("1", true), ("10000", true), ("10001", false)] {
+        let said = source(&url).replace("reuse: 30d", &format!("reuse: 30d at most {n}"));
+        match Program::parse(&said) {
+            Ok(_) => assert!(ok, "{n}"),
+            Err(e) => assert!(!ok && e.join("\n").contains("from 1 to 10000"), "{e:?}"),
+        }
+    }
+}
+
 const LOOP: &str = r#"
 use roles { owner }
 agent sorter { provider: anthropic  model: "claude-haiku-5-5" }

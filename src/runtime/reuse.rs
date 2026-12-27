@@ -209,6 +209,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
         let (run, now) = (self.run_id.clone(), self.clock());
         // Kept or not, the run has its result.
-        let _ = crate::reuse::keep(&*board, &t.name, &key, v, (&run, by, turns), ms as u64, now);
+        let most = t.reuse_most.unwrap_or(crate::reuse::MOST);
+        let (of, kept) = ((run.as_str(), by, turns), (ms as u64, most));
+        let _ = crate::reuse::keep(&*board, &t.name, &key, v, of, kept, now);
     }
 }

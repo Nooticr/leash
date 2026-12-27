@@ -89,7 +89,13 @@ impl<'a> Desk<'a> {
 
     /// Puts what was said before `me` into the conversation: that of the
     /// first stretches as it was `summed` up, where it was.
-    pub fn before(&self, me: &str, summed: Option<(usize, String)>, messages: &mut Vec<Msg>) {
+    pub fn before(
+        &self,
+        me: &str,
+        legs: &[desks::Leg],
+        summed: Option<String>,
+        messages: &mut Vec<Msg>,
+    ) {
         let last = self.to.is_empty();
         let now = match (self.hands.led, self.speaks) {
             (false, _) => desks::As::Next { last },
@@ -97,11 +103,10 @@ impl<'a> Desk<'a> {
             (true, false) if self.hands.leader.is_some() => desks::As::Closer,
             (true, false) => desks::As::Leader { last },
         };
-        let from = summed.as_ref().map_or(0, |(to, _)| *to);
-        if let Some((_, said)) = summed {
+        if let Some(said) = summed {
             desks::say(messages, false, &said);
         }
-        desks::before(messages, &self.legs[from..], me, now);
+        desks::before(messages, legs, me, now);
     }
 
     /// Whether what was called in a stretch of this agent's is read by `me`.

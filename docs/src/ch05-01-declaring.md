@@ -208,7 +208,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_messages`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -356,10 +356,101 @@ counts turns.
 - Your checks still read the whole answer of a tool, not its summary.
 - What a person told the agent while it worked stays word for word.
 - In a talk (`speakers`, `handoffs`), what everyone said so far is summed up, by turns or by characters.
-- What a [session](ch12-01-memory.md) or a `history:` brings from before is not part of it. A session is
-  `summarized` by itself.
 - The journal keeps each summary as `context.summed`. A run that died and is
   played again reads it there, and pays for it once.
+
+A person may write a long text too, and a conversation may go on over many runs:
+
+*Listing 5-7c: long messages, and what was said in earlier runs*
+
+```leash
+use roles { owner, guest }
+
+agent small { provider: anthropic  model: "claude-haiku-5-5" }
+agent clerk {
+  provider: anthropic
+  model:    "claude-opus-5-6"
+  long_messages:     digest over 4000 characters as "Message summary: {summary}"
+  long_conversation: digest over 10 turns keep 2 turns
+}
+
+/// What the clerk reads of something long. Kept for a week: said again, it is not asked again.
+workflow digest(said: Text untrusted) -> Text {
+  task shorten -> short: Text {
+    by:    small
+    reuse: 7d at most 500
+    goal:  "Sum this up in a few sentences, and keep names, numbers and dates.\n\n{said}"
+    ensure short.len < 1500
+    on fail { notify owner "a long text was not summed up" }
+  }
+  return short
+}
+
+session talk by customer { window 50 turns  keep 30d }
+
+main(customer: Text, message: Text) -> Text {
+  access { run: [guest] }
+  conversation: talk(customer)
+  task reply -> answer: Text {
+    by:   clerk
+    goal: "Answer the customer: {message}"
+    ensure answer.len < 2000
+    on fail { notify owner "no answer" }
+  }
+  return answer
+}
+
+test "a long letter is read as its summary" {
+  run main(customer: "ana", message: "The blue cup came broken. ".repeat(300)) as guest
+  task shorten returns "Ana's blue cup came broken."
+  task reply returns "We send another one."
+  expect told reply "Answer the customer: Message summary: Ana's blue cup came broken."
+}
+
+test "what was said long ago is read as its summary" {
+  given talk("ana") = [
+    TalkTurn { user: "I am Ana, and I like tea.", assistant: "Hello Ana." },
+    TalkTurn { user: "Question 2", assistant: "Answer 2" },
+    TalkTurn { user: "Question 3", assistant: "Answer 3" },
+    TalkTurn { user: "Question 4", assistant: "Answer 4" },
+    TalkTurn { user: "Question 5", assistant: "Answer 5" },
+    TalkTurn { user: "Question 6", assistant: "Answer 6" },
+    TalkTurn { user: "Question 7", assistant: "Answer 7" },
+    TalkTurn { user: "Question 8", assistant: "Answer 8" },
+    TalkTurn { user: "Question 9", assistant: "Answer 9" },
+    TalkTurn { user: "Question 10", assistant: "Answer 10" },
+    TalkTurn { user: "Question 11", assistant: "Answer 11" },
+  ]
+  run main(customer: "ana", message: "What do I like?") as guest
+  task shorten returns "She is Ana, and likes tea."
+  task reply returns "Tea."
+  expect told reply "She is Ana, and likes tea."
+  expect !told reply "Question 9"
+  expect told reply "Question 10"
+}
+```
+
+`long_messages` is for a text that the task gives its agent: one in its goal, in a value or a file it
+reads, or said before. Here the letter has 7800 characters, and the clerk is sent:
+
+```text
+Answer the customer: Message summary: Ana's blue cup came broken.
+```
+
+- `as "Message summary: {summary}"` is what stands around a summary. Without it, a line of the engine
+  says that this is one. All three settings take it.
+- The texts of the program itself, those it `import`s among them, are read as they are written. What
+  such a text is given (`brief(letter)`) is summed up inside it.
+- Your checks, and whatever comes after the task, still have the whole text.
+
+`long_conversation` counts what a [session](ch12-01-memory.md) or a `history:` brings from earlier
+runs by itself, before the task begins. Here the talk had eleven turns: the first nine became one
+summary, and the last two stayed.
+
+The earlier turns come again with every message, and so would the question to `digest`. `reuse: 7d at
+most 500` keeps the last 500 summaries for a week, and the same text is not paid for twice (see [A
+result used again](ch12-03-notes.md#a-result-used-again-reuse)). For a talk that goes on for months, a
+session that is [`summarized`](ch12-01-memory.md) keeps one summary and adds to it.
 
 A summary is a model's work, and may drop what turns out to matter. For numbers
 that must be right, check the result against the tool's answer

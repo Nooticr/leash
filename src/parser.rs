@@ -3781,6 +3781,7 @@ impl<'s> Parser<'s> {
                         | "hears"
                         | "max_file"
                         | "max_turn_files"
+                        | "long_messages"
                         | "long_answers"
                         | "long_conversation"
                         | "serve"
@@ -3796,6 +3797,7 @@ impl<'s> Parser<'s> {
                     "hears" => a.hears = None,
                     "max_file" => a.max_file = None,
                     "max_turn_files" => a.max_turn_files = None,
+                    "long_messages" => a.long_messages = None,
                     "long_answers" => a.long_answers = None,
                     "long_conversation" => a.long_conversation = None,
                     "temperature" => a.temperature = None,
@@ -3898,6 +3900,7 @@ impl<'s> Parser<'s> {
                     a.takes = Some(said);
                 }
                 "hears" => a.hears = Some(self.ident()?),
+                "long_messages" => a.long_messages = Some(self.condensed(&key, &a.name)?),
                 "long_answers" => a.long_answers = Some(self.condensed(&key, &a.name)?),
                 "long_conversation" => {
                     a.long_conversation = Some(self.condensed(&key, &a.name)?)
@@ -4146,13 +4149,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_messages`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `concurrent`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
-                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "concurrent", "rest", "tries", "can",
+                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_messages", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "concurrent", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -4392,15 +4395,17 @@ impl<'s> Parser<'s> {
         Ok(set)
     }
 
-    /// `long_answers: digest over 8000 characters` and `long_conversation:
-    /// digest over 60000 characters keep 3 turns` (or `over 20 turns`): the
-    /// workflow that sums up, and from when.
+    /// `long_messages` and `long_answers: digest over 8000 characters`, and
+    /// `long_conversation: digest over 60000 characters keep 3 turns` (or
+    /// `over 20 turns`): the workflow that sums up, and from when; and the
+    /// words its summary is read in, `as "In short: {summary}"`.
     fn condensed(&mut self, key: &str, agent: &str) -> PResult<crate::condense::Condense> {
         let line = self.line();
         let talk = key == "long_conversation";
-        let takes = match talk {
-            false => "a workflow, and how long an answer may be before it is summed up: `long_answers: digest over 8000 characters`",
-            true => "a workflow, and how much is said before what is old is summed up: `long_conversation: digest over 60000 characters keep 3 turns`, or `over 20 turns`",
+        let takes = match key {
+            "long_messages" => "a workflow, and how long a text may be before it is summed up: `long_messages: digest over 8000 characters`",
+            "long_answers" => "a workflow, and how long an answer may be before it is summed up: `long_answers: digest over 8000 characters`",
+            _ => "a workflow, and how much is said before what is old is summed up: `long_conversation: digest over 60000 characters keep 3 turns`, or `over 20 turns`",
         };
         let wrong = |why: &str| format!("line {line}: agent `{agent}`: `{key}` takes {takes}{why}");
         let by = match self.bump() {
@@ -4440,13 +4445,39 @@ impl<'s> Parser<'s> {
                 self.eat_kw("turn");
             }
         }
+        let read_as = match self.eat_kw("as") {
+            true => Some(self.read_as(agent, key)?),
+            false => None,
+        };
         Ok(crate::condense::Condense {
             by,
             over,
             turns,
             keep,
+            read_as,
             line,
         })
+    }
+
+    /// `as "In short: {summary}"`: what stands before a summary, and after.
+    fn read_as(&mut self, agent: &str, key: &str) -> PResult<(String, String)> {
+        let line = self.line();
+        let wrong = || {
+            format!("line {line}: agent `{agent}`: `{key}: ... as` takes the words a summary is read in, with `{{summary}}` once, where it goes, and no other value: `as \"In short: {{summary}}\"`")
+        };
+        let Tok::Str(raw) = self.bump() else {
+            return Err(wrong());
+        };
+        let sides: Vec<&str> = raw.split("{summary}").collect();
+        let [before, after] = sides[..] else {
+            return Err(wrong());
+        };
+        let words = |s: &str| match self.parts(s, line).as_deref() {
+            Ok([]) => Ok(String::new()),
+            Ok([Part::Lit(l)]) => Ok(l.clone()),
+            _ => Err(wrong()),
+        };
+        Ok((words(before)?, words(after)?))
     }
 
     /// `quiet: 20s`: how long an answer may say nothing.
@@ -18263,6 +18294,7 @@ impl<'s> Parser<'s> {
             exact: false,
             unchecked_ok: false,
             reuse: None,
+            reuse_most: None,
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -18398,6 +18430,7 @@ impl<'s> Parser<'s> {
             exact: false,
             unchecked_ok: false,
             reuse: None,
+            reuse_most: None,
             ensures: vec![],
             best: None,
             on_fail: None,
@@ -18459,6 +18492,23 @@ impl<'s> Parser<'s> {
                     return self.err("a task says `reuse:` once");
                 }
                 t.reuse = Some(self.duration("`reuse`")?);
+                if self.is_kw("at") && self.is_kw_at(1, "most") {
+                    let line = self.line();
+                    self.bump();
+                    self.bump();
+                    let most = match self.bump() {
+                        Tok::Int(n) => usize::try_from(n).ok(),
+                        _ => None,
+                    };
+                    let most = most.filter(|n| (1..=crate::reuse::LIMIT).contains(n));
+                    let Some(most) = most else {
+                        return Err(format!(
+                            "line {line}: `reuse: ... at most` is how many results of the task are kept, from 1 to {}, the last ones: `reuse: 30d at most 200`",
+                            crate::reuse::LIMIT
+                        ));
+                    };
+                    t.reuse_most = Some(most);
+                }
             } else if self.setting("within")? {
                 if t.within.is_some() {
                     return self.err("a task says `within:` once");

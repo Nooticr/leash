@@ -188,6 +188,9 @@ fn declarations(file: &File) -> u32 {
                 " {what} {} {} {} {}\n",
                 c.by, c.over, c.turns, c.keep
             ));
+            if let Some(words) = &c.read_as {
+                all.push_str(&format!(" {what} as {words:?}\n"));
+            }
         }
         if let Some(i) = &a.interface {
             all.push_str(&format!(" interface {i}\n"));

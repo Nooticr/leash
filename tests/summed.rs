@@ -1,6 +1,6 @@
-//! `long_answers` and `long_conversation`: a workflow of the program sums up
-//! what an agent has to read, and the agent goes on with the summary. A
-//! stand-in for the models says what each was sent.
+//! `long_messages`, `long_answers` and `long_conversation`: a workflow of the
+//! program sums up what an agent has to read, and the agent goes on with the
+//! summary. A stand-in for the models says what each was sent.
 
 use leash::ast::AgentDecl;
 use leash::host::{Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
@@ -207,11 +207,15 @@ impl Played {
 }
 
 fn play(p: &Program, journal: &str, models: Models) -> Played {
+    given(p, journal, models, json!({}))
+}
+
+fn given(p: &Program, journal: &str, models: Models, inputs: Value) -> Played {
     let sent = models.sent.clone();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Engine::new(p, models)
             .journal(journal)
-            .run(None, &json!({}), &json!({}), "owner")
+            .run(None, &inputs, &json!({}), "owner")
             .map(|r| r.outcome)
     }))
     .unwrap_or_else(|_| Err("died".into()));
@@ -492,18 +496,19 @@ fn a_summary_of_marked_text_is_marked() {
 fn a_variant_has_what_its_base_says_unless_it_says_otherwise() {
     let more = r#"
 agent other from reader { max_tokens: 500 }
-agent plain from reader { long_answers: none  long_conversation: none }
+agent plain from reader { long_messages: none  long_answers: none  long_conversation: none }
 "#;
     let src = report(
-        "long_answers: digest over 900 characters long_conversation: digest over 9000 characters",
+        "long_messages: digest over 800 characters long_answers: digest over 900 characters long_conversation: digest over 9000 characters",
         READS,
         &format!("{DIGEST}{more}"),
     );
     let p = accepted(&src);
     let of = |n: &str| p.file.agents.iter().find(|a| a.name == n).unwrap().clone();
+    assert_eq!(of("other").long_messages.unwrap().over, 800);
     assert_eq!(of("other").long_answers.unwrap().over, 900);
     assert_eq!(of("other").long_conversation.unwrap().keep, 2);
-    assert!(of("plain").long_answers.is_none() && of("plain").long_conversation.is_none());
+    assert!(leash::condense::of(&of("plain")).next().is_none());
 }
 
 #[test]
@@ -535,6 +540,26 @@ fn what_is_wrong_with_it_is_said_before_a_run() {
             "names a workflow of the program, which is given what is long and returns what is read in its place: `workflow digest(said: Text) -> Text { ... }` (did you mean `digest`?)",
         ),
         (
+            "long_messages: digest",
+            DIGEST,
+            "`long_messages` takes a workflow, and how long a text may be before it is summed up: `long_messages: digest over 8000 characters`",
+        ),
+        (
+            "long_answers: digest over 900 characters as \"In short\"",
+            DIGEST,
+            "takes the words a summary is read in, with `{summary}` once",
+        ),
+        (
+            "long_answers: digest over 900 characters as \"{summary}: {r}\"",
+            DIGEST,
+            "where it goes, and no other value",
+        ),
+        (
+            "tools: none long_answers: digest over 900 characters",
+            DIGEST,
+            "`long_answers` is of what its tools answer, and it says `tools: none`",
+        ),
+        (
             "long_answers: digest over 900 characters",
             "workflow digest(n: Int) -> Text { return \"x\" }",
             "it has no input that is a `Text`",
@@ -552,6 +577,331 @@ fn what_is_wrong_with_it_is_said_before_a_run() {
     ] {
         let said = refused(&report(agent, READS, digest));
         assert!(said.contains(says), "{agent}:\n{said}\n--\n{says}");
+    }
+}
+
+/// A letter for `reader`, which has what is said before it where `history` is
+/// given.
+fn letter(agent: &str, goal: &str, more: &str) -> String {
+    format!(
+        r#"
+use roles {{ owner }}
+agent small {{ provider: anthropic model: "claude-haiku-5-5" }}
+agent reader {{ provider: anthropic model: "claude-haiku-5-5" {agent} }}
+type Turn {{ user: Text, assistant: Text }}
+{DIGEST}
+main(letter: Text, before: List<Turn> = []) -> Text {{
+  task answer -> r: Text {{
+    by: reader
+    goal: "{goal}"
+    {more}
+    ensure r.len < letter.len
+    on fail {{ retry 1  notify owner "no answer" }}
+  }}
+  return r
+}}
+"#
+    )
+}
+
+const LONG: &str = "long_messages: digest over 900 characters";
+
+fn words(word: &str, long: usize) -> String {
+    format!("{word} ").repeat(long / (word.len() + 1))
+}
+
+#[test]
+fn a_long_text_the_task_gives_is_read_as_its_summary() {
+    let p = accepted(&letter(LONG, "Answer this letter:\\n{letter}", ""));
+    let long = words("tea", 1000);
+    let r = given(
+        &p,
+        &scratch("letter.jsonl"),
+        Models::new(&[], 0),
+        json!({"letter": long}),
+    );
+    r.done();
+    let read = &r.asked("reader")[0].said[0];
+    let now = "(This text had 1000 characters. Summed up:)\nsummary 1";
+    assert!(
+        read.starts_with(&format!("Answer this letter:\n{now}\n")) && !read.contains("tea tea"),
+        "{read}"
+    );
+    // One text, asked for once: in the goal and among the values alike.
+    assert_eq!(read.matches("summary 1").count(), 2, "{read}");
+    let told = r.asked("small");
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].said[0]
+            .starts_with("For this work: Answer this letter:\n(a text of 1000 characters)\n\ntea"),
+        "{told:?}"
+    );
+    let sum = r.of("context.summed");
+    assert_eq!((sum.len(), &sum[0]["what"]), (1, &json!("message")));
+    // The run has it as it was.
+    let goal = r.of("task.started").last().unwrap()["goal"].to_string();
+    assert!(goal.contains("tea tea"), "{goal}");
+    // One that is no longer than that is read as it is.
+    let short = json!({"letter": words("tea", 900)});
+    let r = given(&p, &scratch("note.jsonl"), Models::new(&[], 0), short);
+    r.done();
+    assert!(r.asked("small").is_empty() && r.asked("reader")[0].said[0].contains("tea tea"));
+}
+
+/// The text of a list, a record or a function's; not what the program says.
+#[test]
+fn each_text_of_a_value_is_looked_at_and_the_programs_own_words_are_not() {
+    let own = words("rule", 1200);
+    let src = format!(
+        r#"
+use roles {{ owner }}
+agent small {{ provider: anthropic model: "claude-haiku-5-5" }}
+agent reader {{ provider: anthropic model: "claude-haiku-5-5" {LONG} }}
+type Mail {{ from: Text, body: Text }}
+fn brief(mail: Mail) -> Text = "{own}Mail of {{mail.from}}: {{mail.body}}"
+{DIGEST}
+main(one: Mail, other: Mail) -> Text {{
+  task answer -> r: Text {{
+    by: reader
+    goal: "{{brief(one)}}\n\nAnd: {{other}}"
+    ensure r.len > 2
+    on fail {{ notify owner "no answer" }}
+  }}
+  return r
+}}
+"#
+    );
+    let p = accepted(&src);
+    let mails = json!({
+        "one": {"from": "Ana", "body": words("tea", 1000)},
+        "other": {"from": "Bob", "body": words("milk", 1000)},
+    });
+    let r = given(&p, &scratch("mails.jsonl"), Models::new(&[], 0), mails);
+    r.done();
+    let read = &r.asked("reader")[0].said[0];
+    assert!(
+        read.contains("rule rule")
+            && read.contains("Mail of Ana: (This text had 1000 characters. Summed up:)\nsummary 1")
+            && read.contains("summary 2")
+            && !read.contains("tea tea")
+            && !read.contains("milk milk"),
+        "{read}"
+    );
+    assert_eq!(r.asked("small").len(), 2);
+}
+
+#[test]
+fn what_was_said_before_is_summed_up_too() {
+    let turn = |user: &str, assistant: &str| json!({"user": user, "assistant": assistant});
+    let inputs = json!({"letter": "What do I like, and how much?", "before": [
+        turn("I am Ana", "Hello Ana"),
+        turn(&words("tea", 1000), "Noted"),
+        turn("Two pots", &words("fine", 1000)),
+        turn("And a cup", "Yes"),
+        turn(&words("milk", 1000), ""),
+    ]});
+    // Each long message by itself.
+    let p = accepted(&letter(LONG, "{letter}", "history: before"));
+    let j = scratch("before.jsonl");
+    let r = given(&p, &j, Models::new(&[], 0), inputs.clone());
+    r.done();
+    let said = &r.asked("reader")[0].said;
+    let now = |n: usize| format!("(This text had 1000 characters. Summed up:)\nsummary {n}");
+    assert_eq!(said[0], "I am Ana");
+    assert_eq!([&said[2], &said[5]], [&now(1), &now(2)]);
+    assert!(said[8].starts_with(&now(3)), "{said:?}");
+    // The turns that are old in one, and the long one that is left.
+    let both = format!("{LONG} long_conversation: digest over 1500 characters keep 2 turns");
+    let p = accepted(&letter(&both, "{letter}", "history: before"));
+    let r = given(
+        &p,
+        &scratch("turns-before.jsonl"),
+        Models::new(&[], 0),
+        inputs.clone(),
+    );
+    r.done();
+    let said = &r.asked("reader")[0].said;
+    assert_eq!(
+        said[..4],
+        [
+            "(What was said before, summed up:)\nsummary 1\n\nTwo pots".to_string(),
+            now(2),
+            "And a cup".to_string(),
+            "Yes".to_string(),
+        ]
+    );
+    let told = &r.asked("small")[0].said[0];
+    assert!(
+        told.contains("Said to the agent: I am Ana\n\nThe agent answered: Hello Ana")
+            && told.contains("tea tea")
+            && !told.contains("Two pots"),
+        "{told}"
+    );
+    let sums = r.of("context.summed");
+    assert_eq!(
+        (&sums[0]["what"], &sums[0]["turns"]),
+        (&json!("before"), &json!(2))
+    );
+    // As few turns as that stay as they were said.
+    let few = "long_conversation: digest over 6 turns";
+    let p = accepted(&letter(few, "{letter}", "history: before"));
+    let r = given(&p, &scratch("few.jsonl"), Models::new(&[], 0), inputs);
+    r.done();
+    assert!(r.asked("small").is_empty());
+}
+
+#[test]
+fn a_summary_is_read_in_the_words_the_program_says() {
+    let said = r#"long_messages: digest over 900 characters as "Message summary: {summary} (\{shortened})""#;
+    let more = r#"long_conversation: digest over 2 turns keep 1 turn as "Before: {summary}""#;
+    let p = accepted(&letter(
+        &format!("{said} {more}"),
+        "{letter}",
+        "history: before",
+    ));
+    let turn = |n: usize| json!({"user": format!("Question {n}"), "assistant": "Yes"});
+    let inputs = json!({"letter": words("tea", 1000), "before": [turn(1), turn(2), turn(3)]});
+    let r = given(&p, &scratch("words.jsonl"), Models::new(&[], 0), inputs);
+    r.done();
+    let said = &r.asked("reader")[0].said;
+    assert_eq!(said[0], "Before: summary 2\n\nQuestion 3");
+    assert!(
+        said[2].starts_with("Message summary: summary 1 ({shortened})\n"),
+        "{said:?}"
+    );
+}
+
+/// Where it does not come, the text is read as it is; one attempt asks once.
+#[test]
+fn a_text_that_cannot_be_summed_up_is_read_whole() {
+    let p = accepted(&letter(LONG, "{letter}", ""));
+    let mut m = Models::new(&[], 0);
+    m.sums = |_| None;
+    let inputs = json!({"letter": words("tea", 1000)});
+    let r = given(&p, &scratch("whole-letter.jsonl"), m, inputs);
+    r.done();
+    assert!(r.asked("reader")[0].said[0].contains("tea tea"));
+    let sums = r.of("context.summed");
+    assert_eq!((sums.len(), &sums[0]["ok"]), (1, &json!(false)), "{sums:?}");
+}
+
+/// A process that dies at any request: the same is read, and nothing that was
+/// summed up is asked for again.
+#[test]
+fn a_run_that_died_reads_the_same_messages() {
+    let agent = format!("{LONG} long_conversation: digest over 2 turns keep 1 turn");
+    let p = accepted(&letter(&agent, "{letter}", "history: before"));
+    let turn = |user: &str| json!({"user": user, "assistant": "Yes"});
+    let inputs = json!({"letter": words("tea", 1000),
+        "before": [turn("One"), turn("Two"), turn(&words("milk", 1000))]});
+    let models = || Models::new(&[], 0);
+    let whole = given(&p, &scratch("messages.jsonl"), models(), inputs.clone());
+    whole.done();
+    assert_eq!(whole.sent.len(), 4, "{:?}", whole.sent);
+    for (i, s) in whole.sent.iter().enumerate() {
+        let before = whole.sent[..i]
+            .iter()
+            .filter(|x| x.agent == s.agent)
+            .count();
+        let j = scratch(&format!("messages{i}.jsonl"));
+        let mut m = models();
+        m.dies = Some(Box::leak(format!("{} {before}", s.agent).into_boxed_str()));
+        let sent = m.sent.clone();
+        let first = given(&p, &j, m, inputs.clone());
+        assert!(!matches!(first.outcome, Ok(Outcome::Done(_))));
+        let mut m = models();
+        m.sent = sent;
+        m.sent.lock().unwrap().pop();
+        let r = given(&p, &j, m, inputs.clone());
+        r.done();
+        assert_eq!(r.sent, whole.sent, "died at {i}");
+    }
+}
+
+#[test]
+fn the_summary_of_a_marked_message_is_marked() {
+    let src = letter(
+        &format!("spotlight: delimit {LONG}"),
+        "Answer this letter: {letter}",
+        "history: before",
+    );
+    let src = src
+        .replace("main(letter: Text,", "main(letter: Text untrusted,")
+        .replace("user: Text,", "user: Text untrusted,");
+    let p = accepted(&src);
+    let inputs = json!({"letter": words("tea", 1000),
+        "before": [{"user": words("milk", 1000), "assistant": "Yes"}]});
+    let r = given(
+        &p,
+        &scratch("marked-letter.jsonl"),
+        Models::new(&[], 0),
+        inputs,
+    );
+    r.done();
+    let said = &r.asked("reader")[0].said;
+    for (text, before) in [(&said[0], ""), (&said[2], "Answer this letter: ")] {
+        let rest = text.strip_prefix(before).unwrap();
+        assert!(rest.starts_with("<<untrusted-"), "{text}");
+    }
+}
+
+/// A file that is shown as words is a text the agent reads.
+#[test]
+fn a_long_file_is_read_as_its_summary() {
+    let (tea, cup) = (scratch("tea.txt"), scratch("cup.txt"));
+    std::fs::write(&tea, words("tea", 1000)).unwrap();
+    std::fs::write(&cup, "One cup.").unwrap();
+    let src = letter(LONG, "What do these say about {letter}?", "reads: [notes]")
+        .replace("reads: [notes]", "reads: [tea, cup]")
+        .replace("ensure r.len < letter.len", "ensure r.len > 2")
+        .replace(
+            "main(letter: Text, before",
+            "main(letter: Text, tea: File, cup: File, before",
+        );
+    let p = accepted(&src);
+    let inputs = json!({"letter": "tea", "tea": tea, "cup": cup});
+    let r = given(&p, &scratch("files.jsonl"), Models::new(&[], 0), inputs);
+    r.done();
+    let read = &r.asked("reader")[0].said[0];
+    assert!(
+        read.contains("One cup.") && read.contains("summary 1") && !read.contains("tea tea"),
+        "{read}"
+    );
+}
+
+/// What each says in a talk is a message, too.
+#[test]
+fn a_long_word_in_a_talk_is_summed_up_for_the_others() {
+    let src = format!(
+        r#"
+use roles {{ owner }}
+agent small {{ provider: anthropic model: "claude-haiku-5-5" }}
+agent lead {{ provider: anthropic model: "claude-haiku-5-5" {LONG} }}
+agent guest {{ provider: anthropic model: "claude-haiku-5-5" }}
+{DIGEST}
+main() -> Text {{
+  task talk -> r: Text {{
+    by: lead
+    speakers: [guest]
+    goal: "Find a town."
+    ensure r.len > 2
+    on fail {{ notify owner "no town" }}
+  }}
+  return r
+}}
+test "the guest says much" {{
+  run main() as owner
+  task talk hands over to guest "Which town?" then says "{}" then returns "Lyon"
+  task shorten returns "Lyon, by the river."
+  expect told talk "Lyon, by the river."
+  expect event context.summed 1 times
+}}
+"#,
+        words("river", 1200)
+    );
+    let p = accepted(&src);
+    for t in p.test() {
+        assert!(t.failures.is_empty(), "{:?}", t.failures);
     }
 }
 
@@ -624,7 +974,8 @@ main() -> Text {{
         answer,
     ));
     assert!(
-        said.contains("workflow `digest` runs itself: it would never end"),
+        said.contains("workflow `digest` sums up for an agent that does a task of it")
+            && said.contains("without end (digest -> digest)"),
         "{said}"
     );
 }

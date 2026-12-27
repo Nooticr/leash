@@ -3,25 +3,27 @@
 //!
 //! `long_answers: digest over 8000 characters` hands each longer answer of a
 //! tool to the workflow `digest`, and the agent reads what it gives in its
-//! place. `long_conversation: digest over 60000 characters keep 3 turns` does
-//! the same with what was said and answered before the last turns, once that
-//! is so much. The workflow is played inside the run, in the place of the
+//! place. `long_messages` does the same with a longer text that the task gives
+//! it or that was said before, and `long_conversation: digest over 60000
+//! characters keep 3 turns` with what was said and answered before the last
+//! turns, once that is so much. The workflow is played inside the run, in the place of the
 //! task: its model, its checks and what it costs are those of any other. What
 //! came of it is on the journal (`context.summed`), so a run played again
 //! reads the same and asks nobody twice.
 
 use crate::ast::{AgentDecl, AgentRef, File, Param, Step, Task, Type, Workflow};
 use crate::host::{Msg, ToolResult};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// How the name of a summary begins, among the calls of a task.
 pub const KEY: &str = "sum:";
 /// The turns that stay as they are where the program does not say.
 pub const KEEP: usize = 2;
-/// The fewest characters an answer, and a conversation, is summed up over.
+/// The fewest characters a text, and a conversation, is summed up over.
 pub const LEAST: (usize, usize) = (200, 1000);
 
-/// One of the two settings.
+/// One of the three settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Condense {
     /// The workflow that sums up.
@@ -31,7 +33,29 @@ pub struct Condense {
     pub turns: bool,
     /// The last turns that stay as they are.
     pub keep: usize,
+    /// `as "In short: {summary}"`: the words around it.
+    pub read_as: Option<(String, String)>,
     pub line: usize,
+}
+
+impl Condense {
+    /// A summary as the agent reads it: in the words the program says, or
+    /// after a line of the engine that says what it is.
+    pub fn reads(&self, note: &str, summary: &str) -> String {
+        match &self.read_as {
+            Some((before, after)) => format!("{before}{summary}{after}"),
+            None => format!("({note})\n{summary}"),
+        }
+    }
+
+    /// All it says, for what is to change when it does.
+    pub fn print(&self, what: &str) -> Value {
+        let mut all = json!([what, self.by, self.over, self.turns, self.keep]);
+        if let (Some(words), Some(all)) = (&self.read_as, all.as_array_mut()) {
+            all.push(json!(words));
+        }
+        all
+    }
 }
 
 /// Where a workflow is told what: its inputs for the text, and for the goal
@@ -45,6 +69,7 @@ pub struct Told<'f> {
 /// The settings of an agent that hand a text to a workflow, by name.
 pub fn of(a: &AgentDecl) -> impl Iterator<Item = (&'static str, &Condense)> {
     [
+        ("long_messages", &a.long_messages),
         ("long_answers", &a.long_answers),
         ("long_conversation", &a.long_conversation),
     ]
@@ -189,11 +214,16 @@ impl<'f> Agents<'f> {
         }
         let mut out: Vec<&'f Workflow> = vec![];
         for a in who.iter().filter_map(|n| self.f.agent(n)) {
-            // With nothing to call, and nobody to talk with, there is nothing
-            // long to read.
-            let alone = t.tools.is_empty() && t.hands.is_none();
-            let calls = !(alone && a.tools.is_empty() && a.skills.is_empty());
-            for (_, c) in of(a).filter(|_| calls) {
+            // With nothing to call there is no answer, and with nobody to talk
+            // with and nothing said before, no conversation.
+            let calls = !(t.tools.is_empty() && a.tools.is_empty() && a.skills.is_empty());
+            let talks = t.hands.is_some() || t.history.is_some();
+            let reads = |what: &str| match what {
+                "long_messages" => true,
+                "long_answers" => calls || t.hands.is_some(),
+                _ => calls || talks,
+            };
+            for (_, c) in of(a).filter(|(what, _)| reads(what)) {
                 if let Some(w) = self.f.workflow(&c.by) {
                     if !out.iter().any(|x| x.name == w.name) {
                         out.push(w);
@@ -235,6 +265,97 @@ pub fn old(
         false => size(&messages[from..]) > c.over && size(&messages[new..to]) >= c.over / 4,
     };
     long.then_some((from, to))
+}
+
+/// How many of the turns that were said before the task are summed up: these
+/// take so much each. They are counted from the first one on, as if they had
+/// been summed up while they were said, so that a conversation with one more
+/// turn is cut where it was for as long as there is room.
+pub fn before(c: &Condense, turns: &[usize]) -> usize {
+    let mut cut = 0;
+    for i in 0..turns.len() {
+        let to = (i + 1).saturating_sub(c.keep.max(1));
+        let size = |t: &[usize]| t.iter().sum::<usize>();
+        let long = match c.turns {
+            true => i + 1 - cut > c.over,
+            // So little at a time is not worth asking a model for.
+            false => size(&turns[cut..=i]) > c.over && size(&turns[cut..to.max(cut)]) >= c.over / 4,
+        };
+        if long && to > cut {
+            cut = to;
+        }
+    }
+    cut
+}
+
+/// A text of the program, in the pieces it is made of.
+pub enum Piece<'f> {
+    Words(&'f str),
+    Value(Value),
+    /// An imported text or a template of the program (`brief(ticket)`): its
+    /// own words, and what it was given.
+    Told(String, Vec<Value>),
+}
+
+/// The texts in a value that are longer than that.
+pub fn long_in(v: &Value, over: usize, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.chars().count() > over && !out.contains(s) => out.push(s.clone()),
+        Value::Array(all) => all.iter().for_each(|x| long_in(x, over, out)),
+        Value::Object(all) => all.values().for_each(|x| long_in(x, over, out)),
+        _ => {}
+    }
+}
+
+/// What is read in the place of texts that are too long.
+#[derive(Default)]
+pub struct Shorter(Vec<(String, String)>);
+
+impl Shorter {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn put(&mut self, text: String, now: String) {
+        self.0.push((text, now));
+    }
+
+    pub fn all(&self) -> &[(String, String)] {
+        &self.0
+    }
+
+    pub fn of(&self, text: &str) -> Option<&str> {
+        let its = self.0.iter().find(|(t, _)| t == text);
+        its.map(|(_, now)| now.as_str())
+    }
+
+    /// A value with each such text in it replaced.
+    pub fn value(&self, v: &Value) -> Value {
+        match v {
+            Value::String(s) => self.of(s).map_or_else(|| v.clone(), Value::from),
+            Value::Array(all) => all.iter().map(|x| self.value(x)).collect(),
+            Value::Object(all) => {
+                let its = all.iter().map(|(k, x)| (k.clone(), self.value(x)));
+                Value::Object(its.collect())
+            }
+            _ => v.clone(),
+        }
+    }
+
+    pub fn text(&self, pieces: &[Piece]) -> String {
+        let mut out = String::new();
+        for p in pieces {
+            match p {
+                Piece::Words(s) => out.push_str(s),
+                Piece::Value(v) => out.push_str(&crate::expr::text(&self.value(v))),
+                Piece::Told(s, _) => {
+                    let all = self.0.iter();
+                    out.push_str(&all.fold(s.clone(), |s, (t, now)| s.replace(t, now)))
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Puts a summary in the place of the messages from `from` to `to`: it is what
@@ -318,8 +439,22 @@ mod tests {
             over,
             turns,
             keep,
+            read_as: None,
             line: 1,
         }
+    }
+
+    #[test]
+    fn what_was_said_before_is_cut_at_the_same_place_while_there_is_room() {
+        let c = setting(4, true, 2);
+        let cuts: Vec<usize> = (0..=10).map(|n| before(&c, &vec![1; n])).collect();
+        assert_eq!(cuts, [0, 0, 0, 0, 0, 3, 3, 3, 6, 6, 6]);
+        let c = setting(1000, false, 1);
+        assert_eq!(before(&c, &[400, 400]), 0);
+        assert_eq!(before(&c, &[400, 400, 400]), 2);
+        // One short turn before a long one is left where it is.
+        assert_eq!(before(&c, &[10, 5000]), 0);
+        assert_eq!(before(&c, &[10, 5000, 10]), 2);
     }
 
     #[test]

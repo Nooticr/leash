@@ -122,7 +122,7 @@ impl Trial {
             }
             for (what, c) in crate::condense::of(a) {
                 all.as_array_mut().into_iter().for_each(|x| {
-                    x.push(json!([what, c.by, c.over, c.turns, c.keep]));
+                    x.push(c.print(what));
                 });
             }
             all

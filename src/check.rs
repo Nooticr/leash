@@ -5272,7 +5272,7 @@ impl<'a> Checker<'a> {
     /// that is given a text and returns one.
     fn sums_up(&mut self, a: &AgentDecl, what: &str, c: &crate::condense::Condense) {
         let form = "`workflow digest(said: Text) -> Text { ... }`";
-        if a.no_tools {
+        if a.no_tools && what == "long_answers" {
             self.err(
                 c.line,
                 format!(
@@ -5934,6 +5934,7 @@ impl<'a> Checker<'a> {
                     ("interface", a.interface.is_some()),
                     ("tools", a.no_tools),
                     ("context", a.context.is_some()),
+                    ("long_messages", a.long_messages.is_some()),
                     ("long_answers", a.long_answers.is_some()),
                     ("long_conversation", a.long_conversation.is_some()),
                     ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
@@ -6057,6 +6058,7 @@ impl<'a> Checker<'a> {
                         ("interface", a.interface.is_some()),
                         ("tools", a.no_tools),
                         ("context", a.context.is_some()),
+                        ("long_messages", a.long_messages.is_some()),
                         ("long_answers", a.long_answers.is_some()),
                         ("long_conversation", a.long_conversation.is_some()),
                         ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),

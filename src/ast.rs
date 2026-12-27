@@ -4081,6 +4081,8 @@ pub struct Task {
     /// `reuse: 30d`: the result is given again, to any run, for as long,
     /// when the task, its agent and all it reads are the same (`reuse.rs`).
     pub reuse: Option<String>,
+    /// `reuse: 30d at most 200`: how many results are kept, the last ones.
+    pub reuse_most: Option<usize>,
     pub ensures: Vec<Ensure>,
     /// `best of 3 by expert "..."`: several candidates, one picked.
     pub best: Option<BestOf>,
@@ -6434,8 +6436,12 @@ pub struct AgentDecl {
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
-    /// `long_answers: digest over 8000 characters`: a longer answer of a tool
-    /// is summed up by that workflow before the agent reads it.
+    /// `long_messages: digest over 8000 characters`: a longer text that the
+    /// task gives it, or that was said before, is summed up by that workflow
+    /// before the agent reads it.
+    pub long_messages: Option<crate::condense::Condense>,
+    /// `long_answers: digest over 8000 characters`: so is a longer answer of a
+    /// tool.
     pub long_answers: Option<crate::condense::Condense>,
     /// `long_conversation: digest over 60000 characters keep 3 turns`: so is
     /// what was said and answered before the last turns.
@@ -8971,6 +8977,9 @@ impl AgentDecl {
         }
         if !writes(self, "max_turns") {
             self.max_turns = base.max_turns;
+        }
+        if !writes(self, "long_messages") {
+            self.long_messages = base.long_messages.clone();
         }
         if !writes(self, "long_answers") {
             self.long_answers = base.long_answers.clone();

@@ -28,6 +28,8 @@ struct Leads {
     begun: Vec<String>,
     /// Begun by a signal it says.
     told: Vec<String>,
+    /// Of those inside: what sums up for the agent of a task.
+    sums: Vec<String>,
     /// Begun because it changes what they are told of (`on change`).
     changes: Vec<String>,
     /// Begun by several of the signals it says, gathered.
@@ -82,7 +84,9 @@ fn leads(file: &File) -> HashMap<String, Leads> {
                     let mine = t.tools.iter();
                     let full = mine.filter_map(|n| offered.iter().find(|(x, _)| x == n));
                     out.inside.extend(full.map(|(_, f)| f.clone()));
-                    out.inside.extend(sums.of(t).iter().map(|w| w.name.clone()));
+                    let sums = sums.of(t).iter().map(|w| w.name.clone());
+                    out.sums.extend(sums.clone());
+                    out.inside.extend(sums);
                 }
                 Step::Emit(e) => heard(file, &e.signal, out),
                 Step::Workflow(w) => {
@@ -110,6 +114,7 @@ fn leads(file: &File) -> HashMap<String, Leads> {
         steps(file, (&offered, &sums), &w.body.steps, false, &mut out);
         let leads = Leads {
             inside: known(out.inside),
+            sums: known(out.sums),
             begun: known(out.begun),
             told: known(out.told),
             changes: known(out.changes),
@@ -222,6 +227,10 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
     };
     let by_signal = |ring: &[String]| by(&|l| &l.told, ring);
     let by_change = |ring: &[String]| by(&|l| &l.changes, ring);
+    let sums_up = |ring: &[String]| {
+        let hands = |p: &[String]| graph.get(&p[0]).is_some_and(|l| l.sums.contains(&p[1]));
+        ring.windows(2).any(hands)
+    };
     // A ring through one that says how deep it goes has an end.
     let unbounded = |n: &str| -> Vec<&String> {
         match bounded(n) {
@@ -253,6 +262,10 @@ pub fn rings(file: &File) -> Vec<(usize, String)> {
                 ),
                 true => format!(
                     "workflow `{}` begins itself through a signal: it would never end ({}). Say among the settings of one of them how many of it may begin one another, `depth: 4`, and with an `if` when the signal is not said. A run that goes on for ever ends with `begin again(input: value)`, and a fresh one goes on in its place",
+                    w.name, ring.join(" -> ")
+                ),
+                false if sums_up(&ring) => format!(
+                    "workflow `{}` sums up for an agent that does a task of it: what is long there would be handed to it again, without end ({}). Give the task that sums up an agent of its own, without `long_messages`, `long_answers` or `long_conversation`",
                     w.name, ring.join(" -> ")
                 ),
                 false => format!(

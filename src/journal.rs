@@ -3002,9 +3002,11 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "context.trimmed" => trimmed_told(d),
         "context.summed" => {
-            let what = match d["what"] == "answer" {
-                true => format!("the answer of {}", s(&d["tool"])),
-                false => format!("{} turns", d["turns"]),
+            let what = match d["what"].as_str() {
+                Some("answer") => format!("the answer of {}", s(&d["tool"])),
+                Some("message") => "a text it was to read".to_string(),
+                Some("before") => format!("{} turns from before", d["turns"]),
+                _ => format!("{} turns", d["turns"]),
             };
             let by = s(&d["by"]);
             match d["summary"].as_str() {

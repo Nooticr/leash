@@ -175,7 +175,11 @@ pub fn link(file: &mut File) -> Vec<String> {
         }
         // Those an agent brings with it, and those that sum up for it.
         for a in &mut file.agents {
-            let sums = [&mut a.long_answers, &mut a.long_conversation];
+            let sums = [
+                &mut a.long_messages,
+                &mut a.long_answers,
+                &mut a.long_conversation,
+            ];
             for c in sums.into_iter().flatten() {
                 if let Some(full) = file_workflow(&c.by) {
                     found.push((full.clone(), c.line));

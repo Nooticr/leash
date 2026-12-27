@@ -1713,8 +1713,9 @@ main(name: Text = "Ana") {
 | `key:` | the NAME of a variable, or `X per tenant` | the key the model is asked with |
 | `oauth`, `basic`, `digest`, `aws`, `oci` | a block, or the name of a sign-in (`aws: cloud`) | in place of a `key`, with a `url`: how a model is asked that a cloud or a company keeps [behind a sign-in](ch05-02-providers.md#a-model-behind-a-sign-in) |
 | `context:` | a number | tokens the model holds; a task that cannot fit is not sent, and a conversation that grows past it [makes room](ch05-01-declaring.md#a-conversation-that-grows-long) |
-| `long_answers:` | `digest over 8000 characters`, or `none` | an answer of a tool longer than that is read as what the workflow `digest` makes of it ([Summing up](ch05-01-declaring.md#summing-up-what-is-long)) |
-| `long_conversation:` | `digest over 60000 characters keep 3 turns`, `digest over 20 turns`, or `none` | what was said and answered before the last turns is read as what the workflow makes of it, once it is that much |
+| `long_messages:` | `digest over 8000 characters`, or `none` | a text of the task longer than that (in its goal, in what it reads, or said before) is read as what the workflow `digest` makes of it ([Summing up](ch05-01-declaring.md#summing-up-what-is-long)). `as "In short: {summary}"` says what stands around it, here and in the next two |
+| `long_answers:` | `digest over 8000 characters`, or `none` | the same, of an answer of a tool |
+| `long_conversation:` | `digest over 60000 characters keep 3 turns`, `digest over 20 turns`, or `none` | what was said and answered before the last turns is read as what the workflow makes of it, once it is that much; what a session or a `history:` brings is counted by itself |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt (12 where nothing is said; on the last, the agent is told to hand in what it has) |
 | `rest:` | `10m after 5 failures` | when its service failed that many times in a row, over all the runs, it is left alone for that long ([A service that is down](ch10-02-kinds.md#a-service-that-is-down-rest)) |
 | `tries:` | 1 to 20 | how many times one request is sent at most while the provider is busy or briefly down; 4 where nothing is said |
@@ -4047,7 +4048,7 @@ test "no wish, no model" {
 | `unchecked: ok` | for a result that is one of a few texts, or true or false: taken as handed in, with no `ensure`. Beside an `ensure`, for a text it does not read: that text is free, is not listed at the end of the run, and passes `--unchecked fail` |
 | `within: 2m` | how long one attempt may take, its turns and its tools together (1s to 1 day; `within: n * 1s` is worked out); past it, a `transient` failure |
 | `quiet: 20s` | how long its model, or a tool it calls, may say nothing at all (1s to 1 day; `quiet: n * 1s` is worked out), in the place of what they say themselves; past it, a `transient` failure |
-| `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
+| `reuse: 30d` | its result is given again, to any run, for as long, when the task, its agent and all it reads are the same; the agent is not asked (`task.reused` on the journal). `reuse: 30d at most 200` keeps the last 200 results (1000 where nothing is said, 10000 at most). Refused with a tool that acts. `leash reuse <program>` lists and clears what is kept |
 | `trace: no` | the task, its turns and its tool calls are left out of the run's [trace](ch15-02-serving.md#traces), whoever it is sent to; the journal has them |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |

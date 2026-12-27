@@ -2190,7 +2190,7 @@ sent. On 3,400 random requests the signatures are those of the clouds' own libra
 when the program gave itself the name that the service shows.
 
 **What is too long for an agent can be summed up by a workflow of the program.** ([Summing up what is long](docs/src/ch05-01-declaring.md#summing-up-what-is-long)) `long_answers: digest over 8000 characters` hands each longer answer of a tool to the workflow `digest`, and the agent reads what it
-returns; `long_conversation: digest over 60000 characters keep 3 turns` does so with what was said before the last turns. The workflow has its own model, checks, cost and tests. A summary never fails the task, and a run played again asks for none twice.
+returns; `long_messages` does so with a long text of the task, in its goal, in what it reads or said before; `long_conversation: digest over 60000 characters keep 3 turns` with what was said before the last turns, in this run and in earlier ones. `as "In short: {summary}"` says how a summary is read. The workflow has its own model, checks, cost and tests. A summary never fails the task, and a run played again asks for none twice.
 
 **`recall chat(id) leaving -> waiting`** reads the turns that left the window of a `summarized` session and lets none go, so that a program can wait for enough of them before it sums them up.
 
@@ -2254,6 +2254,8 @@ so the cases can come from a database, an API or an MCP server. `score "close": 
 row for each score of each run.
 
 **How many requests to a model may be under way at once: `concurrent`.** ([Settings](docs/src/ch05-01-declaring.md#settings)) `concurrent: 4` in an agent holds over every run of the process. One more waits its turn, and the wait is not counted as the model's time.
+
+**`reuse: 30d at most 200`** says how many results of a task are kept to be used again. ([A result used again](docs/src/ch12-03-notes.md#a-result-used-again-reuse)) It was always the last 1000.
 
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.

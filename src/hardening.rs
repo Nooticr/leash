@@ -145,6 +145,12 @@ impl Spotlight {
         self.pieces(s).iter().map(|(text, _)| *text).collect()
     }
 
+    /// How the first piece that is held in a text is marked; none where
+    /// nothing is held in it.
+    pub fn mode_in(&self, s: &str) -> Option<Spot> {
+        self.pieces(s).iter().find_map(|(_, mode)| *mode)
+    }
+
     /// How many characters a text has with what is held in it.
     pub fn size(&self, s: &str) -> usize {
         self.pieces(s)

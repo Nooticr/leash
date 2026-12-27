@@ -18,8 +18,11 @@ use crate::board::Board;
 use crate::parts::part;
 use serde_json::{json, Map, Value};
 
-/// The results kept of one task: past this, the oldest go.
+/// The results kept of one task where it does not say: past this, the oldest
+/// go.
 pub const MOST: usize = 1000;
+/// As many as a task may say: the board is read and written whole.
+pub const LIMIT: usize = 10_000;
 /// The longest result that is kept, in bytes: the board is read and written
 /// whole.
 pub const LARGEST: usize = 16 * 1024;
@@ -49,7 +52,8 @@ pub fn find(
     Ok((held.is_object() && now.saturating_sub(at) < ms).then_some(held))
 }
 
-/// Keeps a result for `ms`, and lets go of those whose time has passed.
+/// Keeps a result for `ms`, the last `most` of the task, and lets go of
+/// those whose time has passed.
 /// False when it is too long to be kept.
 #[allow(clippy::too_many_arguments)]
 pub fn keep(
@@ -58,7 +62,7 @@ pub fn keep(
     key: &str,
     value: &Value,
     (run, by, turns): (&str, &str, i64),
-    ms: u64,
+    (ms, most): (u64, usize),
     now: u64,
 ) -> Result<bool, String> {
     if value.to_string().len() > LARGEST {
@@ -73,7 +77,7 @@ pub fn keep(
             .expect("an object");
         t.retain(|_, r| r["until"].as_u64().is_none_or(|u| u > now));
         t.remove(key);
-        while t.len() >= MOST {
+        while t.len() >= most.max(1) {
             let oldest = t
                 .iter()
                 .min_by_key(|(_, r)| r["at"].as_u64().unwrap_or(0))
@@ -297,7 +301,7 @@ pub(crate) fn print_of(a: &AgentDecl) -> Value {
     ]);
     for (what, c) in crate::condense::of(a) {
         if let Some(all) = all.as_array_mut() {
-            all.push(json!([what, c.by, c.over, c.turns, c.keep]));
+            all.push(c.print(what));
         }
     }
     if let (Some(i), Some(all)) = (&a.interface, all.as_array_mut()) {
@@ -312,7 +316,7 @@ mod tests {
     use crate::board::MemoryBoard;
 
     fn kept(b: &MemoryBoard, key: &str, now: u64) -> bool {
-        keep(b, "t", key, &json!("x"), ("r1", "a", 1), 1000, now).unwrap()
+        keep(b, "t", key, &json!("x"), ("r1", "a", 1), (1000, MOST), now).unwrap()
     }
 
     #[test]
@@ -340,7 +344,7 @@ mod tests {
     fn a_long_result_is_not_kept_and_the_oldest_of_many_goes() {
         let b = MemoryBoard::default();
         let long = json!("é".repeat(LARGEST));
-        assert!(!keep(&b, "t", "k", &long, ("r", "a", 1), 1000, 0).unwrap());
+        assert!(!keep(&b, "t", "k", &long, ("r", "a", 1), (1000, MOST), 0).unwrap());
         for i in 0..=MOST as u64 {
             keep(
                 &b,
@@ -348,7 +352,7 @@ mod tests {
                 &format!("k{i}"),
                 &json!(i),
                 ("r", "a", 1),
-                1 << 40,
+                (1 << 40, MOST),
                 i,
             )
             .unwrap();

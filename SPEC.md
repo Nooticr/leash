@@ -1578,20 +1578,31 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
     the tools answered, not what is left in the conversation. On a Claude model
     that ties its reasoning to the conversation it was written in, the reasoning
     from before goes with the answers.
-- **Long answers and long conversations, summed up.** Two settings of an agent
-  hand what is long to a **workflow of the program**, and the agent reads what
-  it returns in its place:
+- **Long messages, answers and conversations, summed up.** Three settings of an
+  agent hand what is long to a **workflow of the program**, and the agent reads
+  what it returns in its place:
 
   ```leash,fragment
   agent reader {
     provider: anthropic
     model:    "claude-haiku-5-5"
+    long_messages:     digest over 8000 characters as "In short: {summary}"
     long_answers:      digest over 8000 characters
     long_conversation: digest over 60000 characters keep 3 turns   // or: over 20 turns
   }
   workflow digest(said: Text untrusted, goal: Text = "") -> Text { … }
   ```
 
+  - **`long_messages`** is for one text that the task gives its agent and that has
+    more characters than that (200 at least): a value written into the goal, or a
+    text inside one; a value the task reads, or a text inside one; a file that is
+    shown as text; a message that a `session` or a `history:` brings; what
+    somebody said in a task with `speakers` or `handoffs`. A text that stands in
+    several places is handed over once. What the program says itself is read as it
+    is written: the words of a goal, a `system`, an imported text, an `fn` that is
+    one text; of what is given to such a text or `fn`, what is long is summed up
+    where it stands in it. What a person tells the agent while it works is read
+    word for word.
   - **`long_answers`** is for one answer of a tool that has more characters than
     that (200 at least). The answer goes to the workflow before the model has
     seen any of it. An error, and the answer of a skill, are read as they are.
@@ -1602,25 +1613,37 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
     the conversation, and the summary stands in their place. The task itself
     (its goal, its inputs, its checks) stays, and so does, word for word, what a
     person told the agent meanwhile. In a task with `speakers` or `handoffs` it is
-    what each said that is handed over, by turns or by characters. What a session or a
-    `history:` brings from before is not of it: a session is `summarized` by itself.
+    what each said that is handed over, by turns or by characters.
+  - What a session or a `history:` brings from before is counted by itself, before
+    the first turn: once it is more than that, all but its last turns are handed
+    over, and the long messages among those that stay are summed up after. It is
+    cut where it would have been cut had it been summed up while it was said, so
+    that a conversation with one turn more is cut at the same place while there is
+    room, and a workflow whose task says `reuse:` is asked for the same text once.
+    A session that goes on for long is better `summarized`: its summary is kept.
+  - **What stands around a summary** is said by `as "In short: {summary}"`, with
+    `{summary}` once and no other value. Unsaid, a line of the engine stands before
+    it (`(This text had 9120 characters. Summed up:)`).
   - **The workflow** takes what is long in its first input that is a `Text`, and
     the goal of the task in one that is named `goal`, if it has one; any other
     input needs a default. It returns a `Text`. It is played **inside the run**,
     under the task: its model, its checks, its `on fail`, its cost and its limits
     are those of any workflow, it may ask a person, and a test says what its
     tasks give (`task shorten returns "…"`). The compiler refuses one that is
-    `one per` something or `shows` an answer, and an agent with `tools: none`.
+    `one per` something or `shows` an answer, one that does its own summing up
+    with the agent it sums up for, and `long_answers` with `tools: none`.
   - **A summary never fails the task.** Where the workflow fails, or gives
     nothing, or nothing shorter, the agent reads what it would have read without
     the setting, and that text is not handed over again in this attempt. Where
     the room is still too small, the oldest answers go, as above.
   - **A check loses nothing**: `worked_out`, and any `ensure` on what a tool
-    answered, read the whole answer.
+    answered or on what the task was given, read the whole. The goal the workflow
+    is told has `(a text of 9120 characters)` where a long text stands.
   - **Trust.** What is handed over is untrusted where what the agent reads is,
     and so is what comes back; a text that is marked as data stays marked
     (`spotlight`).
-  - The journal has it as `context.summed`: `what` (`answer` or `conversation`),
+  - The journal has it as `context.summed`: `what` (`message`, `answer`,
+    `conversation`, `before` for the turns from before, or `talk`),
     `by`, how many characters, and `ok` with the `summary`, or `why` there is
     none. A run played again after a crash reads the same summary, and asks
     nobody twice.
@@ -1635,8 +1658,8 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
   played, before any model is asked or any server started, and it is a
   failed attempt like any other (so an `escalate to` goes to an agent that
   can). `tools: none` with `tool_calls: native` is refused.
-- Both are refused on a model that hears, speaks or draws and on a `remote`
-  agent, which are given their task and nothing else.
+- These settings and `tools: none` are refused on a model that hears, speaks or
+  draws and on a `remote` agent, which are given their task and nothing else.
 
 ### Skills: instructions an agent loads when it needs them
 
@@ -5583,7 +5606,8 @@ task sort -> kind: Kind {
 - The time runs from when the result was made, not from when it was last
   used. A program that now says a shorter time is held to the shorter one.
 - What is kept is on the board, beside the notes, in the runs' folder: the
-  last 1 000 results of each task, none of more than 16 KB (a longer one is
+  last 1 000 results of each task (`reuse: 30d at most 200` says another number,
+  10 000 at most), none of more than 16 KB (a longer one is
   not kept, and the task is played each time). Nothing is claimed: two runs
   that ask at the same moment both ask the agent.
 - Two items of a loop that are the same are one question too, when one comes

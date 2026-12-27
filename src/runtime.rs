@@ -4726,15 +4726,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// How a text begins for every item of the loop being played: its own
     /// words, and the values read from outside the loop, up to the first
     /// value that is the item's.
-    fn opening_of(&mut self, parts: &[Part]) -> String {
-        let same = parts
-            .iter()
-            .take_while(|p| match p {
-                Part::Lit(_) => true,
-                Part::Expr(e) => self.same_for_items(e),
-            })
-            .count();
-        self.render(&parts[..same])
+    /// How many pieces of a text the next item will be told in the same words.
+    fn opening_of(&mut self, parts: &[Part]) -> usize {
+        let same = parts.iter().take_while(|p| match p {
+            Part::Lit(_) => true,
+            Part::Expr(e) => self.same_for_items(e),
+        });
+        same.count()
     }
 
     fn snapshot(&self) -> Value {
@@ -9759,9 +9757,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let as_written = as_written.map_err(|m| Fault::Attempt(m, 0))?;
         self.scopes.push(places);
         let goal = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
+        // The same in pieces, where what is long in it may be summed up.
+        let pieces = match (&agent.long_messages, &goal) {
+            (Some(_), Ok(_)) => self.in_pieces(&t.goal),
+            _ => vec![],
+        };
         // What of all this the next item will be told in the same words: a
         // provider keeps it, and reads it back for a fraction of the price.
-        let opening = self.opening_of(&t.goal);
+        let same = self.opening_of(&t.goal);
+        let opening = self.render(&t.goal[..same]);
         let own_system = t.system.iter().flatten().any(|p| match p {
             Part::Lit(_) => false,
             Part::Expr(e) => self.item_at.is_some() && !self.same_for_items(e),
@@ -9955,7 +9959,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // says, the text of a document, the numbers of a 3D model), besides
         // its path among the values. A text that names a picture is shown
         // as one, as it always was.
-        let task_files: crate::seen::Shown = {
+        let mut task_files: crate::seen::Shown = {
             let typed: Vec<(String, Type)> = self
                 .file
                 .files_read
@@ -10151,22 +10155,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // ("<text>", "What you can read:") more often than a result.
         let plain =
             !t.exact && (agent.provider == "local" || agent.answers_json()) && tools.len() == 1;
+        // Beside a `prompt:` goes what the task's own settings name, and no
+        // value because its words mention one: they hold it already.
+        let shows = |name: &str| {
+            let file = |f: &Value| f["path"] == scope[name];
+            let named = |n: &String| n == name;
+            !t.exact
+                || t.reads.iter().any(named) && !task_files.files.iter().any(file)
+                || t.kept.reads.iter().any(|r| r.name == name)
+        };
+        // What is long in all this is summed up first, where the agent says
+        // so. The checks, and what is kept of the task, have it whole.
+        let shorter = self.task_summed(
+            &condense::Reader {
+                at: (a, p),
+                task: t,
+                agent,
+                attempt,
+                goal: "",
+            },
+            &pieces,
+            &inputs,
+            &shows,
+        )?;
+        let (goal, opening, short) = match shorter.is_empty() {
+            true => (goal, opening, None),
+            false => (
+                shorter.text(&pieces),
+                shorter.text(&pieces[..same]),
+                Some(shorter.value(&inputs)),
+            ),
+        };
+        let shown = short.as_ref().unwrap_or(&inputs);
         // A long text the task writes out whole is sent once, not twice:
         // where it would be said again, its place is kept and its size.
-        let mut read = inputs.clone();
+        let mut read = shown.clone();
         if let Some(values) = read.as_object_mut() {
-            // Beside a `prompt:` goes what the task's own settings name, and
-            // no value because its words mention one: they hold it already.
-            if t.exact {
-                values.retain(|name, _| {
-                    let shown = task_files
-                        .files
-                        .iter()
-                        .any(|f| f["path"] == scope[name.as_str()]);
-                    let named = t.reads.contains(name) && !shown;
-                    named || t.kept.reads.iter().any(|r| r.name == *name)
-                });
-            }
+            values.retain(|name, _| shows(name));
             for v in values.values_mut() {
                 let Some(text) = v.as_str() else { continue };
                 let words = text.split_whitespace().count();
@@ -10194,7 +10219,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             crate::hardening::Spotlight::off()
         };
-        let mut inputs_held = inputs.clone();
+        let mut inputs_held = shown.clone();
         let goal = if spot.is_on() {
             let sources = self.spot_sources(t);
             let mut raw: Vec<(String, Option<Spot>)> = vec![];
@@ -10215,6 +10240,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             }
                         });
                     }
+                }
+            }
+            // A summary is of what the text was that it is made of.
+            for (text, now) in shorter.all() {
+                let of = |(s, _): &&(String, Option<Spot>)| {
+                    s.trim().chars().count() >= 4 && text.contains(s.as_str())
+                };
+                if let Some(mode) = raw.iter().find(of).map(|(_, mode)| *mode) {
+                    raw.push((now.clone(), mode));
                 }
             }
             raw.sort_by_key(|x| std::cmp::Reverse(x.0.len()));
@@ -10245,6 +10279,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             goal.clone()
         };
+        let aim = spot.plain(&goal);
+        let who = condense::Reader {
+            at: (a, p),
+            task: t,
+            agent,
+            attempt,
+            goal: &aim,
+        };
+        self.before_summed(&who, &mut earlier, &mut just_said, &mut spot)?;
         let can_read = format!(
             "\n\nWhat you can read:\n{}{}{}",
             if plain {
@@ -10682,6 +10725,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The files it reads that are shown as words: their text, marked as
         // text from outside where the program marks such text.
         if !task_files.words.is_empty() {
+            let texts: Vec<String> = task_files.words.iter().map(|w| w.1.clone()).collect();
+            let short = self.texts_summed(&who, &texts)?;
+            for (_, text) in &mut task_files.words {
+                if let Some(now) = short.of(text) {
+                    *text = now.to_string();
+                }
+            }
             let text = spot.hold(&task_files.text(), None);
             prompt.push_str(&format!("\n\nThe files you read, as text:\n{text}"));
         }
@@ -10693,21 +10743,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What was said and done by whoever had the task before.
         if let Some(d) = &desk {
             let opens = messages.len();
-            let summed = match (&agent.long_conversation, d.legs.is_empty()) {
-                (Some(_), false) => {
-                    let plain = spot.plain(&goal);
-                    let who = condense::Reader {
-                        at: (a, p),
-                        task: t,
-                        agent,
-                        attempt,
-                        goal: &plain,
-                    };
-                    self.talk_summed(d, &who, &mut spot)?
-                }
-                _ => None,
+            let summed = match d.legs.is_empty() {
+                false => self.talk_summed(d, &who, &mut spot)?,
+                true => None,
             };
-            d.before(&agent.name, summed, &mut messages);
+            let from = summed.as_ref().map_or(0, |(to, _)| *to);
+            let legs = self.legs_summed(&who, &d.legs[from..])?;
+            d.before(&agent.name, &legs, summed.map(|(_, s)| s), &mut messages);
             for m in &mut messages[opens..] {
                 let Msg::Earlier { calls, .. } = m else {
                     continue;
@@ -11016,12 +11058,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut formal = false;
         // What this attempt has found out of its model's room.
         let mut room = room::Room::default();
-        // What it has had summed up, and the goal that is told of then.
+        // What it has had summed up of its own turns.
         let mut summed = condense::Summed::default();
-        let aim = match crate::condense::of(agent).next() {
-            Some(_) => sieve.spot.plain(&goal),
-            None => String::new(),
-        };
         // The words of people it has read, by their place among the run's.
         let mut heard: Vec<u64> = vec![];
         // Those that stand in what was said before it had the task: read
@@ -11090,13 +11128,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // What is old is summed up, where the agent says so; and what the
             // conversation has outgrown is let go of.
-            let who = condense::Reader {
-                at: (a, p),
-                task: t,
-                agent,
-                attempt,
-                goal: &aim,
-            };
             self.conversation_summed(
                 &mut summed,
                 &who,
@@ -11151,7 +11182,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 &[Msg],
             ) = match &sent {
                 Some(x) => (&x.system, &x.goal, &x.inputs, &x.given, &x.messages),
-                None => (&system, &goal, &inputs, given, &messages),
+                None => (&system, &goal, shown, given, &messages),
             };
             let print = turn_print(system_s, goal_s, messages_s, &tools, stuck);
             let held: Option<(Value, u64)> = self.journal.with(|j| {
@@ -13359,13 +13390,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             // What is long is summed up before the agent reads it.
-            let who = condense::Reader {
-                at: (a, p),
-                task: t,
-                agent,
-                attempt,
-                goal: &aim,
-            };
             self.answers_summed(
                 &who,
                 &mut results,

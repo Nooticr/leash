@@ -1,10 +1,10 @@
-//! What an agent reads, summed up by a workflow of the program: `long_answers`
-//! and `long_conversation` (SPEC §2). `crate::condense` says what is long and
+//! What an agent reads, summed up by a workflow of the program:
+//! `long_messages`, `long_answers` and `long_conversation` (SPEC §2). `crate::condense` says what is long and
 //! puts the summary in its place; this has it written, and keeps on the
 //! journal what came of it.
 
 use super::*;
-use crate::condense::{self, Condense};
+use crate::condense::{self, Condense, Piece, Shorter};
 use crate::data_policy::Sieve;
 use crate::desks;
 
@@ -21,8 +21,8 @@ pub(super) struct Reader<'s, 'a> {
 /// What an attempt has had summed up so far.
 #[derive(Default)]
 pub(super) struct Summed {
-    /// The first of its own turns holds a summary.
-    already: bool,
+    /// The summary that the first of its own turns holds.
+    already: Option<String>,
     /// It could not be written: this attempt asks for no other.
     given_up: bool,
 }
@@ -117,6 +117,232 @@ impl<'a> Runtime<'a, '_> {
         Ok(done["summary"].as_str().map(String::from))
     }
 
+    /// A text summed up under what it says: one task asks once for it,
+    /// whichever attempt reads it, and once more where that did not go well.
+    fn text_summed(
+        &mut self,
+        c: &Condense,
+        who: &Reader<'_, 'a>,
+        said: &str,
+        data: Value,
+    ) -> Result<Option<String>, Fault> {
+        let what = crate::events::hash_of(&json!([c.by, said]));
+        let head = format!("{}text:{what}:", condense::KEY);
+        let good = self.journal.with(|j| {
+            let its = |e: &&Value| {
+                let key = e["data"]["key"].as_str().unwrap_or("");
+                e["kind"] == "context.summed" && key.starts_with(&head)
+            };
+            let mut all = j.at(who.at.0).filter(its).map(as_it_was);
+            all.find_map(|e| e["data"]["summary"].as_str().map(String::from))
+        });
+        match good {
+            Some(s) => Ok(Some(s)),
+            None => self.summed(c, who, said, &format!("{head}{}", who.attempt), data),
+        }
+    }
+
+    /// The goal of a task in the pieces it is made of.
+    pub(super) fn in_pieces(&mut self, parts: &'a [Part]) -> Vec<Piece<'a>> {
+        let file: &'a File = self.file;
+        let mut out = vec![];
+        for p in parts {
+            let e = match p {
+                Part::Lit(s) => {
+                    out.push(Piece::Words(s));
+                    continue;
+                }
+                Part::Expr(e) => e,
+            };
+            // It was worked out just now, for the goal as it is written.
+            let v = self.eval(e).unwrap_or(Value::Null);
+            // What the program says itself is no message.
+            let given = match e {
+                Expr::Var(n) if file.texts.iter().any(|t| t.name == *n) => Some(vec![]),
+                Expr::Rule(n, args) => {
+                    let its = |f: &&FnDecl| {
+                        f.body.lets.is_empty() && matches!(f.body.value, Expr::Str(_))
+                    };
+                    let its = file.func(n).filter(its).is_some();
+                    its.then(|| args.iter().filter_map(|x| self.eval(x).ok()).collect())
+                }
+                _ => None,
+            };
+            out.push(match (given, v) {
+                (Some(given), Value::String(s)) => Piece::Told(s, given),
+                (_, v) => Piece::Value(v),
+            });
+        }
+        out
+    }
+
+    /// `long_messages`: what the agent reads in the place of the texts that
+    /// are too long, of those its goal is made of and of the values it reads.
+    pub(super) fn task_summed(
+        &mut self,
+        who: &Reader<'_, 'a>,
+        goal: &[Piece<'a>],
+        inputs: &Value,
+        shows: &dyn Fn(&str) -> bool,
+    ) -> Result<Shorter, Fault> {
+        let Some(c) = &who.agent.long_messages else {
+            return Ok(Shorter::default());
+        };
+        let mut long = vec![];
+        for p in goal {
+            match p {
+                Piece::Words(_) => {}
+                Piece::Value(v) => condense::long_in(v, c.over, &mut long),
+                Piece::Told(_, given) => {
+                    (given.iter()).for_each(|v| condense::long_in(v, c.over, &mut long))
+                }
+            }
+        }
+        for (name, v) in inputs.as_object().into_iter().flatten() {
+            if shows(name) && !self.file.texts.iter().any(|t| t.name == *name) {
+                condense::long_in(v, c.over, &mut long);
+            }
+        }
+        // The goal as whoever sums them up is told of it: without them.
+        let mut short = Shorter::default();
+        for text in &long {
+            let n = text.chars().count();
+            short.put(text.clone(), format!("(a text of {n} characters)"));
+        }
+        let goal = match long.is_empty() {
+            true => String::new(),
+            false => short.text(goal),
+        };
+        self.texts_summed(
+            &Reader {
+                goal: &goal,
+                ..*who
+            },
+            &long,
+        )
+    }
+
+    /// The same, of these texts where they are too long.
+    pub(super) fn texts_summed(
+        &mut self,
+        who: &Reader<'_, 'a>,
+        texts: &[String],
+    ) -> Result<Shorter, Fault> {
+        let mut short = Shorter::default();
+        let Some(c) = &who.agent.long_messages else {
+            return Ok(short);
+        };
+        for text in texts {
+            let long = text.chars().count();
+            if long <= c.over || short.of(text).is_some() {
+                continue;
+            }
+            if let Some(s) = self.text_summed(c, who, text, json!({"what": "message"}))? {
+                let note = format!("This text had {long} characters. Summed up:");
+                short.put(text.clone(), c.reads(&note, &s));
+            }
+        }
+        Ok(short)
+    }
+
+    /// What was said before the task (its `history:`): the turns before the
+    /// last ones summed up in one, once they are long (`long_conversation`),
+    /// and each long message of those that are left (`long_messages`).
+    /// `asked`: what was said last, with nothing answered.
+    pub(super) fn before_summed(
+        &mut self,
+        who: &Reader<'_, 'a>,
+        earlier: &mut Vec<Msg>,
+        asked: &mut Option<String>,
+        spot: &mut crate::hardening::Spotlight,
+    ) -> Result<(), Fault> {
+        let mut summary = None;
+        if let Some(c) = &who.agent.long_conversation {
+            let begins =
+                |i: &usize| *i == 0 || matches!(earlier[*i], Msg::Earlier { agent: false, .. });
+            let mut turns: Vec<usize> = (0..earlier.len()).filter(begins).collect();
+            turns.push(earlier.len());
+            let size = |t: &[usize]| crate::room::chars("", &earlier[t[0]..t[1]], &[], spot);
+            let sizes: Vec<usize> = turns.windows(2).map(size).collect();
+            let n = condense::before(c, &sizes);
+            let old = &earlier[..turns[n]];
+            let said = said_before(old, spot);
+            let data = json!({"what": "before", "turns": n});
+            if n > 0 {
+                if let Some(s) = self.text_summed(c, who, &said, data)? {
+                    let s = spot.hold(&s, None);
+                    summary = Some(c.reads("What was said before, summed up:", &s));
+                    earlier.drain(..turns[n]);
+                }
+            }
+        }
+        if who.agent.long_messages.is_some() {
+            let texts = earlier.iter_mut().filter_map(|m| match m {
+                Msg::Earlier { text, .. } => Some(text),
+                _ => None,
+            });
+            for text in texts.chain(asked) {
+                let said = spot.plain(text);
+                let short = self.texts_summed(who, std::slice::from_ref(&said))?;
+                if let Some(now) = short.of(&said) {
+                    *text = match spot.mode_in(text) {
+                        Some(mode) => spot.hold(now, Some(mode)),
+                        None => now.to_string(),
+                    };
+                }
+            }
+        }
+        // It stands on the side of whoever the agent answers.
+        if let Some(s) = summary {
+            match earlier.first_mut() {
+                Some(Msg::Earlier {
+                    agent: false, text, ..
+                }) => *text = format!("{s}\n\n{text}"),
+                _ => earlier.insert(
+                    0,
+                    Msg::Earlier {
+                        agent: false,
+                        text: s,
+                        calls: vec![],
+                    },
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// What each said while a task changed hands, with what is long summed up
+    /// (`long_messages`). The words that people told an agent while it worked
+    /// stay as they are.
+    pub(super) fn legs_summed(
+        &mut self,
+        who: &Reader<'_, 'a>,
+        legs: &[desks::Leg],
+    ) -> Result<Vec<desks::Leg>, Fault> {
+        let mut legs = legs.to_vec();
+        if who.agent.long_messages.is_none() {
+            return Ok(legs);
+        }
+        let mut texts: Vec<String> = vec![];
+        for l in &legs {
+            let said = l.said.iter().filter(|s| !s.person).map(|s| s.text.trim());
+            texts.extend(said.chain([l.why.trim()]).map(String::from));
+        }
+        let short = self.texts_summed(who, &texts)?;
+        for l in &mut legs {
+            for s in l.said.iter_mut().filter(|s| !s.person) {
+                if let Some(now) = short.of(s.text.trim()) {
+                    s.text = now.trim().to_string();
+                }
+            }
+            if let Some(now) = short.of(l.why.trim()) {
+                l.line = l.line.replace(l.why.trim(), now.trim());
+                l.why = now.trim().to_string();
+            }
+        }
+        Ok(legs)
+    }
+
     /// `long_answers`: each answer of this turn that is longer than the agent
     /// is to read is summed up before it reads it. The checks of the task
     /// know the whole.
@@ -152,7 +378,8 @@ impl<'a> Runtime<'a, '_> {
                     Some(mode) => sieve.spot.hold(&s, mode),
                     None => s,
                 };
-                r.content = format!("(This answer had {long} characters. Summed up:)\n{s}");
+                let note = format!("This answer had {long} characters. Summed up:");
+                r.content = c.reads(&note, &s);
             }
         }
         Ok(())
@@ -188,7 +415,7 @@ impl<'a> Runtime<'a, '_> {
             (Some(from), Some(to)) => Some((from as usize, to as usize)),
             _ => {
                 let size = |m: &[Msg]| crate::room::chars("", m, &[], &sieve.spot);
-                condense::old(c, messages, own.from, known.already, &size)
+                condense::old(c, messages, own.from, known.already.is_some(), &size)
             }
         };
         let Some((from, to)) = found.filter(|(from, to)| from < to && *to <= messages.len()) else {
@@ -196,16 +423,16 @@ impl<'a> Runtime<'a, '_> {
         };
         let old = &messages[from..to];
         let turns = old.iter().filter(|m| matches!(m, Msg::Assistant { .. }));
-        let turns = turns.count() - usize::from(known.already);
-        let said = self.as_told_on(old, known.already, sieve);
+        let turns = turns.count() - usize::from(known.already.is_some());
+        let said = self.as_told_on(old, known.already.as_deref(), sieve);
         let data = json!({"what": "conversation", "turn": turn, "at": [from, to], "turns": turns});
         let Some(s) = self.summed(c, who, &said, &key, data)? else {
             known.given_up = true;
             return Ok(());
         };
-        let s = sieve.spot.hold(&s, None);
-        let note = format!("(What you did up to here, summed up: the answers themselves were taken away to make room. A tool that only reads may be called again for what is missing here.)\n{s}");
-        let (stand, words) = condense::put(messages, (from, to), note);
+        let held = sieve.spot.hold(&s, None);
+        let note = "What you did up to here, summed up: the answers themselves were taken away to make room. A tool that only reads may be called again for what is missing here.";
+        let (stand, words) = condense::put(messages, (from, to), c.reads(note, &held));
         for m in messages.iter_mut() {
             if let Msg::Assistant { raw, .. } = m {
                 crate::live::without_thinking(who.agent, raw);
@@ -218,7 +445,7 @@ impl<'a> Runtime<'a, '_> {
         };
         own.heard.iter_mut().for_each(|(i, _)| *i = moved(*i));
         *sent_upto = moved(*sent_upto);
-        known.already = true;
+        known.already = Some(s);
         Ok(())
     }
 
@@ -277,7 +504,7 @@ impl<'a> Runtime<'a, '_> {
         }
         let Some(s) = summary else { return Ok(None) };
         let s = spot.hold(&s, None);
-        let mut note = format!("(What was said and done here before, summed up:)\n{s}");
+        let mut note = c.reads("What was said and done here before, summed up:", &s);
         let people = desks::told_on(&legs[..to], me, led).1;
         if !people.is_empty() {
             note.push_str("\n\n");
@@ -288,7 +515,7 @@ impl<'a> Runtime<'a, '_> {
 
     /// Turns of an agent as a text: what it wrote, what it called, and what
     /// was answered.
-    fn as_told_on(&self, old: &[Msg], summed: bool, sieve: &Sieve) -> String {
+    fn as_told_on(&self, old: &[Msg], summed: Option<&str>, sieve: &Sieve) -> String {
         let mut out: Vec<String> = vec![];
         let mut asked: &[crate::host::ToolCall] = &[];
         let mut summed = summed;
@@ -296,16 +523,14 @@ impl<'a> Runtime<'a, '_> {
             match m {
                 Msg::Assistant { text, calls, .. } => {
                     let text = sieve.masker.restore(text.trim());
-                    if !text.is_empty() && !summed {
+                    if !text.is_empty() && summed.is_none() {
                         out.push(format!("The agent wrote: {text}"));
                     }
                     asked = calls;
                 }
                 // Of the turns summed up before, their summary.
-                Msg::ToolResults(rs) if std::mem::take(&mut summed) => {
-                    let first = rs.first().map(|r| sieve.spot.plain(&r.content));
-                    let first = first.unwrap_or_default();
-                    let said = first.split_once('\n').map_or("", |(_, s)| s);
+                Msg::ToolResults(_) if summed.is_some() => {
+                    let said = summed.take().unwrap_or_default();
                     out.push(format!("Before that, summed up:\n{said}"));
                 }
                 Msg::ToolResults(rs) => {
@@ -332,4 +557,25 @@ impl<'a> Runtime<'a, '_> {
         }
         out.join("\n\n")
     }
+}
+
+/// Turns from before the task as a text: what was said to the agent, and what
+/// it answered and called.
+fn said_before(old: &[Msg], spot: &crate::hardening::Spotlight) -> String {
+    let told = |m: &Msg| match m {
+        Msg::Earlier { agent, text, calls } => {
+            let mut calls = calls.clone();
+            for c in &mut calls {
+                c.answer = spot.plain(&c.answer);
+            }
+            let who = match agent {
+                true => "The agent answered",
+                false => "Said to the agent",
+            };
+            let all = crate::history::whole(&spot.plain(text), &calls);
+            Some(format!("{who}: {}", all.trim()))
+        }
+        _ => None,
+    };
+    old.iter().filter_map(told).collect::<Vec<_>>().join("\n\n")
 }

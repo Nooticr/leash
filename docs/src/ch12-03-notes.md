@@ -1449,6 +1449,9 @@ value the goal or a check reads, the passages a `knows:` found: change any of
 them, and the agent is asked. The checks the engine computes are looked at
 again on the result it finds, so a rule you tighten holds for old results too.
 
+The last 1000 results of each task are kept. `reuse: 90d at most 200` says another number, up to
+10000; the oldest go first.
+
 The compiler refuses `reuse:` where a result is not all the task gives. A
 task offered a tool that sends or books something would not do it the second
 time; give that to a `call` step after the task. A task that reads a
