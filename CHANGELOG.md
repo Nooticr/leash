@@ -2276,6 +2276,24 @@ a header made of them. `method "{verb}"` is the method that the call says, one o
 `leash analyze` warns of words put into XML or JSON as they are. `leash fmt` sets these lines, and those after them, under their tool.
 ([A body and headers written out](docs/src/ch08-01-declaring.md#a-body-and-headers-written-out).)
 
+**Models and agents in Oracle's cloud: `interface: oci`.** On an `openai` agent it asks a model that Oracle's Generative AI service keeps (Llama, Cohere, Gemini, GPT, or one on a cluster of your own) in that service's own form, with tools, pictures,
+shapes and answers read as they come. On a `remote` agent it hands the task to an agent that you built there: each task is a session, which a later one can go on in; the functions it wants its caller to call are the task's `tools:`; and a yes that
+it wants is answered by `questions:`. Each request is signed (`oci { … }`). Both were held to Oracle's own library for Python, and neither was tried on the real service.
+([Models that Oracle's cloud keeps](docs/src/ch05-02-providers.md#models-that-oracles-cloud-keeps), [An agent built in Oracle's cloud](docs/src/ch05-02-providers.md#an-agent-built-in-oracles-cloud).)
+
+**What the twenty-second round's reader found.**
+- *A write that was not made.* A tool of a `db` that is `once by` an input was taken as done where the program had since been pointed at another database, or at the same one made anew. The run said it was written, and no row was there. The database's own word counts now. (Tools that write to a database are new since 2.8.0.)
+- *A place in an AsyncAPI document* was written for the first server of the document, and not for the one the block names.
+- *Requests and answers over a broker.* A correlation id and the place of an answer go in the message's own fields over MQTT 5 and AMQP, and are read from there. Before, other programs did not find them.
+- *Traces* say how a model was asked to write (`gen_ai.request.temperature`, `leash.request.thinking`…), and what a memory or a session was given and forgot.
+- *`issuer: discover`* is for an `api` too, where the service has the document that says who signs people in.
+- *Messages.* An agent whose `url:` is an input is no longer asked for `OPENAI_API_KEY`.
+
+**Tests that could not say anything.** The tests of the book's own listings are played now, and not only checked: of 500, four could never pass.
+- `leash check` refuses an `expect` that is no condition: `expect "Yes"` never held, whatever the run gave. It says what was meant: `expect result == "Yes"`.
+- `leash analyze` warns of a call in a test that lacks an input of its tool (`incomplete-call`). Such a call is refused, and the test went on as if it had been made.
+- In a test, the question of a remote agent comes with its `choices`, as in a run. The workflow that answers was not reached without them.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

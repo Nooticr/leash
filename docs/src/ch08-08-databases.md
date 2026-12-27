@@ -177,6 +177,7 @@ test "a payment that cannot be written down closes the account" {
 - **`once`** before `sql`: the row is written one time, however often the step is tried or the run is taken up after a crash. The change and a word that it was made go into the
   database together, in a table of its own there, `leash_once`. So there is no moment at which the one is there without the other.
 - **`once by ref`** is one time for each payment, whichever run asks. Run the program again for the same payment, and the first answer is given.
+  It is the database that says so: point the program at another one, and the payment is written there.
 - **`acts`** changes something and may be done again: closing an account twice does no harm.
 - **`returning id, name`** gives the row that was written, with the number the database gave it. Without `returning`, the answer is an `Int`: how many rows were changed. MySQL has
   no `returning`; MariaDB has.

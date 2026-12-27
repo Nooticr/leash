@@ -30,13 +30,14 @@ standard library docs. Read a chapter of each before writing:
 ## Listings
 
 Every listing is checked by `python3 docs/check-listings.py` (it runs
-`leash check` on each one). The info string of the fence says what it is:
+`leash check` on each one, and `leash test` where it has tests). The info string of the fence says what it is:
 
 | Fence | Meaning |
 |---|---|
-| ` ```leash ` | a whole program; `leash check` must accept it |
+| ` ```leash ` | a whole program; `leash check` must accept it, and its tests must pass |
 | ` ```leash,fails ` | a whole program the compiler must refuse; the next block, ` ```text `, holds the refusal exactly as printed |
 | ` ```leash,fragment ` | a part of a program or a syntax form; not checked |
+| ` ```leash,unplayed ` | a whole program whose tests need a file or a folder that the page does not hold; checked, its tests not played |
 | ` ```leash,with=staff.json ` | a whole program that reads a file beside it, which the nearest block above that is no program and no output holds |
 | ` ```bash ` / ` ```text ` | a command / its output, copied from a real run |
 

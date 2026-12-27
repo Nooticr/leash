@@ -145,6 +145,12 @@ fn the_ninth_raters_programs_still_pass() {
     rated("twentyfirst", 63, 245);
 }
 
+/// The twenty-second's: what was still partly met of the three languages.
+#[test]
+fn the_tenth_raters_programs_still_pass() {
+    rated("twentysecond", 16, 72);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [

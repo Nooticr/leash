@@ -1,0 +1,4 @@
+use roles { owner }
+agent clerk  { provider: openai  url: MODEL_URL  model: "m1"  key: MODEL_KEY }
+main(what: Text) -> Text { access { run: [owner] } expose "/go" as owner { key: DESK_KEY }
+  task work_ -> done_: Text { by: clerk  goal: "Work on {what}. SAY<<worked>>"  ensure done_.words <= 20 } return done_ }

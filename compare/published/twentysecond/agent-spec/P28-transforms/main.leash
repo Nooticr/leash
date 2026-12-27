@@ -1,0 +1,95 @@
+// P28: the page's agent, whose long messages and long conversations are summed up before its model reads them.
+use roles { owner }
+
+agent summer  { provider: openai  url: MODEL_URL  model: "summer" }
+agent helper {
+  provider: openai  url: MODEL_URL  model: "helper"
+  system: "You are a helpful assistant that can handle long conversations and messages efficiently."
+  long_messages:     digest over 10000 characters as "Message summary: {summary}"
+  long_conversation: thread over 25 turns keep 5 turns as "Conversation summary: {summary}"
+}
+/// The same by characters.
+agent helper2 from helper { long_messages: none  long_conversation: thread over 20000 characters keep 5 turns as "Conversation summary: {summary}" }
+
+workflow digest(said: Text untrusted) -> Text {
+  task one_message -> short: Text {
+    by: summer  reuse: 4s at most 2
+    goal: "Create a concise summary of this message focusing on key points and actionable information.\n\n{said}"
+    ensure short.len < 1000
+    on fail { notify owner "not summed up" }
+  }
+  return short
+}
+workflow thread(said: Text untrusted) -> Text {
+  task whole_thread -> short: Text {
+    by: summer  reuse: 7d at most 10000
+    goal: "Summarize this conversation thread, highlighting key decisions, action items, and important context.\n\n{said}"
+    ensure short.len < 1000
+    on fail { notify owner "not summed up" }
+  }
+  return short
+}
+session talk by who { window 200 turns  keep 1d }
+
+main(who: Text = "ana", message: Text) -> Text {
+  access { run: [owner] }
+  conversation: talk(who)
+  task reply -> answer: Text { by: helper  goal: "{message}"  ensure answer.len < 2000  on fail { notify owner "no answer" } }
+  return answer
+}
+workflow by_size(who: Text = "bo", message: Text) -> Text {
+  access { run: [owner] }
+  conversation: talk(who)
+  task reply -> answer: Text { by: helper2  goal: "{message}"  ensure answer.len < 2000  on fail { notify owner "no answer" } }
+  return answer
+}
+
+test "10000 characters are not too many" {
+  run main(message: "x".repeat(10000)) as owner
+  task reply returns "Yes."
+  expect !told reply "Message summary"
+}
+test "10001 are" {
+  run main(message: "x".repeat(10001)) as owner
+  task one_message returns "Many x."
+  task reply returns "Yes."
+  expect told reply "Message summary: Many x."
+  expect !told reply "xxxx"
+}
+test "a summary that fails is no failure" {
+  run main(message: "x".repeat(10001)) as owner
+  task one_message fails "HTTP 500"
+  task reply returns "Yes."
+  expect done
+  expect told reply "xxxx"
+}
+test "25 turns stand, the 26th sums them up and leaves the last five" {
+  given talk("ana") = range(1, 25).map(i => TalkTurn { user: "ask {i}.", assistant: "said {i}." })
+  run main(message: "Now?") as owner
+  task reply returns "A."
+  expect told reply "ask 1."
+  expect !told reply "Conversation summary"
+  run main(message: "And now?") as owner
+  task whole_thread returns "All of it."
+  task reply returns "B."
+  expect told reply "Conversation summary: All of it."
+}
+test "what is left" {
+  given talk("ana") = range(1, 26).map(i => TalkTurn { user: "ask {i}.", assistant: "said {i}." })
+  run main(message: "Now?") as owner
+  task whole_thread returns "All of it."
+  task reply returns "A."
+  expect told whole_thread "ask 21."
+  expect !told whole_thread "ask 22."
+  expect told reply "ask 22."
+  expect !told reply "ask 21."
+}
+test "by characters" {
+  given talk("bo") = range(1, 9).map(i => TalkTurn { user: "ask {i}. " + "y".repeat(2500), assistant: "said {i}." })
+  run by_size(message: "Now?") as owner
+  task whole_thread returns "All of it."
+  task reply returns "A."
+  expect told reply "Conversation summary: All of it."
+  expect told reply "ask 4. y"
+  expect !told reply "ask 3. y"
+}

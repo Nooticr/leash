@@ -1130,8 +1130,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         }
                     }
                 }
-                TestStep::Expect(Expectation::Expr(e, _), line)
-                | TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
+                TestStep::Expect(Expectation::Expr(e, written), line) => {
+                    let got = t.expr(e, &scopes, &mut vec![], *line);
+                    t.expected(e, &got, *line, written);
+                }
+                TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
                     read(e, *line, &mut t)
                 }
                 TestStep::Expect(other, line) => {
@@ -3127,6 +3130,41 @@ impl<'a> Typer<'a> {
                     format!("{what} is {}: it must be true or false", article(g)),
                 );
             }
+        }
+    }
+
+    /// `expect "Yes"`: a value that is neither true nor false never holds,
+    /// whatever the run did. What may be a yes or a no is let through.
+    fn expected(&mut self, e: &Expr, got: &Ty, line: usize, written: &str) {
+        let Some(g) = got else { return };
+        let of = match g {
+            Type::Optional(of) => plain(of),
+            g => plain(g),
+        };
+        let never = matches!(
+            of,
+            Type::Text
+                | Type::Int
+                | Type::Number
+                | Type::Money
+                | Type::Duration
+                | Type::Url
+                | Type::List(_)
+                | Type::Map(_)
+                | Type::Tuple(_)
+        );
+        if never {
+            let say = match as_written(e) {
+                Some(name) => format!("{name} == ..."),
+                None => format!("result == {written}"),
+            };
+            self.err(
+                line,
+                format!(
+                    "`expect {written}` is {}: it must be true or false (`expect {say}`)",
+                    article(g)
+                ),
+            );
         }
     }
 

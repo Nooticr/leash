@@ -1705,7 +1705,7 @@ main(name: Text = "Ana") {
 | `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
-| `interface:` | `chat`, `responses` | which of OpenAI's interfaces a `provider: openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)); `chat` where nothing is said |
+| `interface:` | `chat`, `responses`, `oci` | how a `provider: openai` agent is asked: over one of OpenAI's interfaces ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)), or in the form of [Oracle's service](ch05-02-providers.md#models-that-oracles-cloud-keeps); `chat` where nothing is said. Of a `remote` agent, `oci`: one that [Oracle's cloud runs](ch05-02-providers.md#an-agent-built-in-oracles-cloud) |
 | `tools:` | `[refund, notion.*]`, or `none` | the tools it brings to every task it does, offered to it and to no other agent of that task ([What an agent brings](ch08-05-together.md#what-an-agent-brings-tools-and-knows)). `none`: a model that cannot call tools, which is asked for its result directly |
 | `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
@@ -2165,6 +2165,7 @@ main(note: Text = "Welcome aboard.", who: Agent = junior) {
 ```leash,fragment
 agent <name>[(<input>: <type>)] {
   provider: remote
+  [interface: oci]
   url:      <VARIABLE> | "<address>"
   key:      <VARIABLE>
   headers   { "<header name>": "<text>" | <VARIABLE> ... }
@@ -2184,6 +2185,8 @@ the inputs as data. What comes back is held to the task's type and `ensure`s her
 address that does not answer, or a result refused here is a failed attempt.
 `model`, `system`, `thinking`, `max_tokens`, `tool_calls`, `interface`, and a task's
 `tools:`, `requires:` and `answer:` are refused for a remote agent.
+With `interface: oci` it is an agent that [Oracle's cloud runs](ch05-02-providers.md#an-agent-built-in-oracles-cloud), at the address of its endpoint: each task
+is a session there, and `tools:` are the functions of its caller's that it may call.
 `questions: <workflow>[(<input>: <value>, …)]` in the task names the workflow
 that answers what the agent asks: the question goes in its first `Text` that is
 not given, the words it may be answered with in `choices: List<Text>` if it has

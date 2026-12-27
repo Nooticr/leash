@@ -1,0 +1,71 @@
+// O12: publish through a broker; subscribe for a time, a number, while and until; do something with each.
+use roles { owner }
+
+type Order { id: Text  total: Int }
+signal order_placed: Order
+signal order_heard: Order
+
+events desk {
+  asyncapi: "shop.yaml"
+  server:   "mqtt5"
+  // key: BROKER_KEY
+  form:     plain
+  send order_placed o to operation "placeOrder" headers { "x-shop": "r22" }
+  hear operation "onOrder" as owner { on any o: Order where o.total > 0 emit order_heard(o) }
+}
+api work { url: "http://127.0.0.1:30400"  tool handle(id: Text, at: Int) -> Json once post "/echo/handle" "Handles one." }
+
+/// Publish.
+workflow place(ids: List<Text>, total: Int = 5) -> Int {
+  access { run: [owner] }  expose "/place" as owner { key: DESK_KEY }
+  for id in ids { emit order_placed({ id: id, total: total }) }
+  return ids.len
+}
+/// for + amount, with a filter; `round` is the index, `o` the item, `yield` the item's output.
+workflow some(n: Int = 2, secs: Int = 8) -> List<Text> {
+  access { run: [owner] }  expose "/some" as owner { key: DESK_KEY }
+  got = listen from now timeout secs * 1s {
+    on order_heard where o.total >= 5 -> o { call handle(id: o.id.vouch("our own queue"), at: round) -> r: Json  yield "{round}:{o.id}:{received(o).attributes.get("xshop") ?? "no header"}" }
+    until got.len >= n
+  }
+  return got
+}
+/// while: asked after each. The one that ends it is consumed.
+workflow while_(least: Int = 5, secs: Int = 8) -> List<Text> {
+  access { run: [owner] }  expose "/while" as owner { key: DESK_KEY }
+  got = listen from now timeout secs * 1s {
+    on order_heard -> o { yield o.id  if o.total < least { break } }
+  }
+  return got
+}
+/// until: asked before each. `until` of a `listen` is asked after each, so the first time is an `if`.
+workflow until_(have: Int = 0, secs: Int = 8) -> List<Text> {
+  access { run: [owner] }  expose "/until" as owner { key: DESK_KEY }
+  if have >= 3 { return [] }
+  got = listen from now timeout secs * 1s { on order_heard -> o { yield o.id }  until have + got.len >= 3 }
+  return got
+}
+main() -> Text { access { run: [owner] } return "" }
+
+test "a number" {
+  run some(n: 2) as owner
+  signal order_heard({ id: "a", total: 1 })
+  signal order_heard({ id: "b", total: 5 })
+  signal order_heard({ id: "c", total: 6 })
+  tool handle returns {}
+  expect result.len == 2
+  expect called handle(id: "c", at: 2) 1 times
+}
+test "a time" {
+  run some(n: 9, secs: 60) as owner
+  signal order_heard({ id: "b", total: 5 })
+  tool handle returns {}
+  expect waiting
+  later 1m
+  expect result.len == 1
+}
+test "until, where it holds before any" {
+  run until_(have: 3) as owner
+  expect result == []
+}
+test "published" { run place(ids: ["a", "b"]) as owner  expect event signal.emitted 2 times }

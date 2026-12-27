@@ -912,6 +912,7 @@ model's own default stands. What each door takes:
 | `anthropic` | 0 to 1, by Claude models before 4.7 only | by the same, without a `temperature` | yes (`stop_sequences`) | refused: the Messages API has none |
 | `openai`, `local` | yes | yes | yes | yes (best effort: the server decides if it can honour it) |
 | `openai`, `interface: responses` | yes | yes | refused: the Responses API has none | refused: so |
+| `openai`, `interface: oci` | yes | yes | yes (`stopSequences` for a model of Cohere) | yes |
 | `http` | sent to the agent as `"settings": {…}` in the turn it receives; what it does with them is its own | | | |
 | `remote` | refused: the model is the other program's | | | |
 
@@ -1402,6 +1403,28 @@ final: Price = task haggle  {
   an agent of this program it is refused, since a `session` or `history:` holds what was said before; a workflow that
   another Leash program exposes keeps no conversation, and the attempt fails with that reason.
 
+### An agent that Oracle's cloud runs
+
+```
+agent stockroom {
+  provider:  remote
+  interface: oci
+  url:       "https://agent-runtime.generativeai.us-chicago-1.oci.oraclecloud.com/20240531/agentEndpoints/ocid1.genaiagentendpoint…"
+  oci { identity: machine }
+  on fail { retry 1  notify owner "The stockroom did not answer"  abort }
+}
+```
+
+An agent of Oracle's Generative AI Agents has its model, its instructions and its knowledge there, and stands at an endpoint, whose address is the `url`.
+
+- It is sent the task as somebody would write it: the goal and its checks, the agent's inputs as JSON, and the shape of the result where that is no text. A `File` cannot be given to it.
+- **Each task is a session.** `conversation: work(<task>).conversation` goes on in the session of an earlier one. With `retry … in place`, what was wrong with an answer is said in the same session.
+- **A function of its caller's** that it calls is a tool of the task here, by the same name: `tools: [on_shelf]`. The call is one like any other: held to its types and limits, asked of a person where the tool needs that, written down. A
+  name that the task has no tool of fails the attempt. An attempt has 12 turns, unless `max_turns` says another number.
+- **A yes that it wants** before one of its own tools acts is put to the workflow of `questions:`, with the words that it takes (`APPROVE`, `DENY`) in its `choices: List<Text>`, if it has one. Without `questions:` the attempt fails.
+- A request that a process sent before it died goes again under the same `opc-retry-token`, and Oracle does it once.
+- What its models read and wrote is counted where its traces say. What its answer cites is kept in the journal, with the turn. `timeout` (ten minutes, unsaid) is for one answer. Its answer comes whole.
+
 ### An agent that is signed in to
 
 ```
@@ -1519,6 +1542,29 @@ speaks its protocol has, and `/responses`, its newer one, which some of them hav
 - `parameters: { reasoning: { summary: "auto" } }` asks for a summary of the reasoning, which is shown where answers are watched as they come. How much it thinks stays `thinking`.
 - `tool_calls: json` and `tools: none` hold as they do over the other interface.
 - It is for `provider: openai` alone, and for a model that writes words: not with `does`.
+
+### Models that Oracle's cloud keeps: `interface: oci`
+
+```
+agent clerk {
+  provider:  openai
+  interface: oci
+  url:       "https://inference.generativeai.us-chicago-1.oci.oraclecloud.com"
+  model:     "meta.llama-3.3-70b-instruct"        // or an endpoint of one's own: "ocid1.generativeaiendpoint…"
+  headers { "opc-compartment-id": ORACLE_COMPARTMENT }
+  oci { identity: machine }                       // each request is signed
+}
+```
+
+Oracle's Generative AI service has a form of its own for a chat, at `/20231130/actions/chat` of one region's address, which `url` names (the path may be left out).
+
+- **`headers { "opc-compartment-id": … }`** says whose request it is, and has to be there.
+- **How a request is written follows from the model**: Llama, Grok, Gemini and GPT take one form (`GENERIC`), Cohere's models an older one (`COHERE`), and one of Cohere's that sees pictures, or is sent one, a newer
+  (`COHEREV2`). `parameters: { apiFormat: "COHEREV2" }` says it where the name of the model does not.
+- A name that begins with `ocid1.generativeaiendpoint` is a cluster that serves one model for this client alone (`DEDICATED`).
+- `thinking` is `off`, `low`, `medium` or `high`; a model of Cohere's takes it in the newer form alone. `parameters` are the service's own (`topK`, `frequencyPenalty`); what the engine writes itself, or a setting of the agent says, is refused.
+- Tools, shapes of an answer, pictures and answers read as they come are as with any other model.
+- An agent that Oracle runs, with a model and knowledge of its own, is [a remote one](#an-agent-that-oracles-cloud-runs).
 
 ### What a model holds, and what it cannot do
 
@@ -2346,7 +2392,7 @@ api calendar {
   url: "https://api.calendar.example.com/v1"
   oauth {
     account: per person
-    issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"; an MCP server: issuer: discover
+    issuer: "https://login.calendar.example.com"      // or both: token: "…"  authorize: "…"; where the service says it: issuer: discover
     client: CALENDAR_ID  secret: CALENDAR_SECRET      // no secret: a public client; client: register: the service names it
     scopes: ["events"]
     pkce: required                                    // refuses a place that does not say it checks the proof
@@ -2385,7 +2431,7 @@ their own browser.
   opens for the person who began the run alone, and is given only where `for` is their `sub`, or a claim that the endpoint's `claims` reads.
   A link that names no session is a key to that one place: send it to the person it is for, and over HTTPS.
 - **With no server**: `leash connect <program> calendar --for u-7` prints the address to open in a browser of this machine, and waits until they are back at `http://localhost:7700/connected` (`--port`; the path is that of the `redirect`, where the set has one).
-- **The server says who signs people in**: `issuer: discover`, for an MCP server (`tools` with a `url`), as the protocol's authorization has it. The server is asked once without a token; the document that its refusal names
+- **The server says who signs people in**: `issuer: discover`, for an MCP server (`tools` with a `url`), as the protocol's authorization has it, and for an `api` over HTTP whose service has the same document. The server is asked once without a token (an `api`, with a `GET` of its `url`); the document that its refusal names
   (`resource_metadata`, or `/.well-known/oauth-protected-resource`; RFC 9728) names the `issuer`, what the token is for, and the scopes, where the program has no `scopes:` of its own (`offline_access` is added where the
   issuer lists it). What it says is the word of whoever runs the server, and is held to this:
   - the document is about that server; every address is on `https://`, not in a private network (unless the server is in one itself), and one that `egress` allows;
@@ -2859,8 +2905,9 @@ the SQL.
   between the change and its journal, a call asked again under the same key, or
   two machines that go on with the same run at once change the rows one time,
   and the later is given the first's answer. (`once by ref` holds across runs, by the
-  board, as elsewhere; `leash once ... clear` lets a value be done again, under
-  a new key.) A tool that only `acts` has no such word: tried again, it is done
+  board, as elsewhere, and by the word in the database itself: pointed at another
+  database, or at the same one made anew, the change is made there too. `leash once ... clear`
+  lets a value be done again, under a new key.) A tool that only `acts` has no such word: tried again, it is done
   again. The table is made at the first such call. Where the database's user may
   not make one, the call fails, changes nothing, and gives the statement for
   somebody who may:
@@ -14792,7 +14839,7 @@ Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 | `workflow <name>` started as a tool | a workflow an agent started (§4, *A workflow offered as a tool*), under the `execute_tool workflow.<name>` span of the call, its steps under it | `leash.offered`, `leash.workflow` (its path), `leash.call.key`, `leash.call.tool`, `leash.call.task`, `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`, `running`), `leash.call.waiting_on_person`; an event `leash.workflow.waiting` when it parks on a person |
 | `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop); with words, `gen_ai.input.messages` (what it was asked) and `leash.result` |
 | `attempt N` | each attempt of a task | why it was refused, as the span's error |
-| `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.tool.definitions` (the names of the tools it was offered), `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
+| `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.tool.definitions` (the names of the tools it was offered), the settings that the program says (`gen_ai.request.temperature`, `top_p`, `top_k`, `seed`, `max_tokens`, `stop_sequences`, `frequency_penalty`, `presence_penalty`; any other as `leash.request.<name>`, such as `leash.request.thinking`), `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
 | `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
 | `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`; with words, `leash.result`: how long people take is the span's length |
 | `wait <time>` | a `wait`, parked or not | |
@@ -14802,7 +14849,7 @@ A task, a workflow or the run that failed has status error, with the kind of
 failure and the status and code a service gave (`capability, status 404`); a
 refused check, a notification, a blocked tool, a set-aside item
 (`leash.item.failed`) and a branch taken (`leash.branch`, with `leash.taken`: `then`, `else` or the arm) are events on the span they
-happened in. A step still open (a run waiting on a person, a process
+happened in. So is what is written to a memory or a session, and forgotten (`memory.written`, `memory.forgotten`: `leash.memory`, `leash.memory.kind`, `leash.memory.version`; with words, `leash.memory.key` and `leash.memory.value`, of a session the turn it gained). A step still open (a run waiting on a person, a process
 killed) ends where the journal does and is marked `leash.open`. The
 resource carries `service.name`, and `service.version`: the first twelve
 characters of the program's fingerprint, so that a trace says which version
@@ -15474,6 +15521,7 @@ The same block with a broker's address. The program speaks to it itself, with no
 - *`hear`* says the place, or several, and as which role. Its lines are those of a [webhook](#what-another-service-says-webhook): the first whose event and `where` fit says the signal, and what no
   line hears is passed over. A message that is a CloudEvent, in either form, is known by its `type`. Any other is an event of the name of its topic, and its value is what is in it, JSON or a text.
   `received(p)` reads the attributes, and beside them `topic`, `partitionkey` and the message's own headers, in small letters and digits.
+  The two that a request and its answer go by have a place of their own in a message of MQTT 5 and of AMQP, in both versions: `headers { "correlation-id": …  "reply-to": … }` puts them there, and `correlationid` and `replyto` read them, whoever sent it.
 - *Taken once it is on disk.* The broker is told that a message was taken after its signal is kept: a stop between the two brings it again. One that comes again is known by its `source` and `id`; or by
   the id the broker gives it (`message-id`, the place in a stream or a Kafka topic). A plain message over MQTT has none, and may begin two runs.
 - *A message that cannot be read* as the line's type is written, whole and with the reason, in `runs/events/<name>.refused.jsonl`, and the next one comes. RabbitMQ is told that it was refused, and puts it where dead letters go.
@@ -15544,7 +15592,7 @@ events desk {
 - *What a message holds.* The type of a signal that goes to a channel, and that of each line that hears one, is held to the payload of one of its messages, as the [types of an `api`](#held-to-an-openapi-document) are to an OpenAPI document; a line `on "…"` to those of its type or its place.
   A message whose payload has `specversion`, or whose content type says so, is a CloudEvent: its `type` and its `data` are held to, and the block leaves `form` out. To any other goes `form: plain`, or `form: headers`. A header that the message `required`s is said.
   A payload in Avro or Protobuf asks for a block with that `data:`. Avro's schema is compared with the program's by the rules by which one is read as the other; of a `.proto`, it is asked that it has the message.
-- *Not held to:* a channel whose address is `null`; what the document says of `correlationId`, replies and bindings beside those above.
+- *Not held to:* a channel whose address is `null`; what the document says of `correlationId` (the program says it, as a [header](#a-message-broker-events-that-sends-and-hears) of the message), replies and bindings beside those above.
 
 Not spoken: JMS, which is no protocol (a broker of it speaks AMQP 1.0 or STOMP), IBM MQ's and Solace's own, and Amazon's EventBridge and Kinesis: by a bridge, or by an `api`. Of Pulsar, a message that its sender encrypted comes as its bytes, with the attribute `pulsarencrypted`, and Pulsar's own schemas are not read. Of Mercure, a topic is heard by its whole name.
 
@@ -16393,6 +16441,7 @@ characters of the line it is about.
 | warning | `text-in-a-body` | an input that is a `Text` stands as it is in a request's body that is XML or JSON written as a text: a `<` or a `"` in it changes what is said (§2) |
 | warning | `unchecked` | a task that writes no check: whatever comes back is its result, and the run says so at its end (§5). `unchecked: ok` in the task says it is meant |
 | warning | `deprecated` | what says of itself `Deprecated: …` in its `///` lines, still used |
+| warning | `incomplete-call` | in a test, `task look calls stock()` where `stock` needs an `item`: the call is refused as in a run, and the test goes on as if it had been made |
 | hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |

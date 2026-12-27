@@ -368,6 +368,7 @@ main(item: Text = "lamp", limit: Duration = 10s) -> Int {
 test "a slow shop is given up" {
   tool stock takes 20s returns 3
   run main() as owner
+  later 10s
   expect failed "10s"
 }
 ```

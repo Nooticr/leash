@@ -110,7 +110,7 @@ service gives you a name for the program (`client:`) and, most often, a secret (
 | The service | Write |
 |---|---|
 | says itself where its sign-in is | `issuer: "https://login.example.com"` |
-| is an MCP server, and says who signs people in to it | `issuer: discover` ([below](#a-server-that-says-where-people-sign-in-issuer-discover)) |
+| says who signs people in to it, as most MCP servers do | `issuer: discover` ([below](#a-server-that-says-where-people-sign-in-issuer-discover)) |
 | tells you two addresses | `token: "https://…/token"  authorize: "https://…/authorize"` |
 | gives no secret (a public client) | leave `secret:` out |
 | lets a program register itself, as many MCP servers do | `client: register`, and no variable at all |
@@ -159,6 +159,8 @@ test "a note, once they are signed in" {
 ```
 
 <span class="caption">Listing 8-30b: a server that says itself where people sign in (main.leash)</span>
+
+An `api` may say it too, where its service has the document for it (RFC 9728): Leash asks for the `url` of the block.
 
 Leash asks the server without a token. The server refuses, and names a document that says where people sign in and what to ask for. Write `scopes:` if you want to
 ask for something else.

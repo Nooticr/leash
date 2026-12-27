@@ -1,0 +1,52 @@
+// P15: one conversation that the flow, its sub-flows and their agents share, and a part that does not.
+use roles { owner }
+use tools { calc }
+
+agent planner { provider: openai  url: MODEL_URL  model: "m"  system: "You plan." }
+agent critic  { provider: openai  url: MODEL_URL  model: "m"  system: "You object." }
+
+session talk by run { window 50 turns  keep 1d  names  calls }
+
+/// A sub-flow of the same conversation.
+workflow review() -> Text {
+  conversation: talk
+  say "Now for the critic."
+  task look -> gap: Text { by: critic  tools: [calc]  goal: "What does the plan forget?"  ensure gap.words <= 60 }
+  return gap
+}
+/// A sub-flow that is told nothing.
+workflow apart(plan: Text) -> Text {
+  task title -> name: Text { by: critic  goal: "A title for: {plan}"  ensure name.words <= 8 }
+  return name
+}
+
+main(topic: Text = "a tea for twelve") -> List<Text> {
+  conversation: talk
+  access { run: [owner]  decide: [owner] }
+  task plan -> first: Text { by: planner  goal: "Plan {topic}."  ensure first.words <= 200 }
+  run review() -> gap
+  run apart(plan: first) -> name
+  ask owner -> wish: Text { label: "Anything to change?" }
+  task revise -> second: Text { by: planner  goal: "Write the plan again."  ensure second.words <= 200 }
+  remember talk(conversation) { user: "a note no step said"  assistant: "" }
+  recall talk(conversation) -> all
+  return all.map(t => t.to_json.to_text)
+}
+
+test "shared both ways, and not with the one apart" {
+  run main() as owner
+  task plan returns "Tea at four, two pots."
+  task look calls calc(expression: "12 / 2") returns "Nobody buys milk."
+  task title returns "Tea at four"
+  answer wish with provide "Make it five" as owner
+  task revise returns "Tea at five, and milk."
+  expect told look "Tea at four, two pots."
+  expect told revise "Nobody buys milk."
+  expect told revise "Now for the critic."
+  expect told revise "Make it five"
+  expect !told title "Plan a tea for twelve"
+  expect !told revise "A title for"
+  expect result.join("\n").contains("Nobody buys milk.")
+  expect result.join("\n").contains("a note no step said")
+  expect !result.join("\n").contains("A title for")
+}

@@ -831,6 +831,9 @@ What comes is [untrusted](ch08-02-untrusted.md), like all that strangers can wri
 Its headers are attributes too, each under its name in small letters and digits alone: `X-Order-Id` is `.get("xorderid")`. (The `?.` is there because a run can also be begun
 by hand, and a wait can end with nothing.)
 
+A request that wants an answer says two things beside it: a name for itself, and where the answer goes. MQTT 5 and AMQP keep a place in the message for both. `headers { "correlation-id": o.id  "reply-to": "answers/desk" }`
+puts them there, and `.get("correlationid")` and `.get("replyto")` read what others sent.
+
 ### A message that is its value alone
 
 Not everybody who listens wants a CloudEvent. `form: plain` sends the value and nothing around it, and `headers` says what stands beside it, where the broker has headers:

@@ -1148,7 +1148,8 @@ tools sheets             this machine, at Google    /home/ana/.config/gcloud/app
 tools store              this machine, at Microsoft what the machine itself is told there, once it is asked
 ```
 
-- `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by one profile of the tools of Amazon or Oracle, by its name.
+- `aws { profile: "desk" }` and `oci { profile: "DESK" }` go by one profile of the tools of Amazon or Oracle, by its name. Oracle's are in `~/.oci/config`, or in the file that `OCI_CONFIG_FILE` names.
+- In Oracle's cloud, a function and a container are told who they are, and a machine shows its certificate. `oci { identity: machine }` finds all three.
 - `oauth { credentials: GOOGLE_ACCOUNT  scopes: ["…"] }` goes by the file that Google gives with an account. The variable holds the file, or the path of it.
 - An [agent](ch05-02-providers.md#a-model-behind-a-sign-in), a tool server and an [`events` block](ch15-02-serving.md#events-between-programs-cloudevents) say it in the same way.
 - An [`egress allow`](ch08-03-data.md#where-the-engine-may-go-egress) of your policy lists the address where a token is given too, such as `oauth2.googleapis.com`.

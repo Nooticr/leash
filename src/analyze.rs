@@ -83,6 +83,10 @@ pub const CODES: &[(&str, &str)] = &[
     ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
+    (
+        "incomplete-call",
+        "a call in a test that lacks what its tool needs: it is refused, and not made",
+    ),
 ];
 
 pub struct Report {
@@ -1397,6 +1401,58 @@ fn lints(f: &ast::File, report: &mut Report) {
                     Severity::Warning,
                     "text-in-a-body",
                     format!("tool `{}`: `{{{n}}}` goes into {what} as it is, and one that holds `{sign}` changes what is said: `{{{n}{way}}}`, or a body that is a record (`body {{ {n}: {n} }}{xml}`), which writes each value as it must be", t.name),
+                ));
+            }
+        }
+    }
+    // What a test has an agent call, without an input that the tool needs. The
+    // call is refused, as in a run, and the agent of a test goes on with what
+    // it was to say next: the test passes, and the tool was never there.
+    for t in &f.tests {
+        for (n, tool, args) in t.steps.iter().flat_map(|s| match s {
+            ast::TestStep::Task(n, attempts, _) => (attempts.iter().flat_map(|a| &a.calls))
+                .map(|(tool, args)| (n, tool, args))
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        }) {
+            let Some(task) = (crate::memory::tasks(f).into_iter()).find(|t| t.name == *n) else {
+                continue;
+            };
+            let needs: Vec<&String> = match (f.offered_workflow(tool), f.contract(tool)) {
+                (Some(w), _) => (w.params.iter())
+                    .filter(|p| p.default.is_none() && !matches!(p.ty, ast::Type::Optional(_)))
+                    .map(|p| &p.name)
+                    .collect(),
+                (_, Some(c)) => (c.inputs.iter())
+                    .filter(|(_, ty)| !matches!(ty, ast::Type::Optional(_)))
+                    .filter(|(i, _)| !c.optional.contains(i) && !c.own.contains(i))
+                    .map(|(i, _)| i)
+                    .collect(),
+                _ => continue,
+            };
+            // Given by the program, or with the question of a remote agent.
+            let given = |i: &String| {
+                (task.fixed.iter().filter(|x| x.tool == *tool))
+                    .any(|x| x.args.iter().any(|(k, _)| k == i))
+                    || crate::questions::asked(f, task)
+                        .and_then(Result::ok)
+                        .is_some_and(|a| a.tool == *tool && a.choices.as_ref() == Some(i))
+            };
+            let lacks: Vec<String> = (needs.into_iter())
+                .filter(|i| !args.iter().any(|(k, _)| k == *i) && !given(i))
+                .map(|i| format!("`{i}`"))
+                .collect();
+            if !lacks.is_empty() {
+                out.push((
+                    t.line,
+                    None,
+                    Severity::Warning,
+                    "incomplete-call",
+                    format!(
+                        "test \"{}\": `{n}` calls `{tool}` without {}: the call is refused, and the test goes on as if it had been made",
+                        t.name,
+                        lacks.join(" and ")
+                    ),
                 ));
             }
         }

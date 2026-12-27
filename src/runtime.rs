@@ -9869,7 +9869,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A task that makes candidates begins once, with its first.
         if self.picking.cand <= 1 {
             let mut said = json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "provider": agent.provider, "system": system, "goal": as_written, "tools": task_tools});
-            if let Some(s) = crate::house::said_settings(&agent) {
+            if let Some(s) = crate::house::said_settings(agent) {
                 said["settings"] = s;
             }
             if let Some(l) = &t.label {

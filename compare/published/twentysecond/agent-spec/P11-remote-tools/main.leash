@@ -1,0 +1,67 @@
+// P11: any request as a tool of an agent, with a list of the addresses it may go to.
+use roles { owner }
+
+type Verb = "PUT" | "PATCH"
+
+policy { egress allow ["http://127.0.0.1:30400/echo/orders/"  "http://127.0.0.1:30400/v1"  "http://127.0.0.1:30400/echo/notes/"] }
+
+// url, query, headers and body with placeholders; the list of addresses is the set's own (`hosts`)
+api orders {
+  hosts: ["http://127.0.0.1:30400/echo/orders/"]
+  key: ORDERS_KEY
+  header: "X-Secret"
+  headers { "X-Team": "growth"  "X-Org": ORG_ID }
+  tool look(to: Url, lang: Text as query "lang", trace: Text) -> Json untrusted reads get "{to}" headers { "X-Trace": "t-{trace}" } "Look at an address of the orders."
+  tool change(how: Verb, to: Url, state: Text, count: Int) -> Json method "{how}" "{to}" body { change: { state: "to {state}", count: count } } "Change an order."
+}
+api notes {
+  url: "http://127.0.0.1:30400/echo/notes"
+  tool as_text(id: Text, words: Text) -> Json post "/{id}" body "note {id}: {words}" as "text/plain" "Write a note as it is."
+  tool as_form(id: Text, words: Text) -> Json post "/{id}" as form "Write a note as a form."
+}
+
+agent clerk { provider: openai  url: MODEL_URL  model: "m" }
+
+main(order: Text = "17", at: Url = "http://127.0.0.1:30400/echo/orders/17") -> List<Json> {
+  access { run: [owner] }
+  call look(to: at, lang: "fr", trace: "9") -> a: Json
+  call change(how: "PUT", to: "http://127.0.0.1:30400/echo/orders/{order}/items", state: "sent", count: 2) -> b: Json
+  call as_text(id: order, words: "a \"b\" & c") -> c: Json
+  call as_form(id: order, words: "a & c=d") -> d: Json
+  return [a, b, c, d]
+}
+
+/// Only the address changes.
+workflow at_address(to: Url) -> Json {
+  access { run: [owner] }
+  call look(to: to, lang: "fr", trace: "9") -> a: Json
+  return a
+}
+
+workflow by_agent(asks: Text) -> Text {
+  access { run: [owner] }
+  on fail { notify owner "{failure}: {failure_reason}"  abort }
+  task look_up -> said: Text { by: clerk  tools: [look(trace: "1")]  goal: "Look: {asks}"  ensure said.words >= 1 }
+  return said
+}
+
+test "a call goes out" {
+  run main() as owner
+  tool look returns { ok: 1 }
+  tool change returns { ok: 1 }
+  tool as_text returns { ok: 1 }
+  tool as_form returns { ok: 1 }
+  expect called change(count: 2) 1 times
+}
+test "an agent is held to the list" {
+  run by_agent(asks: "customers") as owner
+  task look_up calls look(to: "http://127.0.0.1:30400/echo/customers/1", lang: "fr") returns "Nothing."
+  expect event tool.denied in look_up
+  expect !called look
+}
+test "an agent may ask below it" {
+  run by_agent(asks: "an order") as owner
+  task look_up calls look(to: "http://127.0.0.1:30400/echo/orders/123/items", lang: "fr") returns "Sent."
+  tool look returns { state: "sent" }
+  expect result == "Sent."
+}

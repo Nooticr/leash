@@ -730,6 +730,13 @@ impl TestHost<'_> {
                 for (name, e) in args {
                     obj.insert(name.clone(), eval_in(self.file, e, req.scope)?);
                 }
+                // A question comes with the words it is answered with, or
+                // with none: the test need not say so, a real one does.
+                if let Some(asked) = req.asked.filter(|a| a.tool == *tool) {
+                    if let Some(c) = &asked.choices {
+                        obj.entry(c.clone()).or_insert_with(|| json!([]));
+                    }
+                }
                 // Called by the name the model is shown, as a model would.
                 calls.push(ToolCall {
                     id: call_id(req.turn, i),

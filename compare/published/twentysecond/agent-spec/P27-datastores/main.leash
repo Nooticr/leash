@@ -1,0 +1,71 @@
+// P27: the page's collection of user profiles, on PostgreSQL, and on a drop-in for development.
+use roles { owner }
+
+type Preferences { theme: Text  language: Text }
+type UserProfile { user_id: Text  name: Text  email: Text  preferences: Preferences }
+
+db shop {
+  url: SHOP_DB  tenant: none  timeout: 5s
+  tool profile(id: Text) -> UserProfile? sql "select user_id, name, email, preferences from user_profiles where user_id = {id}" "One profile."
+  tool gold(tier: Text) -> List<UserProfile> sql "select p.user_id, p.name, p.email, p.preferences from user_profiles p join plan using (user_id) where tier = {tier} order by 1" "Those of a tier."
+  tool best() -> Number? sql "select max(score) from plan" "The best score."
+  tool put(id: Text, name: Text, email: Text, preferences: Preferences) -> UserProfile once by id
+    sql "insert into user_profiles (user_id, name, email, preferences) values ({id}, {name}, {email}, {preferences}) returning user_id, name, email, preferences" "Stores one."
+  tool rename(id: Text, name: Text) -> Int acts sql "update user_profiles set name = {name} where user_id = {id}" "Renames."
+  tool drop_one(id: Text) -> Int acts sql "delete from user_profiles where user_id = {id}" "Takes one out."
+}
+
+/// The program's own store, with a fixed record: no database needed.
+type Kept { user_id: Text  name: Text  email: Text  preferences: Preferences? }
+memory profiles: Kept by user_id { keep 30d }
+
+agent clerk { provider: openai  url: MODEL_URL  model: "m" }
+
+main(id: Text = "u9") -> Json {
+  access { run: [owner] }
+  call put(id: id, name: "Cy", email: "cy@x.example", preferences: { theme: "dark", language: "fr" }) -> made: UserProfile
+  call rename(id: id, name: "Cyd") -> n: Int
+  call profile(id: id) -> now: UserProfile?
+  call gold(tier: "gold") -> g: List<UserProfile>
+  call best() -> b: Number?
+  call profile(id: "x' or '1'='1") -> none_: UserProfile?
+  call drop_one(id: id) -> gone: Int
+  return { made: made.name, renamed: n, now: now?.name, lang: now?.preferences?.language, gold: g.map(p => p.name), best: b, injected: none_.exists, gone: gone }
+}
+workflow one(id: Text = "u1") -> Text { access { run: [owner] }  call profile(id: id) -> p: UserProfile?  return p?.name ?? "nobody" }
+workflow ask_it(id: Text) -> Text {
+  access { run: [owner] }
+  on fail { notify owner "{failure_reason}"  abort }
+  task look -> line: Text { by: clerk  goal: "Name of {id}? CALL<<profile {\"id\":\"u2\"}>>"  tools: [profile, rename]  ensure line.words <= 30 }
+  return line
+}
+workflow in_memory(p: UserProfile) -> List<Text> {
+  access { run: [owner] }
+  remember profiles(p.user_id) { name: p.name, email: p.email, preferences: p.preferences }
+  recall profiles(p.user_id) -> back
+  recall profiles where profiles.preferences?.theme ?? "" == "dark" top 10 -> dark
+  forget profiles(p.user_id)
+  recall profiles(p.user_id) -> after
+  return [back?.name ?? "-", "{dark.len}", "{after.exists}"]
+}
+
+test "stored, read, changed" {
+  run main() as owner
+  tool put returns { user_id: "u9", name: "Cy", email: "cy@x.example", preferences: { theme: "dark", language: "fr" } }
+  tool rename returns 1
+  tool profile when id == "u9" returns { user_id: "u9", name: "Cyd", email: "cy@x.example", preferences: { theme: "dark", language: "fr" } }
+  tool profile returns none
+  tool gold returns []
+  tool best returns 0.5
+  tool drop_one returns 1
+  expect result.at("now")?.text == "Cyd"
+}
+test "a row of another shape is refused" {
+  run one() as owner
+  tool profile returns { user_id: "u1", name: 5 }
+  expect failed
+}
+test "without a database" {
+  run in_memory(p: { user_id: "u1", name: "Ana", email: "a@x.example", preferences: { theme: "dark", language: "de" } }) as owner
+  expect result == ["Ana", "1", "false"]
+}

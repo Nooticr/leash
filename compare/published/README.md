@@ -1,17 +1,17 @@
 # Published workflows, written by readers of the book
 
 The other pages of this folder were written by whoever knows Leash best. This one asks what
-somebody else can do with it. In twenty rounds, AI agents that had never seen Leash were given the book, the
+somebody else can do with it. In twenty-two rounds, AI agents that had never seen Leash were given the book, the
 compiler and the pages where other projects show their workflows, and told to read nothing
 of this repository. What they found missing or broken was then repaired, and the next round began with others.
-Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 799 in which forty-one others wrote the patterns of published catalogues.
+Here are the 170 programs they wrote, of 125 workflows, with their verdicts, and the 878 in which forty-five others wrote the patterns of published catalogues.
 
 **In short.** All 170 run, and none of the workflows was out of reach as a whole. Few are the original in everything: of what
 somebody outside can notice, the last round found 89% the same or as good as the same, on pages nobody had tried and after a second reader
 of six of the twelve, and called one thing in 279 not possible. For the six that were read twice it is 82%, and that is the figure to go by.
 Of the 152 patterns of the Workflow Patterns Initiative, the last to rate each found 149 with direct support and 3 with partial support. Of the 52 that Google Cloud, Microsoft, AWS and Camunda
 publish, 51 and 1; all 55 of the Enterprise Integration Patterns have it. None of these is without any. **What other languages of this kind have is another matter:** of the 39 things in the
-Open Workflow Specification, the last to rate each found 37 in full and 2 in part; of the 31 in the Amazon States Language, 28 and 3; and of the 35 in the Open Agent Specification, 22 in full and 13 in part. None is missing altogether.
+Open Workflow Specification, the last to rate each found 37 in full and 2 in part; the 31 in the Amazon States Language are met in full; and of the 35 in the Open Agent Specification, 27 are in full and 8 in part. None is missing altogether.
 Some of it was added since, and that has not been rated by anybody.
 
 ## The first and the second round
@@ -688,6 +688,38 @@ certificate asked once (20); `poll` for a remote agent (24); a client's certific
 `uuid(4)` (S31). Nobody has rated any of this again.
 
 Left as it is, on purpose: a key in the program, PKCE without a hash, a kind of step that a package invents. Oracle's databases and the three protocols have no driver here. And a year's notice is a promise that only the owner of the project can make.
+
+### The twenty-second: what was not whole, once more
+
+One reader, who had the book and the compiler alone. It rated 15 of the 18 things that the twenty-first had not called whole, and three that it had, put among them. It was told nothing of what had been said of any. The criterion was the same.
+
+| | Rated | `+` | `+/-` | `-` | The round before |
+|---|---|---|---|---|---|
+| Open Agent Specification, not whole before | 11 | 5 | 6 | 0 | 0 and 11 |
+| The two workflow languages, not whole before | 4 | 3 | 1 | 0 | 0 and 4 |
+| Whole before | 3 | 3 | 0 | 0 | 3 and 0 |
+| **All** | **18** | **11** | **7** | **0** | |
+
+So the 31 things of the Amazon States Language are met in full, 27 of the 35 of the Open Agent Specification, and still 37 of the 39 of the Open Workflow Specification. Three were not asked about again, since nothing had changed there: versions and plug-ins (29 and 32 of the Agent Specification), and documents whose
+address is worked out in the run (O38).
+
+**Two of the eleven need a word.** A request whose method is a value of the call (`method "{verb}"`) was added while the reader was at work, and it was handed the newer compiler. With the one it began with, 11 and 20 stood at `+/-` for that alone. It says so itself, under both. It was also stopped once by a limit on its use, and went on
+after it with the same notes.
+
+[Its words](twentysecond/RATINGS.md) stand beside 16 programs. The two that need a certificate of a server that no longer runs (7 and 24) are left out, as are what shows a refusal alone, the stand-ins and the scripts of its real runs, and every key.
+
+What it found partly met, and why:
+
+- **The Agent Specification.** Oracle's own form of asking a model, and an endpoint that serves one model for one client (7). An agent that Oracle's cloud runs (24). Oracle's databases, and a store in memory that takes SQL (27). A service that is no MCP server and says itself where people sign in, and PKCE without a hash (30).
+  A key written in the program (33). In a trace: how the model was asked to write, a word added to a conversation, and the pieces of an answer as they come (34).
+- **The Open Workflow Specification.** The correlation id that a message of MQTT 5 has a place for (O12).
+
+It found a grave fault too: a tool that writes to a database, `once` for each order, took the write as made when the program had been pointed at another database since. The run said it was written, and no row was there. That is mended, and the [changelog](../../CHANGELOG.md) has the rest.
+
+**Since:** [models](../../docs/src/ch05-02-providers.md#models-that-oracles-cloud-keeps) (7) and [agents](../../docs/src/ch05-02-providers.md#an-agent-built-in-oracles-cloud) in Oracle's cloud (24), held to Oracle's own library and not tried there; [`issuer: discover`](../../docs/src/ch08-06-accounts.md#a-server-that-says-where-people-sign-in-issuer-discover) for any
+`api` (30); settings and memory in [traces](../../docs/src/ch15-02-serving.md#traces) (34); correlation ids and the place of an answer, over MQTT 5 and AMQP (O12). Nobody has rated any of this again.
+
+Left as it is: Oracle's databases have no driver here, and the pieces of an answer are in no trace. A key in the program and PKCE without a hash are refused on purpose.
 
 ## What it was worth
 

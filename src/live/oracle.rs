@@ -272,7 +272,7 @@ fn history(messages: &[Value]) -> Value {
     let call = |c: &Value| json!({"name": c["function"]["name"], "parameters": args(c)});
     let every = || (messages.iter()).flat_map(|m| m["tool_calls"].as_array().into_iter().flatten());
     let gave = |m: &Value| {
-        let of = every().filter(|c| c["id"] == m["tool_call_id"]).last();
+        let of = every().rfind(|c| c["id"] == m["tool_call_id"]);
         json!({"call": of.map_or(json!({"name": "", "parameters": {}}), call),
                "outputs": [{"output": words(m)}]})
     };
