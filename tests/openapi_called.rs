@@ -151,6 +151,12 @@ fn what_a_tool_says_is_what_its_operation_does() {
         "",
         r#"tool a(all: List<Item>) operation "count" "Stock.""#,
     );
+    // A header of the operation, made of an input that is none of its own.
+    taken(
+        "ok9",
+        "",
+        r#"tool a(status: Few, run: Text) -> List<Order> operation "listOrders" headers { "X-Lang": "l-{run}" } "Some.""#,
+    );
     // An answer can be taken as it came, and a status looked at.
     taken(
         "ok6",

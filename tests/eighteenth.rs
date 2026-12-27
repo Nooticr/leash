@@ -705,8 +705,8 @@ test "headers in a test" {{
         "a `head` has no body",
     );
     refused(
-        &of("h(etag: Text) -> HttpReply get \"/x\" headers { \"If-Match\": etag }"),
-        "tool h(etag: Text as header \"If-Match\")",
+        &of("h(etag: Text) -> HttpReply get \"/x\" header \"If-Match\": etag"),
+        "headers { \"X-Run\": \"run-{id}\" }",
     );
 }
 

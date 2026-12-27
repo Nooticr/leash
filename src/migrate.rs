@@ -391,6 +391,15 @@ fn declarations(file: &File) -> u32 {
                                         true => String::new(),
                                         false => format!(" as {:?}", t.sent_as),
                                     }
+                                    + &match t.made.is_empty() {
+                                        true => String::new(),
+                                        false => format!(
+                                            " sends {:?}",
+                                            (t.made.iter())
+                                                .map(|m| (&m.header, &m.src))
+                                                .collect::<Vec<_>>()
+                                        ),
+                                    }
                                     + if t.parts { " as parts" } else { "" }
                                     + &match t.xml.is_some() || t.media.is_some() {
                                         true => format!(" {}", t.body_as().unwrap_or_default()),

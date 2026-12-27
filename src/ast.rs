@@ -7289,6 +7289,23 @@ pub struct Guard {
     pub line: usize,
 }
 
+/// What of a request is worked out from the inputs of its tool: its body, or
+/// one header. Like a condition, it is a `rule` of the file that takes them.
+#[derive(Debug, Clone)]
+pub struct WorkedOut {
+    /// The name of the header; none is the body.
+    pub header: Option<String>,
+    /// The rule that holds the expression.
+    pub rule: String,
+    /// The expression as written.
+    pub src: String,
+    /// The names it reads.
+    pub reads: Vec<String>,
+    /// The expression, until the rule is made from it.
+    pub expr: Option<Expr>,
+    pub line: usize,
+}
+
 impl Guard {
     /// `require no other field`: a value has the fields of its type and none
     /// beside. It is no condition over them.
@@ -7417,6 +7434,9 @@ pub struct ApiTool {
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,
+    /// `body { query: "...", variables: { id: id } }`, `headers { "X-Run":
+    /// "run-{id}" }`: what of its request is worked out from its inputs.
+    pub made: Vec<WorkedOut>,
     /// `fails 409 as ok`, `fails "quota exceeded" as quota`: how this tool's
     /// failures are classed when the engine's own reading is not right.
     pub fails: Vec<crate::failure::FailRule>,
@@ -7427,6 +7447,17 @@ pub struct ApiTool {
 }
 
 impl ApiTool {
+    /// The body that the program writes out, when it does.
+    pub fn shaped(&self) -> Option<&WorkedOut> {
+        self.made.iter().find(|m| m.header.is_none())
+    }
+
+    /// Whether what is worked out of its inputs reads this one: it goes
+    /// there, and nowhere by itself.
+    pub fn told(&self, name: &str) -> bool {
+        self.made.iter().any(|m| m.reads.iter().any(|r| r == name))
+    }
+
     /// How its body is written, in the program's words, when it says so.
     pub fn body_as(&self) -> Option<String> {
         Some(match (&self.form, &self.xml, &self.media) {
@@ -7442,7 +7473,7 @@ impl ApiTool {
 
     /// Whether its request has no body: what it is given goes in the address.
     pub fn bodiless(&self) -> bool {
-        let said = self.whole.is_some() || self.body_as().is_some();
+        let said = self.whole.is_some() || self.shaped().is_some() || self.body_as().is_some();
         match self.method.as_str() {
             "get" | "head" | "options" => true,
             "delete" => !said,
@@ -7452,6 +7483,7 @@ impl ApiTool {
                 let in_path = self.holes().unwrap_or_default();
                 let left = |n: &str| {
                     !in_path.iter().any(|h| h.name == n)
+                        && !self.told(n)
                         && matches!(self.sent(n), None | Some((Place::Own, _)))
                 };
                 !said && !self.inputs.iter().any(|(n, _)| left(n))
@@ -8479,6 +8511,25 @@ impl File {
 
     pub fn rubric(&self, name: &str) -> Option<&RubricDecl> {
         self.rubrics.iter().find(|r| r.name == name)
+    }
+
+    /// The rules that no program wrote as such: a `require` of a tool or a
+    /// type, and what a request is made of.
+    pub fn inner_rules(&self) -> std::collections::HashSet<&str> {
+        (self.tools.iter())
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .flat_map(|t| &t.guards)
+            .chain(self.types.iter().flat_map(|t| &t.guards))
+            .map(|g| g.rule.as_str())
+            .chain(self.made().map(|(_, m)| m.rule.as_str()))
+            .collect()
+    }
+
+    /// What each tool works out of its inputs for its request.
+    pub fn made(&self) -> impl Iterator<Item = (&ApiTool, &WorkedOut)> {
+        (self.tools.iter())
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .flat_map(|t| t.made.iter().map(move |m| (t, m)))
     }
 
     pub fn rule(&self, name: &str) -> Option<&RuleDecl> {

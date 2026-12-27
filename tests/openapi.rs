@@ -599,8 +599,8 @@ paths:
             "tool drop(path: Text, sha: Text, dry: Bool? as query \"dry\" = none)",
             "delete \"/contents/{path}\" as json",
             "tool drop_rows(payload: List<Int>) -> Json\n    delete \"/rows\" body payload",
-            "tool ask_rows(q: Text) -> Json\n  method \"QUERY\" \"/rows\"",
-            "tool purge_rows() -> Json\n  method \"PURGE\" \"/rows\"",
+            "tool ask_rows(q: Text) -> Json\n    method \"QUERY\" \"/rows\"",
+            "tool purge_rows() -> Json\n    method \"PURGE\" \"/rows\"",
         ],
     );
 }

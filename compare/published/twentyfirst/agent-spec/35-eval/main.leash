@@ -1,0 +1,51 @@
+// The page's end-to-end evaluation, its judge, its repeat and its ensemble.
+use roles { owner }
+
+agent llama_3        { provider: http  url: "http://127.0.0.1:30201/turn/judge_a" }
+agent llama_scout    { provider: http  url: "http://127.0.0.1:30201/turn/judge_b" }
+agent llama_maverick { provider: http  url: "http://127.0.0.1:30201/turn/judge_c" }
+type Verdict { same: Bool, why: Text }
+
+/// The sample's answer is given: nothing is run to get it.
+workflow given_answer(response: Text) -> Text { return response }
+
+/// Letters without their marks, small: the program says it
+fn plain(t: Text) -> Text = t.lower.replace("ü", "u").replace("è", "e").replace("é", "e").replace("ö", "o")
+
+/// A metric of a model: three tries, then none in its place
+workflow semantic(reference: Text, response: Text untrusted, by_whom: Agent) -> Number? {
+  task judge_it -> v: Verdict? {
+    by: by_whom  goal: "Do these say the same? Reference: {reference}. Response: {response}"
+    ensure (v?.why ?? "") != ""  on fail transient { retry 2 backoff 100ms }  on fail { retry 2  notify owner "no verdict for {reference}"  skip }
+  }
+  if v == none { return none }
+  return if v.same { 1.0 } else { 0.0 }
+}
+/// RepeatMetric: the same judge three times, the mean
+workflow repeated(reference: Text, response: Text untrusted) -> Number {
+  all = for i in range(1, 3) parallel 3 { run semantic(reference, response, llama_3) -> n  yield n ?? 0.0 }
+  return all.average ?? 0.0
+}
+/// EnsembleMetric: three judges, the mean and the harmonic mean, and pass@k
+type Pooled { mean: Number, harmonic: Number, any_of: Bool }
+workflow ensemble(reference: Text, response: Text untrusted) -> Pooled {
+  all = for j in [llama_3, llama_scout, llama_maverick] parallel 3 { run semantic(reference, response, j) -> n  yield n ?? 0.0 }
+  return Pooled {
+    mean: all.average ?? 0.0
+    harmonic: if all.any(n => n == 0.0) { 0.0 } else { all.len / all.map(n => 1.0 / n).sum }
+    any_of: all.any(n => n == 1.0)
+  }
+}
+
+eval "capitals" {
+  cases from "capitals.json"
+  run given_answer(response: case.response) as owner
+  run repeated(reference: case.reference, response: result) -> one
+  run ensemble(reference: case.reference, response: result) -> three
+  score "ExactBinaryMatchStrict": result == case.reference
+  score "ExactBinaryMatchRelaxed": plain(result) == plain(case.reference) at least 50%
+  score "SemanticBinaryMatch, repeated": one at least 0.5
+  score "SemanticBinaryMatch, ensemble": three.mean
+  score "harmonic": three.harmonic
+  score "pass@3": three.any_of
+}

@@ -206,6 +206,92 @@ defined, trace headers of the caller. It says nothing that the tool, the `api` o
 the engine says already: a map that holds `Authorization`, or the name of another
 input, fails the call.
 
+### A body and headers written out
+
+Some services want more than the inputs under their names. A GraphQL service is asked
+everything with one `post`, whose body holds a query and, inside `variables`, what the
+query reads. Write such a body after the path, as a value made of the tool's inputs:
+
+*Listing 8-48: a question to a GraphQL service (main.leash)*
+
+```leash
+use roles { owner }
+
+type Issue { title: Text  open: Bool }
+type Found { issue: Issue? }
+type Answer { data: Found?  errors: List<Json>? }
+
+api tracker {
+  url: "https://api.tracker.example"
+  key: TRACKER_KEY
+  tool issue(id: Text, asked_by: Text) -> Answer
+    reads post "/graphql"
+    body {
+      query: r"query($id: ID!) { issue(id: $id) { title open } }",
+      variables: { id: id }
+    }
+    headers { "X-Request": "issue-{id}", "X-Asked-By": asked_by }
+    "One issue, by its id."
+}
+
+main(id: Text) -> Text {
+  access { run: [owner] }
+  call issue(id: id, asked_by: "desk") -> got: Answer
+  if got.errors.exists { fail "the tracker refused: {got.errors.to_json}" }
+  return got.data?.issue?.title ?? "no such issue"
+}
+
+test "an issue is found" {
+  run main(id: "LEA-7") as owner
+  tool issue returns { data: { issue: { title: "Leak in the cellar", open: true } } }
+  expect result == "Leak in the cellar"
+}
+
+test "the tracker answers 200, and an error in it" {
+  run main(id: "LEA-7") as owner
+  tool issue returns { errors: [{ message: "Rate limited" }] }
+  expect failed "Rate limited"
+}
+```
+
+```text
+ok    an issue is found  (8 events)
+ok    the tracker answers 200, and an error in it  (10 events)
+2 test(s), 0 failed
+```
+
+A GraphQL query has braces of its own, so it is a raw text (`r"…"`). A long one can have a file: with
+`import "issue.graphql" as one_issue` at the top, the body says `query: one_issue`. For `main(id: "LEA-7")` the service receives:
+
+```text
+POST /graphql
+X-Request: issue-LEA-7
+X-Asked-By: desk
+
+{"query":"query($id: ID!) { issue(id: $id) { title open } }","variables":{"id":"LEA-7"}}
+```
+
+The body is any value: a record, a list (`body ids.map(i => { id: i })`), what an `fn` gives (`body wrap(id)`) or a text.
+
+| Written | What is sent |
+|---|---|
+| `body { name: name, by: "desk" }` | that JSON |
+| `body { … } as form` | the fields of a form |
+| `body { … } as xml "note"` | the XML element `<note>` |
+| `body "…{id}…" as "application/xml"` | that text, announced as that type |
+| `headers { "X-Request": "issue-{id}" }` | that header; with `none`, no header is sent |
+
+Each input has to go somewhere. One that the path, the body or a header names goes there, and `leash check` refuses a
+body that leaves an input out. An input with the default `none` that a call leaves out is no field of the body. Any
+other `none` is sent as `null`.
+
+Prefer a record to a text you put together yourself. In a record each value is written as JSON or XML needs it, whatever it
+holds. In `body "<note>{words}</note>"`, words that hold a `<` change the document: `leash analyze` warns of it, and
+`{words.escape_html}` mends it.
+
+A `Secret` may stand in a body or a header, as it may be an input. The journal records the inputs of the call, with the secret
+masked, and neither the body nor the headers.
+
 ### An address with parts that may be left out
 
 An address may hold more than `{id}`. Many services write theirs in a standard form
@@ -285,7 +371,7 @@ In `pets.leash`:
     /// ID of pet to return
     petId: Int,
   ) -> Pet
-  get "/pet/{petId}" "Find pet by ID. Returns a single pet."
+    get "/pet/{petId}" "Find pet by ID. Returns a single pet."
 ```
 
 `--only` takes what to write, separated by commas: a tag of the document, a path

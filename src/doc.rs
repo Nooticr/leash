@@ -283,12 +283,7 @@ pub fn collect(program: &Program, all: bool) -> Docs {
         named_in(&x.out, &mut items[at].uses);
     }
     // (One that a `require` was made into is said where it stands.)
-    let own: std::collections::HashSet<&str> = (f.tools.iter())
-        .flat_map(|e| e.apis.iter().chain(&e.contracts))
-        .flat_map(|t| &t.guards)
-        .chain(f.types.iter().flat_map(|t| &t.guards))
-        .map(|g| g.rule.as_str())
-        .collect();
+    let own = f.inner_rules();
     for r in (f.rules.iter()).filter(|r| !own.contains(r.name.as_str())) {
         let Some(at) = add(&mut items, "rule", &r.name, r.line, Cut::Whole) else {
             continue;
@@ -537,7 +532,12 @@ pub fn collect(program: &Program, all: bool) -> Docs {
             let acts = crate::taint::acts(t);
             let mut notes = vec![];
             if !t.method.is_empty() {
-                let whole = t.whole.as_ref().map(|b| format!(" body {b}"));
+                let whole = (t.whole.as_ref().or(t.shaped().map(|m| &m.src))).map(|b| {
+                    format!(
+                        " body {}",
+                        b.split_whitespace().collect::<Vec<_>>().join(" ")
+                    )
+                });
                 let form = t.body_as().map(|how| format!(" {how}"));
                 notes.push(format!(
                     "{} {}{}{}",

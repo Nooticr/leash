@@ -1184,6 +1184,7 @@ impl<'a> Checker<'a> {
             }
         }
         let until = crate::keep::until_rules(self.f);
+        let made: HashSet<&str> = (self.f.made()).map(|(_, m)| m.rule.as_str()).collect();
         let mut seen = HashSet::new();
         for r in &self.f.rules {
             if !seen.insert(&r.name) {
@@ -1201,7 +1202,11 @@ impl<'a> Checker<'a> {
             for p in &r.params {
                 self.ty(&p.ty, r.line);
             }
-            let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
+            let mut scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
+            // What is sent may be a text the program has in a file.
+            if made.contains(r.name.as_str()) {
+                scopes.push(self.f.texts.iter().map(|t| t.name.clone()).collect());
+            }
             // A rule that says when carried work is ready may read the
             // application through a tool: it is asked of items, not of runs.
             self.in_ensure = until.contains(&r.name);
@@ -1605,6 +1610,7 @@ impl<'a> Checker<'a> {
                 if let Some(ty) = &t.output {
                     self.ty(ty, t.line);
                 }
+                self.made(e, t);
             }
         }
         let Some(line) = self.f.policy.iter().find_map(|r| match r {
@@ -1713,6 +1719,80 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `body { ... }` written out, and `headers { ... }` of one tool: they are
+    /// of a request that has them, and each input goes somewhere.
+    fn made(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
+        if t.made.is_empty() {
+            return;
+        }
+        let f = self.f;
+        let mut no = |line: usize, why: String| {
+            self.err(line, format!("tool `{}`: {why}", t.name));
+        };
+        if e.proto.is_some() || e.a2a.is_some() {
+            no(t.line, "`headers { ... }` made of its inputs are of a request of HTTP, which this is not: `trace: Text as header \"x-trace\"` sends an input as one".into());
+            return;
+        }
+        let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        for (i, m) in t.made.iter().enumerate() {
+            let Some(name) = &m.header else { continue };
+            let as_one = |(_, p, c): &(String, Place, String)| *p == Place::Header && same(c, name);
+            let why = if !crate::endpoint::header_name(name) {
+                "that is no name of a header: letters, digits and `-`, as in \"X-Run\"".into()
+            } else if crate::parser::a_header_of_ours(name) || crate::endpoint::holds_a_key(name) {
+                "the engine writes that one: a key is `key: VARIABLE` in the `api` (or `oauth`, or `header:` where it goes in another), and the rest follows from the call".into()
+            } else if (e.headers.iter().map(|h| &h.name))
+                .chain(&e.header)
+                .any(|h| same(h, name))
+            {
+                format!("`{}` says that one in every request already", e.name)
+            } else if t.sent_as.iter().any(as_one) {
+                "one of its inputs is that header already".into()
+            } else if (t.made[..i].iter()).any(|o| o.header.as_ref().is_some_and(|o| same(o, name)))
+            {
+                "it is there twice".into()
+            } else {
+                continue;
+            };
+            no(m.line, format!("`headers {{ {name:?}: ... }}`: {why}"));
+        }
+        // `ORG_ID`, as in the headers of the `api`.
+        for m in t.made.iter().filter(|m| m.header.is_some()) {
+            let known = |n: &String| t.inputs.iter().any(|(i, _)| i == n);
+            let of_env = |n: &&String| {
+                !known(n)
+                    && n.len() > 1
+                    && n.chars()
+                        .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())
+            };
+            if let Some(n) = m.reads.iter().find(of_env) {
+                no(m.line, format!("a header that a variable of the environment holds is the same in every request: it stands beside the `url`, `headers {{ {:?}: {n} }}`", m.header.as_deref().unwrap_or("")));
+            }
+        }
+        let Some(body) = t.shaped() else { return };
+        if t.only_asks() {
+            no(body.line, format!("a `{}` has no body: what it asks for goes in its path, `get \"/search?q={{words}}\"`", t.method));
+            return;
+        }
+        if t.json {
+            no(body.line, "`as json`: the body is written out, and is a JSON if it is no text: leave `as json` out".into());
+        }
+        if t.parts {
+            no(body.line, "`as parts`: each part is an input of the tool, under its own name: leave the body out, `post \"/upload\" as parts`".into());
+        }
+        let in_path = t.holes().unwrap_or_default();
+        for (n, ty) in &t.inputs {
+            let there = in_path.iter().any(|h| h.name == *n);
+            if crate::sent::holds_a_file(ty, f) {
+                no(body.line, format!("`{n}` is a file, which no body that is written out holds: `body {n}` sends it alone, and `as parts` beside the others"));
+            } else if let Some((Place::Own, name)) = t.sent(n).filter(|_| !there) {
+                no(body.line, format!("`{n}: {} as {name:?}` names a field of the body, and this one is written out: `body {{ {name:?}: {n} }}`", crate::expr::type_name(ty)));
+            } else if !there && !t.told(n) && t.sent(n).is_none() && !crate::hosts::aside(e, t, n) {
+                no(body.line, format!("`{n}` goes nowhere: neither the path nor the body names it. Name it there, or say where it goes, `{n}: {} as query {n:?}`", crate::expr::type_name(ty)));
+            }
+        }
+    }
+
     /// `as xml "order"` and `as "text/csv"`: why a body cannot be written so.
     fn body_words(&self, t: &ApiTool) -> Option<String> {
         let of = |b: &String| t.inputs.iter().find(|(n, _)| n == b).map(|(_, ty)| ty);
@@ -1734,6 +1814,10 @@ impl<'a> Checker<'a> {
                 return Some(format!(
                     "{how}: that is no name of an element, which is a letter, then letters, digits, `-`, `_`, `.` and `:`, as in `as xml \"order\"`; what the tool does is said after it"
                 ));
+            }
+            // What it is made of is known when its type is: see `types`.
+            if t.shaped().is_some() {
+                return None;
             }
             if whole.is_some_and(a_text) {
                 return Some(format!(
@@ -1775,7 +1859,7 @@ impl<'a> Checker<'a> {
             };
             return Some(format!("{how}: that is a form, `as {word}`"));
         }
-        if whole.is_some_and(|ty| a_text(ty) || crate::sent::is_file(ty)) {
+        if t.shaped().is_some() || whole.is_some_and(|ty| a_text(ty) || crate::sent::is_file(ty)) {
             return None;
         }
         if crate::xml::values::is_its_type(kind) {
@@ -1795,7 +1879,7 @@ impl<'a> Checker<'a> {
     /// "If-Match"`) is somewhere it can go, and nothing else is there.
     fn sent_as(&mut self, e: &'a Endpoint, t: &'a ApiTool) {
         let in_path = t.holes().unwrap_or_default();
-        let bodied = !t.bodiless() && t.whole.is_none();
+        let bodied = !t.bodiless() && t.whole.is_none() && t.shaped().is_none();
         // Where each input is written, and the name it has there.
         let mut there = HashSet::new();
         for (name, ty) in &t.inputs {
@@ -1817,8 +1901,10 @@ impl<'a> Checker<'a> {
                 Type::Json => true,
                 _ => false,
             };
+            // One that goes in what is worked out has no other name.
+            let inside = place == Place::Own && (t.told(name) || t.shaped().is_some());
             let again = match place {
-                _ if own || a_map => false,
+                _ if own || a_map || inside => false,
                 Place::Header => !there.insert((0, low)),
                 Place::Cookie => !there.insert((3, called.to_string())),
                 _ if is_a_query => !there.insert((1, called.to_string())),

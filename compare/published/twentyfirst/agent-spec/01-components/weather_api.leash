@@ -1,0 +1,6 @@
+api meteo {
+  url: METEO_URL
+  metadata: { owner: "meteo", version: 3 }
+  /// Get the weather of a town.
+  tool get_weather(city_name: Text) -> Text reads get "/weather/{city_name}" "Get the current weather in a town."
+}

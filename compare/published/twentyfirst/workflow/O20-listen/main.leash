@@ -1,0 +1,169 @@
+// O20 Listen (workflow.yaml 730, 1550, 1592, 1970): CloudEvents from outside, by HTTP
+use roles { owner, bus }
+
+type Vital { patient: Text, value: Number }
+type Bill { patient: Text, cents: Int }
+
+signal temperature: Vital
+signal bpm: Vital
+signal discharged: Text
+signal paid: Bill
+signal event: Json        // any event at all
+signal words: Text        // one that is read as it came
+
+webhook "/events" from cloudevents key EVENTS_KEY as bus {
+  on "com.hospital.temperature" v: Vital emit temperature(v)
+  on "com.hospital.bpm" v: Vital emit bpm(v)
+  on "com.hospital.discharged" p: Text emit discharged(p)
+  on "com.hospital.paid" b: Bill emit paid(b)
+  on "com.hospital.words" t: Text emit words(t)
+  on any e: Json emit event(e)
+}
+
+// one: by its type, source, subject, time and data; correlated with an input
+workflow one(patient: Text) -> Text {
+  wait for signal temperature
+    where v.patient == patient && v.value > 38 && (received(v).source ?? "") == "https://hospital.example/ward/3" && (received(v).subject ?? "") == "ward" && received(v).time.is_before("2028-01-01T00:00:00Z")
+    timeout 1h -> v
+  return if v == none { "nothing" } else { "{v.patient} {v.value}" }
+}
+// any of several, once
+workflow any_of(patient: Text) -> Text {
+  heard = listen timeout 1h {
+    on temperature where v.patient == patient && v.value > 38 -> v { yield "temperature {v.value}" }
+    on bpm where v.patient == patient && v.value > 120 -> v { yield "bpm {v.value}" }
+    until heard.len >= 1
+  }
+  return heard.first ?? "nothing"
+}
+// any of several, each dealt with in turn (item, index, output), until another event, or a condition
+workflow any_until(patient: Text, most: Int = 100) -> List<Text> {
+  heard = listen timeout 1d {
+    on temperature where v.patient == patient -> v { say "{round}: temperature"  yield "{round - 1} t{v.value}" }
+    on bpm where v.patient == patient -> v { yield "{round - 1} b{v.value}" }
+    until signal discharged where p == patient -> p
+    until heard.len >= most
+  }
+  return heard
+}
+// until one of two other events, or both of two
+workflow until_both(patient: Text) -> List<Text> {
+  heard = listen timeout 1d {
+    on bpm where v.patient == patient -> v { yield "b{v.value}" }
+    until signal discharged and paid where p == patient && b.patient == patient -> p, b
+  }
+  return heard
+}
+// until any of two other events
+workflow until_any(patient: Text) -> List<Text> {
+  heard = listen timeout 1d {
+    on bpm where v.patient == patient -> v { yield "b{v.value}" }
+    until signal discharged where p == patient -> p { yield "home" }
+    until signal paid where b.patient == patient -> b { yield "paid {b.cents}" }
+  }
+  return heard
+}
+// all: one of each, in whichever order, for the same patient, whoever that is
+workflow all_of() -> Text {
+  wait for signal temperature and bpm and discharged where b.patient == t.patient && d == t.patient timeout 1d -> t, b, d
+  if t == none || b == none || d == none { return "not all" }
+  return "{t.patient}: {t.value} {b.value}"
+}
+// correlate without an expectation: the first says which patient the rest are of
+workflow first_says() -> List<Text> {
+  heard = listen timeout 1d {
+    on bpm where (heard.first ?? v.patient) == v.patient -> v { if round == 1 { yield v.patient }  yield "b{v.value}" }
+    until signal discharged where p == (heard.first ?? "") -> p
+  }
+  return heard
+}
+// any event at all, from now on: its data and its envelope
+workflow anything() -> Json {
+  wait for signal event from now timeout 1h -> e
+  if e == none { return "nothing" }
+  let r = received(e)
+  return { data: e, id: r.id, source: r.source, type: r.type, subject: r.subject, time: r.time, contenttype: r.attributes.get("datacontenttype"), region: r.attributes.get("region"), dataschema: r.attributes.get("dataschema") }
+}
+// raw
+workflow as_it_came() -> Text { wait for signal words timeout 1h -> t  return t ?? "nothing" }
+
+test "one, by all it says of itself" {
+  run one(patient: "Ana") as owner
+  webhook "/events" { specversion: "1.0", id: "1", type: "com.hospital.temperature", source: "https://hospital.example/ward/4", subject: "ward", time: "2027-01-01T00:00:00Z", data: { patient: "Ana", value: 39 } }
+  webhook "/events" { specversion: "1.0", id: "2", type: "com.hospital.temperature", source: "https://hospital.example/ward/3", subject: "ward", time: "2027-01-01T00:00:00Z", data: { patient: "Bo", value: 39 } }
+  webhook "/events" { specversion: "1.0", id: "3", type: "com.hospital.temperature", source: "https://hospital.example/ward/3", subject: "ward", time: "2027-01-01T00:00:00Z", data: { patient: "Ana", value: 37 } }
+  expect waiting
+  webhook "/events" { specversion: "1.0", id: "4", type: "com.hospital.temperature", source: "https://hospital.example/ward/3", subject: "ward", time: "2027-01-01T00:00:00Z", data: { patient: "Ana", value: 39.5 } }
+  expect result == "Ana 39.5"
+}
+test "any of two" {
+  run any_of(patient: "Ana") as owner
+  signal bpm(Vital { patient: "Ana", value: 100 })
+  expect waiting
+  signal bpm(Vital { patient: "Ana", value: 130 })
+  expect result == "bpm 130"
+}
+test "none in time" {
+  run any_of(patient: "Ana") as owner
+  later 1h
+  expect result == "nothing"
+}
+test "each in turn until they go home" {
+  run any_until(patient: "Ana") as owner
+  signal temperature(Vital { patient: "Ana", value: 38 })
+  signal bpm(Vital { patient: "Bo", value: 80 })
+  signal bpm(Vital { patient: "Ana", value: 70 })
+  signal discharged("Bo")
+  expect waiting
+  signal discharged("Ana")
+  expect result == ["0 t38", "1 b70"]
+  expect said "1: temperature"
+}
+test "until a condition" {
+  run any_until(patient: "Ana", most: 2) as owner
+  signal bpm(Vital { patient: "Ana", value: 1 })
+  signal bpm(Vital { patient: "Ana", value: 2 })
+  expect result == ["0 b1", "1 b2"]
+}
+test "until both have come" {
+  run until_both(patient: "Ana") as owner
+  signal paid(Bill { patient: "Ana", cents: 1 })
+  signal bpm(Vital { patient: "Ana", value: 1 })
+  expect waiting
+  signal discharged("Ana")
+  expect result == ["b1"]
+}
+test "until either has come" {
+  run until_any(patient: "Ana") as owner
+  signal bpm(Vital { patient: "Ana", value: 1 })
+  signal paid(Bill { patient: "Bo", cents: 1 })
+  expect waiting
+  signal paid(Bill { patient: "Ana", cents: 7 })
+  expect result == ["b1", "paid 7"]
+}
+test "all three, of one patient" {
+  run all_of() as owner
+  signal discharged("Ana")
+  signal bpm(Vital { patient: "Bo", value: 80 })
+  signal temperature(Vital { patient: "Ana", value: 38 })
+  expect waiting
+  signal bpm(Vital { patient: "Ana", value: 70 })
+  expect result == "Ana: 38 70"
+}
+test "the first says who" {
+  run first_says() as owner
+  signal bpm(Vital { patient: "Ana", value: 1 })
+  signal bpm(Vital { patient: "Bo", value: 2 })
+  signal discharged("Bo")
+  signal bpm(Vital { patient: "Ana", value: 3 })
+  signal discharged("Ana")
+  expect result == ["Ana", "b1", "b3"]
+}
+test "whatever comes, with its envelope" {
+  run anything() as owner
+  webhook "/events" { specversion: "1.0", id: "9", type: "com.other", source: "urn:x", subject: "s", time: "2027-01-01T00:00:00Z", region: "eu", dataschema: "urn:s", data: { a: [1] } }
+  expect result.at("data") == { a: [1] }
+  expect result.at("type")?.text == "com.other"
+  expect result.at("region")?.text == "eu"
+  expect result.at("dataschema")?.text == "urn:s"
+}

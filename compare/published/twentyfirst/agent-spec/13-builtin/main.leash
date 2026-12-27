@@ -1,0 +1,59 @@
+// P13: what the engine itself brings: exact sums, a search held to one site, passages by meaning.
+use roles { owner }
+use tools { calc, web_search }
+
+program round21.builtin { version: "1.0.0"  leash: "2.8" }
+
+web_search { url: SEARCH_URL  protocol: searxng  allow: ["docs.example.com"] }
+
+agent embedder { provider: openai  url: MODEL_URL  model: "e"  key: MODEL_KEY  does: embedding }
+agent reader { provider: http  url: "http://127.0.0.1:30100/reader" }
+
+knowledge policies { from: "kb/*.md"  index: meaning by embedder }
+
+workflow from_the_site(q: Text = "how are pages named?") -> Text {
+  agent: reader
+  on fail { retry 0  notify owner "no"  abort }
+  task t -> said: Text { goal: q  tools: [web_search]  ensure said.words < 30 }
+  return said
+}
+workflow from_the_table(q: Text = "when is my money back?") -> Text {
+  agent: reader
+  on fail { retry 0  notify owner "no"  abort }
+  task t -> said: Text { goal: q  knows: [policies top 2 about q]  ensure policies.len <= 2  ensure said.words < 30 }
+  return said
+}
+type Doc { id: Text, text: Text }
+memory docs: Doc by id { keep 365d  recall by embedder of text }
+
+/// Retrieves the most relevant documents from a table, by the cosine of the query and what is stored.
+workflow vector_retrieval_tool(query: Text) -> List<Text> {
+  recall docs similar(query) top 2 -> results
+  return results.map(d => d.text)
+}
+workflow with_the_table(q: Text = "when is my money back?") -> Text {
+  agent: reader
+  on fail { retry 0  notify owner "no"  abort }
+  remember docs("a") { text: "A refund goes back to the card." }
+  remember docs("b") { text: "A parcel lost is sent again." }
+  remember docs("c") { text: "A refund of a lamp takes 5 days." }
+  task t -> said: Text { goal: q  tools: [vector_retrieval_tool]  ensure said.words < 30 }
+  return said
+}
+main(a: Int = 3) -> Text { call calc(expression: "{a} * 1.1") -> r: Text  return r }
+
+test "calc" { run main() as owner  expect result == "3.3" }
+test "search" {
+  run from_the_site() as owner
+  task t calls web_search(query: "names of pages") then returns "by date"
+  tool web_search returns "1. Names\n https://docs.example.com/names"
+  expect called web_search 1 times
+}
+test "two passages of three" { run from_the_table() as owner  task t returns "in 5 days"  expect done  expect event knowledge.retrieved in t 1 times }
+test "the two nearest of the table" {
+  given docs("a") = Doc { id: "a", text: "A refund goes back to the card." }
+  given docs("b") = Doc { id: "b", text: "A parcel lost is sent again." }
+  given docs("c") = Doc { id: "c", text: "A refund of a lamp" }
+  run vector_retrieval_tool(query: "refund of a lamp") as owner
+  expect result == ["A refund of a lamp", "A refund goes back to the card."]
+}

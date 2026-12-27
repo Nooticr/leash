@@ -232,7 +232,7 @@ fn without_the_unsaid(tool: &ApiTool, given: &mut serde_json::Map<String, Value>
         let called = tool.sent(name).map_or(name.as_str(), |(_, n)| n);
         let unsaid = given.get(called).is_some_and(Value::is_null);
         if unsaid && crate::expr::plain_value(d, f).is_ok_and(|v| v.is_null()) {
-            given.remove(called);
+            given.shift_remove(called);
         }
     }
 }
@@ -813,6 +813,16 @@ impl LiveHost {
             return self.by_grpc(ep, tool, args, key);
         }
         let mut left = args.as_object().cloned().unwrap_or_default();
+        // `body { ... }` and `headers { ... }`: worked out from all it takes.
+        let mut shaped = None;
+        let mut made = vec![];
+        for (header, v) in crate::expr::made(tool, &left, &self.file)? {
+            match header {
+                Some(_) if v.is_null() => {}
+                Some(name) => made.push((name.to_string(), made_header(tool, name, &v)?)),
+                None => shaped = Some(v),
+            }
+        }
         // An address may end in a query of its own (`...?api_key=K`): the
         // path goes before it, and what the call adds after.
         let service = crate::hosts::filled(ep, tool, &mut left)?;
@@ -844,6 +854,9 @@ impl LiveHost {
         let mut maps = vec![];
         let mut cookies: Vec<(String, String)> = vec![];
         let mut inputs = tool.inputs.clone();
+        // What is said there goes there, unless it says another place too.
+        left.retain(|k, _| !tool.told(k) || tool.sent(k).is_some());
+        lined.extend(made);
         if !tool.sent_as.is_empty() {
             for (k, v) in std::mem::take(&mut left) {
                 match tool.sent(&k) {
@@ -913,7 +926,7 @@ impl LiveHost {
                 Some(v) => Some(v),
                 None => return Err(format!("`{}` needs `{name}`", tool.name)),
             },
-            None => None,
+            None => shaped,
         };
         // A text goes as a text, and any other value as the JSON it is.
         let of = |name: &String| tool.inputs.iter().find(|(n, _)| n == name);
@@ -922,7 +935,10 @@ impl LiveHost {
             .as_ref()
             .and_then(of)
             .map(|(_, ty)| self.file.under(ty));
-        let as_text = matches!(ty, Some(crate::ast::Type::Text | crate::ast::Type::Url));
+        let as_text = match ty {
+            Some(ty) => matches!(ty, crate::ast::Type::Text | crate::ast::Type::Url),
+            None => matches!(whole, Some(Value::String(_))),
+        };
         // A file is sent itself: its path is one of this machine's.
         let alone = match (&whole, ty) {
             (Some(Value::String(path)), Some(t)) if crate::sent::is_file(t) => {
@@ -6619,6 +6635,19 @@ fn in_a_header(tool: &ApiTool, input: &str, name: &str, v: &Value) -> Result<Str
             "`{}`: `{input}` goes in the header \"{name}\", which is one line of plain letters, digits and signs: {}",
             tool.name,
             crate::expr::short(v, 80)
+        )),
+    }
+}
+
+/// What `headers { "X-Run": "run-{id}" }` gives, as one line. It may hold a
+/// secret: what it is is not said.
+fn made_header(tool: &ApiTool, name: &str, v: &Value) -> Result<String, String> {
+    let text = crate::expr::text(v);
+    match text.chars().all(|c| c == ' ' || c.is_ascii_graphic()) {
+        true => Ok(text),
+        false => Err(format!(
+            "`{}`: its header {name:?} is one line of plain letters, digits and signs, and what it was made of holds something else",
+            tool.name
         )),
     }
 }

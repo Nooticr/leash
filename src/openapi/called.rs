@@ -210,7 +210,10 @@ impl Read {
         };
         for way in 0..3 {
             for (n, _) in &t.inputs {
-                if t.whole.as_ref() == Some(n) || of_url(n) || op.pairs.iter().any(|(x, _)| x == n)
+                if t.whole.as_ref() == Some(n)
+                    || of_url(n)
+                    || t.told(n)
+                    || op.pairs.iter().any(|(x, _)| x == n)
                 {
                     continue;
                 }
@@ -224,7 +227,11 @@ impl Read {
         }
         let mut lost: Vec<&str> = vec![];
         for (n, _) in &t.inputs {
-            if t.whole.as_ref() == Some(n) || of_url(n) || op.pairs.iter().any(|(x, _)| x == n) {
+            if t.whole.as_ref() == Some(n)
+                || of_url(n)
+                || t.told(n)
+                || op.pairs.iter().any(|(x, _)| x == n)
+            {
                 continue;
             }
             let of = its.inputs.iter().map(|(m, _)| m.as_str());
@@ -279,7 +286,11 @@ impl Read {
             }
         }
         for (m, ty) in &its.inputs {
+            // `headers { "X-Run": "run-{id}" }` says a header of the operation.
+            let says =
+                |h: &String| goes(its, m) == Goes::Header && h.eq_ignore_ascii_case(called(its, m));
             let given = op.pairs.iter().any(|(_, x)| x == m)
+                || t.made.iter().any(|h| h.header.as_ref().is_some_and(says))
                 || (whole.is_some() && body.contains(&m.as_str()));
             if !given && !may_miss(its, m) {
                 op.wrong.push(format!(

@@ -1,0 +1,174 @@
+// S7 Expressions (states-language.txt 285-457)
+use roles { owner }
+
+type Course { grade: Int }
+type Student { name: Text, course: List<Course> }
+
+tools lambda {
+  tool do_the_task(student: Text, classInfo: Json, values: Json) -> Json reads "The task of the page."
+  tool hello(name: Text) -> Json reads "HelloWorld."
+}
+
+// a function of the program's own, and one said inside the expression
+fn product(xs: List<Int>) -> Int { if xs.is_empty { 1 } else { (xs.first ?? 1) * product(xs.skip(1)) } }
+
+// "GetSampleData", then "A Task": Arguments made of expressions inside a document, Output made of one
+main(input: Json = {}) -> Json {
+  let student = Student { name: "Scotland", course: [{ grade: 34 }, { grade: 99 }, { grade: 76 }, { grade: 96 }] }
+  let class: Json = { teacher: "Bert" }
+  let two = "the number 2"
+  call do_the_task(student: student.name, classInfo: { teacher: class.at("teacher") }, values: [1, two, "three"]) -> done: Json
+  return student.jq(r"{ avg: ([.course[].grade] | add / length), num: (.course | length) }") ?? {}
+}
+
+test "arguments and output of the page" {
+  tool do_the_task returns { ok: true }
+  run main() as owner
+  expect result == { avg: 76.25, num: 4 }
+  expect called do_the_task(student: "Scotland", classInfo: { teacher: "Bert" }, values: [1, "the number 2", "three"]) 1 times
+}
+
+// 5 factorial: in the language, and with jq's reduce
+workflow factorial(n: Int) -> List<Int> {
+  let j: Json = n
+  return [product(range(1, n)), j.jq(r"def product(a; b): a * b; reduce range(1; . + 1) as $n (1; product(.; $n))")?.int ?? -1]
+}
+test "a function of one's own" {
+  run factorial(n: 5) as owner
+  expect result == [120, 120]
+}
+
+// $states.input, $states.result, $states.context in Output; $states.errorOutput in the Catcher's
+workflow my_task(input: Json) -> Json {
+  let me = this_run()
+  let begun = now()
+  call hello(name: input.at("customer")?.text ?? "?") -> got: Json? { on fail { skip } }
+  if got == none {
+    let e = work(got).failure
+    return { errorDetails: { Error: e?.code ?? e?.kind, Cause: e?.reason }, input: input }
+  }
+  let ended = now()
+  return { customer: input.at("customer"), resultStatus: got.at("status"), elapsedTime: begun.time_until(ended).in_seconds, of: me.workflow }
+}
+test "output of a state that went well" {
+  tool hello returns { status: "ok" }
+  run my_task(input: { customer: "Ana" }) as owner
+  expect result == { customer: "Ana", resultStatus: "ok", elapsedTime: 0, of: "my_task" }
+}
+test "output of a state whose error was caught" {
+  tool hello fails "500 \{\"error\": \{\"code\": \"Boom\", \"message\": \"no\"\}\}"
+  run my_task(input: { customer: "Ana" }) as owner
+  expect result.at("errorDetails.Error")?.text == "Boom"
+  expect (result.at("errorDetails.Cause")?.text ?? "").contains("no")
+  expect result.at("input.customer")?.text == "Ana"
+}
+
+// Assign: every new value is worked out of the values as they were when the state was entered
+workflow swap(times: Int) -> (Int, Int) {
+  pair = for i in range(1, times) {
+    let (x, y) = previous(next) ?? (1, 2)
+    let next = (y, x + y)
+    yield next
+  }
+  return pair.last ?? (1, 2)
+}
+test "new values are worked out together" {
+  run swap(times: 2) as owner
+  expect result == (3, 5)
+}
+
+// the four ways an expression fails, each caught, one tried again
+workflow type_error(x: Json, y: Json) -> Text {
+  let both: Json = { x: x, y: y }
+  sum = try { yield both.jq(r".x + .y")?.int ?? -2 } on fail when failure_code == "expression" { skip }
+  return "{sum ?? -1} {work(sum).failure?.code ?? "-"}"
+}
+type Limits { seconds: Int }
+workflow wrong_type_of_field(name: Json) -> Text {
+  got = try {
+    let limits = Limits.from_json({ seconds: name })
+    call hello(name: "x") -> h: Json { within: limits.seconds * 1s }
+    yield h
+  } on fail when failure_code == "wrong_type" { skip }
+  return if got == none { "caught" } else { "not caught" }
+}
+workflow wrong_value_of_field(negative: Int) -> Text {
+  got = try {
+    done = for n in range(1, 3) isolated as lost trip negative in all { yield n }
+    yield "{done.len} {lost.len}"
+  } on fail when failure_code == "expression" { skip }
+  return got ?? "caught: {work(got).failure?.reason ?? ""}"
+}
+type Data { there: Text }
+workflow nothing_there(data: Json) -> Text {
+  got = try { yield Data.from_json(data).there } on fail when failure_code == "wrong_type" { skip }
+  return got ?? "caught: {work(got).failure?.reason ?? ""}"
+}
+workflow by_zero(n: Int) -> Text {
+  got = try { yield 10 / n } on fail when failure_code == "expression" { retry 2 backoff 1s skip }
+  return "{got ?? -1} after {work(got).attempts}"
+}
+test "a type error is caught" {
+  run type_error(x: 1, y: "a") as owner
+  expect result == "-1 expression"
+  run type_error(x: 1, y: 2) as owner
+  expect result == "3 -"
+}
+test "a value of a type the field does not take" {
+  tool hello returns {}
+  run wrong_type_of_field(name: "Ana") as owner
+  expect result == "caught"
+}
+test "a value the field does not take" {
+  run wrong_value_of_field(negative: -1) as owner
+  expect result.starts_with("caught")
+}
+test "a value that is not there" {
+  run nothing_there(data: { here: "x" }) as owner
+  expect result.contains("there")
+  expect result.starts_with("caught")
+}
+test "tried again, then caught" {
+  run by_zero(n: 0) as owner
+  later 1s
+  later 2s
+  expect result == "-1 after 3"
+}
+test "not caught, the run fails" {
+  run factorial(n: 25) as owner
+  expect failed
+}
+
+// an expression in each field that takes one: how long, until when, how many at once, how many may fail, the error's name and cause
+type Plan { seconds: Int, until: Text, at_once: Int, most: Int, share: Int, code: Text, why: Text }
+workflow everywhere(p: Plan, items: Json) -> Text {
+  wait p.seconds * 1s
+  wait until p.until
+  done = for i in items.items parallel p.at_once isolated as lost trip (p.most + 1) in all or p.share% of all {
+    call hello(name: i.text ?? "?") -> h: Json { within: p.seconds * 2s  quiet: p.seconds * 1s }
+    yield h
+  }
+  if lost.len > 0 { fail "{p.why}: {lost.len}" as validation code "Shop.{p.code}" title "{p.why.upper}" }
+  return "{done.len}"
+}
+test "worked out in every field" {
+  tool hello when name == "a" returns {}
+  tool hello when name == "b" fails "422 no"
+  clock "2027-01-01T00:00:00Z"
+  run everywhere(p: Plan { seconds: 5, until: "2027-01-01T00:01:00Z", at_once: 2, most: 1, share: 60, code: "Lost", why: "some" }, items: ["a", "b"]) as owner
+  later 5s
+  expect waiting
+  later 1m
+  expect failed "some: 1"
+}
+workflow caught(p: Plan, items: Json) -> Text {
+  got = try { run everywhere(p, items) -> n  yield n } on fail when failure_code == "Shop.Lost" { skip }
+  return "{work(got).failure?.title ?? ""}"
+}
+test "the error's name was worked out" {
+  tool hello when name == "a" returns {}
+  tool hello when name == "b" fails "422 no"
+  run caught(p: Plan { seconds: 1, until: "2020-01-01T00:01:00Z", at_once: 2, most: 5, share: 60, code: "Lost", why: "some" }, items: ["a", "b"]) as owner
+  later 1s
+  expect result == "SOME"
+}

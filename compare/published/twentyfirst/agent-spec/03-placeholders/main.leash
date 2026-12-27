@@ -1,0 +1,40 @@
+// P3: a text with places in it; each place is an input, filled in when it runs.
+use roles { owner }
+import "prompts/help.md" as help(request: Text)
+
+agent helper(tone: Text) { provider: http  url: "http://127.0.0.1:30100/agent"  system: "Your tone is {tone}." }
+
+workflow by_file(request: Text, tone: Text) -> Text {
+  agent: helper(tone)
+  on fail { retry 0  notify owner "no answer"  abort }
+  task answer -> said: Text { goal: help(request)  ensure said.words <= 20 }
+  return said
+}
+
+/// The same with the words in place: the page's LlmNode is one line.
+task node(request: Text, name: Text, facts: List<Int> = [1, 2]) -> said: Text {
+  by:   helper("plain")
+  goal: "You are a great assistant. Please help {name} with this request: {request}. {facts}"
+  ensure said.words <= 20
+}
+
+workflow in_place(request: Text) -> Text {
+  run node(request: request, name: "Ana") -> said
+  return said
+}
+
+test "each place holds what was given" {
+  run by_file(request: "a poem \{tone\}", tone: "warm") as owner
+  task answer returns "Roses are red."
+  expect told answer "with this request: a poem \{tone\}"
+  expect !told answer "\{request\}"
+}
+test "two places and a list" {
+  run in_place(request: "a poem") as owner
+  task node returns "Roses."
+  expect told node "Please help Ana with this request: a poem. [1,2]"
+}
+test "a place nobody fills" {
+  run by_file(request: "a poem") as owner
+  expect refused "tone"
+}

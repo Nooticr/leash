@@ -1,0 +1,58 @@
+// CatchExceptionNode, the page's example: a flow whose tool may raise; the outputs have defaults; the
+// exception is told in caught_exception_info, null when there was none; else the flow's own branches.
+use roles { owner }
+
+tools local {
+  command: "python3"  args: ["-I", "standin/mcp_stdio.py"]
+  tool flaky_tool(raise_error: Bool) -> Text reads "Raises when told to."
+}
+
+type Out { tool_output: Text = "", ok: Bool = false }
+
+workflow flaky(raise_error: Bool) -> Out {
+  call flaky_tool(raise_error: raise_error) -> tool_output: Text
+  return Out { tool_output, ok: true }
+}
+
+/// the inner flow's outputs with their defaults, and what was caught
+main(raise_error: Bool = true) -> Text {
+  run flaky(raise_error) -> got { on fail { skip } }
+  let out = got ?? Out {}
+  let caught = work(got).failure
+  if caught != none {
+    say "Encountered failure while running subflow: {caught.reason}"
+    return "caught {caught.kind} at {caught.step} of {caught.tool ?? "-"}: '{out.tool_output}'"
+  }
+  return "fine: {out.tool_output}"
+}
+
+type Info { info: Text?, out: Out }
+workflow info(raise_error: Bool) -> Info {
+  run flaky(raise_error) -> got { on fail { skip } }
+  return Info { info: work(got).failure?.reason, out: got ?? Out {} }
+}
+
+test "caught, and the default is given" {
+  run info(raise_error: true) as owner
+  tool flaky_tool fails "the tool raised"
+  expect result.out.tool_output == ""
+  expect result.info?.contains("the tool raised") == true
+}
+test "nothing raised: no exception info" {
+  run info(raise_error: false) as owner
+  tool flaky_tool returns "all good"
+  expect result.info == none
+  expect result.out.tool_output == "all good"
+}
+test "the exception branch" {
+  run main(raise_error: true) as owner
+  tool flaky_tool fails "the tool raised"
+  expect said "Encountered failure while running subflow"
+  expect result.starts_with("caught")
+}
+test "the flow's own way" {
+  run main(raise_error: false) as owner
+  tool flaky_tool returns "all good"
+  expect result == "fine: all good"
+  expect !said "Encountered failure"
+}

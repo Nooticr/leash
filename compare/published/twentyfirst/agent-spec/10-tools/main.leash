@@ -1,0 +1,91 @@
+// P10: tools the engine runs, tools that whoever began the run runs, a yes before use, several outputs.
+use roles { owner, app }
+use tools { sum }
+
+agent clerk { provider: http  url: "http://127.0.0.1:30100/clerk" }
+
+type Place { lat: Number, lon: Number, name: Text? }   // several outputs, each read by itself
+
+api server {
+  url: "http://127.0.0.1:30100/api"
+  tool measure(lat: Number, lon: Number) -> (Int, Text) reads get "/measure" "Degrees and sky at a place."
+  tool post_note(text: Text) -> Text once post "/notes" "Post a note for everybody."
+}
+policy { approve tool_call server.post_note by owner timeout 1h }
+
+/// Says where the user is, read from their device.
+workflow get_location(precise: Bool = false) -> Place {
+  access { run: [app, owner]  decide: [app] }
+  ask app -> place: Place { label: "get_location"  show: { precise: precise }  timeout 1m then abort }
+  return place
+}
+/// Shows a text on the user's screen.
+workflow show_text(text: Text) -> Bool {
+  access { run: [app, owner]  decide: [app] }
+  ask app -> done: Bool { label: "show_text"  show: { text: text }  timeout 1m then abort }
+  return done
+}
+
+workflow weather_here() -> Text {
+  access { run: [app, owner]  decide: [owner, app] }
+  on fail { retry 0  notify owner "no weather"  abort }
+  task tell -> said: Text {
+    by:    clerk
+    goal:  "What is the weather where I am? Show it to me."
+    tools: [get_location, show_text, measure, post_note]
+    ensure said.exists
+  }
+  return said
+}
+
+/// The engine calls them itself, and reads each output.
+workflow by_the_program() -> Text {
+  access { run: [app, owner]  decide: [owner, app] }
+  run get_location(precise: true) -> place
+  call measure(lat: place.lat, lon: place.lon) -> got: (Int, Text)
+  let (degrees, sky) = got
+  call sum(numbers: [degrees, 1]) -> more: Int
+  return "{degrees} {sky} at {place.lat}, {more}"
+}
+
+test "each output by itself" {
+  run by_the_program() as app
+  answer place with provide { lat: 45.7, lon: 4.8 } as app
+  tool measure returns (12, "rain")
+  expect result == "12 rain at 45.7, 13"
+}
+test "the client does it, and the agent reads what it gave" {
+  run weather_here() as app
+  task tell calls get_location(precise: true) then calls measure(lat: 45.7, lon: 4.8) then calls show_text(text: "12, rain") then returns "12, rain"
+  answer place with provide { lat: 45.7, lon: 4.8 } as app
+  answer done with provide true as app
+  tool measure returns (12, "rain")
+  expect result == "12, rain"
+}
+test "the client gives something else" {
+  run by_the_program() as app
+  answer place with provide { lat: "north", lon: 4.8 } as app
+  expect waiting
+  expect event output.rejected
+}
+test "the client never answers: the agent is told, and goes on" {
+  run weather_here() as app
+  task tell calls get_location(precise: true) then returns "I do not know where you are"
+  later 2m
+  expect result == "I do not know where you are"
+}
+test "a yes before use" {
+  run weather_here() as app
+  task tell calls post_note(text: "rain") then returns "posted"
+  tool post_note returns "ok"
+  expect waiting
+  answer tell with approve as owner
+  expect called post_note 1 times
+}
+test "a no" {
+  run weather_here() as app
+  task tell calls post_note(text: "rain") then returns "posted"
+  answer tell with reject as owner
+  expect !called post_note
+  expect failed
+}

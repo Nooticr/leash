@@ -317,9 +317,9 @@ test "t" { run main() as owner  answer v with provide { edits: ["shorter", 2] } 
     );
     refused(
         r#"use roles { owner }
-api s { url: "https://s.example"  tool send(n: Int) -> Text post "/m" body { n: n } "Sends." }
+api s { url: "https://s.example"  tool send(n: Int) -> Text post "/m" body { m: 1 } "Sends." }
 main() -> Text { call send(n: 1) -> r: Text  return r }"#,
-        "leave `body { ... }` out",
+        "`n` goes nowhere: neither the path nor the body names it",
     );
     refused(
         r#"use roles { owner }

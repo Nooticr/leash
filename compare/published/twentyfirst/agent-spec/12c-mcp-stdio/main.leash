@@ -1,0 +1,19 @@
+// P12: a server started on this machine, and the agent that reads our words for its tool.
+use roles { owner }
+agent helper { provider: http  url: "http://127.0.0.1:30100/helper" }
+tools one {
+  command: "python3"  args: ["-I", "server.py"]  root: "."
+  tool "fx-rate" as rate(pair: Text) -> Text reads "OURS: what one currency is worth in another."
+}
+main -> said: Text {
+  agent: helper
+  on fail { retry 0  notify owner "no"  abort }
+  task t -> said: Text { goal: "Rate?"  tools: [rate]  ensure said.words < 9 }
+  return said
+}
+test "asked" {
+  run main() as owner
+  task t calls rate(pair: "EURUSD") then returns "done"
+  tool rate returns "1.1"
+  expect called rate(pair: "EURUSD") 1 times
+}

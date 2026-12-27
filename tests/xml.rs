@@ -446,8 +446,8 @@ fn a_document_of_a_service_says_cookies_and_xml() {
         leash::openapi::write(&doc, "api.json", Some("shop"), &[], &Default::default()).unwrap();
     for has in [
         "  key: SHOP_KEY\n  cookie: \"SID\"\n",
-        "    region: PlaceOrderRegion as cookie \"region\",\n    id: Int as \"@id\",\n    lines: List<Line> as \"line\",\n    lang: Text? as cookie \"lang\" = none,\n    dry: Bool? as query \"dry\" = none,\n    who: Text? as \"Buyer\" = none,\n  ) -> Reply\n  post \"/orders\" as xml \"order\" \"Places an order.\"\n",
-        "    /// The document, in XML: <b:book xmlns:b='urn:books' isbn='…'><title>…</title><tags><tag>…</tag></tags></b:book>\n    payload: Text,\n  ) -> Json\n  post \"/orders/books\" body payload as \"text/xml\" \"Adds a book\"\n",
+        "    region: PlaceOrderRegion as cookie \"region\",\n    id: Int as \"@id\",\n    lines: List<Line> as \"line\",\n    lang: Text? as cookie \"lang\" = none,\n    dry: Bool? as query \"dry\" = none,\n    who: Text? as \"Buyer\" = none,\n  ) -> Reply\n    post \"/orders\" as xml \"order\" \"Places an order.\"\n",
+        "    /// The document, in XML: <b:book xmlns:b='urn:books' isbn='…'><title>…</title><tags><tag>…</tag></tags></b:book>\n    payload: Text,\n  ) -> Json\n    post \"/orders/books\" body payload as \"text/xml\" \"Adds a book\"\n",
         "  tool get_order(id: Int) -> Text\n",
     ] {
         assert!(w.text.contains(has), "{has}\nin:\n{}", w.text);

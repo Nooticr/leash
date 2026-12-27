@@ -1,0 +1,18 @@
+// P11: the method as an input. The language has none, so the program writes a tool for each and chooses.
+use roles { owner }
+type Verb = "GET" | "PUT" | "DELETE"
+api orders {
+  url: "http://127.0.0.1:30100"
+  tool get_it(id: Text) -> Text reads get "/orders/{id}" "Read."
+  tool put_it(id: Text) -> Text put "/orders/{id}" "Replace."
+  tool del_it(id: Text) -> Text delete "/orders/{id}" "Delete."
+}
+/// Any of the requests of an order.
+workflow request(verb: Verb, id: Text) -> Text {
+  match verb {
+    "GET"    => { call get_it(id: id) -> a: Text  return a }
+    "PUT"    => { call put_it(id: id) -> b: Text  return b }
+    "DELETE" => { call del_it(id: id) -> c: Text  return c }
+  }
+}
+test "put" { run request(verb: "PUT", id: "7") as owner  tool put_it returns "ok"  expect called put_it 1 times  expect !called get_it }

@@ -1,0 +1,3 @@
+use roles { owner }
+api far { url: "https://127.0.0.1:30204"  tool t() -> Text reads get "/x" "x" }
+main() -> Text { call t() -> x: Text { on fail transient { retry 3 backoff 1s }  on fail { notify owner "{failure_reason}"  abort } }  return x }

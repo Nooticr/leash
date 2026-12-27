@@ -706,7 +706,11 @@ which `later` lets it go by. The lines of a scripted task go on from one go of a
 
 **What the twentieth readers met.** Five more. Of what had been partly met, 11 of 18 things are whole now: of the 39 things of the Open Workflow Specification 36 in full and 3 in part, and of the 152 patterns of the Workflow Patterns Initiative 149 and 3. Eleven
 that had been whole, drawn at random, were whole to them too. Two languages were rated for the first time: of the Amazon States Language 26 things in full and 5 in part, of the Open Agent Specification 15 and 20. None is missing altogether
-([their words and programs](compare/published/README.md#the-twentieth-what-was-not-whole-and-two-more-languages)). Some of what they lacked is above; nobody outside has rated it since.
+([their words and programs](compare/published/README.md#the-twentieth-what-was-not-whole-and-two-more-languages)). Some of what they lacked is above.
+
+**What the twenty-first readers met.** Three more. Of the Open Agent Specification 22 of 35 things are whole now and 13 partly, where it was 15 and 20; of eight things of the two workflow languages that had not been whole, 3 are and 5 are partly, so that 37 of the 39 of the Open Workflow Specification and
+28 of the 31 of the Amazon States Language are met in full. Seven that had been whole were whole to them too, and none is missing altogether
+([their words and programs](compare/published/README.md#the-twenty-first-the-agent-specification-again-and-what-was-not-whole)). Much of what they lacked is above or below; nobody outside has rated it since.
 
 **What the eighteenth readers met.** Five more rated 53 things: 41 that the seventeenth had not called whole, and 12 that they had. 20 in full, 31 in part, and 2 not at all, gRPC and AsyncAPI
 ([their words and programs](compare/published/README.md#the-eighteenth-what-was-not-whole-and-what-was)). Two of the twelve were not whole to them. Most of what is above came of it; nobody outside has rated it since.
@@ -2266,6 +2270,11 @@ span, which it was not. The journal has what a workflow within the run was given
 **Where people come back to from a sign-in.** `redirect: "/oauth/callback"`, beside `account: per person`, is the path at the server that a service sends people back to, where it was told of
 another than `/connected`. Each service may have one of its own; an answer that comes to the place of another is not taken.
 ([What the service has to know](docs/src/ch08-06-accounts.md#what-the-service-has-to-know).)
+
+**A request's body and headers, written out.** `post "/graphql" body { query: one_issue, variables: { id: id } }` sends a value made of the tool's inputs, and `headers { "X-Request": "issue-{id}" }`
+a header made of them. Until now a body had the inputs as its fields or was one input whole, so a GraphQL service needed a workflow in between. Each input has to go somewhere, or `leash check` says so, and
+`leash analyze` warns of words put into XML or JSON as they are. `leash fmt` sets these lines, and those after them, under their tool.
+([A body and headers written out](docs/src/ch08-01-declaring.md#a-body-and-headers-written-out).)
 
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.

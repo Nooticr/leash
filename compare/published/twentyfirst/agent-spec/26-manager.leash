@@ -1,0 +1,75 @@
+// The page's example: a customer service manager with two workers. A worker answers the manager, never the user.
+use roles { owner, customer }
+
+tools desk {
+  command: "python3"  args: ["-I", "standin/mcp_stdio.py"]
+  tool check_refund_eligibility(order_id: Text, customer_id: Text) -> Text reads "Whether an order may be refunded, and for how much."
+  tool process_refund(order_id: Text, amount: Number, reason: Text) -> Text once by order_id "Refunds an order."
+  tool record_survey_response(customer_id: Text, satisfaction_score: Int, comments: Text? = none) -> Text acts "Keeps a survey's answer."
+}
+policy { rule large for desk.process_refund { ask owner when amount > 100.0  auto otherwise } }
+
+agent manager   { provider: http  url: "http://127.0.0.1:30201/turn/manager"  system: "You are a customer service manager. You talk with the customer and give work to your specialists." }
+agent refunds   { provider: http  url: "http://127.0.0.1:30201/turn/refunds"  system: "You are a refund specialist. Report to your manager."  tools: [check_refund_eligibility, process_refund] }
+agent surveyor  { provider: http  url: "http://127.0.0.1:30201/turn/surveyor" system: "You record how satisfied customers are."  tools: [record_survey_response] }
+
+/// Hands a refund to the refund specialist, and gives their report.
+workflow refund_specialist(order_id: Text, customer_id: Text, reason: Text) -> Text {
+  task refund -> report: Text? { by: refunds  goal: "Customer {customer_id} wants order {order_id} refunded: {reason}"  ensure (report ?? "").words <= 80
+  on fail { notify owner "refund of {order_id} not done"  skip } }
+  return report ?? "not done, the owner has been told"
+}
+/// Hands a customer's opinion to the surveyor.
+workflow satisfaction_surveyor(customer_id: Text, words: Text) -> Text {
+  task survey -> report: Text? { by: surveyor  goal: "Customer {customer_id} says: {words}"  ensure (report ?? "").words <= 80
+  on fail { notify owner "no survey"  skip } }
+  return report ?? "not kept"
+}
+
+main(customer_id: Text, message: Text) -> Text {
+  access { run: [customer, owner]  decide: [owner] }
+  on fail { retry 1  notify owner "{customer_id} waits"  abort }
+  task serve -> reply: Text {
+    by: manager  tools: [refund_specialist(customer_id: customer_id), satisfaction_surveyor(customer_id: customer_id)]
+    goal: "Customer {customer_id}: {message.vouch("only an amount under 100 goes out unseen")}"
+    ensure reply.words <= 120
+  }
+  say reply
+  return reply
+}
+
+test "the manager gives the refund to the specialist, and answers the customer itself" {
+  run main(customer_id: "c1", message: "My order o-7 came broken.") as customer
+  task serve calls refund_specialist(order_id: "o-7", reason: "broken") then returns "Your money is on its way."
+  task refund calls check_refund_eligibility(order_id: "o-7", customer_id: "c1") then calls process_refund(order_id: "o-7", amount: 40.0, reason: "broken") then returns "Refunded 40."
+  tool check_refund_eligibility returns "yes, 40"
+  tool process_refund returns "done"
+  expect said "Your money is on its way."
+  expect !said "Refunded 40."
+  expect event said 1 time
+  expect !told refund "My order o-7 came broken"
+}
+test "a large refund is confirmed by a person first" {
+  run main(customer_id: "c1", message: "My order o-7 came broken.") as customer
+  task serve calls refund_specialist(order_id: "o-7", reason: "broken") then returns "Not possible."
+  task refund calls process_refund(order_id: "o-7", amount: 400.0, reason: "broken") then returns "The owner said no."
+  answer refund with reject
+  expect !called process_refund
+  expect result == "Not possible."
+}
+test "a worker that fails does not take the manager with it" {
+  run main(customer_id: "c1", message: "My order o-7 came broken.") as customer
+  task serve calls refund_specialist(order_id: "o-7", reason: "broken") then returns "We come back to you."
+  task refund fails "503 down"
+  expect result == "We come back to you."
+  expect notified owner "refund of o-7 not done"
+}
+test "two workers" {
+  run main(customer_id: "c1", message: "o-7 broken; you are 2 of 5") as customer
+  task serve calls refund_specialist(order_id: "o-7", reason: "broken") calls satisfaction_surveyor(words: "2 of 5") then returns "Thank you."
+  task refund returns "It is too late for a refund."
+  task survey calls record_survey_response(customer_id: "c1", satisfaction_score: 2) then returns "kept"
+  tool record_survey_response returns "ok"
+  expect called record_survey_response(satisfaction_score: 2)
+  expect done
+}

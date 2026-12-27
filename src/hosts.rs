@@ -79,6 +79,7 @@ pub fn aside(e: &Endpoint, t: &ApiTool, name: &str) -> bool {
 fn goes_on(t: &ApiTool, name: &str) -> bool {
     t.sent(name).is_some()
         || t.whole.as_deref() == Some(name)
+        || t.told(name)
         || (t.holes().unwrap_or_default().iter()).any(|h| h.name == name)
 }
 

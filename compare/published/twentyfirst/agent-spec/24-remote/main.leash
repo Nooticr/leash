@@ -1,0 +1,80 @@
+// A2AAgent over mutual TLS, with headers, a timeout, retries; polling said by the program itself; OciAgent.
+use roles { owner }
+
+type Price { item: Text, amount: Money }
+
+tls partner { hosts: ["127.0.0.1"]  cert: PARTNER_CERT  key: PARTNER_CERT_KEY  ca: PARTNER_CA }
+
+agent pricing(item: Text) {
+  provider: remote
+  url: "https://127.0.0.1:30202/a2a"
+  headers { "X-Team": "growth" }
+  timeout: 8s
+}
+
+workflow quote(item: Text = "Oak table") -> Price {
+  task ask_price -> price: Price {
+    by: pricing(item)
+    goal: "Give the price of {item}, delivered."
+    ensure price.amount > 0 EUR
+    on fail transient { retry 2 backoff 200ms by 2 up to 1s jitter full }
+    on fail { notify owner "no price"  abort }
+  }
+  return price
+}
+
+/// session_parameters: timeout, poll_interval and max_retries, said by the program
+api desk {
+  url: "https://127.0.0.1:30202/a2a"
+  a2a: yes
+  headers { "X-Team": "growth" }
+  timeout: 5s
+  tries: 3
+  tool begin(text: Text) -> RemoteTask rpc "SendMessage" "Begins."
+  tool look(task: Text) -> RemoteTask reads rpc "GetTask" "How it stands."
+  tool give_up(task: Text) rpc "CancelTask" "Stops it."
+}
+workflow polled(item: Text = "Oak table", every: Duration = 1s, most: Int = 10) -> Text {
+  call begin(text: "Give the price of {item}") -> t: RemoteTask
+  final = repeat until ["completed", "failed"].contains(now.state) || round >= most {
+    wait every
+    call look(task: t.id) -> now: RemoteTask
+    yield now
+  }
+  if final.state != "completed" { call give_up(task: t.id)  return "gave up" }
+  return "{final.data}"
+}
+
+// OciAgent: an agent endpoint of Oracle's cloud, each request signed
+api oci_agent {
+  url: OCI_AGENT_URL
+  oci { tenancy: "ocid1.tenancy.oc1..aaa"  user: "ocid1.user.oc1..bbb"  fingerprint: "20:3b:97:13"  key: OCI_KEY }
+  timeout: 30s
+  tries: 3
+  tool chat(endpoint: Text, userMessage: Text, shouldStream: Bool = false) -> Json post "/20240531/agentEndpoints/{endpoint}/actions/chat" "Asks the agent."
+}
+workflow oci(endpoint: Text = "ocid1.genaiagentendpoint.oc1..ccc", words: Text = "Hello") -> Json {
+  call chat(endpoint: endpoint, userMessage: words) -> r: Json { on fail { notify owner "no answer from the agent"  abort } }
+  return r
+}
+
+test "a price" {
+  run quote() as owner
+  task ask_price returns Price { item: "Oak table", amount: 90 EUR }
+  expect result.amount == 90 EUR
+}
+test "busy, then a price" {
+  run quote() as owner
+  task ask_price fails "503 busy" then returns Price { item: "Oak table", amount: 90 EUR }
+  later 1s
+  expect result.amount == 90 EUR
+}
+test "polled every second, ten times at most" {
+  run polled() as owner
+  tool begin returns RemoteTask { id: "t1", state: "submitted", text: "", data: [], files: [] }
+  tool look returns RemoteTask { id: "t1", state: "working", text: "", data: [], files: [] }
+  tool give_up returns {}
+  later 1m
+  expect result == "gave up"
+  expect called look 10 times
+}

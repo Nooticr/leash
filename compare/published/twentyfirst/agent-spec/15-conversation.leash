@@ -1,0 +1,128 @@
+// P15: one conversation for the flow, its sub-flows and its agents, who said each thing to whom, and a flow kept apart.
+use roles { owner, guest }
+
+agent planner { provider: http  url: "http://127.0.0.1:30100/planner"  system: "You plan." }
+agent critic  { provider: http  url: "http://127.0.0.1:30100/critic"   system: "You find what is missing." }
+agent host    { provider: http  url: "http://127.0.0.1:30100/host"     system: "You talk with guests." }
+
+session talk by run { window 40 turns  keep 30d  names }
+
+/// A sub-flow of the same conversation: it hears all, and all it says is heard after it.
+workflow review() -> Text {
+  conversation: talk
+  say "The plan goes to the critic."
+  task look -> gap: Text { by: critic  goal: "What does the plan forget?"  ensure gap.words <= 60 }
+  return gap
+}
+/// A flow of its own: it hears nothing, and nothing of it is heard.
+workflow apart(about: Text) -> Text {
+  task alone -> x: Text { by: critic  goal: "A word on {about}"  ensure x.words <= 60 }
+  return x
+}
+/// A flow an agent calls as a tool, in the same conversation.
+workflow ask_critic(question: Text) -> Text {
+  conversation: talk
+  task told_by_tool -> x: Text { by: critic  goal: question  ensure x.words <= 60 }
+  return x
+}
+
+/// The guest is asked in the shared conversation, by an agent that calls this as a tool.
+workflow ask_guest(question: Text) -> Text {
+  conversation: talk
+  ask guest -> said: Text { label: "The host asks"  show: question }
+  return said
+}
+workflow by_tool() -> Text {
+  conversation: talk
+  access { run: [owner]  decide: [owner, guest] }
+  on fail { retry 0  notify owner "no party"  abort }
+  task greet -> food: Text { by: host  tools: [ask_guest]  goal: "Find out what the guest eats."  ensure food.words <= 20 }
+  task revise -> last: Text { by: planner  goal: "Write the plan again."  ensure last.words <= 200 }
+  return last
+}
+/// The talk's own turns, put in the conversation by the program.
+workflow by_code() -> Text {
+  conversation: talk
+  access { run: [owner]  decide: [owner, guest] }
+  on fail { retry 0  notify owner "no party"  abort }
+  task greet -> food: Text { by: host  speakers: [guest] up to 6  goal: "Find out what the guest eats."  ensure food.words <= 20 }
+  remember talk(conversation) { user: work(greet).log  assistant: "" }
+  task revise -> last: Text { by: planner  goal: "Write the plan again."  ensure last.words <= 200 }
+  return last
+}
+
+workflow party(topic: Text) -> Text {
+  conversation: talk
+  access { run: [owner]  decide: [owner, guest] }
+  on fail { retry 0  notify owner "no party"  abort }
+  say "Welcome."
+  task plan -> first: Text { by: planner  goal: "Plan {topic}."  ensure first.words <= 200 }
+  run review() -> gap
+  run apart(about: "secrets") -> hidden
+  task greet -> food: Text { by: host  speakers: [guest] up to 6  goal: "Find out what the guest eats."  ensure food.words <= 20 }
+  task revise -> last: Text { by: planner  tools: [ask_critic]  goal: "Write the plan again."  ensure last.words <= 200 }
+  task close -> bye: Text { by: host  goal: "Say goodbye."  ensure bye.words <= 200 }
+  return bye
+}
+
+test "all of it is heard by those that come after" {
+  run party(topic: "a tea") as owner
+  task plan returns "Tea at four."
+  task look returns "Nobody buys milk."
+  task alone returns "Hidden words."
+  task greet hands over to guest "What do you eat?" then returns "no nuts"
+  answer greet with provide "Anything but nuts, please" as guest
+  task revise calls ask_critic(question: "Is it good now?") then returns "Tea at four, with milk."
+  task told_by_tool returns "Better."
+  task close returns "Bye."
+  expect done
+  expect told look "Welcome."
+  expect told look "Tea at four"
+  expect told look "The plan goes to the critic."
+  expect told greet "Nobody buys milk."
+  expect told revise "Nobody buys milk."
+  expect told revise "no nuts"
+  expect told told_by_tool "Nobody buys milk."
+  expect told close "Better."
+  expect !told alone "Tea at four"
+  expect !told revise "Hidden words."
+}
+test "what was said within a talk is heard after it" {
+  run party(topic: "a tea") as owner
+  task plan returns "Tea at four."
+  task look returns "Nobody buys milk."
+  task alone returns "Hidden words."
+  task greet hands over to guest "What do you eat?" then returns "no nuts"
+  answer greet with provide "Anything but nuts, please" as guest
+  task revise returns "Tea at four, with milk."
+  task close returns "Bye."
+  expect told revise "Anything but nuts, please"
+  expect told revise "What do you eat?"
+}
+test "who said it, and to whom" {
+  run party(topic: "a tea") as owner
+  task plan returns "Tea at four."
+  task look returns "Nobody buys milk."
+  task alone returns "Hidden words."
+  task greet returns "no nuts"
+  task revise returns "Tea at four, with milk."
+  task close returns "Bye."
+  expect told revise "critic: Nobody buys milk."
+  expect talk.first.any(t => (t.by ?? "") == "critic" && t.user.contains("What does the plan forget?"))
+}
+test "asked through a workflow of the conversation" {
+  run by_tool() as owner
+  task greet calls ask_guest(question: "What do you eat?") then returns "no nuts"
+  answer said with provide "Anything but nuts, please" as guest
+  task revise returns "Tea at four, with milk."
+  expect told revise "Anything but nuts, please"
+  expect told revise "What do you eat?"
+}
+test "written there by the program" {
+  run by_code() as owner
+  task greet hands over to guest "What do you eat?" then returns "no nuts"
+  answer greet with provide "Anything but nuts, please" as guest
+  task revise returns "Tea at four, with milk."
+  expect told revise "Anything but nuts, please"
+  expect told revise "What do you eat?"
+}

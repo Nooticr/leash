@@ -1,0 +1,55 @@
+// P17: the page's two graphs: a password asked for by an agent and checked, and a language that says which way to go on.
+use roles { guest, owner }
+
+agent door   { provider: http  url: "http://127.0.0.1:30100/door" }
+agent reader { provider: http  url: "http://127.0.0.1:30100/reader" }
+
+type Access = "ACCESS_GRANTED" | "ACCESS_DENIED"
+
+/// Two ends, each with the name of its branch.
+workflow check_access() -> Access {
+  access { run: [owner, guest]  decide: [guest, owner] }
+  on fail { retry 0  notify owner "the door is stuck"  abort }
+  task ask_it -> password: Text { by: door  speakers: [guest] up to 6  goal: "Ask the password. Once you get it, submit it and end."  ensure password != "" }
+  match password {
+    "123456" => { say "come in"  return "ACCESS_GRANTED" }
+    _        => { return "ACCESS_DENIED" }
+  }
+}
+/// What follows the flow depends on the end it came to; an end left out is refused by the compiler.
+workflow house() -> Text {
+  access { run: [owner, guest]  decide: [guest, owner] }
+  run check_access() -> access
+  match access {
+    "ACCESS_GRANTED" => { return "inside" }
+    "ACCESS_DENIED"  => { return "outside" }
+  }
+}
+
+/// Several values to one branch, a branch of its own for whatever is not in the mapping.
+workflow greet(text: Text) -> Text {
+  on fail { retry 0  notify owner "no greeting"  abort }
+  task detect -> language: Text { by: reader  goal: "The language of {text}, in lowercase"  ensure language.words == 1 }
+  match language {
+    "english" | "scots" => { say "ENGLISH"  return "Hello" }
+    "spanish"           => { return "Hola" }
+    "italian"           => { return "Ciao" }
+    _                   => { return "?" }
+  }
+}
+/// The mapping as data: a value to the name of a branch.
+workflow by_mapping(language: Text, mapping: Map<Text, Text> = { "english": "NORTH", "italian": "SOUTH" }) -> Text {
+  match mapping.get(language) ?? "default" {
+    "NORTH" => { return "north" }
+    "SOUTH" => { return "south" }
+    _       => { return "default" }
+  }
+}
+
+test "granted" { run house() as guest  task ask_it hands over to guest "The password?" then returns "123456"  answer ask_it with provide "123456" as guest  expect result == "inside"  expect said "come in" }
+test "denied"  { run house() as guest  task ask_it hands over to guest "The password?" then returns "let me in"  answer ask_it with provide "let me in" as guest  expect result == "outside"  expect !said "come in" }
+test "scots"   { run greet(text: "Aye") as owner  task detect returns "scots"  expect result == "Hello" }
+test "italian" { run greet(text: "Sì") as owner  task detect returns "italian"  expect result == "Ciao" }
+test "default" { run greet(text: "Ja") as owner  task detect returns "german"  expect result == "?" }
+test "mapped"  { run by_mapping(language: "italian") as owner  expect result == "south" }
+test "not in the mapping" { run by_mapping(language: "german") as owner  expect result == "default" }

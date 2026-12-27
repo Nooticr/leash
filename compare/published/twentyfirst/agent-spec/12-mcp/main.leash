@@ -1,0 +1,75 @@
+// P12: tools of an MCP server: one, some, all; a description of one's own; a yes for the box or for one tool; and a tool that is gone for a moment.
+use roles { owner }
+
+agent helper { provider: http  url: "http://127.0.0.1:30100/helper" }
+
+failures semantic {
+  on fail capability, transient, unavailable { retry 4 backoff 200ms by 2 up to 1s jitter }
+  on fail { retry 0  notify owner "{failure}: {failure_reason}"  abort }
+}
+
+/// One tool, with words of one's own and a strict signature.
+tools one {
+  url: "http://127.0.0.1:30100/mcp"
+  tries: 1
+  tool "fx-rate" as rate(pair: Text) -> Text reads "OURS: what one currency is worth in another."
+}
+/// Some, by name; `convert` keeps the server's own description.
+tools some {
+  url: "http://127.0.0.1:30100/mcp"
+  tries: 1
+  use: [convert, "send-money" as send_money]
+  reads: [convert]
+}
+/// All of them.
+tools box { url: "http://127.0.0.1:30100/mcp"  tries: 1  use: all  reads: [] }
+
+policy {
+  approve tool_call some.send_money by owner
+  approve tool_call box.* by owner
+}
+
+workflow with_one(pair: Text = "EURUSD") -> Text {
+  call rate(pair: pair) -> r: Text { on fail as semantic }
+  return r
+}
+workflow with_some() -> Text {
+  agent: helper
+  on fail as semantic
+  task t -> said: Text { goal: "Convert 3 EUR"  tools: [convert, send_money]  ensure said.words < 9 }
+  return said
+}
+workflow with_all() -> Text {
+  agent: helper
+  on fail as semantic
+  task t -> said: Text { goal: "Convert 3 EUR"  tools: [box.*]  ensure said.words < 9 }
+  return said
+}
+
+test "gone for a moment" {
+  run with_one() as owner
+  tool rate fails "404 Unknown tool: fx-rate" then fails "temporarily unavailable" then returns "1.1"
+  expect result == "1.1"
+}
+test "gone for good" {
+  run with_one() as owner
+  tool rate fails "404 Unknown tool: fx-rate"
+  expect failed
+  expect notified owner "capability"
+}
+test "one of the box that waits for a yes, and one that does not" {
+  run with_some() as owner
+  task t calls convert(amount: 3) then calls send_money(amount: 3) then returns "done"
+  tool convert returns "3.3"
+  tool send_money returns "ok"
+  expect waiting
+  answer t with approve as owner
+  expect done
+}
+test "the whole box waits for a yes" {
+  run with_all() as owner
+  task t calls box_convert(amount: 3) then returns "done"
+  tool box_convert returns "3.3"
+  answer t with approve as owner
+  expect called box_convert 1 times
+}

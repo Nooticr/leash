@@ -411,7 +411,7 @@ fn an_api_is_written_from_the_file_and_checks() {
     for line in [
         "  url: SHOP_URL\n  proto: \"protos/shop/v1/orders.proto\"\n",
         "  tool get_order(id: Text) -> Order\n    reads rpc \"shop.v1.Orders/GetOrder\" \"One order by its id.\"\n",
-        "    customer: Text,\n    /// In base64.\n    seal: Text,\n    lines: List<OrderLine>? = none,\n    note: Text? = none,\n    tags: Map<Text, Text>? = none,\n    /// Where something is sent.\n    ship_to: Address? = none,\n  ) -> Order\n  rpc \"shop.v1.Orders/PlaceOrder\" \"Places an order.\"\n",
+        "    customer: Text,\n    /// In base64.\n    seal: Text,\n    lines: List<OrderLine>? = none,\n    note: Text? = none,\n    tags: Map<Text, Text>? = none,\n    /// Where something is sent.\n    ship_to: Address? = none,\n  ) -> Order\n    rpc \"shop.v1.Orders/PlaceOrder\" \"Places an order.\"\n",
         "  tool list_orders(id: Text) -> List<Order>\n    reads rpc \"shop.v1.Orders/ListOrders\"",
         "  tool weigh(payload: List<Reading>) -> Reading\n    rpc \"shop.v1.Orders/Weigh\" body payload \"The sum of what a scale read.\"\n",
         "  tool reset()\n    rpc \"shop.v1.Orders/Reset\" \"Reset.\"\n",

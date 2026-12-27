@@ -1,0 +1,73 @@
+// P11: one request of any shape, and where it may go.
+use roles { owner }
+use tools { fetch_page }
+
+agent buyer { provider: http  url: "http://127.0.0.1:30100/buyer" }
+
+type NewOrder { topic_id: Int = 12345, item_id: Text, lines: List<Line> = [] }
+type Line { sku: Text, note: Text? }
+
+// the page's create-order: path, query, header and body each from an input
+api orders {
+  url:     "http://127.0.0.1:30100"
+  key:     ORDERS_KEY
+  header:  "X-Secret"
+  headers  { "X-Team": "buying" }
+  tries:   2
+  timeout: 2s
+  tool create(order_id: Text, order: NewOrder, store_id: Text as query "store_id", session_id: Text as header "session_id") -> Json once post "/orders/{order_id}" body order "Create an order."
+  tool as_text(text: Text) -> Text post "/raw" body text "Send a text as it is."
+  tool as_form(name: Text, tags: List<Text>) -> Text post "/form" as form "Send a form."
+  tool replace(id: Int, name: Text) -> Text put "/orders/{id}" "Replace."
+  tool patch_it(id: Int, name: Text) -> Text patch "/orders/{id}" "Change."
+  tool drop(id: Int) -> Text delete "/orders/{id}" "Delete."
+  tool find(q: Text, extra: Map<Text, Text> as query) -> HttpReply reads method "PROPFIND" "/find" "Look."
+}
+
+// the page's four addresses: scheme, host and port as written, the path from its beginning
+api anywhere {
+  hosts: ["https://example.com/orders/"]
+  tool reach(to: Url) -> Text reads get "{to}" "Read an address."
+}
+api site {
+  hosts: ["https://example.com"]
+  tool see(to: Url) -> Text reads get "{to}" "Read an address of the site."
+}
+
+workflow go(to: Url, by_way: Text = "orders") -> Text {
+  match by_way {
+    "site"  => { call see(to: to) -> a: Text  return a }
+    _       => { call reach(to: to) -> c: Text  return c }
+  }
+}
+workflow by_agent(goal: Text) -> Text {
+  agent: buyer
+  on fail { retry 0  notify owner "no"  abort }
+  task t -> said: Text { goal: goal  tools: [reach]  ensure said.words < 9 }
+  return said
+}
+
+test "https://example.com allows /page" { run go(to: "https://example.com/page", by_way: "site") as owner  tool see returns "ok"  expect result == "ok" }
+test "/orders/ allows /orders/123" { run go(to: "https://example.com/orders/123?x=1#f") as owner  tool reach returns "ok"  expect result == "ok" }
+test "/orders/ allows /orders/123/items" { run go(to: "https://example.com/orders/123/items") as owner  tool reach returns "ok"  expect result == "ok" }
+test "/orders/ does not allow /customers/123" { run go(to: "https://example.com/customers/123") as owner  tool reach returns "ok"  expect failed  expect !called reach }
+test "nor by a way round" { run go(to: "https://example.com/orders/../customers/123") as owner  tool reach returns "ok"  expect failed  expect !called reach }
+test "nor another port" { run go(to: "https://example.com:8443/orders/123") as owner  tool reach returns "ok"  expect failed  expect !called reach }
+test "nor another host with that beginning" { run go(to: "https://example.com.evil.example/orders/1") as owner  tool reach returns "ok"  expect failed  expect !called reach }
+test "an agent is told no" {
+  run by_agent(goal: "Read it") as owner
+  task t calls reach(to: "https://example.com/customers/123") then returns "I may not"
+  tool reach returns "ok"
+  expect !called reach
+}
+
+workflow all() -> Text {
+  call create(order_id: "o/1", order: NewOrder { item_id: "i-7", lines: [Line { sku: "a", note: none }] }, store_id: "s 9", session_id: "abc") -> made: Json
+  call as_text(text: "<x>1</x>") -> a: Text
+  call as_form(name: "Ana & Bo", tags: ["x", "y"]) -> b: Text
+  call replace(id: 1, name: "n") -> c: Text
+  call patch_it(id: 1, name: "n") -> d: Text
+  call drop(id: 1) -> e: Text
+  call find(q: "lamp", extra: { "p": "1" }) -> f: HttpReply
+  return "{made} {f.status}"
+}

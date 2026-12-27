@@ -823,7 +823,8 @@ fn values(f: &ast::File, out: &mut Out) {
         );
         out.add(&d.name, FUNCTION, &detail);
     }
-    for d in &f.rules {
+    let inner = f.inner_rules();
+    for d in (f.rules.iter()).filter(|d| !inner.contains(d.name.as_str())) {
         out.add(&d.name, FUNCTION, "rule");
     }
     for t in &f.types {

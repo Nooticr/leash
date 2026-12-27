@@ -139,6 +139,12 @@ fn the_eighth_raters_programs_still_pass() {
     rated("twentieth", 92, 304);
 }
 
+/// The twenty-first's: the Open Agent Specification again, and what was partly met of the two workflow languages.
+#[test]
+fn the_ninth_raters_programs_still_pass() {
+    rated("twentyfirst", 63, 245);
+}
+
 fn rated(round: &str, all: usize, tests: usize) {
     let (mut programs, mut played) = (0, 0);
     let parts = [

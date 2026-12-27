@@ -383,7 +383,7 @@ fn meant_by(c: char) -> Option<&'static str> {
         }
         '&' => "and is written `&&`",
         '^' => "a power is `n.pow(2)`",
-        '$' => "a value is read by its name alone: `{name}` inside a text",
+        '$' => "a value is read by its name alone: `{name}` inside a text. A text with braces of its own, as a GraphQL query has, is raw: `r\"...\"`",
         _ => return None,
     })
 }

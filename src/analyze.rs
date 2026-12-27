@@ -77,6 +77,10 @@ pub const CODES: &[(&str, &str)] = &[
         "deprecated",
         "what says of itself that it is on its way out, still used",
     ),
+    (
+        "text-in-a-body",
+        "words of a call put into XML or JSON as they are",
+    ),
     ("undescribed", "an endpoint that does not say what it does"),
     ("untested", "a workflow no test plays"),
 ];
@@ -1365,6 +1369,38 @@ fn lints(f: &ast::File, report: &mut Report) {
             why.clone(),
         ));
     }
+    // A text that is XML or JSON, with the words of a call in it.
+    for (t, m) in f.made().filter(|(_, m)| m.header.is_none()) {
+        let media = t.media.as_deref().unwrap_or("").to_ascii_lowercase();
+        let Some(ast::Expr::Str(parts)) = f.rule(&m.rule).map(|r| &r.body) else {
+            continue;
+        };
+        let begins = match parts.first() {
+            Some(ast::Part::Lit(s)) => s.trim_start(),
+            _ => "",
+        };
+        let (what, sign, way, xml) = if media.contains("xml") || begins.starts_with('<') {
+            ("XML", "<", ".escape_html", " as xml \"note\"")
+        } else if media.contains("json") || begins.starts_with('{') {
+            ("JSON", "\"", ".to_json", "")
+        } else {
+            continue;
+        };
+        for p in parts {
+            let ast::Part::Expr(ast::Expr::Var(n)) = p else {
+                continue;
+            };
+            if (t.inputs.iter()).any(|(i, ty)| i == n && matches!(f.solid(ty), ast::Type::Text)) {
+                out.push((
+                    m.line,
+                    None,
+                    Severity::Warning,
+                    "text-in-a-body",
+                    format!("tool `{}`: `{{{n}}}` goes into {what} as it is, and one that holds `{sign}` changes what is said: `{{{n}{way}}}`, or a body that is a record (`body {{ {n}: {n} }}{xml}`), which writes each value as it must be", t.name),
+                ));
+            }
+        }
+    }
     let mut declared: Vec<(usize, &str, String)> = vec![];
     for d in &f.fns {
         match &d.method {
@@ -1383,14 +1419,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         }
     }
     // The rule a `require` is made into is asked by its tool, or its type.
-    let required: HashSet<&str> = f
-        .tools
-        .iter()
-        .flat_map(|e| e.apis.iter().chain(&e.contracts))
-        .flat_map(|t| &t.guards)
-        .chain(f.types.iter().flat_map(|t| &t.guards))
-        .map(|g| g.rule.as_str())
-        .collect();
+    let required = f.inner_rules();
     for d in f
         .rules
         .iter()

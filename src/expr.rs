@@ -2296,6 +2296,79 @@ pub fn guard_failure(
     first
 }
 
+/// What of a tool's request is worked out from what the call was given: its
+/// body (under no name), and its headers.
+pub fn made<'t>(
+    t: &'t crate::ast::ApiTool,
+    given: &Map<String, Value>,
+    f: &File,
+) -> Result<Vec<(Option<&'t str>, Value)>, String> {
+    if t.made.is_empty() {
+        return Ok(vec![]);
+    }
+    // What was not said is no field of it either, and what is none is null.
+    let unsaid: Vec<&str> = (t.defaults.iter())
+        .filter(|(n, d)| {
+            given.get(n).is_none_or(Value::is_null) && plain_value(d, f).is_ok_and(|v| v.is_null())
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let locals: Vec<(String, Value)> = (t.inputs.iter())
+        .filter(|(n, _)| n != "none")
+        .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
+        .collect();
+    let globals: HashMap<String, Value> = (f.texts.iter())
+        .map(|t| (t.name.clone(), t.value.clone()))
+        .collect();
+    let env = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    (t.made.iter())
+        .filter_map(|m| Some((m, f.rule(&m.rule)?)))
+        .map(|(m, rule)| {
+            let what = match &m.header {
+                Some(name) => format!("its header {name:?}"),
+                None => "its body".to_string(),
+            };
+            let mut v = eval(&rule.body, &env, &locals, &mut crate::host::NoHost)
+                .map_err(|why| format!("`{}`: {what} could not be worked out: {why}", t.name))?;
+            without(&rule.body, &mut v, &unsaid);
+            Ok((m.header.as_deref(), v))
+        })
+        .collect()
+}
+
+/// Takes the fields that are one of these names, and nothing else, out of a
+/// record written in place.
+fn without(e: &Expr, v: &mut Value, names: &[&str]) {
+    match (e, v) {
+        (Expr::Struct(_, items), Value::Object(all)) => {
+            for i in items {
+                let StructItem::Field(k, e) = i else { continue };
+                match e {
+                    Expr::Var(n) if names.contains(&n.as_str()) => {
+                        all.shift_remove(k);
+                    }
+                    e => {
+                        if let Some(v) = all.get_mut(k) {
+                            without(e, v, names);
+                        }
+                    }
+                }
+            }
+        }
+        (Expr::List(items), Value::Array(all)) if items.len() == all.len() => {
+            for (e, v) in items.iter().zip(all) {
+                without(e, v, names);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The `require`s of a type that a value of it, whose fields are of their
 /// types, does not meet.
 fn unmet(d: &crate::ast::TypeDecl, of: &Map<String, Value>, f: &File) -> Vec<String> {

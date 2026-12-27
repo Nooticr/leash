@@ -1,0 +1,78 @@
+// MapNode and ParallelMapNode: one flow for each item of a list, its outputs brought together
+// by append, sum, average, max, min; an input that is one value is the same for every item;
+// lists of different lengths are a failure of the run.
+use roles { owner }
+
+type Scored { summary: Text, words: Int, weight: Number }
+type Reduced { summaries: List<Text>, sum: Int, average: Int?, max: Int?, min: Int?,
+               wsum: Number, wavg: Number?, wmax: Number?, wmin: Number? }
+
+agent writer { provider: http  url: "http://127.0.0.1:30201/turn/summarizer" }
+
+workflow summarize(article: Text, style: Text, weight: Number) -> Scored {
+  agent: writer
+  on fail { retry 1  notify owner "no summary"  abort }
+  task sum_up -> summary: Text { goal: "Summarize this article in 10 words, {style}:\n{article}"  ensure summary.words <= 10 }
+  return Scored { summary, words: summary.words, weight }
+}
+
+fn reduced(all: List<Scored>) -> Reduced = Reduced {
+  summaries: all.map(s => s.summary)
+  sum: all.sum_by(s => s.words)
+  average: all.map(s => s.words).average
+  max: all.map(s => s.words).max
+  min: all.map(s => s.words).min
+  wsum: all.map(s => s.weight).sum
+  wavg: all.map(s => s.weight).average
+  wmax: all.map(s => s.weight).max
+  wmin: all.map(s => s.weight).min
+}
+
+workflow map(articles: List<Text>, weights: List<Number>, style: Text = "plainly") -> Reduced {
+  ensure articles.len == weights.len else "the lists must have one length"
+  all = for (article, weight) in articles.zip(weights) { run summarize(article, style, weight) -> one  yield one }
+  return reduced(all)
+}
+
+workflow parallel_map(articles: List<Text>, weights: List<Number>, style: Text = "plainly") -> Reduced {
+  ensure articles.len == weights.len else "the lists must have one length"
+  all = for (article, weight) in articles.zip(weights) parallel 8 { run summarize(article, style, weight) -> one  yield one }
+  return reduced(all)
+}
+
+test "one after the other" {
+  run map(articles: ["A long one", "B", "C"], weights: [1.5, 2.0, 4.0]) as owner
+  task sum_up when article.starts_with("A") returns "one two three"
+  task sum_up when article == "B" returns "one"
+  task sum_up when article == "C" returns "one two"
+  expect result.summaries == ["one two three", "one", "one two"]
+  expect result.sum == 6
+  expect result.average == 2
+  expect result.max == 3
+  expect result.min == 1
+  expect result.wsum == 7.5
+  expect result.wavg == 2.5
+  expect result.wmax == 4.0
+  expect result.wmin == 1.5
+}
+
+test "side by side, in the order of the list whatever ends first" {
+  run parallel_map(articles: ["A", "B", "C"], weights: [1.0, 1.0, 1.0]) as owner
+  task sum_up when article == "A" takes 3s returns "one two three"
+  task sum_up when article == "B" takes 2s returns "one"
+  task sum_up when article == "C" returns "one two"
+  later 3s
+  expect result.summaries == ["one two three", "one", "one two"]
+}
+
+test "lists of two lengths fail the run" {
+  run map(articles: ["A", "B"], weights: [1.0]) as owner
+  expect failed "one length"
+  expect event task.started 0 times
+}
+
+test "an empty list" {
+  run map(articles: [], weights: []) as owner
+  expect result.sum == 0
+  expect result.average == none
+}

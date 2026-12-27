@@ -50,6 +50,8 @@ struct Typer<'a> {
     /// What is read was written out of a schema (`type Order from "..."`),
     /// which may ask twice whether a value is there.
     by_schema: bool,
+    /// What a request is made of: a secret may go in it.
+    sends: bool,
     /// The expression typed last, when it is a text written out (or a list
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
@@ -520,6 +522,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         made_of: HashMap::new(),
         filled: HashSet::new(),
         by_schema: false,
+        sends: false,
         lit: None,
         few_ways: HashMap::new(),
         few: None,
@@ -644,6 +647,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     let from_schemas: HashSet<&str> = (kept.flat_map(|d| &d.guards))
         .map(|g| g.rule.as_str())
         .collect();
+    let made: HashMap<&str, _> = (f.made()).map(|(t, m)| (m.rule.as_str(), (t, m))).collect();
     for r in &f.rules {
         let scopes: Scopes = vec![r
             .params
@@ -651,6 +655,18 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             .map(|p| (p.name.clone(), Some(p.ty.clone())))
             .collect()];
         t.origin = f.scoping.origin.get(&r.name).cloned();
+        if let Some((tool, m)) = made.get(r.name.as_str()) {
+            let mut scopes = scopes;
+            let texts = f.texts.iter().map(|x| (x.name.clone(), Some(x.ty())));
+            scopes.push(texts.collect());
+            // A service is given a secret, as an input of the tool is.
+            t.sends = true;
+            let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
+            t.sends = false;
+            t.origin = None;
+            t.is_sent(tool, m, &got);
+            continue;
+        }
         t.by_schema = from_schemas.contains(r.name.as_str());
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
         t.by_schema = false;
@@ -3442,10 +3458,54 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// What a request is made of can be sent as its tool says: a header is
+    /// one line, a form has fields, and a text is no JSON.
+    fn is_sent(&mut self, tool: &ApiTool, m: &WorkedOut, got: &Ty) {
+        let Some(ty) = got.as_ref().filter(|t| !t.is_hole()) else {
+            return;
+        };
+        let solid = self.f.solid(ty);
+        let a_text = matches!(solid, Type::Text | Type::Url | Type::Secret);
+        let list = matches!(solid, Type::List(_));
+        let plain = matches!(
+            solid,
+            Type::Int | Type::Bool | Type::Number | Type::Money | Type::Duration
+        );
+        let media = tool.media.as_deref().unwrap_or("").to_ascii_lowercase();
+        let why = if let Some(name) = &m.header {
+            if a_text || crate::endpoint::in_an_address(solid, self.f) {
+                return;
+            }
+            format!(
+                "`headers {{ {name:?}: {} }}`: a header is one line of text, and this is {}",
+                m.src,
+                article(ty)
+            )
+        } else if crate::sent::holds_a_file(ty, self.f) {
+            format!("`body {}` holds a file, which no body that is written out does: `body NAME` sends one alone, and `as parts` beside the others", m.src)
+        } else if let Some(root) = tool.xml.as_ref().filter(|_| a_text || list || plain) {
+            format!("`as xml {root:?}` puts what has fields into one element of that name, and `body {}` is {}{}", m.src, article(ty), match a_text {
+                true => ": a text that is XML already is sent `as \"application/xml\"`",
+                false => "",
+            })
+        } else if tool.form.is_some() && (list || plain) {
+            format!(
+                "`as form` sends fields with names, and `body {}` is {}",
+                m.src,
+                article(ty)
+            )
+        } else if !media.is_empty() && !media.contains("json") && !a_text {
+            format!("`as {media:?}`: a value is sent as JSON, and that is none: what is sent so is a text, and `body {}` is {}", m.src, article(ty))
+        } else {
+            return;
+        };
+        self.err(m.line, format!("tool `{}`: {why}", tool.name));
+    }
+
     /// A secret is said nowhere: not alone, and not with the record or the
     /// list it stands in.
     fn unsaid(&mut self, of: &Ty, line: usize, place: &str) {
-        let Some(t) = of.as_ref().filter(|t| holds_secret(t, self.f)) else {
+        let Some(t) = (of.as_ref()).filter(|t| !self.sends && holds_secret(t, self.f)) else {
             return;
         };
         let what = match plain(t.solid()) {

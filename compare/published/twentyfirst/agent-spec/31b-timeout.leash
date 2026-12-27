@@ -1,0 +1,8 @@
+// A server that does not answer in time: the call is given up, and the program goes on.
+use roles { owner }
+tools slow { command: "python3"  args: ["-I", "standin/mcp_stdio.py"]  timeout: 1s  tool add(a: Int, b: Int) -> Json reads "Adds." }
+main() -> Text {
+  call add(a: 99, b: 1) -> r: Json? { on fail { skip } }
+  return "failure: {work(r).failed ?? ""}"
+}
+test "given up" { run main()  tool add fails "timed out"  expect result.contains("failure") }

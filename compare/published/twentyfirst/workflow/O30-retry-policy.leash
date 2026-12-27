@@ -1,0 +1,83 @@
+// O30 Retry policy (workflow.yaml 1707)
+use roles { owner }
+
+api shop {
+  url: SHOP_URL
+  tries: 1
+  tool order(id: Text) -> Text reads get "/order/{id}" "One order."
+}
+
+// a policy with a name, used in several places
+failures constant    { on fail when failure_status == "503" { retry 3 wait 1s } }
+failures linear      { on fail when failure_status == "503" { retry 3 backoff 1s plus 1s } }
+failures exponential { on fail when failure_status == "503" { retry 3 backoff 500ms } }
+// `exceptWhen`: all but what the service will refuse again
+failures but_401     { on fail when failure_status != "401" { retry 1 backoff 100ms } }
+
+workflow with_constant(id: Text) -> Text    { call order(id: id) -> o: Text { on fail as constant }     return o }
+workflow with_linear(id: Text) -> Text      { call order(id: id) -> o: Text { on fail as linear }       return o }
+workflow with_exponential(id: Text) -> Text { call order(id: id) -> o: Text { on fail as exponential }  return o }
+workflow except_when(id: Text) -> Text      { call order(id: id) -> o: Text { on fail as but_401 }      return o }
+
+// limit.attempt.duration: 1 second for one try; limit.attempt.count: 2; limit.duration: 5 seconds for all of them
+workflow limits(id: Text, one: Int = 1, all: Int = 5) -> Text {
+  got = try within all * 1s {
+    call order(id: id) -> o: Text { within: one * 1s  on fail transient { retry 2 backoff 1s by 1 } }
+    yield o
+  } on fail { skip }
+  return got ?? "gave up after {work(got).failure?.reason ?? "?"}"
+}
+// as many as begin within so long
+workflow for_so_long(id: Text) -> Text { call order(id: id) -> o: Text { on fail transient { retry for 4s backoff 1s by 1 } }  return o }
+// jitter: from 1 second to 2 more than the delay
+workflow jittered(id: Text, least: Duration = 1s, most: Duration = 2s) -> Text {
+  call order(id: id) -> o: Text { on fail transient { retry 3 backoff 500ms by 1 jitter least to most } }
+  return o
+}
+// a policy worked out in the run, and one for several steps together
+workflow several(id: Text, wait_for: Duration = 500ms) -> Text {
+  both = try {
+    call order(id: id) -> a: Text
+    call order(id: "{id}-2") -> b: Text
+    yield "{a} {b}"
+  } on fail transient { retry 2 backoff wait_for }
+  return both
+}
+
+test "three more tries, then it fails" {
+  tool order fails "503 busy"
+  run with_constant(id: "A") as owner
+  later 3s
+  expect failed "503"
+  expect event wait.started 3 times
+}
+test "not when it is another status" {
+  tool order fails "500 broken"
+  run with_linear(id: "A") as owner
+  expect failed "500"
+  expect event wait.started 0 times
+}
+test "all but a 401" {
+  tool order when id == "A" fails "401 who"
+  tool order when id == "B" fails "409 no" then returns "ok"
+  run except_when(id: "A") as owner
+  expect failed "401"
+  expect event wait.started 0 times
+  run except_when(id: "B") as owner
+  later 1s
+  expect result == "ok"
+}
+test "one try is given up after a second" {
+  tool order takes 1h returns "late"
+  run limits(id: "A", all: 60) as owner
+  later 5s
+  expect result.contains("within 1s")
+  expect event tool.called 3 times
+}
+test "all of them together are given up after three" {
+  tool order takes 1h returns "late"
+  run limits(id: "A", all: 3) as owner
+  later 3s
+  expect result.contains("not done within 3")
+  expect event tool.called 2 times
+}

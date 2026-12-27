@@ -1,0 +1,47 @@
+// P1: one definition used in several places, kept in several files, put together when loaded.
+use roles { owner }
+
+import "prompts/weather.md" as weather_words
+
+/// Answers a question about the weather.
+workflow ask_weather(question: Text = "How is Zurich?", who: Agent = weather_agent) -> Text {
+  label: "Weather assistant"
+  agent: who
+  on fail { retry 0  notify owner "no weather"  abort }
+  task answer -> said: Text {
+    goal:  "{question}"
+    tools: [get_weather]
+    ensure said.words >= 2 && said.words <= 60 else "a short sentence"
+  }
+  return said
+}
+
+/// The same agent and the same tool, in another workflow.
+workflow compare(a: Text = "zurich", b: Text = "oslo") -> Text {
+  agent: weather_agent
+  on fail { retry 0  notify owner "no weather"  abort }
+  call get_weather(city_name: a) -> one: Text
+  task weigh -> said: Text {
+    goal:  "It is {one} in {a}. Which is warmer, {a} or {b}?"
+    tools: [get_weather]
+    ensure said.contains(a) || said.contains(b) else "it names a town"
+  }
+  return said
+}
+
+test "one agent and one tool in two workflows" {
+  run compare() as owner
+  tool get_weather returns "sunny"
+  task weigh calls get_weather(city_name: "oslo") returns "zurich is warmer"
+  expect result == "zurich is warmer"
+  expect called get_weather 2 times
+  expect asked weather_agent in weigh
+}
+
+test "the production model takes the place of the other one" {
+  run ask_weather(who: weather_agent_prod) as owner
+  task answer calls get_weather(city_name: "zurich") returns "It is sunny."
+  tool get_weather returns "sunny"
+  expect asked weather_agent_prod in answer
+  expect !asked weather_agent
+}

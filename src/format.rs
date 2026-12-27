@@ -25,7 +25,7 @@ const GOES_ON: [&str; 9] = [
 ];
 
 /// Under a `tool` that says what it takes on a line of its own: how it is done.
-const DONE_BY: [&str; 12] = [
+const DONE_BY: [&str; 16] = [
     "sql",
     "get",
     "post",
@@ -38,6 +38,10 @@ const DONE_BY: [&str; 12] = [
     "reads",
     "acts",
     "untrusted",
+    "method",
+    "body",
+    "headers",
+    "as",
 ];
 
 /// Whether a line begins as no step and no setting does.
@@ -76,7 +80,9 @@ pub fn format(src: &str) -> Result<String, String> {
     let mut inside = In::Code;
     let mut blank = true; // swallows blank lines at the top
     let mut hanging = 0; // the line above is not ended: `returns`, `=`, `&&`
-    let mut head = (0, 0, ""); // the last line that began something: its depth, how far in, its first word
+                         // The lines that began something, the last of each depth: its depth, how
+                         // far in it was written, its first word.
+    let mut heads: Vec<(usize, usize, &str)> = vec![];
     let mut last = (0, 0); // the line above: its depth, and how much deeper it stands
     let mut more = 0; // how much deeper the line a text was opened on stands
     let mut lines: Vec<&str> = src.split('\n').collect();
@@ -135,10 +141,13 @@ pub fn format(src: &str) -> Result<String, String> {
             // Under an `if` that itself goes on: `fn f(n: Int) -> Text =`,
             // the `if` on the next line, and each `else` below it.
             more = last.1;
-        } else if head.0 == depth && width(raw) > head.1 && goes_on(line, first, head.2) {
+        } else if (heads.iter().rev().find(|h| h.0 == depth))
+            .is_some_and(|h| width(raw) > h.1 && goes_on(line, first, h.2))
+        {
             more += 1;
         } else {
-            head = (depth, width(raw), first);
+            heads.retain(|h| h.0 < depth);
+            heads.push((depth, width(raw), first));
         }
         last = (depth, more);
         out.push_str(&"  ".repeat(depth + more));

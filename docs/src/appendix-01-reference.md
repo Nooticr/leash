@@ -2594,7 +2594,7 @@ api <name> {
   [poll: <duration>]   // with a2a: yes
   [tries: <N>]
   [metadata: { <name>: <value> ... }]
-  tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] "<description>"
+  tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input> | body <value of the inputs>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] [headers { "<header name>": <value of the inputs> ... }] "<description>"
   tool <name> {
     <get|post|put|patch|delete|head|options> "<path>"
     describe: "<description>"
@@ -2609,7 +2609,8 @@ server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path, `{?state,tags*}` begins a query and leaves out what is none:
 [the forms of an address](ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)); other inputs go in the query for
 `get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`). `body payload` sends that
-one input as the whole body, as it is, and the others in the query. `as form` sends the fields of a form
+one input as the whole body, as it is, and the others in the query. `body { query: "…", variables: { id: id } }` sends a value made of the inputs, and
+`headers { "X-Run": "run-{id}" }` a header made of them ([a body and headers written out](ch08-01-declaring.md#a-body-and-headers-written-out)). `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as
 its name once for each, or with `as form[]` as `tags[]=a`; `as parts` sends them as `multipart/form-data`; `as xml "order"` as the elements of one
 ([A service that speaks XML](ch08-01-declaring.md#a-service-that-speaks-xml-as-xml)), and `as "text/csv"` announces a body as that. An input goes under its own name, or the

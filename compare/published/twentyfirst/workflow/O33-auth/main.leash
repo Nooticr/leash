@@ -1,0 +1,89 @@
+// O33 Authentication (workflow.yaml 1102-1357)
+use roles { owner }
+
+type Seen { path: Text, auth: Text? }
+
+// named policies, used by several (use: <name>)
+basic legacy { user: "ana"  password: LEGACY_PASSWORD }
+digest old { user: "ana"  password: LEGACY_PASSWORD }
+oauth erp { issuer: "http://127.0.0.1:30300/erp"  client: ERP_ID  secret: ERP_SECRET  scopes: ["stock:read", "stock:write"] }
+
+api by_basic { url: "http://127.0.0.1:30300/basic"  basic: legacy  tool t_basic() -> Seen get "/x" "Basic." }
+api by_basic2 { url: "http://127.0.0.1:30300/basic2"  basic { user: OTHER_USER  password: LEGACY_PASSWORD }  tool t_basic2() -> Seen get "/x" "Basic, both from variables." }
+api by_bearer { url: "http://127.0.0.1:30300/bearer"  key: PET_KEY  tool t_bearer() -> Seen get "/x" "Bearer." }
+api by_digest { url: "http://127.0.0.1:30300/digest"  digest: old  tool t_digest() -> Json get "/x" "Digest." }
+api by_issuer { url: "http://127.0.0.1:30300/a1"  oauth: erp  tool t_issuer() -> Seen get "/x" "OpenID Connect, by its issuer." }
+api by_issuer2 { url: "http://127.0.0.1:30300/a2"  oauth: erp  tool t_issuer2() -> Seen get "/x" "The same sign-in." }
+// client_credentials, each way for a client to say who it is
+api c_post { url: "http://127.0.0.1:30300/c1"  oauth { token: "http://127.0.0.1:30300/post/oauth2/token"  client: ERP_ID  secret: ERP_SECRET  secret_in: form }  tool t_post() -> Seen get "/x" "client_secret_post" }
+api c_basic { url: "http://127.0.0.1:30300/c2"  oauth { token: "http://127.0.0.1:30300/head/oauth2/token"  client: ERP_ID  secret: ERP_SECRET  secret_in: header }  tool t_head() -> Seen get "/x" "client_secret_basic" }
+api c_jwt { url: "http://127.0.0.1:30300/c3"  oauth { token: "http://127.0.0.1:30300/hmac/oauth2/token"  client: ERP_ID  secret: ERP_SECRET  secret_in: signature }  tool t_hmac() -> Seen get "/x" "client_secret_jwt" }
+api c_key { url: "http://127.0.0.1:30300/c4"  oauth { token: "http://127.0.0.1:30300/pkey/oauth2/token"  client: ERP_ID  signs: ERP_PRIVATE_KEY  kid: "k1" }  tool t_pkey() -> Seen get "/x" "private_key_jwt" }
+api c_assert { url: "http://127.0.0.1:30300/c5"  oauth { token: "http://127.0.0.1:30300/vouch/oauth2/token"  client: ERP_ID  assertion: ERP_ASSERTION }  tool t_vouch() -> Seen get "/x" "a ready-made assertion" }
+// the other grants; audiences; the request in JSON; issuers; an address with a part in it
+api g_password { url: "http://127.0.0.1:30300/g1"  oauth { token: "http://127.0.0.1:30300/{realm}/oauth2/token"  client: ERP_ID  user: OTHER_USER  password: LEGACY_PASSWORD  audience: ["a-1", "a-2"]  body: json }  tool t_password(realm: Text) -> Seen get "/x" "password, no secret, JSON" }
+api g_refresh { url: "http://127.0.0.1:30300/g2"  oauth { token: "http://127.0.0.1:30300/ref/oauth2/token"  client: ERP_ID  secret: ERP_SECRET  refresh: ERP_REFRESH }  tool t_refresh() -> Seen get "/x" "refresh_token" }
+api g_exchange { url: "http://127.0.0.1:30300/g3"  oauth { token: "http://127.0.0.1:30300/exch/oauth2/token"  client: ERP_ID  secret: ERP_SECRET  subject: THEIR_TOKEN as jwt  actor: OUR_TOKEN as access_token  audience: "stock" }  tool t_exchange() -> Seen get "/x" "token-exchange" }
+api iss_good { url: "http://127.0.0.1:30300/i1"  oauth { token: "http://127.0.0.1:30300/jwt1/token"  client: ERP_ID  secret: ERP_SECRET  issued_by: ["http://127.0.0.1:30300/jwt1"] }  tool t_iss() -> Seen get "/x" "the right issuer" }
+api iss_bad { url: "http://127.0.0.1:30300/i2"  oauth { token: "http://127.0.0.1:30300/jwt2/token"  client: ERP_ID  secret: ERP_SECRET  issued_by: ["https://login.erp.example"] }  tool t_iss_bad() -> Seen get "/x" "another issuer" }
+// authorization_code
+api person { url: "http://127.0.0.1:30300/p1"  oauth { account: per person  token: "http://127.0.0.1:30300/code/oauth2/token"  authorize: "http://127.0.0.1:30300/code/oauth2/authorize"  revoke: "http://127.0.0.1:30300/code/oauth2/revoke"  client: ERP_ID  secret: ERP_SECRET  scopes: ["openid", "stock:read"] }  tool t_person() -> Seen get "/x" "authorization_code" }
+// a token worked out in the run
+api made { url: "http://127.0.0.1:30300/made"  key: per run  tool t_made() -> Seen get "/x" "Bearer, out of the run." }
+
+workflow basics() -> List<Text?> {
+  call t_basic() -> a: Seen
+  call t_basic2() -> b: Seen
+  call t_bearer() -> c: Seen
+  call t_digest() -> d: Json
+  return [a.auth, b.auth, c.auth, d.at("as")?.text]
+}
+workflow tokens() -> List<Text?> {
+  call t_issuer() -> a: Seen
+  call t_issuer2() -> b: Seen
+  call t_post() -> c: Seen
+  call t_head() -> d: Seen
+  call t_hmac() -> e: Seen
+  call t_pkey() -> f: Seen
+  call t_vouch() -> g: Seen
+  call t_password(realm: "north") -> h: Seen
+  call t_refresh() -> i: Seen
+  call t_exchange() -> j: Seen
+  call t_iss() -> k: Seen
+  return [a.auth, b.auth, c.auth, d.auth, e.auth, f.auth, g.auth, h.auth, i.auth, j.auth, k.auth]
+}
+workflow other_issuer() -> Text {
+  got = try { call t_iss_bad() -> a: Seen  yield a.auth ?? "" } on fail { skip }
+  return got ?? "{work(got).failure}"
+}
+workflow as_person(who: Text) -> Text? {
+  access { run: [owner] }
+  connect person for who "To look at the stock for you" timeout 1m
+  call t_person() -> a: Seen
+  return a.auth
+}
+workflow given_token(token: Secret) -> Text? {
+  connect made with token
+  call t_made() -> a: Seen
+  return a.auth
+}
+
+test "a person signs in" {
+  given person for "ana" not connected
+  tool t_person returns Seen { path: "/x", auth: "Bearer x" }
+  run as_person(who: "ana") as owner
+  expect waiting
+  connect person for "ana"
+  expect result == "Bearer x"
+}
+test "who does not sign in" {
+  given person for "ana" not connected
+  run as_person(who: "ana") as owner
+  later 1m
+  expect failed "did not sign in"
+}
+test "a token of another issuer" {
+  tool t_iss_bad fails "401 another issuer"
+  run other_issuer() as owner
+  expect result.contains("auth")
+}

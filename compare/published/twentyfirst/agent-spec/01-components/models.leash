@@ -1,0 +1,15 @@
+// The definition of the model: apart from what uses it. Which address and which model is said when the program is loaded.
+agent weather_agent {
+  provider: openai
+  url:      LLM_URL
+  model:    LLM_MODEL
+  key:      LLM_KEY
+  system:   weather_words
+  can:      ["the weather"]
+  metadata: { owner: "meteo", gui_x: 12 }
+  max_tokens: 200
+}
+agent weather_agent_prod from weather_agent {
+  model: "llm_model_2"
+  metadata: { stage: "prod" }
+}

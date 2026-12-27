@@ -1,0 +1,9 @@
+// P11: an allowed address over plain http, and this machine: said in the policy, for the whole program.
+use roles { owner }
+policy { egress allow ["http://example.com/orders/", "http://127.0.0.1:30100/orders/"] }
+api plain { tool look(to: Url) -> Text reads get "{to}" "Read an address." }
+workflow go(to: Url) -> Text { call look(to: to) -> b: Text  return b }
+
+test "http does not allow https" { run go(to: "https://example.com/orders/123") as owner  tool look returns "ok"  expect failed  expect !called look }
+test "http allows http" { run go(to: "http://example.com/orders/123?q=1") as owner  tool look returns "ok"  expect result == "ok" }
+test "the path is held" { run go(to: "http://example.com/customers/123") as owner  tool look returns "ok"  expect failed  expect !called look }

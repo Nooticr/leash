@@ -1,0 +1,33 @@
+// P10: a client tool that needs a yes too, and a tool called by the flow itself that needs one.
+use roles { owner, app }
+agent clerk { provider: http  url: "http://127.0.0.1:30100/clerk" }
+api server { url: "http://127.0.0.1:30100/api"  tool wipe(what: Text) -> Text once post "/wipe" "Wipe it." }
+policy {
+  approve tool_call workflow.get_location by owner
+  approve tool_call server.wipe by owner
+}
+/// Says where the user is.
+workflow get_location() -> Text { access { run: [app, owner] decide: [app] }  ask app -> place: Text { label: "get_location" }  return place }
+workflow where() -> Text {
+  access { run: [app, owner] decide: [app, owner] }
+  agent: clerk
+  on fail { retry 0  notify owner "no"  abort }
+  task t -> said: Text { goal: "Where?"  tools: [get_location]  ensure said.words >= 1 }
+  return said
+}
+workflow clean() -> Text { access { run: [app, owner] decide: [app, owner] }  call wipe(what: "all") -> r: Text  return r }
+test "asked first, then the client" {
+  run where() as app
+  task t calls get_location() then returns "Lyon"
+  answer t with approve as owner
+  answer place with provide "Lyon" as app
+  expect result == "Lyon"
+}
+test "refused: the client is not asked" {
+  run where() as app
+  task t calls get_location() then returns "nowhere"
+  answer t with reject as owner
+  expect failed
+  expect !event ask.waiting in place
+}
+test "a call of the flow waits" { run clean() as app  tool wipe returns "ok"  expect waiting  expect !called wipe }

@@ -1,0 +1,50 @@
+// S4 Data: JSON from state to state; numbers (states-language.txt 87-121)
+use roles { owner }
+
+tools lambda {
+  tool add(event: Json) -> Json reads "The page's function: event.val1 + event.val2."
+  tool double(n: Json) -> Json reads "Twice what it is given."
+}
+
+// the page's machine: the input is the caller's JSON, {} when none is given; the output of one is the input of the next
+main(input: Json = {}) -> Json {
+  call add(event: input) -> sum: Json
+  call double(n: sum) -> twice: Json
+  return twice
+}
+
+// any JSON text in, the same JSON text out
+workflow pass(input: Json = {}) -> Json { return input }
+
+// numbers are worked with: whole and not whole
+workflow numbers(input: Json) -> Json {
+  let a = input.at("a")?.number ?? 0.0
+  let b = input.at("b")?.number ?? 0.0
+  return { sum: a + b, product: a * b, whole: a.round }
+}
+
+test "the output of the first is the input of the second" {
+  run main(input: { val1: 3, val2: 4 }) as owner
+  tool add returns 7
+  tool double when n.int == 7 returns 14
+  expect result == 14
+  expect called add(event: { val1: 3, val2: 4 }) 1 times
+}
+test "no input is an empty object" {
+  run pass() as owner
+  expect result == {}
+}
+test "a text, a number, a yes and a null of their own" {
+  run pass(input: "foo") as owner
+  expect result == "foo"
+  run pass(input: 7) as owner
+  expect result == 7
+  run pass(input: true) as owner
+  expect result == true
+  run pass(input: [1, "x", none, { a: [] }]) as owner
+  expect result == [1, "x", none, { a: [] }]
+}
+test "decimals" {
+  run numbers(input: { a: 0.1, b: 0.2 }) as owner
+  expect result == { sum: 0.3, product: 0.02, whole: 0 }
+}

@@ -1,0 +1,46 @@
+// OutputMessageNode and InputMessageNode: say something with values in it, ask with values in it and wait,
+// what was said by both is of the conversation, which a later step of a model reads.
+use roles { owner, user }
+
+agent helper { provider: http  url: "http://127.0.0.1:30201/turn/helper" }
+session talk by run { window 40 turns  keep 1d }
+
+main(shop: Text = "Atelier Nord") -> Text {
+  access { run: [owner, user]  decide: [owner] }
+  conversation: talk
+  on fail { notify owner "no answer"  abort }
+  say "Welcome to {shop}."                                       // OutputMessageNode
+  ask user -> name: Text { label: "What is your name?"  timeout 1d then abort }   // InputMessageNode
+  say "Hello {name}!"
+  ask user -> wish: Text { label: "Your turn"  show: "What are you looking for, {name}?" }   // placeholders
+  ask user -> more: Text { label: "" }                           // no message, only wait
+  task reply -> answer: Text { by: helper  goal: "Answer the user."  ensure answer.words <= 60 }
+  say answer
+  return "{name}/{wish}/{more}"
+}
+
+test "said, asked, answered, and all of it is of the conversation" {
+  run main() as user
+  answer name with provide "Ana" as user
+  answer wish with provide "a lamp" as user
+  answer more with provide "a red one" as user
+  task reply returns "Lamps are on the second floor."
+  expect said "Welcome to Atelier Nord."
+  expect said "Hello Ana!"
+  expect result == "Ana/a lamp/a red one"
+  expect told reply "Welcome to Atelier Nord."
+  expect told reply "What is your name?"
+  expect told reply "What are you looking for, Ana?"
+  expect told reply "a red one"
+}
+test "it stands still until the user speaks" {
+  run main() as user
+  later 5h
+  expect waiting
+  expect !said "Hello"
+}
+test "nobody answers" {
+  run main() as user
+  later 25h
+  expect failed
+}

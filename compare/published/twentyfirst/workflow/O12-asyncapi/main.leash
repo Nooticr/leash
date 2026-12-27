@@ -1,0 +1,81 @@
+// O12 Call AsyncAPI (workflow.yaml 252; 1883-end)
+use roles { owner, bus }
+
+type Order { id: Text, city: Text }
+type Parcel { number: Text, state: Text, weight: Int? }
+signal order_placed: Order
+signal parcel_moved: Parcel
+
+// document, server and its variables, operation, message with payload and headers
+events shop {
+  asyncapi: "shop.yaml"
+  server: "staging" { where: "127.0.0.1"  port: "21883" }
+  form: plain
+  send order_placed o to operation "placeOrder" { city: o.city } headers { "x-shop": "lyon-{o.id}" }
+  hear operation "onMoved" as bus { on any p: Parcel emit parcel_moved(p) }
+}
+
+// message: publish
+workflow publish(o: Order) -> Text { emit order_placed(o)  return "told" }
+
+// subscription: filter, consume.for with consume.amount, foreach { item, at, do, output }
+workflow amount(state: Text, most: Int = 2, long: Duration = 20s) -> List<Json> {
+  got = listen from now timeout long {
+    on parcel_moved where p.state == state -> p {
+      say "{round - 1}: {p.number} at {received(p).attributes.get("topic") ?? "?"}"
+      yield { at: round - 1, number: p.number }
+    }
+    until got.len >= most
+  }
+  return got
+}
+// consume.while: asked after each, the one that ends it is dealt with too
+workflow while_light(long: Duration = 20s) -> List<Text> {
+  got = listen from now timeout long {
+    on parcel_moved -> p { yield "{p.number}:{p.weight ?? 0}" }
+    until !(got.last ?? "").ends_with(":1")
+  }
+  return got
+}
+// consume.until: asked before each is dealt with
+workflow until_lost(long: Duration = 20s) -> List<Text> {
+  got = listen from now timeout long {
+    on parcel_moved -> p {
+      if p.state == "lost" { break }
+      yield p.number
+    }
+  }
+  return got
+}
+
+test "an order is told" {
+  run publish(o: Order { id: "A7", city: "lyon" }) as owner
+  expect emitted order_placed(id: "A7") 1 times
+}
+test "two that fit, and no third" {
+  run amount(state: "out") as owner
+  events shop "r21c-parcels/1/moved" { number: "1", state: "out" }
+  events shop "r21c-parcels/2/moved" { number: "2", state: "in" }
+  expect waiting
+  events shop "r21c-parcels/3/moved" { number: "3", state: "out" }
+  expect result == [{ at: 0, number: "1" }, { at: 1, number: "3" }]
+  expect said "1: 3 at r21c-parcels/3/moved"
+}
+test "for so long, and no longer" {
+  run amount(state: "out", long: 5s) as owner
+  events shop "r21c-parcels/1/moved" { number: "1", state: "out" }
+  later 5s
+  expect result.len == 1
+}
+test "while they weigh one" {
+  run while_light() as owner
+  events shop "r21c-parcels/1/moved" { number: "1", state: "out", weight: 1 }
+  events shop "r21c-parcels/2/moved" { number: "2", state: "out", weight: 5 }
+  expect result == ["1:1", "2:5"]
+}
+test "until one is lost" {
+  run until_lost() as owner
+  events shop "r21c-parcels/1/moved" { number: "1", state: "out" }
+  events shop "r21c-parcels/2/moved" { number: "2", state: "lost" }
+  expect result == ["1"]
+}

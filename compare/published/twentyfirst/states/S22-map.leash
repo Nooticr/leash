@@ -1,0 +1,90 @@
+// S22 Map state (states-language.txt 1477-1693): the page's "Validate-All"
+use roles { owner }
+
+type Parcel { prod: Text, "dest-code": Int, quantity: Int }
+type Detail { "delivery-partner": Text, shipped: List<Parcel> }
+type Shipment { "ship-date": Text, detail: Detail }
+type Seen { output: Json, numItemsProcessed: Int, shipped: List<Json> }
+
+tools lambda {
+  tool ship_val(parcel: Json, courier: Text? = none, index: Int? = none) -> Json reads "Checks a parcel."
+}
+
+// each parcel as it is; the results in the order of the list, put where the parcels were
+main(input: Json, at_once: Int = 1000) -> Json {
+  let shipped = input.at("detail.shipped")?.items ?? []
+  checked = for p in shipped parallel at_once {
+    call ship_val(parcel: p) -> seen: Json
+    yield seen
+  }
+  return { numItemsProcessed: shipped.len, output: input.with("detail.shipped", checked) }
+}
+
+// ItemSelector: each with its courier, its place, and itself
+workflow with_courier(input: Shipment) -> List<Json> {
+  checked = for (i, p) in input.detail.shipped.enumerate parallel 3 {
+    call ship_val(parcel: p, courier: input.detail."delivery-partner", index: i - 1) -> seen: Json
+    yield seen
+  }
+  return checked
+}
+
+// the whole state fails when one fails; it may be tried again, or caught
+workflow caught(input: Json) -> Text {
+  done = try {
+    all = for p in input.at("detail.shipped")?.items ?? [] parallel 2 {
+      call ship_val(parcel: p) -> seen: Json
+      yield seen
+    }
+    yield all.len
+  } on fail transient { retry 1 backoff 1s } on fail { skip }
+  return "{done ?? -1} after {work(done).attempts}: {work(done).failure?.reason ?? "ok"}"
+}
+
+fn five() -> Json {
+  { "ship-date": "2016-03-14T01:59:00Z", detail: { "delivery-partner": "UQS", shipped: [
+    { prod: "R31", "dest-code": 9511, quantity: 1344 },
+    { prod: "S39", "dest-code": 9511, quantity: 40 },
+    { prod: "R31", "dest-code": 9833, quantity: 12 },
+  ] } }
+}
+
+test "one call for each, results in order whatever ends first" {
+  tool ship_val when parcel.at("quantity")?.int == 1344 takes 30s returns "first"
+  tool ship_val when parcel.at("quantity")?.int == 40 takes 10s returns "second"
+  tool ship_val when parcel.at("quantity")?.int == 12 takes 1s returns "third"
+  run main(input: five()) as owner
+  later 30s
+  expect result.at("numItemsProcessed")?.int == 3
+  expect result.at("output.detail.shipped") == ["first", "second", "third"]
+  expect result.at("output.detail.delivery-partner")?.text == "UQS"
+  expect called ship_val 3 times
+  expect called ship_val(parcel: { prod: "R31", "dest-code": 9511, quantity: 1344 }) 1 times
+}
+test "each with its courier and its place from 0" {
+  tool ship_val returns "ok"
+  run with_courier(input: Shipment.from_json(five())) as owner
+  expect result.len == 3
+  expect called ship_val(parcel: { prod: "R31", "dest-code": 9511, quantity: 1344 }, courier: "UQS", index: 0) 1 times
+  expect called ship_val(courier: "UQS", index: 2) 1 times
+}
+test "an empty list gives an empty list" {
+  run main(input: { detail: { shipped: [] } }) as owner
+  expect result == { numItemsProcessed: 0, output: { detail: { shipped: [] } } }
+  expect !called ship_val
+}
+test "one that fails fails the whole, which is tried again, then caught" {
+  tool ship_val when parcel.at("quantity")?.int == 40 fails "503 busy" then fails "503 busy"
+  tool ship_val returns "ok"
+  run caught(input: five()) as owner
+  later 1s
+  expect result.starts_with("-1 after 2: ")
+  expect result.contains("503 busy")
+}
+test "one that fails ends the run when nothing catches it" {
+  tool ship_val when parcel.at("quantity")?.int == 40 fails "422 no"
+  tool ship_val returns "ok"
+  run main(input: five(), at_once: 1) as owner
+  expect failed "422 no"
+  expect called ship_val 2 times
+}

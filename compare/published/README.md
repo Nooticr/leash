@@ -650,7 +650,44 @@ Those are mended, and the [changelog](../../CHANGELOG.md) has them all.
 [`tls`](../../docs/src/ch08-01-declaring.md) for a certificate and an authority of one's own (7, 24, 31); more ways of spreading tries (8); an address with a path in what may be reached (11, 20); what a server's tool takes, held to what the program says, and a tool that is gone (12);
 [arrows in `handoffs`](../../docs/src/ch08-05-together.md) (25); `pkce: required` (30); `tries` for a tool server (31); several places for a trace, with no customer's words unless asked for (34); a score that is a number, or a model's, and runs that were played as cases (35); the other four hashes, and
 `random` with a seed (31 of the States Language); [a `trip` that counts in all](../../docs/src/ch03-05-control-flow.md#several-items-at-once), or at a number of the run (29), a list cut by its bytes (25), and a code for a setting that is given what it does not take (7 of the
-States Language); [a `db` that changes rows](../../docs/src/ch08-08-databases.md#a-change-made-once) (27 of the Agent Specification). Nobody has rated any of this again.
+States Language); [a `db` that changes rows](../../docs/src/ch08-08-databases.md#a-change-made-once) (27 of the Agent Specification). The next round rated it.
+
+### The twenty-first: the Agent Specification again, and what was not whole
+
+Three readers, who had the book and the compiler alone. Two rated the whole of the Open Agent Specification once more, 1 to 17 and 18 to 35. The third rated the three things of the Open Workflow Specification and the five of the Amazon States
+Language that the twentieth had not called whole, and seven that it had, put among them. None was told what had been said before, and the criterion was the same.
+
+| | Rated | `+` | `+/-` | `-` | The round before |
+|---|---|---|---|---|---|
+| Open Agent Specification | 35 | 22 | 13 | 0 | 15 and 20 |
+| The two workflow languages, not whole before | 8 | 3 | 5 | 0 | 0 and 8 |
+| The two workflow languages, whole before | 7 | 7 | 0 | 0 | 7 and 0 |
+| **All** | **50** | **32** | **18** | **0** | |
+
+So 37 of the 39 things of the Open Workflow Specification are met in full, and 28 of the 31 of the Amazon States Language. Each thing was read by one reader.
+
+Their words are in `agent-spec`, [1 to 17](twentyfirst/agent-spec/RATINGS-01-17.md) and [18 to 35](twentyfirst/agent-spec/RATINGS-18-35.md), and in [`workflow`](twentyfirst/workflow/RATINGS.md), which holds `states` too, beside 63 programs. As before, what they wrote to show a refusal or a
+fault alone (`probes`, `refused`, `bugs`, `try` in their words) is not here, nor are the scripts and most of the stand-ins of their real runs, nor any key or certificate. Three programs that need such a file, a repository or a server of theirs are left out with them
+(07, 32 and O38).
+
+What they found partly met, and why:
+
+- **The Agent Specification.** Signing in to a model at Oracle's cloud as the machine, or at Google's with the file it gives (7, 24). A value of the call within a header or a body, and the method or the document's address as a value (11, 20). What was said in a talk between an agent and a person was lost to the
+  conversation that all share (15). A certificate that is not believed was asked three times (20). No pause of one's own between two looks at a remote agent (24). Oracle's databases, a client's certificate for Postgres, a store in memory in the place of the real one (27). A long message of a person, and
+  what a session brings from earlier runs, were not summed up by a setting (28). A year's notice before a word goes (29). PKCE without a hash, and the address that people come back to (30). New *kinds* of things from a plug-in (32). A key written in the program (33). A step was told to a trace only once it had ended (34). A case by its
+  id, cases from a service, how many judges at once, what each score took (35).
+- **The workflow languages.** Three protocols of nineteen (JMS, IBM MQ, Solace), a message that does not go out as a failure of the step, and what waited in a queue before the run began (O12). A document whose address is worked out in the run (O38). Very large and very small numbers (S4). A `trip` that stops *above* a
+  share, not at it (S29). An id of version 4 (S31).
+
+They found faults too. The worst: a key that two services share was cut out of what the first of them said back, and not the second; a test let two branches write one note, where every real run failed; a number like 1.5e-20 was read as 0 without a word. Those are mended, and the
+[changelog](../../CHANGELOG.md) has them all.
+
+**Since:** signing in [as the machine](../../docs/src/ch08-01-declaring.md#a-program-on-a-clouds-own-machine) at four clouds (7, 24); [a body and headers written out](../../docs/src/ch08-01-declaring.md#a-body-and-headers-written-out) (11, 20); a talk's words in [the conversation of the workflow](../../docs/src/ch12-01-memory.md#one-conversation-for-a-whole-workflow) (15); an unknown
+certificate asked once (20); `poll` for a remote agent (24); a client's certificate for a database (27); [`long_messages`](../../docs/src/ch05-01-declaring.md#summing-up-what-is-long), sessions summed up, and `reuse … at most` (28); [`redirect`](../../docs/src/ch08-06-accounts.md#what-the-service-has-to-know) (30);
+[steps told to a trace as they begin](../../docs/src/ch15-02-serving.md#traces), with what each gave (34); [cases by id and from a service](../../docs/src/ch14-02-evals.md#cases-from-a-database-or-a-service), and [what each score took](../../docs/src/ch14-02-evals.md#what-each-score-took) (35); `emit … sent within` (O12); numbers of any size, to fifteen digits (S4); `trip over` (S29);
+`uuid(4)` (S31). Nobody has rated any of this again.
+
+Left as it is, on purpose: a key in the program, PKCE without a hash, a kind of step that a package invents. The method as a value takes one tool for each. Oracle's databases and the three protocols have no driver here. And a year's notice is a promise that only the owner of the project can make.
 
 ## What it was worth
 

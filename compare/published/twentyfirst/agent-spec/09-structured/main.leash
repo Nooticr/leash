@@ -1,0 +1,40 @@
+// P9: the page's question, its three outputs, each used by itself; a model with tools of its own, and one that only writes text.
+use roles { owner }
+
+agent native { provider: openai  url: MODEL_URL  model: "m"  key: MODEL_KEY  tries: 1 }
+agent plain from native { tools: none }
+agent words from native { tool_calls: json }
+
+type Car {
+  brand: Text   /// The brand of the car
+  model: Text   /// The name of the car's model
+  hp: Int       /// The horsepower amount, which expresses the car's power
+}
+
+workflow fastest(who: Agent = native) -> Text {
+  on fail { retry 1  notify owner "no car"  abort }
+  task node -> car: Car {
+    by:   who
+    goal: "What is the fastest italian car?"
+    ensure car.hp > 0 && car.hp < 3000 else "a power that exists"
+  }
+  let more = car.hp + 1
+  return "{car.brand} | {car.model} | {more}"
+}
+
+test "each property by itself" {
+  run fastest() as owner
+  task node returns { brand: "Pininfarina", model: "Battista", hp: 1400 }
+  expect result == "Pininfarina | Battista | 1401"
+}
+test "a text where a number was wanted, and one missing" {
+  run fastest() as owner
+  task node returns { brand: "Pininfarina", model: "Battista", hp: "a lot" } then returns { brand: "Pininfarina", hp: 1400 } then returns { brand: "Pininfarina", model: "Battista", hp: 1400 }
+  expect done
+  expect event output.rejected 2 times
+}
+test "well formed, and wrong" {
+  run fastest() as owner
+  task node returns { brand: "Pininfarina", model: "Battista", hp: 90000 }
+  expect failed "a power that exists"
+}

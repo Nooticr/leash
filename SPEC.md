@@ -1950,6 +1950,31 @@ A `Text` goes as `text/plain`, a file as itself (below), and any other value as 
 query (`?kind=done`). It is refused for a `get`, which has no body, and of an input
 that may be none, or that is in the path.
 
+**A body and headers written out.** After the path, `body` may be followed by an expression over the tool's inputs, and `headers { ... }` of a
+tool holds one for each header:
+
+```
+tool issue(id: Text, after: Text? = none) -> Json  reads post "/graphql"
+  body { query: one_issue, variables: { id: id, after: after } }
+  headers { "X-Request": "issue-{id}" }
+  "One issue."
+```
+
+- *What it may be.* A record, a list, a text, what an `fn` or a method gives, an `if` or a `match`. One name alone (`body payload`) is that input, as above. It reads the inputs and the imported texts, and
+  nothing else: no variable of the environment (those stand in the `headers` of the `api`), no step (`uuid()`, `now()`).
+- *How it is sent.* A `Text` as `text/plain`, or the type that `as "application/xml"` says; any other value as JSON, or `as form`, or `as xml "note"`. `as parts` and `as json` do not go with it, nor does a
+  `File`.
+- *Where the inputs go.* One that the path names goes in the path, one that says a place (`as query "dry"`) there. One that the body or a header written out names goes there, and nowhere else by itself. With a body written
+  out, an input that is named nowhere is an error. With `headers { ... }` alone, those that no header names go where they would.
+- *What is none.* A field that is an input whose default is `none`, left out by the call, is left out. Any other `none` is `null`. A header that is `none` is not sent.
+- *A header* is a text, a number, an amount, a yes or no or one of a few words, on one line of printable ASCII: another value fails the call, and nothing is sent. Refused: one that the engine writes
+  (`Authorization`, `Cookie`, `Content-Type`…), that the `api` says already, or that is there twice.
+- *Secrets.* A `Secret` may stand in either, also inside a text (`"t {token}"`). The journal has the inputs of the call, the secret masked, and not what was made of them.
+- `leash analyze` gives `warning[text-in-a-body]` where a `Text` stands as it is in a text that is XML or JSON.
+
+`headers { ... }` stands beside an `operation` too, and says a header that the document names. An `api` that speaks gRPC and a remote agent have no such headers (`as header` sends an input as
+one), and a tool of an MCP server neither.
+
 **Any other method, and a `delete` with a body.** `method "PROPFIND" "/files/{+path}"` makes a request whose method is that word, of letters, digits and `-`
 (`CONNECT` and `TRACE` are refused). Its inputs that are not in the path go in a JSON, as a `post`'s do, and with none left it has no body. It acts, unless marked `reads`.
 A `delete` puts its other inputs in the query; `delete "/files/{path}" as json` sends them as a JSON, and `body ids` one of them as the whole body:
@@ -16356,6 +16381,7 @@ characters of the line it is about.
 | warning | `clear-text` | an agent whose key goes over plain `http` to another network |
 | warning | `open-input` | what comes in where anyone may call (`open: yes`) reaches a tool that acts, a note or whose memory is read, and the input is not marked `untrusted`: marked, the compiler holds it (§3) |
 | warning | `idle-script` | a `<script>` written in a page: a browser runs only those the route names (`scripts: [...]`, §12) |
+| warning | `text-in-a-body` | an input that is a `Text` stands as it is in a request's body that is XML or JSON written as a text: a `<` or a `"` in it changes what is said (§2) |
 | warning | `unchecked` | a task that writes no check: whatever comes back is its result, and the run says so at its end (§5). `unchecked: ok` in the task says it is meant |
 | warning | `deprecated` | what says of itself `Deprecated: …` in its `///` lines, still used |
 | hint | `undescribed` | an endpoint with no `describe`, `///` lines or `label` |

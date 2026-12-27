@@ -1,0 +1,73 @@
+// O13 Call A2A (workflow.yaml 462): every method of the page's list, by its own name
+use roles { owner, geo }
+
+type Card { name: Text, description: Text }
+type Push { id: Text?, task: Text?, url: Text }
+signal geo_told: RemoteTask
+
+webhook "/geo" from a2a key GEO_TOLD_KEY as geo { on any t: RemoteTask emit geo_told(t) }
+
+api geo_desk {
+  url: GEO_URL                  // the server, or the address of the card
+  key: GEO_KEY
+  a2a: yes
+  tool send(text: Text) -> RemoteTask rpc "message/send" "Sends words."
+  tool send_all(params: Json) -> RemoteTask rpc "message/send" body params "Sends the parameters whole."
+  tool stream(text: Text) -> List<RemoteTask> rpc "message/stream" "Sends words, and follows them."
+  tool look(task: Text) -> RemoteTask rpc "tasks/get" "How a task stands."
+  tool every() -> List<RemoteTask> rpc "tasks/list" "All the tasks."
+  tool stop_it(task: Text) -> RemoteTask rpc "tasks/cancel" "Stops one."
+  tool again(task: Text) -> List<RemoteTask> rpc "tasks/resubscribe" "Follows one again."
+  tool push_set(task: Text, url: Text) -> Push rpc "tasks/pushNotificationConfig/set" "Where to tell."
+  tool push_get(task: Text) -> Push rpc "tasks/pushNotificationConfig/get" "Where it tells."
+  tool push_list(task: Text) -> List<Push> rpc "tasks/pushNotificationConfig/list" "Every place it tells."
+  tool push_drop(task: Text, id: Text) rpc "tasks/pushNotificationConfig/delete" "Tells no more."
+  tool card() -> Card rpc "agent/getAuthenticatedExtendedCard" "The card for those who signed in."
+}
+// the other agent tells when it is done
+api geo_night { url: GEO_URL  key: GEO_KEY  a2a: yes  call_back: "/geo"  tool begin(text: Text) -> RemoteTask rpc "message/send" "Begins." }
+
+workflow one(params: Json) -> Text {
+  call send_all(params: params) -> t: RemoteTask
+  return "{t.state}: {t.text}"
+}
+workflow all_of_them() -> Json {
+  call send(text: "a route") -> t: RemoteTask
+  call push_set(task: t.id, url: "http://127.0.0.1:30300/told") -> set: Push
+  call push_get(task: t.id) -> got: Push
+  call push_list(task: t.id) -> listed: List<Push>
+  call push_drop(task: t.id, id: "cfg1")
+  call look(task: t.id) -> seen: RemoteTask
+  call stop_it(task: t.id) -> stopped: RemoteTask
+  call stream(text: "a second") -> steps: List<RemoteTask>
+  call again(task: steps.map(s => s.id).first ?? "") -> more: List<RemoteTask>
+  call every() -> tasks: List<RemoteTask>
+  call card() -> c: Card
+  return { sent: t.state, set: set.url, got: got.url, listed: listed.len, seen: seen.state, stopped: stopped.state, words: steps.map(s => s.text), again: more.len, tasks: tasks.len, card: c.description }
+}
+workflow gone() -> Text {
+  got = try {
+    call look(task: "nope") -> t: RemoteTask
+    yield "there"
+  } on fail { skip }
+  return got ?? "{work(got).failure?.status ?? 0}"
+}
+workflow night() -> Text {
+  call begin(text: "tonight") -> t: RemoteTask
+  wait for signal geo_told where d.id == t.id timeout 20s -> d
+  if d == none { return "nothing said" }
+  return "{d.state}"
+}
+
+test "the page's own: message/send with its parameters" {
+  tool send_all returns RemoteTask { id: "t1", state: "completed", text: "a map", data: [], files: [] }
+  run one(params: { message: { role: "user", parts: [{ kind: "text", text: "Generate the Google Maps screenshot" }] } }) as owner
+  expect result == "completed: a map"
+  expect called send_all 1 times
+}
+test "told by the webhook" {
+  tool begin returns RemoteTask { id: "t1", state: "submitted", text: "", data: [], files: [] }
+  webhook "/geo" "completed" { id: "t1" }
+  run night() as owner
+  expect result == "completed"
+}

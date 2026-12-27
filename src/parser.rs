@@ -1060,6 +1060,22 @@ const STEP_TOO_DEEP: &str = "blocks go 100 deep inside one another, and no deepe
 const VALUE_TOO_DEEP: &str = "a value goes no deeper than this (200 brackets inside one another, 400 `+` in a row): give a part of it a name with `let`";
 const TYPE_TOO_DEEP: &str = "a type goes no deeper than this: give a part of it a name with `type`";
 
+/// What a rule made of a `require` or of a request takes: these fields.
+/// `none` is the word there: a field of that name is `it."none"`.
+fn params_of(fields: &[(String, Type)]) -> Vec<Param> {
+    let named = fields.iter().filter(|(n, _)| n != "none");
+    named
+        .map(|(n, ty)| Param {
+            name: n.clone(),
+            ty: ty.clone(),
+            default: None,
+            untrusted: false,
+            labels: Default::default(),
+            doc: None,
+        })
+        .collect()
+}
+
 /// A header that the engine itself writes: neither a program nor a call says it.
 pub(crate) fn a_header_of_ours(name: &str) -> bool {
     const OURS: [&str; 13] = [
@@ -1616,18 +1632,7 @@ impl<'s> Parser<'s> {
         if guards.is_empty() {
             return;
         }
-        // `none` is the word there: a field of that name is `it."none"`.
-        let named = fields.iter().filter(|(n, _)| n != "none");
-        let params: Vec<Param> = named
-            .map(|(n, ty)| Param {
-                name: n.clone(),
-                ty: ty.clone(),
-                default: None,
-                untrusted: false,
-                labels: Default::default(),
-                doc: None,
-            })
-            .collect();
+        let params = params_of(fields);
         for (i, g) in guards.iter_mut().enumerate() {
             let Some(body) = g.expr.take() else { continue };
             g.rule = format!("{own}_require_{}", i + 1);
@@ -1648,6 +1653,18 @@ impl<'s> Parser<'s> {
         for t in e.apis.iter_mut().chain(e.contracts.iter_mut()) {
             let own = format!("{set}_{}", t.name);
             Self::rules_of(&own, &t.inputs, &mut t.guards, rules);
+            let params = params_of(&t.inputs);
+            for (i, m) in t.made.iter_mut().enumerate() {
+                let Some(body) = m.expr.take() else { continue };
+                m.rule = format!("{own}_sends_{}", i + 1);
+                rules.push(RuleDecl {
+                    name: m.rule.clone(),
+                    params: params.clone(),
+                    body,
+                    src: m.src.clone(),
+                    line: m.line,
+                });
+            }
         }
     }
 
@@ -6147,14 +6164,21 @@ impl<'s> Parser<'s> {
             }
         }
         t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
-        if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
+        // `body { query: "...", variables: { id: id } }`: written out. One
+        // name alone is that input, as it is.
+        let written = match (self.peek_n(1), self.peek_n(2)) {
+            (Tok::Str(_) | Tok::Sym("{" | "[" | "("), _) => true,
+            (Tok::Ident(w), _) if matches!(w.as_str(), "if" | "match") => true,
+            (Tok::Ident(_), Tok::Sym("(" | ".")) => true,
+            (Tok::Ident(w), Tok::Sym("{")) => w.starts_with(|c: char| c.is_ascii_uppercase()),
+            _ => false,
+        };
+        if self.is_kw("body") && written {
+            self.bump();
+            self.made(t, None)?;
+        } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Ident(_)) {
             self.bump();
             t.whole = Some(self.ident()?);
-        } else if self.is_kw("body") && matches!(self.peek_n(1), Tok::Sym("{")) {
-            return self.err(&format!(
-                "the inputs of `{}` that its address does not name are the fields of the JSON it sends, each under its own name: leave `body {{ ... }}` out. `body NAME` sends one input as the whole body",
-                t.name
-            ));
         }
         if self.is_kw("as") {
             let line = self.line();
@@ -6204,6 +6228,58 @@ impl<'s> Parser<'s> {
             });
         }
         Ok(())
+    }
+
+    /// What of a tool's request is worked out from its inputs.
+    fn made(&mut self, t: &mut ApiTool, header: Option<String>) -> PResult<()> {
+        let line = self.line();
+        let (expr, src) = self.expr_src()?;
+        let mut reads = vec![];
+        crate::expr::reads(&expr, &mut vec![], &mut reads);
+        t.made.push(WorkedOut {
+            header,
+            rule: String::new(),
+            src,
+            reads,
+            expr: Some(expr),
+            line,
+        });
+        Ok(())
+    }
+
+    /// `headers { "X-Run": "run-{id}" }`, of one tool: each is worked out
+    /// from what the tool takes.
+    fn made_headers(&mut self, t: &mut ApiTool, api: bool) -> PResult<bool> {
+        let open = matches!(self.peek_n(1), Tok::Sym("{"));
+        let one = self.is_kw("header") && (open || matches!(self.peek_n(1), Tok::Str(_)));
+        if !(self.is_kw("headers") && open || one) {
+            return Ok(false);
+        }
+        if one || !api {
+            let made = match api {
+                true => "headers of its request that are made of its inputs are `headers { \"X-Run\": \"run-{id}\" }`; ",
+                false => "",
+            };
+            return self.stop(&format!(
+                "tool `{}`: {made}a header that is one of its inputs as it is, `etag: Text as header \"If-Match\"`; and one that every tool sends stands beside the `url`, `headers {{ \"Accept-Language\": \"fr\" }}`",
+                t.name
+            ));
+        }
+        self.bump();
+        self.bump();
+        while !self.is_sym("}") {
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.stop(
+                    "the name of a header is in quotes: `headers { \"X-Run\": \"run-{id}\" }`",
+                );
+            }
+            let name = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            self.expect_sym(":")?;
+            self.made(t, Some(name))?;
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(true)
     }
 
     /// `once`, or `once by order`, in a tool's contract.
@@ -6344,7 +6420,10 @@ impl<'s> Parser<'s> {
             loop {
                 if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     self.once_word(&mut t)?;
-                } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
+                } else if self.contract_mark(&mut t)?
+                    || self.fails_clause(&mut t)?
+                    || self.made_headers(&mut t, api)?
+                {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     let g = self.guard("a call", "a refund is at most 500.00")?;
                     t.guards.push(g);
@@ -6378,11 +6457,11 @@ impl<'s> Parser<'s> {
                     self.request_of(&mut t)?;
                 } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
                     t.describe = self.label()?;
-                } else if api
-                    && matches!(self.peek(), Tok::Ident(w) if w == "header" || w == "headers")
-                    && matches!(self.peek_n(1), Tok::Sym("{"))
-                {
-                    return self.stop(&format!("a header of the call is an input that says so: `tool {}(etag: Text as header \"If-Match\") ...`. One that every tool of the `api` sends stands beside its `url`: `headers {{ \"Accept-Language\": \"fr\" }}`", t.name));
+                } else if api && self.is_kw("body") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    return self.stop(&format!(
+                        "tool `{}`: a body stands right after the path of its request: `post \"/orders\" body {{ id: id }}`",
+                        t.name
+                    ));
                 } else {
                     break;
                 }
@@ -6419,7 +6498,10 @@ impl<'s> Parser<'s> {
                 t.output = Some(self.ty()?);
             } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 self.once_word(&mut t)?;
-            } else if self.contract_mark(&mut t)? || self.fails_clause(&mut t)? {
+            } else if self.contract_mark(&mut t)?
+                || self.fails_clause(&mut t)?
+                || self.made_headers(&mut t, api)?
+            {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 let g = self.guard("a call", "a refund is at most 500.00")?;
                 t.guards.push(g);
