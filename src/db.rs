@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
 
 mod safe;
+pub mod tried;
 
 /// Past this many rows a query is refused, not cut: an agent reading a
 /// thousand rows is a query that lacks a `limit`.

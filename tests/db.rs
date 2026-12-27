@@ -704,3 +704,241 @@ workflow main() -> Text {{
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&runs);
 }
+
+/// A shop whose tools read and write, with these tests.
+fn shop_tried(kind: &str, tests: &str) -> String {
+    format!(
+        r#"
+use roles {{ clerk }}
+type Order {{ id: Int  state: Text }}
+db shop {{
+  url: SHOP_DB_THAT_IS_NOT_SET {kind} tenant: none
+  tool order_of(id: Int) -> Order? sql "select id, state from orders where id = {{id}}" "One order."
+  tool pay(id: Int) -> Int once sql "update orders set state = 'paid' where id = {{id}} and state = 'open'" "Pays it."
+  tool note(ref: Text, id: Int) -> Int once by ref sql "insert into notes (ref, id) values ({{ref}}, {{id}})" "Notes it."
+}}
+fn tables() -> Text {{
+  "create table orders (id int primary key, state varchar(20) not null); create table notes (ref varchar(20), id int); insert into orders values (7, 'open'), (8, 'paid');"
+}}
+workflow settle(id: Int) -> Text {{
+  call order_of(id: id) -> o: Order?
+  if o == none {{ return "no such order" }}
+  call pay(id: id) -> n: Int
+  call note(ref: "r-1", id: id) -> m: Int
+  return "{{n}} paid, {{m}} noted"
+}}
+{tests}"#
+    )
+}
+
+/// What each test of a program says: none of it, where it passed.
+fn tested(src: &str) -> Vec<Vec<String>> {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    p.test().into_iter().map(|t| t.failures).collect()
+}
+
+/// A test that says what a database holds plays the program's own queries on
+/// it, and looks into it once the run is over.
+fn tried_on(kind: &str, on: &str) {
+    let src = shop_tried(
+        kind,
+        &r#"
+test "paid" {
+  given db shop holds tables() ON
+  run settle(id: 7) as clerk
+  expect result == "1 paid, 1 noted"
+  expect db shop "select id, state from orders order by id" == [{ id: 7, state: "paid" }, { id: 8, state: "paid" }]
+  expect db shop "select id from orders where state = 'open'" == []
+  // The next run finds what this one left; a call done `once by` is not made again.
+  run settle(id: 8) as clerk
+  expect result == "0 paid, 1 noted"
+  expect db shop "select ref, id from notes" == [{ ref: "r-1", id: 7 }]
+}
+test "each has its own" {
+  given db shop holds tables() ON
+  given db shop holds "insert into orders values (9, 'open')"
+  run settle(id: 9) as clerk
+  expect result == "1 paid, 1 noted"
+  expect db shop "select id from orders where state = 'open'" == [{ id: 7 }]
+}
+test "a line of the test answers before the database does" {
+  given db shop holds tables() ON
+  tool pay returns 5
+  run settle(id: 7) as clerk
+  expect result == "5 paid, 1 noted"
+  expect db shop "select state from orders where id = 7" == [{ state: "open" }]
+}
+test "wrong rows" {
+  given db shop holds tables() ON
+  run settle(id: 7) as clerk
+  expect db shop "select id from orders order by id" == [{ id: 7 }]
+}
+test "no such column" {
+  given db shop holds "create table orders (id int, status varchar(9))" ON
+  run settle(id: 7) as clerk
+  expect done
+}
+test "no statement" {
+  given db shop holds "create tabel orders (id int)" ON
+  run settle(id: 7) as clerk
+  expect done
+}"#
+        .replace("ON", on),
+    );
+    let all = tested(&src);
+    for (i, t) in all[..3].iter().enumerate() {
+        assert!(t.is_empty(), "test {i}: {t:#?}");
+    }
+    let whole = all[3].join("\n");
+    assert!(
+        whole.contains(r#"the rows are [{"id":7},{"id":8}]"#),
+        "{whole}"
+    );
+    let whole = all[4].join("\n");
+    assert!(whole.contains("the database refused its query"), "{whole}");
+    assert!(whole.contains("state"), "{whole}");
+    let whole = all[5].join("\n");
+    assert!(
+        whole.contains("given db shop: the database refused it"),
+        "{whole}"
+    );
+    assert_eq!(all[5].len(), 1, "it was played all the same: {whole}");
+}
+
+#[test]
+fn a_test_plays_the_programs_queries_on_a_database_of_its_own() {
+    tried_on("", "");
+    tried_on("kind: sqlite", "");
+}
+
+#[test]
+fn a_test_plays_them_on_a_postgres_for_tests() {
+    let Ok(url) = std::env::var("LEASH_TEST_POSTGRES_URL") else {
+        eprintln!("LEASH_TEST_POSTGRES_URL is not set: no test was played on Postgres");
+        return;
+    };
+    std::env::set_var("LEASH_TEST_TRIED_PG", &url);
+    tried_on("kind: postgres", "on LEASH_TEST_TRIED_PG");
+    tried_on("", "on LEASH_TEST_TRIED_PG");
+    let mut c = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    let mine = format!("leash\\_test\\_{}\\_%", std::process::id());
+    let left = c.query("select 1 from pg_namespace where nspname like $1", &[&mine]);
+    assert!(left.unwrap().is_empty(), "a schema was left behind");
+}
+
+#[test]
+fn a_test_plays_them_on_a_mysql_for_tests() {
+    let Ok(url) = std::env::var("LEASH_TEST_MYSQL_URL") else {
+        eprintln!("LEASH_TEST_MYSQL_URL is not set: no test was played on MySQL");
+        return;
+    };
+    use mysql::prelude::Queryable;
+    std::env::set_var("LEASH_TEST_TRIED_MY", &url);
+    tried_on("kind: mysql", "on LEASH_TEST_TRIED_MY");
+    let mut c = mysql::Conn::new(url.as_str()).unwrap();
+    let mine = format!("leash\\_test\\_{}\\_%", std::process::id());
+    let left: Vec<String> = c.query(format!("show databases like '{mine}'")).unwrap();
+    assert!(left.is_empty(), "a database was left behind: {left:?}");
+}
+
+/// Two that do not go with the database they are told of.
+#[test]
+fn a_test_says_which_database_is_not_there() {
+    let play = |kind: &str, line: &str| {
+        let test = format!(r#"test "t" {{ {line} run settle(id: 7) as clerk expect done }}"#);
+        tested(&shop_tried(kind, &test))[0].join("\n")
+    };
+    let e = play("", "given db shop holds tables() on LEASH_NOT_SET_ANYWHERE");
+    assert!(e.contains("LEASH_NOT_SET_ANYWHERE is not set"), "{e}");
+    std::env::set_var("LEASH_TEST_TRIED_LITE", "sqlite:never-made.db");
+    let e = play(
+        "kind: postgres",
+        "given db shop holds tables() on LEASH_TEST_TRIED_LITE",
+    );
+    assert!(e.contains("db `shop` is `kind: postgres`"), "{e}");
+    // The file a variable names is not the one that is written.
+    let e = play("", "given db shop holds tables() on LEASH_TEST_TRIED_LITE");
+    assert!(e.is_empty(), "{e}");
+    assert!(!std::path::Path::new("never-made.db").exists());
+    // With no such line, the test is told what it may say.
+    let e = play("", "");
+    assert!(e.contains("add `tool order_of returns ...`"), "{e}");
+    assert!(e.contains("`given db shop holds ...`"), "{e}");
+}
+
+#[test]
+fn what_a_test_says_of_a_database_is_checked() {
+    for (kind, line, says) in [
+        (
+            "",
+            "given db shpo holds tables()",
+            "no db `shpo` (did you mean `shop`?)",
+        ),
+        (
+            "",
+            "given db shop has tables()",
+            "is said `given db shop holds schema`",
+        ),
+        (
+            "",
+            "given db shop holds 3",
+            "is a text of statements (`create table ...`), not an Int",
+        ),
+        ("", "given db shop holds tabels()", "tabels"),
+        (
+            "",
+            r#"given db shop holds tables() on "sqlite:x.db""#,
+            "`on` names a variable",
+        ),
+        (
+            "kind: postgres",
+            "given db shop holds tables()",
+            "say where one for tests is",
+        ),
+        (
+            "",
+            "given db shop holds tables() on SHOP_DB_THAT_IS_NOT_SET",
+            "is what `shop` uses in a run",
+        ),
+        (
+            "",
+            "given db shop holds tables() given db shop holds tables() on TEST_DB",
+            "its first line says where it is",
+        ),
+        (
+            "",
+            r#"expect db shop "select 1 as n" == []"#,
+            "the test has no such database",
+        ),
+        (
+            "",
+            r#"given db shop holds tables() expect db shop "delete from orders" == []"#,
+            "it begins with `delete`",
+        ),
+        (
+            "",
+            r#"given db shop holds tables() expect db shop "select 1 as n" == 1"#,
+            "a query gives rows, a list of them, not an Int",
+        ),
+        (
+            "",
+            r#"given db shop holds tables() expect db shop "select 1 as n""#,
+            "said whole, in their order",
+        ),
+        (
+            "",
+            r#"given db shop holds tables() expect db shop.len == 1"#,
+            "is a query and its rows",
+        ),
+        (
+            "",
+            r#"given db shop holds tables() expect db shop "select 1 as n" == [{ n: nobody }]"#,
+            "nobody",
+        ),
+    ] {
+        let test = format!(r#"test "t" {{ run settle(id: 7) as clerk expect done {line} }}"#);
+        let src = shop_tried(kind, &test);
+        let e = Program::parse(&src).err().unwrap_or_default().join("\n");
+        assert!(e.contains(says), "{line}\nwanted: {says}\ngot: {e}");
+    }
+}

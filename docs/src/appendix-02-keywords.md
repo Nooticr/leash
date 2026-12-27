@@ -315,6 +315,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `hands over to`, `says` | an agent gives a scripted task to another; a speaker's words | [Agents that work together](ch08-05-together.md) |
 | `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
 | `given queue … has` | items in a queue before a test's run | [Notes and carried work](ch12-03-notes.md) |
+| `given db … holds`, `expect db` | a database of the test's own, for the program's queries to be tried on | [Databases](ch08-08-databases.md#its-queries-tried-in-a-test) |
 | `given … held`, `held shared`, `held for` | another run holds a lock as the test begins | [Locks and unique ids](ch12-04-locks.md#testing) |
 | `takes`, `so_far` | `task draft takes 5m so_far "Dear" returns …`: how long an answer is in coming, and what is written meanwhile | [Side by side](ch11-05-side-by-side.md) |
 | `when` | a line that answers only where its condition holds | [Tests](ch14-01-tests.md#a-task-in-a-loop-when) |

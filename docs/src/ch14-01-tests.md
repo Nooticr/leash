@@ -799,6 +799,9 @@ test "a note that is too long goes up to the owner" {
   input was done for that value before the run, with that answer: the run
   is given it and sends nothing (`expect event once.found`;
   [Done once](ch08-01-declaring.md#done-once-across-attempts-and-across-runs)).
+- `given db books holds tables` gives the test a database of its own, on which the
+  program's own queries are played; `expect db books "select ..." == [...]` looks into it once the run is over
+  ([Its queries, tried in a test](ch08-08-databases.md#its-queries-tried-in-a-test)).
 - `signal s(value)` delivers a signal while the run waits for it
   ([Waiting](ch11-02-waiting.md)). Several are sent one at a time, in the order written,
   each once the run waits again. What the run emits itself, it hears without a line.

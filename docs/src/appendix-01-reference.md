@@ -9058,6 +9058,7 @@ never asked for.
 | `given <workflow>(<which>) running \| waiting [shows v]` | another run there is: by what it is `one per` of, or by its id, which a `spawn` is then given |
 | `given <workflow>(<which>) done [after <duration>] returns v`, `failed "<why>"`, `cancelled "<why>"` | one that is over, or will be after so long |
 | `given queue q has [<item>, ...]` | items in a queue before the run: the type's fields, and `state`, `priority`, `due`, `assignee`, `stage`, `next`, `evidence`, `reopened`, `handoff` |
+| `given db <name> holds <text> [on <VARIABLE>]` | the test has a database of its own, which the text's statements fill: tools of that `db` with no `tool` line play their own query on it. SQLite, or on the Postgres or MySQL for tests that the variable leads to ([Databases](ch08-08-databases.md#its-queries-tried-in-a-test)) |
 | `task t returns v` | what the agent hands in for task `t` |
 | `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after. The test fails if one of them was never asked for |
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in; `calls a(…) calls b(…)` are two calls of one turn: those that only read go out together, as in a run |
@@ -9112,6 +9113,7 @@ never asked for.
 | `expect emitted <signal>[(<field>: <value>, ...)]`, `expect emitted <signal>("<text>")` | the run said that signal, with this in it, whoever listens (in a workspace, another member) |
 | `expect notified <role> ["<words>"]` | a `notify` went to that role, with these words in it |
 | `expect event \| begun \| emitted \| notified ... <N> times`, `expect !event ...` | so many of them, or none |
+| `expect db <name> "<select ...>" == [<row>, ...]` | the rows that query gives in the test's own database, all of them, in its order; `[]` for none |
 | `expect snapshot ["<name>"] [of <expr>]` | the value (`result` when no `of`) is the one kept in `snapshots/<test>[-<name>].snap`; a new or changed one fails until `leash test --snapshots accept` keeps it ([Snapshots](ch14-01-tests.md#snapshots-expect-snapshot)) |
 
 **Example.**

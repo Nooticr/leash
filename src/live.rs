@@ -6645,7 +6645,7 @@ fn through(wire: &Wire, url: &str, certs: &crate::tls::Certs) -> Result<ureq::Ag
     Ok(certs.client(url, wire.carry(client, addrs))?.build())
 }
 
-fn call_limit(ep: &Endpoint) -> Duration {
+pub(crate) fn call_limit(ep: &Endpoint) -> Duration {
     let ms = ep
         .timeout
         .as_deref()

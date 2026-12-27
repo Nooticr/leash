@@ -7721,6 +7721,26 @@ pub enum Expectation {
         of: Expr,
         src: String,
     },
+    /// `expect db shop "select id, state from orders" == [{ id: 7, state:
+    /// "paid" }]`: the rows a database of the test gives once the run is over.
+    Rows {
+        db: String,
+        sql: String,
+        are: Expr,
+        src: String,
+    },
+}
+
+/// What a database of a test holds.
+#[derive(Debug, Clone)]
+pub struct GivenDb {
+    pub db: String,
+    /// The statements that make its tables and put rows in them.
+    pub text: Expr,
+    /// The variable with the connection string of a server for tests; none
+    /// for SQLite, in a file of the test's own.
+    pub on: Option<String>,
+    pub line: usize,
 }
 
 /// A call a test looks for: a tool, and the arguments it was given (those
@@ -7846,6 +7866,10 @@ pub enum TestStep {
     /// the item (`state`, `priority`, `due`, `assignee`, `stage`, `next`,
     /// `evidence`, `reopened`, `attempts`, `reason`, `until`, `handoff`).
     GivenQueue(String, Expr, usize),
+    /// `given db shop holds schema`, `given db shop holds schema on TEST_DB`:
+    /// what a database holds before the run, so that its tools play their own
+    /// queries on it.
+    GivenDb(GivenDb),
     /// `events shop fails "503" then sends`: what becomes of each signal that
     /// a step waits to see sent (`emit x(v) sent within 10s`), in turn: why it
     /// is not, or none where it is.
@@ -8004,6 +8028,7 @@ impl TestStep {
             TestStep::Given(..)
                 | TestStep::GivenKept(..)
                 | TestStep::GivenQueue(..)
+                | TestStep::GivenDb(..)
                 | TestStep::GivenHeld(..)
                 | TestStep::GivenRun(..)
         ) || matches!(self, TestStep::Signs(s) if !s.is)

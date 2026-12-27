@@ -2289,6 +2289,12 @@ it wants is answered by `questions:`. Each request is signed (`oci { … }`). Bo
 - *`issuer: discover`* is for an `api` too, where the service has the document that says who signs people in.
 - *Messages.* An agent whose `url:` is an input is no longer asked for `OPENAI_API_KEY`.
 
+**A test can try the program's own SQL.** `given db shop holds schema` gives a test a database of its own, and the tools of that `db` play their queries on it, `once` too.
+Before, a test could only say what a tool answered, so a query was first tried by a real run.
+- `expect db shop "select state from orders" == [{ state: "paid" }]` looks into it once the run is over.
+- It is SQLite and needs nothing installed. `on TEST_DB` plays the test on a Postgres or MySQL server for tests, in a schema or a database that is dropped afterwards.
+- No test is played on the database the program itself uses: `leash check` refuses its variable there.
+
 **Tests that could not say anything.** The tests of the book's own listings are played now, and not only checked: of 500, four could never pass.
 - `leash check` refuses an `expect` that is no condition: `expect "Yes"` never held, whatever the run gave. It says what was meant: `expect result == "Yes"`.
 - `leash analyze` warns of a call in a test that lacks an input of its tool (`incomplete-call`). Such a call is refused, and the test went on as if it had been made.

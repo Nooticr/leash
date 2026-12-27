@@ -7727,6 +7727,37 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::GivenQueue(q, self.expr()?, line));
                     continue;
                 }
+                // `given db shop holds schema on TEST_DB`: what a database
+                // holds, for the queries of its tools to be played on.
+                if self.is_kw("db") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    let line = self.line();
+                    self.bump();
+                    let db = self.ident()?;
+                    if !self.eat_kw("holds") {
+                        return self.stop(&format!(
+                            "what a database holds before the run is said `given db {db} holds schema`: a text of statements that make its tables and put rows in them"
+                        ));
+                    }
+                    let text = self.expr()?;
+                    let on = match self.eat_kw("on") {
+                        false => None,
+                        true => match self.bump() {
+                            Tok::Ident(v) if crate::ast::is_variable(&v) => Some(v),
+                            _ => {
+                                return self.err(
+                                    "`on` names a variable with the connection string of a database for tests: `given db shop holds schema on TEST_DB`",
+                                )
+                            }
+                        },
+                    };
+                    t.steps.push(TestStep::GivenDb(crate::ast::GivenDb {
+                        db,
+                        text,
+                        on,
+                        line,
+                    }));
+                    continue;
+                }
                 // `given account("A-17") held`, `given prices held shared for
                 // 5m`: a lock another run holds.
                 if self.given_held(&mut t.steps)? || self.given_run(&mut t.steps)? {
@@ -8248,6 +8279,22 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let name = self.ident()?;
                     Expectation::Rule(name, self.level()?.word())
+                } else if self.is_kw("db") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    let db = self.ident()?;
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return self.stop(&format!(
+                            "what a database holds after the run is a query and its rows: `expect db {db} \"select state from orders\" == [{{ state: \"paid\" }}]`"
+                        ));
+                    }
+                    let sql = self.string()?;
+                    if !self.eat_sym("==") {
+                        return self.stop(&format!(
+                            "the rows of a query are said whole, in their order: `expect db {db} \"...\" == [{{ state: \"paid\" }}]`, or `== []` for none"
+                        ));
+                    }
+                    let (are, src) = self.expr_src()?;
+                    Expectation::Rows { db, sql, are, src }
                 } else if self.is_kw("snapshot")
                     && (matches!(self.peek_n(1), Tok::Str(_) | Tok::Sym("}") | Tok::Eof)
                         || self.is_kw_at(1, "of")

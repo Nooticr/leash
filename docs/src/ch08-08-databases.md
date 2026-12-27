@@ -200,13 +200,85 @@ books.pay_in                 bank-7731        done    version 2  2026-12-26 19:5
 ```
 
 Such a tool begins with `insert`, `update` or `delete`, and an `update` or a `delete` says `where`. For all the rows on purpose, write `where true`. Tables and rights are never changed.
-The rest is as for any tool that acts: a policy can have a person say yes first (`approve tool_call books.close_account by owner`), and a test says what it answers
-and never opens the database.
+The rest is as for any tool that acts: a policy can have a person say yes first (`approve tool_call books.close_account by owner`), and a test says what it answers,
+or [tries the query itself](#its-queries-tried-in-a-test).
 
 Keep the tools that change rows in a `db` of their own, with a database user that may change those tables and no others. That user also needs to make the table `leash_once`. Where it may
 not, the failure holds the statement to give to whoever may. Rows of `leash_once` that are older than your longest run can be deleted; Leash deletes none.
 
 One tool is one statement. What changes several tables together, or has rules that live in your application, goes through the application's own tools (an `api`, an MCP server).
+
+## Its queries, tried in a test
+
+A line `tool pay_in returns 1` says what the tool answers, so the query itself is never tried. A misspelt column is then found by the first real run.
+Say what the database *holds* instead, and the test plays the program's own SQL:
+
+```leash
+use roles { owner }
+
+type Account { id: Int, name: Text }
+
+db books {
+  url: BOOKS_DB
+  tool open_account(name: Text) -> Account once
+    sql "insert into accounts (workspace_id, name) values ({tenant}, {name}) returning id, name"
+    "Opens an account"
+  tool pay_in(ref: Text, account: Int, amount: Int) -> Int once by ref
+    sql "insert into payments (workspace_id, ref, account, amount) values ({tenant}, {ref}, {account}, {amount})"
+    "Writes a payment down"
+  tool close_account(id: Int) -> Int acts
+    sql "update accounts set closed = 1 where workspace_id = {tenant} and id = {id}"
+    "Closes an account"
+}
+
+fn tables() -> Text {
+  """
+  create table accounts (id integer primary key, workspace_id text, name text, closed integer default 0);
+  create table payments (workspace_id text, ref text, account integer, amount integer check (amount > 0));
+  """
+}
+
+main(name: Text = "Ana", ref: Text = "bank-7731", amount: Int = 50) -> Text {
+  call open_account(name: name) -> a: Account
+  undo { call close_account(id: a.id) -> n: Int }
+  call pay_in(ref: ref, account: a.id, amount: amount) -> rows: Int
+  return "account {a.id} of {a.name}, {rows} payment written down"
+}
+
+test "a payment is written down once, whoever asks again" {
+  given db books holds tables()
+  run main() as owner
+  expect result == "account 1 of Ana, 1 payment written down"
+  run main() as owner
+  expect db books "select ref, amount from payments" == [{ ref: "bank-7731", amount: 50 }]
+}
+
+test "a payment that cannot be written down closes the account" {
+  given db books holds tables()
+  run main(amount: 0) as owner
+  expect failed "CHECK constraint"
+  expect db books "select name, closed from accounts" == [{ name: "Ana", closed: 1 }]
+  expect db books "select * from payments" == []
+}
+```
+
+<span class="caption">Listing 8-49: the same account, with a database for each test (main.leash)</span>
+
+- **`given db books holds TEXT`** gives the test a database of its own: the text makes the tables and puts rows in them. It is empty before, and gone afterwards. A second such line adds to
+  it. Most programs keep the text in a file: `import "books.sql" as tables`, then `given db books holds tables`.
+- The tools of `books` then run on it as they do in a real run, `once` and `once by` too. A tool with a `tool ... returns` or `tool ... fails` line of its own still answers what that line says.
+- **`expect db books "select ..." == [...]`** looks into it when the run is over. It gives all the rows, in the order of the query, each with all its columns; `== []` is none.
+- Several runs of one test share the database, as they would share the real one.
+
+The test's database is SQLite, in a file that is deleted, and nothing needs to be installed. SQL that only Postgres or MySQL reads (`kind: postgres`) needs a server. Name a variable that
+leads to one for tests:
+
+```leash,fragment
+given db books holds tables on TEST_DB      // TEST_DB=postgres://leash@localhost/tests
+```
+
+Each test then makes a schema of its own there (in MySQL, a database), and drops it when it ends. The user needs the right to make one. The variable may not be the one the program itself uses, so no
+test is played on your real data.
 
 ## Settings
 
@@ -264,7 +336,7 @@ A query that answers more than 1,000 rows fails: it lacks a `limit`. What a cust
 
 ## Summary
 
-A `db` holds tools that are queries: written by the program, filled in with inputs that cannot change them, held to one client's rows. They read, unless they say `once` or `acts`; a change that is `once` is made one time, whatever is tried again. An agent is offered
+A `db` holds tools that are queries: written by the program, filled in with inputs that cannot change them, held to one client's rows. They read, unless they say `once` or `acts`; a change that is `once` is made one time, whatever is tried again. A test can fill a database of its own, and try the queries on it. An agent is offered
 what you chose, not the database.
 
 The next section is about [agents that work together](ch08-05-together.md).

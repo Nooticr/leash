@@ -2915,8 +2915,9 @@ the SQL.
   any run that could still go on may be deleted
   (`delete from leash_once where at < ...`).
 - A change is under the policy as any call is (`approve tool_call books.pay by
-  owner`), can be put right by an `undo`, and is scripted by a test: no test
-  opens a database.
+  owner`), can be put right by an `undo`, and is scripted by a test, or played
+  on a database of the test's own (§9, *A database of the test's own*). No
+  test opens the program's.
 - **What it answers is its output.** `-> List<T>` is the rows; `-> T` one row
   (none or more is a failure), `-> T?` one row or none. A row is a record when
   `T` is a record type, its columns named as its fields; it is one value when
@@ -12669,6 +12670,7 @@ test "a note that is too long goes up to the owner" {
   expect !event run.failed                          // none; so for `emitted`, `begun`, `notified`
   expect emitted paid 2 times                       // and so many of each
   expect snapshot "leads" of result                 // the value a file of snapshots/ keeps (below)
+  expect db books "select ref from payments" == []  // the rows of a database of the test's own (below)
 }
 ```
 
@@ -12849,6 +12851,32 @@ skill, or read that file of it.
   and a role that may not stop the workflow is refused at compile time;
 - a snapshot no file keeps yet fails until it is accepted, and two snapshots
   that would be kept in one file are refused at compile time (below).
+
+### A database of the test's own
+
+`given db shop holds TEXT` gives the test an empty database for the `db` of that
+name and runs the text's statements in it: tables made, rows put in. A tool of
+that `db` that has no `tool` line in the test is then played, not scripted: its
+own query, with its inputs bound and `{tenant}` the test's tenant, under the same
+checks, time limit and shape of the answer as in a run (§3, *A database: `db`*),
+and `once` and `once by` keep their word in it. A tool that has a line (`returns`,
+`fails`) answers what the line says. Several such lines for one `db` fill it in
+their order; the runs of one test share it, and a `fork` finds it as the runs
+before left it, for a database does not go back.
+
+`expect db shop "select ..." == ROWS` holds when that query gives, once the run
+is over, those rows and no others, in that order: a list of records with every
+column of the query, compared as `==` compares values. The query only reads.
+
+The database is SQLite's, in a file only the user of the machine can read, deleted
+when the test ends; its statements open no other file. `on TEST_DB`, on the
+first line for that `db`, names a variable that holds the connection string of
+another, of any of the three kinds. On Postgres the test makes a schema of its
+own, the only one its queries look in, and on MySQL a database, each dropped when
+the test ends (one that is killed leaves it, `leash_test_...`). A variable that
+is not set fails the test. `leash check` refuses the line for a `db` whose `kind:`
+is `postgres` or `mysql` without `on`, and one `on` a variable that a `db` of the
+program uses: a test is never played on the program's own database.
 
 ### Several runs in one test
 

@@ -1091,6 +1091,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                         }
                     }
                 }
+                TestStep::GivenDb(d) => {
+                    let got = t.expr(&d.text, &scopes, &mut vec![], d.line);
+                    t.wants_text(&got, d.line, "what a database holds");
+                }
                 TestStep::GivenKept(_, k, e) => {
                     read(k, test.line, &mut t);
                     read(e, test.line, &mut t);
@@ -1133,6 +1137,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 TestStep::Expect(Expectation::Expr(e, written), line) => {
                     let got = t.expr(e, &scopes, &mut vec![], *line);
                     t.expected(e, &got, *line, written);
+                }
+                TestStep::Expect(Expectation::Rows { are, .. }, line) => {
+                    let got = t.expr(are, &scopes, &mut vec![], *line);
+                    t.wants_rows(&got, *line);
                 }
                 TestStep::Expect(Expectation::Snapshot { of: e, .. }, line) => {
                     read(e, *line, &mut t)
@@ -3130,6 +3138,34 @@ impl<'a> Typer<'a> {
                     format!("{what} is {}: it must be true or false", article(g)),
                 );
             }
+        }
+    }
+
+    /// `given db shop holds 3`: it is given statements.
+    fn wants_text(&mut self, got: &Ty, line: usize, what: &str) {
+        let Some(g) = got else { return };
+        if !matches!(plain(g), Type::Text | Type::Json) {
+            self.err(
+                line,
+                format!(
+                    "{what} is a text of statements (`create table ...`), not {}",
+                    article(g)
+                ),
+            );
+        }
+    }
+
+    /// `expect db shop "..." == 3`: a query gives rows.
+    fn wants_rows(&mut self, got: &Ty, line: usize) {
+        let Some(g) = got else { return };
+        if !matches!(plain(g), Type::List(_) | Type::Json) {
+            self.err(
+                line,
+                format!(
+                    "a query gives rows, a list of them, not {}: `== [{{ n: 3 }}]`",
+                    article(g)
+                ),
+            );
         }
     }
 

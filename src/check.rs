@@ -6776,6 +6776,11 @@ impl<'a> Checker<'a> {
                             near(q, self.f.queues.iter().map(|x| x.name.as_str()))
                         ),
                     ),
+                    TestStep::GivenDb(d) => {
+                        for m in crate::db::tried::given_wrong(self.f, d) {
+                            self.err(d.line, format!("test \"{}\": {m}", t.name));
+                        }
+                    }
                     TestStep::GivenHeld(on, time, line) => {
                         for m in crate::lock::given_wrong(self.f, on, time.as_deref()) {
                             self.err(*line, format!("test \"{}\": {m}", t.name));
@@ -7036,7 +7041,14 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                             }
-                            Expectation::Expr(x, _) | Expectation::Snapshot { of: x, .. } => {
+                            Expectation::Expr(x, _)
+                            | Expectation::Snapshot { of: x, .. }
+                            | Expectation::Rows { are: x, .. } => {
+                                if let Expectation::Rows { db, sql, .. } = e {
+                                    for m in crate::db::tried::looked_wrong(self.f, t, db, sql) {
+                                        self.err(*line, format!("test \"{}\": {m}", t.name));
+                                    }
+                                }
                                 // The run's result, and the team's figures
                                 // as the run left them.
                                 // The day and the moment the run began.
@@ -7218,6 +7230,7 @@ impl<'a> Checker<'a> {
                     TestStep::GivenQueue(_, e, line) | TestStep::Tenant(_, Some(e), line) => {
                         values.push((e, *line))
                     }
+                    TestStep::GivenDb(d) => values.push((&d.text, d.line)),
                     TestStep::Tool(n, says, when) => {
                         values.extend(says.iter().map(|s| (s.expr(), t.line)));
                         let Some(when) = when else { continue };

@@ -107,6 +107,85 @@ struct TestHost<'a> {
     open: Open,
     /// The answers of a recorded run, in the place of the test's lines.
     tape: Option<Arc<Mutex<crate::recorded::Tape>>>,
+    /// The databases the test filled, and whose run it is.
+    dbs: Dbs,
+}
+
+/// The databases a test filled (`given db shop holds schema`), by their name:
+/// one run leaves them to the next. And the tenant whose run plays on them.
+#[derive(Default, Clone)]
+struct Dbs {
+    held: Arc<Mutex<HashMap<String, Arc<crate::db::tried::Tried>>>>,
+    tenant: String,
+}
+
+impl Dbs {
+    /// The same databases, for a run of this tenant.
+    fn of(&self, tenant: &str) -> Dbs {
+        Dbs {
+            held: self.held.clone(),
+            tenant: tenant.to_string(),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<Arc<crate::db::tried::Tried>> {
+        self.held.lock().unwrap().get(name).cloned()
+    }
+
+    /// Plays one `given db` line: the first of a database makes it.
+    fn fill(&self, file: &File, d: &crate::ast::GivenDb) -> Result<(), String> {
+        let text = eval_in(file, &d.text, &Value::Null)?;
+        let text = text.as_str().ok_or("it is given a text of statements")?;
+        let db = match self.get(&d.db) {
+            Some(db) => db,
+            None => {
+                let dsn = match &d.on {
+                    None => None,
+                    Some(v) => match std::env::var(v) {
+                        Ok(dsn) if !dsn.trim().is_empty() => Some(dsn),
+                        _ => {
+                            return Err(format!(
+                                "{v} is not set: it holds the connection string of a database for tests"
+                            ))
+                        }
+                    },
+                };
+                let certs = crate::tls::Certs::of(file);
+                let db = Arc::new(crate::db::tried::Tried::new(dsn.as_deref(), &certs)?);
+                let set = file.tools.iter().find(|e| e.name == d.db);
+                let named = set.and_then(|e| e.db_kind.as_deref());
+                if let Some(is) = named.and_then(crate::db::kind_named) {
+                    if is != db.kind() {
+                        return Err(format!(
+                            "db `{}` is `kind: {}`, and {} holds the connection string of another",
+                            d.db,
+                            named.unwrap_or(""),
+                            d.on.as_deref().unwrap_or("the test")
+                        ));
+                    }
+                }
+                self.held.lock().unwrap().insert(d.db.clone(), db.clone());
+                db
+            }
+        };
+        db.put(text)
+    }
+
+    /// The tool of a database the test filled, and that database.
+    fn tool<'f>(
+        &self,
+        file: &'f File,
+        full: &str,
+    ) -> Option<(
+        &'f crate::ast::Endpoint,
+        &'f crate::ast::ApiTool,
+        Arc<crate::db::tried::Tried>,
+    )> {
+        let (set, name) = full.split_once('.')?;
+        let ep = file.tools.iter().find(|e| e.db && e.name == set)?;
+        let tool = ep.apis.iter().find(|t| t.name == name)?;
+        Some((ep, tool, self.get(set)?))
+    }
 }
 
 /// Where a task stands in `task t calls a() then calls b() then returns v`:
@@ -1128,6 +1207,7 @@ impl Host for TestHost<'_> {
             stands: self.stands.clone(),
             open: self.open.clone(),
             tape: self.tape.clone(),
+            dbs: self.dbs.clone(),
         }))
     }
 
@@ -1407,6 +1487,37 @@ impl Host for TestHost<'_> {
             .any(|s| matches!(s, TestStep::Tool(n, _, _) if n == short))
     }
 
+    fn in_database(&mut self, full: &str, key: &str) -> Option<bool> {
+        let (ep, _, db) = self.dbs.tool(self.file, full)?;
+        let certs = crate::tls::Certs::of(self.file);
+        let limit = crate::live::call_limit(ep);
+        let tenant = &self.dbs.tenant;
+        let done = crate::db::done((&db.dsn, &certs), None, tenant, limit, (full, key));
+        Some(done.unwrap_or(false))
+    }
+
+    /// A tool of a database the test filled plays its own query on it, where
+    /// no `tool` line of the test answers for it.
+    fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        let own = match self.answers_for(full) {
+            true => None,
+            false => self.dbs.tool(self.file, full),
+        };
+        let Some((ep, tool, db)) = own else {
+            return self.tool(full, args);
+        };
+        crate::db::query(
+            (&db.dsn, &crate::tls::Certs::of(self.file)),
+            None,
+            tool,
+            args,
+            &self.dbs.tenant,
+            crate::live::call_limit(ep),
+            self.file,
+            (full, key),
+        )
+    }
+
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
         let short = full.rsplit('.').next().unwrap_or(full);
         if let Some(tape) = &self.tape {
@@ -1464,8 +1575,14 @@ impl Host for TestHost<'_> {
                 ))
             }
             _ => {
+                let mut of_a_db = self.file.tools.iter().filter(|e| e.db);
+                let set = full.split_once('.').map_or("", |f| f.0);
+                let or = match of_a_db.any(|e| e.name == set) {
+                    true => format!("; or say what its database holds, `given db {set} holds ...`, and its own query is played"),
+                    false => String::new(),
+                };
                 self.met(format!(
-                    "tool `{short}` was called, but the test does not say what it answers: add `tool {short} returns ...`, or `tool {short} fails \"...\"`"
+                    "tool `{short}` was called, but the test does not say what it answers: add `tool {short} returns ...`, or `tool {short} fails \"...\"`{or}"
                 ));
                 Err(format!(
                     "this test does not say what tool `{short}` returns"
@@ -2225,6 +2342,7 @@ struct World {
     above: Vec<Value>,
     /// What the program's `watch` lines have seen, in one run as in the next.
     watched: Arc<crate::events::MemorySeen>,
+    dbs: Dbs,
 }
 
 /// A run of the test that waited when the next one began. It goes on as a
@@ -2273,6 +2391,7 @@ struct With<'a, 'f> {
     inbox: Arc<crate::inbox::MemoryInbox>,
     began: u64,
     timed: bool,
+    dbs: Dbs,
 }
 
 /// Whether another run of the test told this one to stop: as whom, and why.
@@ -2341,6 +2460,7 @@ fn wake(asleep: &mut [Asleep], with: &With, skew: u64) -> Vec<String> {
             stands: one.stands.clone(),
             open: Arc::default(),
             tape: None,
+            dbs: with.dbs.of(&one.tenant.0),
         };
         let empty = Journal::of_a_test(with.plan, vec![]);
         let mut journal = std::mem::replace(&mut one.journal, empty);
@@ -3061,6 +3181,17 @@ fn play_run<'f>(
                     fail(&mut report, format!("line {line}: given queue {q}: {m}"));
                 }
             }
+            // What comes after a database that could not be filled says
+            // nothing of the program.
+            TestStep::GivenDb(d) => {
+                if let Err(m) = world.dbs.fill(file, d) {
+                    fail(
+                        &mut report,
+                        format!("line {}: given db {}: {m}", d.line, d.db),
+                    );
+                    return report;
+                }
+            }
             TestStep::ItemHand(h) if h.early => {
                 used[i] = true;
                 if let Err(m) = as_expected(Some(&h.by), by_hand(file, &*board, h, start)) {
@@ -3308,6 +3439,7 @@ fn play_run<'f>(
         inbox: own_inbox.clone(),
         began: start,
         timed: world.timed,
+        dbs: world.dbs.clone(),
     };
     // The `later` under way: its line, what is left of it, and how often time
     // has stopped on the way, and what the run waited for as it began.
@@ -3351,6 +3483,7 @@ fn play_run<'f>(
             stands: stands.clone(),
             open: open.clone(),
             tape: tape.clone(),
+            dbs: world.dbs.of(&tenant_id),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         if let Some(d) = &debug {
@@ -3411,6 +3544,7 @@ fn play_run<'f>(
                 stands: stands.clone(),
                 open: Arc::default(),
                 tape: tape.clone(),
+                dbs: world.dbs.of(&tenant_id),
             };
             let j = std::mem::replace(&mut child.1, Journal::of_a_test(plan, vec![]));
             let mut rt = Runtime::new(file, &mut host, j, vec![]);
@@ -4496,6 +4630,22 @@ fn play_run<'f>(
                 if want == "waiting" && on.is_some_and(|j| waited.contains(&j)) =>
             {
                 None
+            }
+            Expectation::Rows { db, sql, are, src } => {
+                match (eval_in(file, are, &scope_now()), world.dbs.get(db)) {
+                    (Err(m), _) => Some(m),
+                    (_, None) => Some(format!(
+                        "no `given db {db} holds ...` line of the test says what it held"
+                    )),
+                    (Ok(want), Some(held)) => match held.rows(sql) {
+                        Err(m) => Some(format!("expect db {db} \"{sql}\": {m}")),
+                        Ok(got) if crate::expr::same(&got, &want, file) => None,
+                        Ok(got) => Some(format!(
+                            "expect db {db} \"{sql}\" == {src}: the rows are {}",
+                            crate::expr::short(&got, 600)
+                        )),
+                    },
+                }
             }
             Expectation::Outcome(want) => {
                 let mut m = format!("expected {want}, the run is {state}");
