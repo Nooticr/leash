@@ -2243,6 +2243,36 @@ fn changed(d: &Value, (more, less): (&str, &str)) -> String {
     }
 }
 
+/// A value as it is told beside what holds it whole: its long texts and its
+/// long lists cut, with how long they are.
+pub fn brief(v: &Value) -> Value {
+    const TEXT: usize = 500;
+    const ITEMS: usize = 20;
+    match v {
+        Value::String(s) => match s.char_indices().nth(TEXT) {
+            Some((i, _)) => json!(format!("{}… ({} characters)", &s[..i], s.chars().count())),
+            None => v.clone(),
+        },
+        Value::Array(all) => {
+            let mut some: Vec<Value> = all.iter().take(ITEMS).map(brief).collect();
+            if all.len() > ITEMS {
+                some.push(json!(format!("… ({} items)", all.len())));
+            }
+            Value::Array(some)
+        }
+        Value::Object(all) => {
+            let mut some: serde_json::Map<String, Value> = (all.iter().take(2 * ITEMS))
+                .map(|(k, x)| (k.clone(), brief(x)))
+                .collect();
+            if all.len() > 2 * ITEMS {
+                some.insert("…".into(), json!(format!("({} in all)", all.len())));
+            }
+            Value::Object(some)
+        }
+        _ => v.clone(),
+    }
+}
+
 pub fn fmt_event(ev: &Value) -> String {
     let d = &ev["data"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();

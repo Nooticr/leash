@@ -27,6 +27,8 @@ struct Collector {
     at: String,
     down: Arc<Mutex<usize>>,
     spans: Arc<Mutex<Vec<Value>>>,
+    /// The log records it was sent.
+    told: Arc<Mutex<Vec<Value>>>,
     asked: Arc<Mutex<usize>>,
     /// The `x-key` of each request.
     keys: Arc<Mutex<Vec<String>>>,
@@ -41,6 +43,8 @@ impl Collector {
         let (left, kept, count) = (down.clone(), spans.clone(), asked.clone());
         let keys = Arc::new(Mutex::new(vec![]));
         let held = keys.clone();
+        let told: Arc<Mutex<Vec<Value>>> = Default::default();
+        let heard = told.clone();
         std::thread::spawn(move || {
             for s in at.incoming().flatten() {
                 let mut r = BufReader::new(&s);
@@ -61,15 +65,20 @@ impl Collector {
                 }
                 let mut body = vec![0u8; length];
                 r.read_exact(&mut body).unwrap();
-                assert!(first.starts_with("POST /v1/traces "), "{first}");
+                let logs = first.starts_with("POST /v1/logs ");
+                assert!(logs || first.starts_with("POST /v1/traces "), "{first}");
                 *count.lock().unwrap() += 1;
                 let mut left = left.lock().unwrap();
                 let code = match *left {
                     0 => {
                         let v: Value = serde_json::from_slice(&body).unwrap();
                         // Several runs come in one request.
-                        for run in v["resourceSpans"].as_array().unwrap() {
-                            let all = &run["scopeSpans"][0]["spans"];
+                        let (list, scopes, all, kept) = match logs {
+                            true => ("resourceLogs", "scopeLogs", "logRecords", &heard),
+                            false => ("resourceSpans", "scopeSpans", "spans", &kept),
+                        };
+                        for run in v[list].as_array().unwrap() {
+                            let all = &run[scopes][0][all];
                             let all = all.as_array().unwrap().iter().cloned();
                             kept.lock().unwrap().extend(all);
                         }
@@ -91,6 +100,7 @@ impl Collector {
             at: url,
             down,
             spans,
+            told,
             asked,
             keys,
         }
@@ -119,6 +129,31 @@ impl Collector {
     }
 }
 
+/// An attribute of a span or a record.
+fn attribute(of: &Value, key: &str) -> Value {
+    let mut all = of["attributes"].as_array().unwrap().iter();
+    let is = all.find(|a| a["key"] == key).map(|a| &a["value"]);
+    match is.and_then(Value::as_object).and_then(|m| m.iter().next()) {
+        Some((_, v)) => v.clone(),
+        None => Value::Null,
+    }
+}
+
+/// What the records tell, one line each: `started ask owner`.
+fn told(all: &[Value]) -> Vec<String> {
+    let line = |r: &Value| {
+        let name = r["eventName"].as_str().unwrap();
+        let name = name
+            .trim_start_matches("leash.")
+            .trim_start_matches("span.");
+        format!(
+            "{name} {}",
+            attribute(r, "leash.span.name").as_str().unwrap()
+        )
+    };
+    all.iter().map(line).collect()
+}
+
 struct Server(Child, String);
 
 impl Drop for Server {
@@ -129,11 +164,16 @@ impl Drop for Server {
 }
 
 fn served(dir: &PathBuf, to: &str) -> Server {
+    served_with(dir, to, &[])
+}
+
+fn served_with(dir: &PathBuf, to: &str, more: &[&str]) -> Server {
     let port = support_port::free_port();
     let child = Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(["serve", ".", "--port", &port.to_string(), "--runs", "runs"])
         .args(["--service", "desk"])
         .args(to.split(' ').flat_map(|t| ["--trace", t]))
+        .args(more)
         .current_dir(dir)
         .env_remove("LEASH_TOKEN")
         .stdin(Stdio::null())
@@ -248,6 +288,105 @@ fn each_span_is_sent_once_as_it_ends() {
     let run = all.iter().find(|s| s["name"] == "run order").unwrap();
     assert_eq!(run["parentSpanId"], "00f067aa0ba902b7");
     assert!(!json!(all).to_string().contains("leash.inputs"));
+}
+
+/// `--trace-events yes`: a step is told of as it begins, and what happens in
+/// it as it does, each thing once; the spans go as they always did.
+#[test]
+fn what_begins_and_happens_is_told_while_the_run_goes_on() {
+    let dir = std::env::temp_dir().join(format!("leash-trace-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.leash"), DESK).unwrap();
+    // Down at first: what it missed is sent when it is back.
+    let to = Collector::new(2);
+    let mut one = served_with(&dir, &to.at, &["--trace-events", "yes"]);
+    let begun: Value = ureq::post(&format!("{}/runs", one.1))
+        .send_json(json!({"workflow": "order", "inputs": {"id": "A-1"}, "as": "owner"}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let id = begun["id"].as_str().unwrap().to_string();
+    let until = |names: &[&str]| {
+        let began = Instant::now();
+        loop {
+            let is = told(&to.told.lock().unwrap());
+            if is == names {
+                return;
+            }
+            let late = began.elapsed() > Duration::from_secs(30);
+            assert!(!late, "{names:#?} was awaited, and this came: {is:#?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let first = [
+        "started run order",
+        "started workflow order",
+        "started wait 1s",
+        "ended wait 1s",
+        "started ask owner",
+    ];
+    until(&first);
+    to.until(&["wait 1s"]);
+    // Another server takes it up, and tells none of that again.
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(one.0.id() as i32, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    let _ = one.0.kill();
+    let _ = one.0.wait();
+    let two = served_with(&dir, &to.at, &["--trace-events", "yes"]);
+    ureq::post(&format!("{}/runs/{id}/answers", two.1))
+        .send_json(json!({"ask": "1.2", "answer": "approve", "as": "owner"}))
+        .unwrap();
+    let all = [
+        &first[..],
+        &[
+            "ended ask owner",
+            "started wait 1s",
+            "ended wait 1s",
+            "ended workflow order",
+            "ended run order",
+        ],
+    ];
+    until(&all.concat());
+    std::thread::sleep(Duration::from_millis(2500));
+    let all = to.told.lock().unwrap().clone();
+    assert_eq!(all.len(), 10, "told again: {:#?}", told(&all));
+    // Each is of a span of the trace; nothing of what the run was given.
+    let spans = to.spans.lock().unwrap().clone();
+    assert_eq!(spans.len(), 5);
+    for r in &all {
+        assert_eq!(r["traceId"], spans[0]["traceId"], "{r}");
+        assert!(spans.iter().any(|s| s["spanId"] == r["spanId"]), "{r}");
+    }
+    assert!(!json!(all).to_string().contains("A-1"));
+    drop(two);
+    // One command, a run that no file keeps, and what is told of it.
+    let quick = Collector::new(0);
+    let leash = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.args(args).current_dir(&dir).env("NO_PROXY", "127.0.0.1");
+        c.env_remove("LEASH_TRACE").stdin(Stdio::null());
+        c.output().unwrap()
+    };
+    std::fs::write(dir.join("main.leash"), "main() -> Text { return \"x\" }").unwrap();
+    let live = ["--trace", &quick.at, "--trace-events", "yes"];
+    assert!(leash(&[&["run", "."], &live[..]].concat()).status.success());
+    let four = [
+        "started run main",
+        "started workflow main",
+        "ended workflow main",
+        "ended run main",
+    ];
+    assert_eq!(told(&quick.told.lock().unwrap()), four);
+    assert_eq!(quick.names(), ["run main", "workflow main"]);
+    let alone = leash(&["run", ".", "--trace-events", "yes"]);
+    let said = String::from_utf8_lossy(&alone.stderr).to_string();
+    assert!(!alone.status.success());
+    assert!(said.contains("--trace-events goes with --trace"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Many runs are told in few requests, and none of them is left out.
@@ -369,6 +508,179 @@ fn what_was_said_is_in_a_trace_only_when_asked_for() {
         of("chat m", 1, "gen_ai.output.messages")[0]["finish_reason"],
         "stop"
     );
+}
+
+/// What each step was given and gave, which tools a model was offered, and
+/// what the run holds as it stops to wait.
+#[test]
+fn a_trace_with_words_says_what_each_step_was_given_and_gave() {
+    let src = r#"
+use roles { owner }
+agent writer { provider: anthropic  model: "m" }
+agent quiet { provider: anthropic  model: "m"  record: result }
+type Note { text: Text }
+signal paid: Text
+signal late: Text
+api shop {
+  url: "https://shop.example"
+  tool look(id: Text) -> Text get "/orders/{id}" "Looks at an order."
+}
+policy { mask emails before model }
+workflow draft(topic: Text) -> Note {
+  task write -> note: Note {
+    by: writer
+    goal: "Write about {topic}."
+    tools: [look]
+    ensure note.text.len > 0 else "empty"
+    on fail { notify owner "no note" }
+  }
+  return note
+}
+main(topic: Text) -> Text {
+  access { run: [owner]  decide: [owner] }
+  run draft(topic: topic) -> one
+  run draft(topic: "{topic} again") -> two
+  task hidden -> note: Text {
+    by: writer
+    goal: "Hush."
+    trace: no
+    ensure note.len > 0 else "empty"
+    on fail { notify owner "no note" }
+  }
+  task still -> own: Text {
+    by: quiet
+    goal: "Hush too."
+    ensure own.len > 0 else "empty"
+    on fail { notify owner "no note" }
+  }
+  ask owner -> sure: Bool { label: "Send it?" }
+  listen timeout 7d {
+    on signal paid -> how { break }
+    on signal late -> why { break }
+  }
+  return "{two.text}, {sure}"
+}
+test "all" {
+  run main(topic: "tea") as owner
+  task write calls look(id: "7") then returns { text: "Ask ana@shop.example." }
+  tool look returns "order 7"
+  task hidden returns "hidden words"
+  task still returns "still words"
+  answer sure with provide true as owner
+  signal paid("by card")
+  expect done
+}
+"#;
+    let p = leash::Program::parse(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    let r = p.test().remove(0);
+    assert!(r.failures.is_empty(), "{:#?}", r.failures);
+    let spans = |words: bool| {
+        let t = leash::trace::otlp_with(&r.journal, "desk", words).unwrap();
+        let all = t["resourceSpans"][0]["scopeSpans"][0]["spans"].clone();
+        all.as_array().unwrap().clone()
+    };
+    let logs = |words: bool| {
+        let t = leash::trace::logs_with(&r.journal, "desk", words).unwrap();
+        let all = t["resourceLogs"][0]["scopeLogs"][0]["logRecords"].clone();
+        all.as_array().unwrap().clone()
+    };
+    // Nothing of it without words, but for the names of the tools.
+    for all in [json!(spans(false)), json!(logs(false))] {
+        let all = all.to_string();
+        for word in [
+            "tea",
+            "ana@",
+            "[email]",
+            "order 7",
+            "words",
+            "card",
+            "leash.state",
+        ] {
+            assert!(!all.contains(word), "{word}: {all}");
+        }
+        assert!(all.contains(r#"\"name\":\"look\""#), "{all}");
+    }
+    let all = spans(true);
+    let of = |name: &str| -> Vec<&Value> { all.iter().filter(|s| s["name"] == name).collect() };
+    let said = |s: &Value, key: &str| -> Value {
+        let text = attribute(s, key);
+        let text = text.as_str().unwrap_or("null").to_string();
+        serde_json::from_str(&text).unwrap_or(json!(text))
+    };
+    let note = json!({"text": "Ask [email]."});
+    let drafts = of("workflow draft");
+    assert_eq!(said(drafts[0], "leash.inputs"), json!({"topic": "tea"}));
+    assert_eq!(
+        said(drafts[1], "leash.inputs"),
+        json!({"topic": "tea again"})
+    );
+    assert_eq!(said(drafts[1], "leash.result"), note);
+    let task = of("invoke_agent write")[0];
+    assert_eq!(said(task, "leash.result"), note);
+    let asked = said(task, "gen_ai.input.messages");
+    assert_eq!(asked[0]["parts"][0]["content"], "Write about tea.");
+    let offered = said(of("chat m")[0], "gen_ai.tool.definitions");
+    let names: Vec<&Value> = (offered.as_array().unwrap().iter())
+        .map(|t| &t["name"])
+        .collect();
+    assert!(names.contains(&&json!("look")), "{offered}");
+    let run = of("run main")[0];
+    assert_eq!(said(run, "leash.result"), "Ask [email]., true");
+    assert_eq!(attribute(run, "leash.inputs"), r#"{"topic":"tea"}"#);
+    assert_eq!(attribute(of("ask owner")[0], "leash.result"), "true");
+    // The two that a `listen` waits for: one came, and the other is over too.
+    let (paid, late) = (of("wait for signal paid"), of("wait for signal late"));
+    assert_eq!((paid.len(), late.len()), (1, 1));
+    assert_eq!(attribute(paid[0], "leash.signal.came"), true);
+    assert_eq!(attribute(paid[0], "leash.result"), "by card");
+    assert_eq!(attribute(late[0], "leash.signal.came"), false);
+    assert_eq!(attribute(late[0], "leash.open"), Value::Null);
+    // An agent of `record: result` has that; a task may be in no trace.
+    let still = of("invoke_agent still")[0];
+    assert_eq!(attribute(still, "leash.result"), "still words");
+    assert_eq!(attribute(still, "gen_ai.input.messages"), Value::Null);
+    assert!(!json!(all).to_string().contains("Hush too"));
+    assert!(!json!(all).to_string().contains("hidden"));
+    // What the run holds each time it stops, and at its end.
+    let states: Vec<Value> = (run["events"].as_array().unwrap().iter())
+        .filter(|e| e["name"] == "leash.state")
+        .map(|e| said(e, "leash.state"))
+        .collect();
+    let held = json!({"draft/write": note, "draft": note, "draft/write (1.2.1)": note, "draft (1.2)": note, "still": "still words"});
+    assert_eq!(states[0], held, "{states:#?}");
+    let last = states.last().unwrap();
+    assert_eq!(last["sure"], true, "{last:#}");
+    assert!(last.to_string().contains("by card"), "{last:#}");
+    // As it went: a start says what was known then, an end all there is.
+    let all = logs(true);
+    let its = |name: &str, of: &str| -> Value {
+        let is = |r: &&Value| r["eventName"] == name && attribute(r, "leash.span.name") == of;
+        all.iter().find(is).cloned().unwrap()
+    };
+    let start = its("leash.span.started", "invoke_agent write");
+    assert!(attribute(&start, "gen_ai.input.messages").is_string());
+    assert_eq!(attribute(&start, "leash.result"), Value::Null);
+    let end = its("leash.span.ended", "invoke_agent write");
+    assert_eq!(said(&end, "leash.result"), note);
+    assert!(attribute(&end, "leash.span.ms").is_string(), "{end}");
+    assert_eq!(end["severityText"], "INFO");
+    let whole = json!(all).to_string();
+    for word in ["ana@", "hidden"] {
+        assert!(!whole.contains(word), "{word}: {whole}");
+    }
+    let ids: std::collections::HashSet<String> = (all.iter())
+        .map(|r| attribute(r, "leash.event.id").to_string())
+        .collect();
+    assert_eq!(ids.len(), all.len());
+    // Told in order: whoever has read some of the journal has a beginning.
+    for n in 1..r.journal.len() {
+        let some = leash::trace::logs_with(&r.journal[..n], "desk", true).unwrap();
+        let some = &some["resourceLogs"][0]["scopeLogs"][0]["logRecords"];
+        for (a, b) in some.as_array().unwrap().iter().zip(&all) {
+            let id = |r: &Value| attribute(r, "leash.event.id");
+            assert_eq!(id(a), id(b), "after {n} lines");
+        }
+    }
 }
 
 /// A failure's reason quotes a service, a question about a call quotes the

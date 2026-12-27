@@ -7,6 +7,9 @@
 //! journals, and a collector that is down for a while is sent the rest when it
 //! answers again. What a run did before this server took it up was for the
 //! server before it to send.
+//!
+//! `--trace-events yes`: what begins, happens and ends is sent as well, as log
+//! records (`trace::logs_with`), in the same way and on its own.
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -24,6 +27,46 @@ pub struct To {
     /// What the models were asked and answered, and what the tools were given
     /// and gave, too.
     pub words: bool,
+    /// Not the spans: what begins, happens and ends, as it does.
+    pub events: bool,
+}
+
+impl To {
+    /// What the runs did, as this one is sent it: the list, what is in it, and
+    /// where that has its pieces.
+    fn names(&self) -> [&'static str; 3] {
+        match self.events {
+            true => ["resourceLogs", "scopeLogs", "logRecords"],
+            false => ["resourceSpans", "scopeSpans", "spans"],
+        }
+    }
+
+    fn piece(&self) -> &'static str {
+        match self.events {
+            true => "events",
+            false => "spans",
+        }
+    }
+
+    /// What tells one piece from the others of its run.
+    fn id(&self, piece: &Value) -> Option<String> {
+        if !self.events {
+            return piece["spanId"].as_str().map(String::from);
+        }
+        let mut all = piece["attributes"].as_array().into_iter().flatten();
+        let id = all.find(|a| a["key"] == "leash.event.id")?;
+        id["value"]["stringValue"].as_str().map(String::from)
+    }
+}
+
+/// The events of a run that is kept in no file: the one this process plays.
+static HERE: Mutex<Option<Arc<Mutex<Vec<Value>>>>> = Mutex::new(None);
+
+/// The path such a run has here.
+pub const KEPT_NOWHERE: &str = "";
+
+fn here() -> Vec<Value> {
+    lock(&HERE).as_ref().map_or(vec![], |all| lock(all).clone())
 }
 
 /// How often the runs under way are looked at.
@@ -53,6 +96,8 @@ struct Out {
     stood: Condvar,
     /// One look at a time.
     looking: Mutex<Trouble>,
+    /// When it was last said that the collector takes some of them never.
+    refused: Mutex<Option<Instant>>,
 }
 
 /// What is wrong with the collector, said once a minute and not at each look.
@@ -88,6 +133,7 @@ pub fn begin(all: Vec<To>) -> Result<(), String> {
                 runs: Mutex::default(),
                 stood: Condvar::new(),
                 looking: Mutex::default(),
+                refused: Mutex::default(),
             })
         })
         .collect();
@@ -104,8 +150,14 @@ pub fn begin(all: Vec<To>) -> Result<(), String> {
     Ok(())
 }
 
+/// A run that no file keeps is played from here on: `all` is what it does.
+pub fn walks_here(all: Arc<Mutex<Vec<Value>>>) {
+    *lock(&HERE) = Some(all);
+    walks(KEPT_NOWHERE);
+}
+
 /// A run is played from here on, from what its journal holds now.
-pub(crate) fn walks(path: &str) {
+pub fn walks(path: &str) {
     for out in outs() {
         let mut runs = lock(&out.runs);
         let run = runs.entry(path.to_string()).or_insert_with(|| Followed {
@@ -137,7 +189,7 @@ fn played(journal: &str) -> usize {
 }
 
 /// It ended, or waits for somebody.
-pub(crate) fn stands(path: &str) {
+pub fn stands(path: &str) {
     for out in outs() {
         if let Some(run) = lock(&out.runs).get_mut(path) {
             (run.walking, run.due, run.not_before) = (false, true, None);
@@ -147,7 +199,7 @@ pub(crate) fn stands(path: &str) {
 }
 
 /// The server stops: what has ended and was not sent is sent now.
-pub(crate) fn flush() {
+pub fn flush() {
     // Side by side: one that does not answer takes its time from no other.
     std::thread::scope(|s| {
         for out in outs() {
@@ -160,8 +212,17 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The spans that have ended in the first `n` lines of a run, by their ids.
+/// What there is to send of these events: the spans that have ended, or what
+/// has happened; and what stands around them.
 fn ended(events: &[Value], to: &To) -> Result<(Value, Vec<Value>), String> {
+    if to.events {
+        let mut told = crate::trace::logs_with(events, &to.service, to.words)?;
+        let all = told["resourceLogs"][0]["scopeLogs"][0]["logRecords"].take();
+        let Value::Array(all) = all else {
+            return Ok((told, vec![]));
+        };
+        return Ok((told, all));
+    }
     let mut trace = crate::trace::otlp_with(events, &to.service, to.words)?;
     let spans = trace["resourceSpans"][0]["scopeSpans"][0]["spans"].take();
     let Value::Array(mut spans) = spans else {
@@ -244,7 +305,12 @@ impl Out {
             over: true,
             took: Duration::ZERO,
         };
-        let Ok(is) = std::fs::metadata(path).map(|m| m.len()) else {
+        let of_file = path != KEPT_NOWHERE;
+        let is = match of_file {
+            true => std::fs::metadata(path).map(|m| m.len()),
+            false => Ok(here().len() as u64),
+        };
+        let Ok(is) = is else {
             // Taken away since: nothing more to say of it.
             return Some((read, Value::Null, vec![]));
         };
@@ -252,7 +318,11 @@ impl Out {
             return None;
         }
         read.len = is;
-        let told = crate::trace::read(path).and_then(|events| {
+        let events = match of_file {
+            true => crate::trace::read(path),
+            false => Ok(here()),
+        };
+        let told = events.and_then(|events| {
             let over = events.last().is_some_and(|e| {
                 let kind = e["kind"].as_str().unwrap_or("");
                 matches!(kind, "run.done" | "run.failed" | "run.cancelled")
@@ -262,11 +332,11 @@ impl Out {
                 n => ended(&events[..n], &self.to)?
                     .1
                     .iter()
-                    .filter_map(|s| s["spanId"].as_str().map(String::from))
+                    .filter_map(|s| self.to.id(s))
                     .collect(),
             };
             let (trace, mut spans) = ended(&events, &self.to)?;
-            spans.retain(|s| s["spanId"].as_str().is_none_or(|id| !before.contains(id)));
+            spans.retain(|s| self.to.id(s).is_none_or(|id| !before.contains(&id)));
             Ok((events.len().max(sent), over, trace, spans))
         });
         let (trace, spans) = match told {
@@ -291,13 +361,14 @@ impl Out {
         mut trace: Value,
         spans: Vec<Value>,
     ) -> Result<(), String> {
-        let mut of = trace["resourceSpans"][0].take();
+        let [list, scopes, pieces] = self.to.names();
+        let mut of = trace[list][0].take();
         let mut part = vec![];
         for span in spans {
             let bytes = span.to_string().len();
             if load.spans > 0 && (load.spans >= AT_ONCE || load.bytes + bytes > BYTES) {
                 if !part.is_empty() {
-                    of["scopeSpans"][0]["spans"] = std::mem::take(&mut part).into();
+                    of[scopes][0][pieces] = std::mem::take(&mut part).into();
                     load.parts.push(of.clone());
                 }
                 self.go(load)?;
@@ -307,7 +378,7 @@ impl Out {
             part.push(span);
         }
         if !part.is_empty() {
-            of["scopeSpans"][0]["spans"] = part.into();
+            of[scopes][0][pieces] = part.into();
             load.parts.push(of);
         }
         load.whole.push(read);
@@ -318,16 +389,19 @@ impl Out {
     fn go(&self, load: &mut Load) -> Result<(), String> {
         let load = std::mem::take(load);
         if !load.parts.is_empty() {
-            let trace = serde_json::json!({ "resourceSpans": load.parts });
+            let trace = serde_json::json!({ self.to.names()[0]: load.parts });
             if let Err((again, why)) = crate::trace::post(&trace, &self.to.url, self.to.nth) {
                 if again {
                     return Err(why);
                 }
                 // It will not take these, however often it is asked.
-                eprintln!(
-                    "leash: {} spans were refused, and are left out: {why}",
-                    load.spans
-                );
+                let mut said = lock(&self.refused);
+                let each = Duration::from_secs(60);
+                if said.is_none_or(|t| t.elapsed() >= each) {
+                    *said = Some(Instant::now());
+                    let (n, what) = (load.spans, self.to.piece());
+                    eprintln!("leash: {n} {what} were refused, and are left out: {why}");
+                }
             }
         }
         let mut runs = lock(&self.runs);

@@ -225,7 +225,7 @@ leash: a workflow language for agents
                [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
-               [--trace http://collector:4318 [--trace-words yes] [--service NAME]]
+               [--trace http://collector:4318 [--trace-words yes] [--trace-events yes] [--service NAME]]
                                          --view yes: a page at /view to look at the runs and answer
                                          what they ask, off unless asked for; it calls the
                                          server's own routes, with LEASH_TOKEN if there is one;
@@ -233,7 +233,8 @@ leash: a workflow language for agents
                                          MODEL, as `leash run --model` says, while it serves;
                                          --trace: what the runs do, sent to an OpenTelemetry collector
                                          while they do it; --trace-words yes: with what the models
-                                         and the tools were given and said;
+                                         and the tools were given and said; --trace-events yes: each
+                                         step's beginning and what happens in it too, as log records;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -269,6 +270,7 @@ leash: a workflow language for agents
                                          locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME] [--trace-words yes]
+               [--trace-events yes]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on

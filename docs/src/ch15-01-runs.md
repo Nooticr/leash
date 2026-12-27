@@ -811,7 +811,7 @@ and `leash serve --trace URL` [while its runs go on](ch15-02-serving.md#traces).
 With `LEASH_TRACE=http://collector:4318` in the environment, both do so without being told; `--trace no` leaves
 one run out.
 What a model was sent and answered stays in the journal, unless you add
-`--trace-words yes`.
+`--trace-words yes`. `--trace-events yes` also tells [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does).
 
 ## Exit codes
 

@@ -36,6 +36,8 @@ pub fn stripped(kind: &str, mut data: Value) -> Value {
         // Why a call was not made quotes what was sent.
         "tool.denied" => (&[], &["args", "placeholders", "contract"]),
         "tool.broken" => (&["reason"], &[]),
+        "workflow.started" => (&[], &["given"]),
+        "workflow.done" => (&[], &["gave"]),
         _ => return data,
     };
     if let Some(m) = data.as_object_mut() {

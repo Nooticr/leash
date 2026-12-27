@@ -14752,19 +14752,20 @@ Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 | Span | From | Attributes |
 |---|---|---|
 | `run <workflow>` | the whole run | `leash.run.id`, `leash.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
-| `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below |
+| `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below; with words, `leash.inputs` and `leash.result` |
 | `workflow <name>` started as a tool | a workflow an agent started (§4, *A workflow offered as a tool*), under the `execute_tool workflow.<name>` span of the call, its steps under it | `leash.offered`, `leash.workflow` (its path), `leash.call.key`, `leash.call.tool`, `leash.call.task`, `gen_ai.agent.name`, `leash.call.outcome` (`done`, `failed`, `waiting`, `running`), `leash.call.waiting_on_person`; an event `leash.workflow.waiting` when it parks on a person |
-| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
+| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop); with words, `gen_ai.input.messages` (what it was asked) and `leash.result` |
 | `attempt N` | each attempt of a task | why it was refused, as the span's error |
-| `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
+| `chat <model>` | each model turn, a judge's too | `gen_ai.provider.name`, `gen_ai.tool.definitions` (the names of the tools it was offered), `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed`; where the model had to be asked again, `leash.tries` (how often in all) and `leash.tried_again_for` (`HTTP 529`) |
 | `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
-| `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`: how long people take is the span's length |
+| `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`; with words, `leash.result`: how long people take is the span's length |
 | `wait <time>` | a `wait`, parked or not | |
+| `wait for signal <name>` | a wait for a signal, and each signal a `listen` waits for | `leash.signal`, `leash.signal.came` (`true`, or `false` when the time was up or another came first), `leash.signal.id`; with words, `leash.result` |
 
 A task, a workflow or the run that failed has status error, with the kind of
 failure and the status and code a service gave (`capability, status 404`); a
 refused check, a notification, a blocked tool, a set-aside item
-(`leash.item.failed`) and a branch taken are events on the span they
+(`leash.item.failed`) and a branch taken (`leash.branch`, with `leash.taken`: `then`, `else` or the arm) are events on the span they
 happened in. A step still open (a run waiting on a person, a process
 killed) ends where the journal does and is marked `leash.open`. The
 resource carries `service.name`, and `service.version`: the first twelve
@@ -14790,8 +14791,17 @@ there on. A stop sends what has ended; a server that is killed may leave out
 the spans of its last seconds, which `leash trace RUN --to URL` sends (the ids
 are the same).
 
-**What has begun** is in no trace until it has ended. Whoever must be told of a start as it happens listens to the journal: `on event task.started { call begun }`
-(§6; `handlers`), or the live feed of a run, `GET /runs/{id}/events`.
+**What begins, as it does.** A collector has a span once it is over. `--trace-events yes`, beside `--trace URL`, also sends OpenTelemetry
+log records to the same address (`…/v1/logs`): `leash.span.started` as a step begins, with what is known of it then; each event of a span
+under its own name (`leash.branch`, `leash.ensure.failed`), as it happens; and `leash.span.ended`, with all that the span has and
+`leash.span.ms`, of severity `ERROR` where the step failed. Each has the `traceId` and `spanId` of its span, `leash.span.name`,
+`leash.span.parent` where it begins, and `leash.event.id`, which is the same whenever the journal is read again. `leash serve` and
+`leash run` send them within about two seconds, each once, on their own: a collector that takes no records (404) still has the spans, and
+the log says so once a minute. `leash trace RUN --trace-events yes` writes all of them, as `resourceLogs` beside `resourceSpans`. What another command played
+meanwhile (`leash emit` wakes a run and plays it) is in the spans and in `leash trace`, not among those sent. A
+turn of a model is on record once the model has answered, so `chat` begins and ends together; the task and its attempt are told before the
+model is asked, and a tool before it is called. The pieces of an answer as it is written are in no trace: a door that says `streams: [answer]`, the
+live feed `GET /runs/{id}/events` and AG-UI have them (§12). A program can also tell its own: `on event task.started { call begun }` (§6; `handlers`).
 
 **The trace of whoever called.** A run begun by a request that has a W3C
 `traceparent` header (over HTTP, at an `expose`, a `route` or a `webhook`) is
@@ -14806,13 +14816,15 @@ Then a `chat` span has `gen_ai.system_instructions`, `gen_ai.input.messages`
 (what is new since the turn before) and `gen_ai.output.messages`, an
 `execute_tool` span `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments` and
 `gen_ai.tool.call.result`, in the form of OpenTelemetry's GenAI conventions,
-and the run `leash.inputs`. A failure then has its reason, which may quote
+and the run `leash.inputs`. Each workflow, task, question and signal has what it gave (`leash.result`), a workflow what it was given
+(`leash.inputs`), and the run an event `leash.state` each time it stops to wait and as it ends: what every step that is over gave, by
+its path (`draft/write`; a second step of the same path has its address behind it), with `gen_ai.conversation.id`, which is the conversation the run shares (`chat/t-1`) or
+else the run's own id. In all of these but the run's own a text is cut at 500 characters and a list at 20 items; the journal has whole what each task, call and question gave, and `leash fork` goes on from there. A failure then has its reason, which may quote
 what a service answered; a `notify` its message; and a question about a call
 the call's inputs, where a trace without words has `Allow this call to
 shop.refund?`. A question of the program's own has its label either way. What
 the policy masks before a model (`mask emails before model`, for any agent) is
-masked in the whole trace (`[email]`). An agent of `record: result` has
-nothing to send. A text is cut at
+masked in the whole trace (`[email]`). Of an agent of `record: result` there is its result, and nothing else that was said. A text is cut at
 20,000 characters. The names of a service's own: `--service`, or
 `OTEL_SERVICE_NAME`.
 
@@ -16202,7 +16214,7 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
-| `leash trace <journal> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
+| `leash trace <journal> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `leash plan <program> [--workflow NAME] --format json` | the plan as data: `{"plan", "workflows": [...]}`, each workflow a tree of steps, each step with its `addr`, `name`, `kind` (`task`, `ask`, `call`, `run`, `workflow`, `spawn`, `if`, `match arm`, `branch`, `for`, `repeat`, `parallel`, `start`, `follow`, `watch`, `say`, `wait`, `emit`, `keep`, `post`, `break`, `continue`), `file`, `line`, what its kind says (a task's `agent`, `ensure` count, `ensures` and `tools`; an ask's `role` and `type`; a call's `tool`; an `if`'s `condition`) and its `children`; an `if` holds one `branch` for each side (below, *The plan and a run as data*) |
 | `leash status <journal> [program] --format json` | the state of a run as data: each step played with its `state`, when it began and last ended (`started_at`, `ended_at`, in ms; no `ended_at` while it is going), `attempts`, the `label` of a task that has one, `agent`, `model`, `turns`, tokens, `ms`, `ensures` (each with its verdict), `output` (cut to 500 characters) and the questions open at it (`asks`); with its program known, `graph`: the whole plan with each step's state, `skipped` for a branch not taken and `not played` for what the run has not reached |
@@ -16226,8 +16238,8 @@ place of the same site, and is otherwise dropped; a picture is written as a link
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |
 | `leash run`, `serve` | real agents; refuse to start if a key is missing |
 | `leash run … --background yes` | begins the run and returns at once |
-| `leash run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
-| `leash serve … --trace URL [--trace-words yes] [--service NAME]` | sends what the runs do while they do it (§11, "A run as a trace") |
+| `leash run … --trace URL [--trace-words yes] [--trace-events yes]` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does); with `--trace-events yes`, what begins and happens as it does |
+| `leash serve … --trace URL [--trace-words yes] [--trace-events yes] [--service NAME]` | sends what the runs do while they do it (§11, "A run as a trace") |
 | `leash run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
 | `leash schedule` | when each scheduled workflow begins next |
 | `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
@@ -17397,7 +17409,7 @@ prints the command if it is not; `leash deploy` never stores credentials.
   step first ran.
 - **A trace** is made from the journal: by `leash trace` when asked, by
   `leash serve --trace` some seconds after each step ends. A step that is
-  still going is not sent by the server, and is marked open by the command;
+  still going is not sent by the server (`--trace-events yes` tells that it began), and is marked open by the command;
   exported again a run gives the same ids, which a collector may keep twice.
   It carries no prompt and no answer of a model unless `--trace-words yes`.
 - **A fork** is a new run of the same program; a fork of a run played with

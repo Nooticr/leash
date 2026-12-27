@@ -770,6 +770,7 @@ pub fn cut(
         if evs[i]["kind"] == "workflow.done" {
             // Its steps stay as they were played; what it hands in is this,
             // given where the runtime comes to its end.
+            evs[i]["data"]["gave"] = crate::journal::brief(&value);
             now.push(json!({"run": addr, "now": value}));
         } else {
             was = evs[i]["data"]["output"].take();

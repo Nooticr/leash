@@ -604,7 +604,7 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   step first ran.
 - **A trace** is made from the journal: by `leash trace` when asked, by
   `leash serve --trace` some seconds after each step ends. A step that is
-  still going is not sent by the server, and is marked open by the command;
+  still going is not sent by the server (`--trace-events yes` tells that it began), and is marked open by the command;
   exported again a run gives the same ids, which a collector may keep twice.
   It carries no prompt and no answer of a model unless `--trace-words yes`.
 - **A fork** is a new run of the same program; a fork of a run played with

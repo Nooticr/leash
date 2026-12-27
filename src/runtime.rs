@@ -5279,6 +5279,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         };
 
         let mut said = json!({"label": b.label, "frame": wf.frame});
+        // What it was given, for whoever reads the run or its trace. (What the
+        // run was given is on record with the run, whole.)
+        if addr.contains('.') && !wf.params.is_empty() {
+            let its = |n: &str| self.scopes.iter().rev().find_map(|s| s.get(n));
+            let given = wf
+                .params
+                .iter()
+                .filter_map(|p| Some((p.name.clone(), its(&p.name)?)));
+            let given = given.map(|(n, v)| (n, crate::journal::brief(v)));
+            said["given"] = Value::Object(given.collect());
+        }
         // What the call of it says, before what it says of itself. (What the
         // workflow of the run says is on record with the run.)
         let mut facts = facts.map(|f| *f).unwrap_or_default();
@@ -5351,9 +5362,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let result = self.wind_back(&b.steps, addr, path, "", result);
         self.frames.truncate(depth);
         match &result {
-            Ok(_) => {
+            Ok(v) => {
                 self.around(false, Target::Workflow, addr, path);
-                self.emit(addr, path, "workflow.done", 0, json!({"def": wf.def}));
+                let mut said = json!({"def": wf.def});
+                if addr.contains('.') {
+                    said["gave"] = crate::journal::brief(v);
+                }
+                self.emit(addr, path, "workflow.done", 0, said);
             }
             Err(Stop::Failed(m)) => {
                 self.began_at(m, begun, path, wf.line);

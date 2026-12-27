@@ -243,7 +243,7 @@ const USAGE: &str = "leash: a workflow language for agents
                [--drain-timeout 25] [--log text|json] [--says yes] [--metrics token|open|off]
                [--keep-alive 5] [--keep-alive-requests 1000] [--rate-limit N/s [--rate-burst N]]
                [--tls-cert cert.pem --tls-key key.pem] [--model MODEL] [--view yes]
-               [--trace http://collector:4318 [--trace-words yes] [--service NAME]]
+               [--trace http://collector:4318 [--trace-words yes] [--trace-events yes] [--service NAME]]
                                          --view yes: a page at /view to look at the runs and answer
                                          what they ask, off unless asked for; it calls the
                                          server's own routes, with LEASH_TOKEN if there is one;
@@ -251,7 +251,8 @@ const USAGE: &str = "leash: a workflow language for agents
                                          MODEL, as `leash run --model` says, while it serves;
                                          --trace: what the runs do, sent to an OpenTelemetry collector
                                          while they do it; --trace-words yes: with what the models
-                                         and the tools were given and said;
+                                         and the tools were given and said; --trace-events yes: each
+                                         step's beginning and what happens in it too, as log records;
                                          --tls-cert, --tls-key (or LEASH_TLS_CERT, LEASH_TLS_KEY):
                                          HTTPS, off unless both are given;
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -287,6 +288,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          locks, emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME] [--trace-words yes]
+               [--trace-events yes]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
                                          or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends, `leash serve --trace URL` as its runs go on
@@ -1967,10 +1969,26 @@ fn trace_words(flags: &HashMap<String, String>) -> Result<bool, String> {
     }
 }
 
+/// `--trace-events yes`: what begins, happens and ends goes too, as it does.
+fn trace_events(flags: &HashMap<String, String>) -> Result<bool, String> {
+    match flags.get("trace-events").map(String::as_str) {
+        None | Some("no") => Ok(false),
+        Some("yes") => Ok(true),
+        Some(other) => Err(format!(
+            "--trace-events takes `yes` or `no`, not `{other}`: whether each step's beginning, what happens in it and its end are sent too, as log records"
+        )),
+    }
+}
+
 /// A run as OpenTelemetry spans: printed, written to a file, or sent to a collector.
 fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let events = leash::trace::read(journal)?;
-    let trace = leash::trace::otlp_with(&events, &trace_service(flags), trace_words(flags)?)?;
+    let (service, words) = (trace_service(flags), trace_words(flags)?);
+    let mut trace = leash::trace::otlp_with(&events, &service, words)?;
+    let logs = match trace_events(flags)? {
+        true => Some(leash::trace::logs_with(&events, &service, words)?),
+        false => None,
+    };
     for (nth, to) in (flags.get("to").iter())
         .flat_map(|t| t.split('\u{1f}'))
         .enumerate()
@@ -1980,6 +1998,15 @@ fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
             .as_array()
             .map_or(0, |s| s.len());
         println!("{n} span(s) sent to {to}");
+        if let Some(logs) = &logs {
+            leash::trace::send(logs, to, nth)?;
+            let all = &logs["resourceLogs"][0]["scopeLogs"][0]["logRecords"];
+            let n = all.as_array().map_or(0, |s| s.len());
+            println!("{n} event(s) sent to {to}");
+        }
+    }
+    if let Some(mut logs) = logs {
+        trace["resourceLogs"] = logs["resourceLogs"].take();
     }
     match flags.get("out") {
         Some(file) => std::fs::write(
@@ -5467,6 +5494,24 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         _ => None,
     };
+    // What it does, told as it does it.
+    let told_live = trace_events(flags)?;
+    if told_live {
+        let to = trace_to(flags);
+        if to.is_empty() {
+            return Err("--trace-events goes with --trace".into());
+        }
+        let (service, words) = (trace_service(flags), trace_words(flags)?);
+        let to = to.into_iter().enumerate();
+        let to = to.map(|(nth, url)| leash::trace_out::To {
+            url,
+            nth,
+            service: service.clone(),
+            words,
+            events: true,
+        });
+        leash::trace_out::begin(to.collect())?;
+    }
     // The signals it was last played for, and may have refused.
     let mut heard: Vec<String> = vec![];
     let mut stood: Option<Value> = None;
@@ -5531,6 +5576,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             // Kept nowhere: what is traced is what went by.
             let went_by = went_by.clone();
             engine = engine.on_event(move |ev| went_by.lock().unwrap().push(ev.clone()));
+        }
+        if told_live {
+            match &journal {
+                Some(j) => leash::trace_out::walks(j),
+                None => leash::trace_out::walks_here(went_by.clone()),
+            }
         }
         if let Some(t) = &tenant {
             engine = engine.tenant(t);
@@ -5661,6 +5712,11 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             if let Err(m) = sent {
                 eprintln!("events {}: not sent: {m}", bus.name());
             }
+        }
+        if told_live {
+            let of = journal.as_deref();
+            leash::trace_out::stands(of.unwrap_or(leash::trace_out::KEPT_NOWHERE));
+            leash::trace_out::flush();
         }
         // A run that has ended is sent to the collector named: a trace of a
         // run still waiting on a person is sent when it ends.
@@ -7918,6 +7974,7 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
     let traced = trace_to(flags);
     if !traced.is_empty() {
         let (service, words) = (trace_service(flags), trace_words(flags)?);
+        let events = trace_events(flags)?;
         // The address alone: what stands before an `@` or behind a `?` may be
         // a password or a key.
         let shown = |url: &String| {
@@ -7927,26 +7984,35 @@ fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
             format!("{scheme}://{shown}")
         };
         let said = format!(
-            "leash: the runs' traces are sent to {}, as the service `{service}`{}",
+            "leash: the runs' traces are sent to {}, as the service `{service}`{}{}",
             traced.iter().map(shown).collect::<Vec<_>>().join(" and "),
             match words {
                 true => ", with what the models and the tools said",
                 false => "",
+            },
+            match events {
+                true => ", and what begins and happens as it does",
+                false => "",
             }
         );
-        let to = traced.into_iter().enumerate();
-        leash::trace_out::begin(
-            to.map(|(nth, url)| leash::trace_out::To {
+        let to = |events| {
+            let service = service.clone();
+            let all = traced.clone().into_iter().enumerate();
+            all.map(move |(nth, url)| leash::trace_out::To {
                 url,
                 nth,
                 service: service.clone(),
                 words,
+                events,
             })
-            .collect(),
-        )?;
+        };
+        let live = to(true).filter(|_| events);
+        leash::trace_out::begin(to(false).chain(live).collect())?;
         println!("{said}");
-    } else if flags.contains_key("trace-words") {
-        return Err("--trace-words goes with --trace".into());
+    } else if let Some(one) =
+        (["trace-words", "trace-events"].iter()).find(|f| flags.contains_key(**f))
+    {
+        return Err(format!("--{one} goes with --trace"));
     }
     match flags.get("metrics").map(String::as_str) {
         None | Some("token") => {}

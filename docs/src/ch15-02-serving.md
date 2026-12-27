@@ -1336,8 +1336,9 @@ the collector asks for.
 - **What was said is not sent** unless you ask: `--trace-words yes` adds what
   the models and the tools were given, what they answered, and the reason of
   each failure. That is your customers' text, going to another system. What a
-  policy masks before a model is masked in the trace (`[email]`), and an agent
-  of `record: result` has nothing to send. Without the words, a failure is told
+  policy masks before a model is masked in the trace (`[email]`), and of an agent
+  of `record: result` there is only what it handed in. Each workflow and task also has what it was given and what it gave, and the run says
+  what every step has given so far each time it stops to wait (`leash.state`); there, long texts and lists are cut. Without the words, a failure is told
   by its kind, status and code (`capability, status 404`), and a question about
   a call by the name of the tool.
 - **A task that nobody outside should know of** says `trace: no`: neither it, nor its model turns, nor the tools it called are in
@@ -1348,8 +1349,31 @@ the collector asks for.
 - A run that waits for a person shows what it did before; the question's span
   comes with the answer, and is as long as the person took.
 
-**A service that must know when a step begins** is told by the program. A span is sent when its step has ended, so a collector does not see what is still
-under way. A hook sends each event as it happens, with its `kind`, `path` and `data`, to an address of yours:
+### What begins and happens, as it does
+
+A span is sent when its step has ended, so a collector does not see what is still under way. Add `--trace-events yes`:
+
+```bash
+leash serve . --trace http://collector:4318 --trace-events yes
+```
+
+The same collector is then sent log records too, within about two seconds of what they tell. Each says which span it is of, so the
+collector shows them together:
+
+| Record | When | What it has |
+|---|---|---|
+| `leash.span.started` | a run, a workflow, a task, an attempt, a tool call, a question or a wait begins | what is known of it then, and the span above it (`leash.span.parent`) |
+| `leash.branch`, `leash.ensure.failed`, `leash.notify`... | something happens in a step | which branch was taken, which check refused |
+| `leash.span.ended` | it is over | all that its span has, and how long it took (`leash.span.ms`); its severity is `ERROR` if it failed |
+
+- A model's turn is told once the model has answered. Its task is told before the model is asked, and a tool before it is called.
+- Each record is sent once, and has an id of its own (`leash.event.id`).
+- Many places that take spans take no log records. They answer `404`, the server's log says so, and the spans go on as before.
+- `leash run` takes it as well, and `leash trace run.jsonl --trace-events yes` writes all the records of a run that is over.
+- The pieces of an answer while a model writes it are in no trace. A page reads them [as they are written](#the-answer-as-it-is-written-streams).
+
+**A service of your own that must know when a step begins** can be told by the program. A hook sends each event as it happens, with its `kind`, `path` and `data`,
+to an address of yours:
 
 ```leash
 use roles { owner }

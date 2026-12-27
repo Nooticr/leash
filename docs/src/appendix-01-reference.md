@@ -10002,8 +10002,8 @@ no program, `leash run` uses the current directory.
 | `leash adopt <program> <RUN.jsonl> [--workflow NAME] [--as NAME]` | keeps a workflow an agent wrote in that run as `workflows/NAME.leash`, for a person to read; never writes over a file |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl [--failed \| --before STEP \| --at EVENT] [--set STEP=JSON ...] [--as ROLE] [--instead yes [--reason WHY]]` | a new run from a point of an old one, with an input, a step's result or a `let` changed; `--failed`: from what failed in it, all that ended kept; `--instead yes`: in the place of the old run, which ends and puts right what it did after that point |
-| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said |
-| `leash serve <program> --trace URL [--trace-words yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it |
+| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME] [--trace-words yes] [--trace-events yes]` | the run as OpenTelemetry spans; `--trace-words yes`: with what the models and the tools were given and said, and what each step gave; `--trace-events yes`: with each beginning, event and end as a log record |
+| `leash serve <program> --trace URL [--trace-words yes] [--trace-events yes] [--service NAME]` | what the runs do, sent to an OTLP collector while they do it; `--trace-events yes`: [what begins and happens as it does](ch15-02-serving.md#what-begins-and-happens-as-it-does) |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
 | `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |
@@ -10044,7 +10044,7 @@ Flags of `leash run`:
 | `--view tree\|lines` | the plan as a live tree, or one line an event |
 | `--unchecked fail` | end in failure (4) when the run took a text no check read |
 | `--background yes` | start the run and return at once |
-| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends; said several times, to each; the variable `LEASH_TRACE` says it for every `run` and `serve`, and `--trace no` sends none; `--trace-events yes` beside it tells what begins and happens as it does |
 | `--env-file FILE` | where keys come from, before the environment and `.env` |
 
 Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or

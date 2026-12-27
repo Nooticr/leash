@@ -2257,6 +2257,12 @@ row for each score of each run.
 
 **`reuse: 30d at most 200`** says how many results of a task are kept to be used again. ([A result used again](docs/src/ch12-03-notes.md#a-result-used-again-reuse)) It was always the last 1000.
 
+**A trace that tells what begins, what each step gave, and what a run waits with.** `--trace-events yes`, beside `--trace URL`, sends the collector
+OpenTelemetry log records while a run goes on: one as each step begins, one for each thing that happens in it, one as it ends, each with the span it is of. Until now a
+collector learned of a step only once it was over. With `--trace-words yes`, each workflow, task, question and signal now has what it gave, a workflow within the
+run what it was given, and the run says what it holds each time it stops to wait. A model's turn has the names of the tools it was offered, and a wait for a signal is a
+span, which it was not. The journal has what a workflow within the run was given and gave (long texts and lists cut). ([Traces](docs/src/ch15-02-serving.md#traces).)
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

@@ -34,6 +34,17 @@ struct Span {
     attrs: Vec<(String, Value)>,
     events: SpanEvents,
     error: Option<String>,
+    /// How many of its attributes were known as it began.
+    first: usize,
+}
+
+/// What is told of a span as it happens.
+#[derive(Clone, Copy)]
+enum Told {
+    Begun(usize),
+    /// One of its events, by its number.
+    Event(usize, usize),
+    Ended(usize),
 }
 
 fn hex(parts: &[&str], bytes: usize) -> String {
@@ -150,6 +161,21 @@ struct Tracer {
     /// The spans of the tasks that say `trace: no`: neither they nor what is
     /// under them are given.
     left_out: HashSet<String>,
+    /// address -> the tools that a request of its task offers the model
+    offers: HashMap<String, Value>,
+    /// What the steps that ended gave, by their paths; and whether a span
+    /// says so already.
+    state: serde_json::Map<String, Value>,
+    /// path -> the address of the first step that has it
+    state_of: HashMap<String, String>,
+    state_said: bool,
+    /// What the run is a turn of: its conversation, or the run.
+    conversation: String,
+    /// address -> the waits for a signal that are open there
+    /// (and whether each is one of those of a `listen`).
+    awaited: HashMap<String, Vec<(usize, bool)>>,
+    /// Beginnings, events and ends, in the order they were written down.
+    told: Vec<(u64, Told)>,
 }
 
 /// A text of a trace: a collector takes a few megabytes at once.
@@ -213,8 +239,11 @@ impl Tracer {
             attrs: vec![],
             events: vec![],
             error: None,
+            first: 0,
         });
-        self.spans.len() - 1
+        let s = self.spans.len() - 1;
+        self.told.push((start, Told::Begun(s)));
+        s
     }
 
     fn attr(&mut self, s: usize, key: &str, v: impl Into<Value>) {
@@ -296,6 +325,59 @@ impl Tracer {
         }
     }
 
+    /// Whether an address is of a task that says `trace: no`, or under one.
+    fn unsaid(&self, addr: &str) -> bool {
+        let mut at = Some(addr.to_string());
+        while let Some(a) = at {
+            let task = self.tasks.get(&a).map(|&s| &self.spans[s].id);
+            if task.is_some_and(|id| self.left_out.contains(id)) {
+                return true;
+            }
+            at = parent_addr(&a);
+        }
+        false
+    }
+
+    /// A step gave this: a part of what the run holds from now on.
+    fn gave(&mut self, addr: &str, path: &str, v: &Value) {
+        if self.words && !self.unsaid(addr) {
+            let name = path.split_once('/').map_or(path, |(_, rest)| rest);
+            // `run note(a) -> x` and `run note(b) -> y` have one path.
+            let first = self.state_of.entry(name.to_string());
+            let name = match first.or_insert_with(|| addr.to_string()) == addr {
+                true => name.to_string(),
+                false => format!("{name} ({addr})"),
+            };
+            self.state.insert(name, crate::journal::brief(v));
+            self.state_said = false;
+        }
+    }
+
+    /// What the run holds as it stops to wait, or ends: an event of the run.
+    fn stands(&mut self, ts: u64) {
+        if self.state.is_empty() || std::mem::replace(&mut self.state_said, true) {
+            return;
+        }
+        let state = cut(&Value::Object(self.state.clone()).to_string());
+        self.event(
+            self.run,
+            ts,
+            "leash.state",
+            vec![
+                ("gen_ai.conversation.id", json!(self.conversation)),
+                ("leash.state", json!(state)),
+            ],
+        );
+    }
+
+    /// The spans after the first `n` have what is known of them as they begin.
+    fn knows(&mut self, n: usize) -> usize {
+        for s in &mut self.spans[n..] {
+            s.first = s.attrs.len();
+        }
+        self.spans.len()
+    }
+
     fn if_words(&self, v: &Value) -> Value {
         match self.words {
             true => v.clone(),
@@ -360,11 +442,15 @@ impl Tracer {
 
     fn close(&mut self, s: usize, ts: u64) {
         if self.spans[s].end.is_none() {
-            self.spans[s].end = Some(ts.max(self.spans[s].start));
+            let end = ts.max(self.spans[s].start);
+            self.spans[s].end = Some(end);
+            self.told.push((end, Told::Ended(s)));
         }
     }
 
     fn event(&mut self, s: usize, ts: u64, name: &str, attrs: Vec<(&str, Value)>) {
+        self.told
+            .push((ts, Told::Event(s, self.spans[s].events.len())));
         self.spans[s].events.push((
             ts,
             name.to_string(),
@@ -386,6 +472,123 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
 /// The same, with what was said to the models and to the tools, and what they
 /// answered, where `words`.
 pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, String> {
+    let (t, resource) = built(events, service, words)?;
+    let spans: Vec<Value> = t
+        .spans
+        .iter()
+        .filter(|s| !t.left_out.contains(&s.id))
+        .map(|s| {
+            let mut v = json!({
+                "traceId": t.trace,
+                "spanId": s.id,
+                "name": s.name,
+                "kind": s.kind,
+                "startTimeUnixNano": (s.start * 1_000_000).to_string(),
+                "endTimeUnixNano": (s.end.unwrap_or(s.start) * 1_000_000).to_string(),
+                "attributes": attrs(&s.attrs),
+                "events": s.events.iter().map(|(ts, name, a)| json!({
+                    "timeUnixNano": (ts * 1_000_000).to_string(),
+                    "name": name,
+                    "attributes": attrs(a),
+                })).collect::<Vec<_>>(),
+                "status": match &s.error {
+                    Some(m) => json!({"code": 2, "message": m}),
+                    None => json!({"code": 1}),
+                },
+            });
+            if let Some(p) = &s.parent {
+                v["parentSpanId"] = json!(p);
+            }
+            if !t.masks.is_empty() {
+                mask(&mut v, &t.masks);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({"resourceSpans": [{
+        "resource": resource,
+        "scopeSpans": [{"scope": scope(), "spans": spans}],
+    }]}))
+}
+
+fn scope() -> Value {
+    json!({"name": "leash", "version": env!("CARGO_PKG_VERSION")})
+}
+
+/// The same run told as it went, in OpenTelemetry's log records: one as each
+/// span begins, one for each thing that happens in it, one as it ends, each
+/// with the span it is of. A collector has a span only once it is over; this
+/// is for whoever must know sooner.
+pub fn logs_with(events: &[Value], service: &str, words: bool) -> Result<Value, String> {
+    let (t, resource) = built(events, service, words)?;
+    let mut records = vec![];
+    for (ts, what) in &t.told {
+        let of = match what {
+            Told::Begun(s) | Told::Event(s, _) | Told::Ended(s) => &t.spans[*s],
+        };
+        if t.left_out.contains(&of.id) {
+            continue;
+        }
+        let mut own: Vec<(String, Value)> = vec![("leash.span.name".into(), json!(of.name))];
+        let (name, id, body) = match what {
+            Told::Begun(_) => {
+                own.extend(of.attrs.iter().take(of.first).cloned());
+                if let Some(p) = &of.parent {
+                    own.push(("leash.span.parent".into(), json!(p)));
+                }
+                ("leash.span.started", "started".to_string(), of.name.clone())
+            }
+            Told::Event(_, n) => {
+                let (_, name, with) = &of.events[*n];
+                own.extend(with.iter().cloned());
+                (
+                    name.as_str(),
+                    n.to_string(),
+                    format!("{name}, in {}", of.name),
+                )
+            }
+            Told::Ended(_) => {
+                own.extend(of.attrs.iter().cloned());
+                let took = of.end.unwrap_or(of.start) - of.start;
+                own.push(("leash.span.ms".into(), json!(took)));
+                let body = match &of.error {
+                    Some(why) => format!("{}: {why}", of.name),
+                    None => of.name.clone(),
+                };
+                ("leash.span.ended", "ended".to_string(), body)
+            }
+        };
+        // The same one, whenever the journal is read again.
+        own.push(("leash.event.id".into(), json!(format!("{}/{id}", of.id))));
+        let bad = matches!(what, Told::Ended(_)) && of.error.is_some();
+        let (number, text) = if bad { (17, "ERROR") } else { (9, "INFO") };
+        let at = (ts * 1_000_000).to_string();
+        let mut v = json!({
+            "timeUnixNano": at,
+            "observedTimeUnixNano": at,
+            "severityNumber": number,
+            "severityText": text,
+            "eventName": name,
+            "body": {"stringValue": body},
+            "attributes": attrs(&own),
+            "traceId": t.trace,
+            "spanId": of.id,
+        });
+        if !t.masks.is_empty() {
+            for part in ["attributes", "body"] {
+                redact::walk(&mut v[part], &mut |s| redact::personal(s, &t.masks));
+            }
+        }
+        records.push(v);
+    }
+    Ok(json!({"resourceLogs": [{
+        "resource": resource,
+        "scopeLogs": [{"scope": scope(), "logRecords": records}],
+    }]}))
+}
+
+/// The spans of a run, and what the resource they are of says of itself.
+fn built(events: &[Value], service: &str, words: bool) -> Result<(Tracer, Value), String> {
     let first = events.first().ok_or("no run here: the journal is empty")?;
     let started = events.iter().find(|e| e["kind"] == "run.started");
     let run_id = started
@@ -434,6 +637,13 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         ids: HashMap::new(),
         last_ts: t0,
         left_out: HashSet::new(),
+        offers: HashMap::new(),
+        state: Default::default(),
+        state_of: HashMap::new(),
+        state_said: false,
+        conversation: run_id.clone(),
+        awaited: HashMap::new(),
+        told: vec![],
     };
     // Two runs may stand under one call: each has spans of its own.
     let key: &[&str] = match under {
@@ -472,14 +682,25 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         t.facts(root, &marks["metadata"]);
     }
     let (mut turns, mut tokens_in, mut tokens_out) = (0i64, 0i64, 0i64);
+    let mut known = 0;
 
     for ev in events {
+        known = t.knows(known);
         let kind = ev["kind"].as_str().unwrap_or("");
         let addr = ev["addr"].as_str().unwrap_or("");
         let path = ev["path"].as_str().unwrap_or("");
         let ts = ev["ts"].as_u64().unwrap_or(t.last_ts);
         let d = &ev["data"];
         t.last_ts = t.last_ts.max(ts);
+        let gave = match kind {
+            "task.done" | "call.done" => d.get("output"),
+            "workflow.done" => d.get("gave"),
+            "ask.answered" | "signal.received" => d.get("value"),
+            _ => None,
+        };
+        if let Some(gave) = gave.filter(|v| !v.is_null()) {
+            t.gave(addr, path, gave);
+        }
         match kind {
             "workflow.started" => {
                 // A workflow an agent started as a tool is a child of the
@@ -508,6 +729,10 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 t.attr(s, "leash.addr", addr);
                 t.attr(s, "leash.label", d["label"].clone());
                 t.facts(s, &d["metadata"]);
+                // What the run was given is on the run.
+                if t.words && d["given"].is_object() {
+                    t.attr(s, "leash.inputs", cut(&d["given"].to_string()));
+                }
                 if let Some(c) = call {
                     let cd = &c["data"];
                     t.attr(s, "leash.workflow", cd["workflow"].clone());
@@ -565,6 +790,9 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             "workflow.done" | "workflow.failed" | "workflow.cancelled" => {
                 if let Some(&s) = t.workflows.get(addr) {
                     t.close(s, ts);
+                    if let (true, Some(gave)) = (t.words, d.get("gave")) {
+                        t.attr(s, "leash.result", cut(&crate::expr::text(gave)));
+                    }
                     if kind == "workflow.failed" {
                         t.spans[s].error = Some(t.why(d, "reason"));
                     }
@@ -595,6 +823,12 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                             t.attr(s, "leash.item", &addr[i..]);
                         }
                         t.facts(s, &d["metadata"]);
+                        if let (true, Some(goal)) = (t.words, d["goal"].as_str()) {
+                            if !goal.is_empty() {
+                                let its = json!([message("user", text_part(goal))]);
+                                t.attr(s, "gen_ai.input.messages", its.to_string());
+                            }
+                        }
                         t.tasks.insert(addr.to_string(), s);
                         if d["trace"] == false {
                             t.left_out.insert(t.spans[s].id.clone());
@@ -605,6 +839,11 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 if let Some(m) = d["model"].as_str().filter(|m| !m.is_empty()) {
                     t.models.insert(addr.to_string(), m.to_string());
                     t.attr(task, "gen_ai.request.model", m);
+                }
+                if let Some(tools) = d["tools"].as_array().filter(|all| !all.is_empty()) {
+                    let one = |n: &Value| json!({"type": "function", "name": n});
+                    let all: Vec<Value> = tools.iter().map(one).collect();
+                    t.offers.insert(addr.to_string(), json!(all));
                 }
                 if let Some(who) = d["provider"].as_str() {
                     t.providers.insert(addr.to_string(), who.to_string());
@@ -673,6 +912,10 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     t.close(s, ts);
                     if kind == "task.done" {
                         t.attr(s, "leash.attempts", d["attempt"].clone());
+                        if t.words && d.get("output").is_some() {
+                            let gave = crate::journal::brief(&d["output"]);
+                            t.attr(s, "leash.result", cut(&crate::expr::text(&gave)));
+                        }
                     } else {
                         t.spans[s].error = Some(t.why(d, "reason"));
                     }
@@ -732,8 +975,14 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 if d["replayed"] == true {
                     t.attr(s, "leash.replayed", true);
                 }
-                if d["judge"] == true {
-                    t.attr(s, "leash.judge", true);
+                match d["judge"] == true {
+                    true => t.attr(s, "leash.judge", true),
+                    false => {
+                        if let Some(tools) = t.offers.get(addr) {
+                            let tools = tools.to_string();
+                            t.attr(s, "gen_ai.tool.definitions", tools);
+                        }
+                    }
                 }
                 if t.words {
                     t.said(s, addr, d);
@@ -982,6 +1231,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 t.asks.insert(id, s);
                 t.ask_addrs.insert(s, addr.to_string());
                 t.of_step(s, addr);
+                t.stands(ts);
             }
             "ask.answered" => {
                 // A workflow started as a tool that waited on this answer
@@ -1001,6 +1251,10 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                     t.close(s, ts);
                     t.attr(s, "leash.ask.answer", d["answer"].clone());
                     t.attr(s, "leash.ask.by", d["by"].clone());
+                    if t.words && !d["value"].is_null() {
+                        let gave = crate::journal::brief(&d["value"]);
+                        t.attr(s, "leash.result", cut(&crate::expr::text(&gave)));
+                    }
                 }
             }
             "ask.timeout" | "ask.rejected" => {
@@ -1049,10 +1303,63 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 );
                 t.waits.insert(addr.to_string(), s);
                 t.of_step(s, addr);
+                t.stands(ts);
             }
             "wait.done" => {
                 if let Some(&s) = t.waits.get(addr) {
                     t.close(s, ts);
+                }
+            }
+            "signal.waiting" => {
+                let Some(signal) = d["signal"].as_str() else {
+                    continue;
+                };
+                let parent = t.owner(addr);
+                let key = ev["k"].as_str().unwrap_or(addr);
+                let name = format!("wait for signal {signal}");
+                let s = t.span(&["signal", key], Some(parent), name, 1, ts);
+                t.attr(s, "leash.signal", signal);
+                let one_of = d.get("quiet").is_some();
+                (t.awaited.entry(addr.to_string()).or_default()).push((s, one_of));
+                t.of_step(s, addr);
+                t.stands(ts);
+            }
+            "signal.received" | "signal.timeout" => {
+                let its = t.awaited.remove(addr).unwrap_or_default();
+                let mut open: Vec<usize> = its.iter().map(|(s, _)| *s).collect();
+                // The others of a `listen` are waited for no more.
+                let round = addr.rsplit_once('[').map(|(round, _)| format!("{round}["));
+                if let (true, Some(round)) = (its.iter().any(|(_, one_of)| *one_of), round) {
+                    let of = |a: &str| a.strip_prefix(&round).is_some_and(|k| !k.contains('['));
+                    let others: Vec<String> = t.awaited.keys().filter(|a| of(a)).cloned().collect();
+                    for a in others {
+                        let others = t.awaited.remove(&a).unwrap_or_default();
+                        open.extend(others.into_iter().map(|(s, _)| s));
+                    }
+                }
+                let came = kind == "signal.received";
+                for s in open {
+                    t.close(s, ts);
+                    let named = |n: &str| t.spans[s].name.ends_with(&format!(" {n}"));
+                    let own = came
+                        && its.iter().any(|(i, _)| *i == s)
+                        && d["signal"].as_str().is_none_or(named);
+                    t.attr(s, "leash.signal.came", own);
+                    if own {
+                        t.attr(s, "leash.signal.id", d["id"].clone());
+                        if t.words && !d["value"].is_null() {
+                            let gave = crate::journal::brief(&d["value"]);
+                            t.attr(s, "leash.result", cut(&crate::expr::text(&gave)));
+                        }
+                    }
+                }
+            }
+            "conversation.joined" => {
+                let (session, key) = (d["session"].as_str(), d["value"].as_str());
+                if let (Some(session), Some(key), true) = (session, key, t.words) {
+                    t.conversation = format!("{session}/{key}");
+                    let own = t.conversation.clone();
+                    t.attr(root, "gen_ai.conversation.id", own);
                 }
             }
             "until.waiting" => {
@@ -1065,6 +1372,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 let s = t.span(&["wait", addr], Some(parent), name, 1, ts);
                 t.waits.insert(addr.to_string(), s);
                 t.of_step(s, addr);
+                t.stands(ts);
             }
             "until.held" | "until.timeout" => {
                 if let Some(&s) = t.waits.get(addr) {
@@ -1097,10 +1405,16 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
                 }
             }
             "run.done" => {
+                t.stands(ts);
                 t.close(root, ts);
                 t.attr(root, "leash.run.status", "done");
+                if t.words {
+                    let gave = cut(&crate::expr::text(&d["output"]));
+                    t.attr(root, "leash.result", gave);
+                }
             }
             "run.failed" => {
+                t.stands(ts);
                 t.close(root, ts);
                 t.attr(root, "leash.run.status", "failed");
                 t.spans[root].error = Some(t.why(d, "reason"));
@@ -1117,6 +1431,7 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
             _ => {}
         }
     }
+    t.knows(known);
     if t.spans[root].end.is_none() {
         t.attr(root, "leash.run.status", "waiting");
     }
@@ -1162,50 +1477,14 @@ pub fn otlp_with(events: &[Value], service: &str, words: bool) -> Result<Value, 
         }
     }
     let plan = first["plan"].as_str().unwrap_or("");
-    let spans: Vec<Value> = t
-        .spans
-        .iter()
-        .filter(|s| !t.left_out.contains(&s.id))
-        .map(|s| {
-            let mut v = json!({
-                "traceId": t.trace,
-                "spanId": s.id,
-                "name": s.name,
-                "kind": s.kind,
-                "startTimeUnixNano": (s.start * 1_000_000).to_string(),
-                "endTimeUnixNano": (s.end.unwrap_or(s.start) * 1_000_000).to_string(),
-                "attributes": attrs(&s.attrs),
-                "events": s.events.iter().map(|(ts, name, a)| json!({
-                    "timeUnixNano": (ts * 1_000_000).to_string(),
-                    "name": name,
-                    "attributes": attrs(a),
-                })).collect::<Vec<_>>(),
-                "status": match &s.error {
-                    Some(m) => json!({"code": 2, "message": m}),
-                    None => json!({"code": 1}),
-                },
-            });
-            if let Some(p) = &s.parent {
-                v["parentSpanId"] = json!(p);
-            }
-            if !t.masks.is_empty() {
-                mask(&mut v, &t.masks);
-            }
-            v
-        })
-        .collect();
-    Ok(json!({"resourceSpans": [{
-        "resource": {"attributes": attrs(&[
-            ("service.name".to_string(), json!(service)),
-            ("service.version".to_string(), json!(plan.chars().take(12).collect::<String>())),
-            ("leash.workflow".to_string(), json!(workflow)),
-            ("leash.run.id".to_string(), json!(run_id)),
-        ])},
-        "scopeSpans": [{
-            "scope": {"name": "leash", "version": env!("CARGO_PKG_VERSION")},
-            "spans": spans,
-        }],
-    }]}))
+    let version: String = plan.chars().take(12).collect();
+    let resource = json!({"attributes": attrs(&[
+        ("service.name".to_string(), json!(service)),
+        ("service.version".to_string(), json!(version)),
+        ("leash.workflow".to_string(), json!(workflow)),
+        ("leash.run.id".to_string(), json!(run_id)),
+    ])});
+    Ok((t, resource))
 }
 
 /// The kinds of personal data that are masked in this trace: those the policy
@@ -1273,6 +1552,8 @@ fn attrs(list: &[(String, Value)]) -> Vec<Value> {
 ///
 /// `nth`: which of several collectors this is, from 0. What the first is
 /// signed in to with is never shown to the others.
+///
+/// What is told as log records (`logs_with`) goes to `…/v1/logs`.
 pub fn send(trace: &Value, to: &str, nth: usize) -> Result<(), String> {
     post(trace, to, nth).map_err(|(_, why)| why)
 }
@@ -1287,10 +1568,12 @@ fn headers_of(nth: usize) -> String {
 
 /// The same, and of one that was not taken, whether it may be another time.
 pub(crate) fn post(trace: &Value, to: &str, nth: usize) -> Result<(), (bool, String)> {
-    let url = if to.trim_end_matches('/').ends_with("/v1/traces") {
-        to.to_string()
-    } else {
-        format!("{}/v1/traces", to.trim_end_matches('/'))
+    let logs = trace["resourceLogs"].is_array();
+    let base = to.trim_end_matches('/');
+    let url = match (base.strip_suffix("/v1/traces"), logs) {
+        (Some(_), false) => to.to_string(),
+        (own, true) => format!("{}/v1/logs", own.unwrap_or(base)),
+        (None, false) => format!("{base}/v1/traces"),
     };
     let mut req = ureq::post(&url)
         .timeout(std::time::Duration::from_secs(30))
@@ -1310,8 +1593,8 @@ pub(crate) fn post(trace: &Value, to: &str, nth: usize) -> Result<(), (bool, Str
             Ok(())
         }
         Err(ureq::Error::Status(code, _)) => Err((
-            // What it cannot read it never will.
-            !matches!(code, 400 | 413 | 422),
+            // What it cannot read it never will, and many take no records.
+            !(matches!(code, 400 | 413 | 422) || logs && matches!(code, 404 | 405 | 501)),
             format!("{url} answered {code}"),
         )),
         Err(e) => Err((true, format!("{url}: {e}"))),
