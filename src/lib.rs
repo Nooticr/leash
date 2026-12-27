@@ -184,6 +184,7 @@ pub mod stdio;
 pub mod steps;
 mod tables;
 pub mod taint;
+pub mod talk;
 pub mod tell;
 pub mod tenant;
 pub mod testing;
@@ -319,7 +320,9 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
 /// What is refused on the way and leaves the rest readable goes to `aside`;
 /// past what is given back, nothing else can be read.
 pub(crate) fn prepared(file: &mut ast::File, aside: &mut Vec<String>) -> Vec<String> {
-    // What stands around steps is written in before anything is read.
+    // What each step is of the conversation its workflow shares, and then
+    // what stands around steps: both are written in before anything is read.
+    aside.extend(talk::settle(file));
     aside.extend(around::settle(file));
     // What carried work and shared notes read as, and which workflow reads
     // which shared notes.

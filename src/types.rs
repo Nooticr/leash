@@ -7417,7 +7417,9 @@ impl<'a> Typer<'a> {
                     _ => None,
                 },
                 // A turn in which nothing was called says so.
-                (None, Some(_)) if field == "calls" => Some(Type::Optional(Box::new(Type::Text))),
+                (None, Some(_)) if ["calls", "from", "by"].contains(&field.as_str()) => {
+                    Some(Type::Optional(Box::new(Type::Text)))
+                }
                 (None, Some(_)) => Some(Type::Text),
                 _ => None,
             };
@@ -8259,6 +8261,13 @@ impl<'a> Typer<'a> {
                 );
                 self.steps(&u.steps, scopes, out, wf);
                 scopes.pop();
+            }
+            Step::Made(u) if u.what == Making::Talk => {
+                if let Some(key) = u.args.get(1) {
+                    let shown = crate::talk::shown(u).unwrap_or_default();
+                    self.subject(key, &shown, scopes, u.line);
+                }
+                bind(scopes, &u.name, u.ty(), None)
             }
             Step::Made(u) => {
                 if let Some(seed) = u.seed() {

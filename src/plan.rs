@@ -584,6 +584,7 @@ fn steps(
                     Making::Unseal => "unseal  ",
                     Making::Sign => "sign    ",
                     Making::Signed => "signed  ",
+                    Making::Talk => "talk    ",
                 },
                 match u.what {
                     Making::Id => "a name nothing else has, made once",
@@ -607,8 +608,10 @@ fn steps(
                     Making::Unseal => "what was sealed, read again, or none",
                     Making::Sign => "a mark only who holds the key can make",
                     Making::Signed => "whether it is the mark of the text",
+                    Making::Talk => "",
                 }
-                .into(),
+                .to_string()
+                    + &crate::talk::shown(u).unwrap_or_default(),
                 depth,
                 u.line,
             )),

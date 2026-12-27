@@ -1291,6 +1291,31 @@ the collector asks for.
 - A run that waits for a person shows what it did before; the question's span
   comes with the answer, and is as long as the person took.
 
+**A service that must know when a step begins** is told by the program. A span is sent when its step has ended, so a collector does not see what is still
+under way. A hook sends each event as it happens, with its `kind`, `path` and `data`, to an address of yours:
+
+```leash
+use roles { owner }
+agent writer { provider: anthropic  model: "claude-haiku-5-5" }
+
+handlers watcher {
+  url: "https://watch.example/steps"
+  use: [begun]
+}
+
+main() -> Text {
+  access { run: [owner]  decide: [owner] }
+  on event task.started { call begun }
+  on event ask.waiting { call begun }
+  task plan -> plan: Text { by: writer  goal: "Plan the week."  ensure plan.words <= 80 }
+  ask owner -> ok: Bool { label: "Good?" }
+  return plan
+}
+```
+
+`task.started` is sent before the model is asked. The data has what the task was asked, so send it only where that may go. For one run,
+`GET /runs/{id}/events` is the [live feed](#following-a-run) of all its events.
+
 ## Every route
 
 | Route | What it does |

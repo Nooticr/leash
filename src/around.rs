@@ -352,6 +352,11 @@ impl Last {
     }
 }
 
+/// The last number a step of a workflow has: one written in has the next.
+pub(crate) fn last_number(steps: &mut [Step]) -> usize {
+    Last::of(steps).num
+}
+
 struct Weaver<'a> {
     known: &'a Known,
     /// The nearest to the step first.

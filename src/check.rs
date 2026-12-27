@@ -181,7 +181,7 @@ fn events_like(kind: &str) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 193] = [
+pub const EVENT_KINDS: [&str; 194] = [
     "account.asked",
     "tool.resent",
     "run.shown",
@@ -194,6 +194,7 @@ pub const EVENT_KINDS: [&str; 193] = [
     "task.reused",
     "memory.read",
     "memory.written",
+    "conversation.joined",
     "memory.recalled",
     "memory.forgotten",
     "knowledge.retrieved",

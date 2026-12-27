@@ -54,8 +54,11 @@ fn run(src: &str, inputs: Value) -> Result<Value, String> {
 }
 
 fn run_workflow(src: &str, workflow: Option<&str>, inputs: Value) -> Result<Value, String> {
-    let p = accepted(src);
-    let r = Engine::live(&p)
+    played(&accepted(src), workflow, inputs)
+}
+
+fn played(p: &Program, workflow: Option<&str>, inputs: Value) -> Result<Value, String> {
+    let r = Engine::live(p)
         .run(workflow, &inputs, &json!({}), "owner")
         .unwrap();
     match r.outcome {
@@ -195,19 +198,16 @@ fn ackermann_is_played_to_the_end() {
 
 #[test]
 fn the_same_depth_gives_the_same_answer_on_any_stack() {
-    let tiny = std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(|| run(RECURSION, json!({"deep": 50000})))
-        .unwrap()
-        .join()
-        .unwrap();
-    let big = std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(|| run(RECURSION, json!({"deep": 50000})))
-        .unwrap()
-        .join()
-        .unwrap();
-    assert_eq!(tiny, big);
+    // (Read here: what is held is how a run goes down, not the reader.)
+    let p = accepted(RECURSION);
+    let on = |stack: usize| {
+        let thread = std::thread::Builder::new().stack_size(stack);
+        std::thread::scope(|s| {
+            let run = || played(&p, None, json!({"deep": 50000}));
+            thread.spawn_scoped(s, run).unwrap().join().unwrap()
+        })
+    };
+    assert_eq!(on(256 * 1024), on(64 * 1024 * 1024));
 }
 
 // --------------------------------------------------- walking long values

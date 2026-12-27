@@ -118,11 +118,53 @@ fn left_out_said(n: usize) -> String {
     }
 }
 
-/// The messages: what was said, in turn. Two of the same side running are
-/// one, as some models are not made to read them otherwise; what the user
-/// said last, with nothing answered, is given apart, to stand at the head of
-/// the task's own message.
-pub fn messages(v: &Value) -> (Vec<Msg>, Option<String>) {
+/// What was said by somebody with a name, as another reads it.
+fn named(who: &str, text: &str) -> Value {
+    Value::from(match text.trim() {
+        "" => String::new(),
+        _ => format!("{who}: {}", text.trim_end()),
+    })
+}
+
+/// A turn as the agent `me` reads it: under the name of who spoke, where the
+/// turn says it (`from`), and what another agent answered (`by`) on the side
+/// of those it listens to. What that one called is its own.
+fn heard(turn: &Value, me: &str) -> Option<[Value; 2]> {
+    let who = |k: &str| turn[k].as_str().filter(|w| !w.trim().is_empty());
+    let (from, by) = (who("from"), who("by").filter(|by| *by != me));
+    if turn["role"].is_string() || (from, by) == (None, None) {
+        return None;
+    }
+    let said = |k: &str| turn[k].as_str().unwrap_or("");
+    let mut own = turn.clone();
+    if let Some(from) = from {
+        own["user"] = named(from, said("user"));
+    }
+    let mut other = Value::Null;
+    if let Some(by) = by {
+        other = json!({"role": ROLES[0], "text": named(by, said("assistant"))});
+        own["assistant"] = Value::Null;
+        own["calls"] = Value::Null;
+    }
+    Some([own, other])
+}
+
+/// The messages: what was said, in turn, as the agent `me` reads it. Two of
+/// the same side running are one, as some models are not made to read them
+/// otherwise; what the user said last, with nothing answered, is given apart,
+/// to stand at the head of the task's own message.
+pub fn messages(v: &Value, me: &str) -> (Vec<Msg>, Option<String>) {
+    let all = v.as_array().into_iter().flatten();
+    let heard: Vec<Value> = all
+        .flat_map(|turn| match heard(turn, me) {
+            Some(two) => two.into_iter().filter(|t| !t.is_null()).collect(),
+            None => vec![turn.clone()],
+        })
+        .collect();
+    of_turns(&heard)
+}
+
+fn of_turns(turns: &[Value]) -> (Vec<Msg>, Option<String>) {
     let mut said: Vec<(bool, String, Vec<EarlierCall>)> = vec![];
     let mut add = |agent: bool, v: &Value, calls: Vec<EarlierCall>| {
         let text = v.as_str().unwrap_or("");
@@ -141,7 +183,7 @@ pub fn messages(v: &Value) -> (Vec<Msg>, Option<String>) {
             _ => said.push((agent, text.to_string(), calls)),
         }
     };
-    for turn in v.as_array().into_iter().flatten() {
+    for turn in turns {
         match turn["role"].as_str() {
             Some(role) => {
                 let agent = role == "assistant";
@@ -252,7 +294,7 @@ mod tests {
     use super::*;
 
     fn shown(v: Value) -> (Vec<String>, Option<String>) {
-        let (all, last) = messages(&v);
+        let (all, last) = messages(&v, "me");
         let all = all.iter().map(|m| match m {
             Msg::Earlier { agent, text, calls } => {
                 format!("{}: {}", if *agent { "a" } else { "u" }, whole(text, calls))
@@ -281,12 +323,15 @@ mod tests {
         // What the agent said and called in one turn of several.
         let look =
             json!([{"tool": "house.look", "input": "{\"at\":1}", "answer": "warm", "ok": true}]);
-        let (all, _) = messages(&json!([
-            {"role": "user", "text": "Is it warm?"},
-            {"role": "assistant", "text": "I look.", "calls": look},
-            {"role": "assistant", "text": "", "calls": "- house.look with {\"at\":2}: failed, \"no\""},
-            {"role": "assistant", "text": "It is."},
-        ]));
+        let (all, _) = messages(
+            &json!([
+                {"role": "user", "text": "Is it warm?"},
+                {"role": "assistant", "text": "I look.", "calls": look},
+                {"role": "assistant", "text": "", "calls": "- house.look with {\"at\":2}: failed, \"no\""},
+                {"role": "assistant", "text": "It is."},
+            ]),
+            "me",
+        );
         let calls = |m: &Msg| match m {
             Msg::Earlier { agent, text, calls } => {
                 let calls: Vec<String> = calls
@@ -309,5 +354,23 @@ mod tests {
         );
         assert_eq!(shown(json!([])), (vec![], None));
         assert_eq!(shown(json!([{"user": null, "assistant": null}])).0.len(), 0);
+    }
+
+    /// Several agents in one conversation: each reads its own answers as its
+    /// own, and those of the others as said to it, by name.
+    #[test]
+    fn what_another_agent_said_is_no_answer_of_this_one() {
+        let (all, last) = shown(json!([
+            {"user": "Write.", "assistant": "A draft.", "by": "writer"},
+            {"user": "Look at it.", "assistant": "Too long.", "by": "me", "calls": null},
+            {"user": "", "assistant": "Shorter now.", "by": "writer", "calls": "- a.b with {}: answered \"x\""},
+            {"user": "Send it", "assistant": "", "from": "ana"},
+        ]));
+        let first = "u: Write.\n\nwriter: A draft.\n\nLook at it.";
+        assert_eq!(all, [first, "a: Too long."]);
+        assert_eq!(
+            last.as_deref(),
+            Some("writer: Shorter now.\n\nana: Send it")
+        );
     }
 }

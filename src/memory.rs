@@ -445,6 +445,18 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
         variants: vec![],
         line: s.line,
     };
+    if s.names {
+        for (name, doc) in [
+            ("from", "who said it to the agent, where somebody did"),
+            ("by", "which agent answered"),
+        ] {
+            let ty = Type::Optional(Box::new(Type::Text));
+            turn.fields.push((name.to_string(), ty));
+            turn.docs.push((name.to_string(), doc.into()));
+        }
+        // Whoever speaks may have typed their name.
+        turn.untrusted.push("from".to_string());
+    }
     if s.calls {
         let calls = "calls".to_string();
         turn.fields
@@ -1047,8 +1059,12 @@ fn fields_ok(f: &File, r: &crate::ast::Remembers, how: &str, out: &mut Vec<(usiz
     if f.session(&r.name).is_some() {
         let mut said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
         // Those of the task are the engine's to write; a step may say them.
-        if how == "remember " && f.session(&r.name).is_some_and(|s| s.calls) {
+        let s = f.session(&r.name).filter(|_| how == "remember ");
+        if s.is_some_and(|s| s.calls) {
             said.retain(|n| *n != "calls");
+        }
+        if f.session(&r.name).is_some_and(|s| s.names) {
+            said.retain(|n| *n != "from" && (*n != "by" || s.is_none()));
         }
         if said.len() != 2 || !said.contains(&"user") || !said.contains(&"assistant") {
             out.push((

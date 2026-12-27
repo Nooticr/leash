@@ -1452,6 +1452,10 @@ pub struct Body {
     pub when_listens: Vec<WhenListen>,
     /// `one per user`: one run at a time lives for each value of it.
     pub one_per: Option<OnePer>,
+    /// `conversation: chat`: what its steps say is one conversation, which
+    /// each task is given (`crate::talk`). Written into its steps, and gone
+    /// from here, before the program is checked.
+    pub conversation: Option<Conversation>,
     /// `require n > 0 else "..."`: what its inputs must meet for a run to
     /// begin.
     pub requires: Vec<Require>,
@@ -1467,6 +1471,32 @@ pub struct Body {
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `conversation: chat(ticket.id)`, in a workflow's head.
+#[derive(Debug, Clone)]
+pub struct Conversation {
+    /// The `session` that keeps it.
+    pub session: String,
+    /// What it is of, and as written. Without one it is the run's own.
+    pub key: Option<(Expr, String)>,
+    /// Why what is said in it may be followed (`.vouch("...")`).
+    pub vouched: Option<String>,
+    pub line: usize,
+}
+
+/// What a task is of the conversation its workflow shares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Talks {
+    /// It stands apart, or there is none.
+    #[default]
+    No,
+    /// One of several candidates: it is given what was said, and adds nothing.
+    Reads,
+    /// What it was asked and what it answered are of it.
+    Yes,
+    /// It picks one of the list of this name: the one picked is.
+    Picks(String),
 }
 
 /// `one per user`, in a workflow: what its runs are of, worked out of its
@@ -2146,6 +2176,8 @@ pub struct Say {
     /// follows the run.
     pub name: Option<String>,
     pub text: Vec<Part>,
+    /// It is said in the conversation its workflow shares.
+    pub talks: bool,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -3976,6 +4008,8 @@ pub struct Task {
     /// `conversation: chat.id`: the conversation a `remote` agent goes on in,
     /// by the name that agent gave it, and the value as written.
     pub conversation: Option<(Expr, String)>,
+    /// What it is of the conversation its workflow shares.
+    pub talks: Talks,
     /// `tools: [refund when verified]`: the tools of the task that are
     /// offered under a condition.
     pub tools_when: Vec<Sometimes>,
@@ -4299,6 +4333,9 @@ pub struct SessionDecl {
     /// `calls`: a turn holds beside what was said the calls that its agent
     /// made, and what they answered.
     pub calls: bool,
+    /// `names`: a turn says who spoke (`from`) and which agent answered
+    /// (`by`), and another agent is told both.
+    pub names: bool,
     /// Declared as `lessons NAME { ... }`: its turns are examples of what
     /// was refused, kept by the engine for the task that learns from them,
     /// keyed by the task's name.
@@ -4447,6 +4484,10 @@ pub struct AskStep {
     /// `teaches: describe`: what the person says of `show` is kept as an
     /// example for the task of that name (its `learns` store).
     pub teaches: Option<(String, usize)>,
+    /// The question and its answer are said in the conversation its workflow
+    /// shares, unless it says `conversation: none`.
+    pub talks: bool,
+    pub apart: Option<usize>,
     /// `ensure n >= 1 && n <= 90 else "Between 1 and 90"`: what an answer
     /// must be, beyond its type. One that is not is asked for again.
     pub ensures: Vec<(Ensure, usize)>,
@@ -5234,6 +5275,9 @@ pub enum Making {
     Sign,
     /// `signed(text, mark, key: BOX_KEY)`: whether it is that mark.
     Signed,
+    /// The key of the conversation a workflow shares (`crate::talk`): it is
+    /// given the session, and what the conversation is of where that is said.
+    Talk,
 }
 
 /// Those a step makes with a key (`crate::seals`).
@@ -5258,6 +5302,7 @@ impl Making {
             Making::Unseal => "unseal",
             Making::Sign => "sign",
             Making::Signed => "signed",
+            Making::Talk => "conversation",
         }
     }
 
@@ -5279,6 +5324,7 @@ impl Making {
             Making::Unseal => "text.unsealed",
             Making::Sign => "text.signed",
             Making::Signed => "mark.checked",
+            Making::Talk => "conversation.joined",
         }
     }
 

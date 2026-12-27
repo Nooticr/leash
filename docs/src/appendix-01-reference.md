@@ -3665,6 +3665,7 @@ label: "<name shown to people>"
 agent: <agent>
 agents: [<agent>, ...]
 system: "<system text>"
+conversation: <session>[(<key>)][.vouch("<why>")]
 autonomy: <auto | notify | ask>
 budget { credits: <number>  time: <duration> }
 access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
@@ -3684,6 +3685,7 @@ usually come first.
 | `label:` | the name shown to people; fixed text, no `{…}` |
 | `agent:`, `agents:` | the agents of this workflow and those inside it |
 | `system:` | added to the system prompt of every task inside |
+| `conversation: talk`, `talk(ticket)` | all its steps are of one conversation of this [session](#session), the run's own or the one with this key: each task is told what was said before it, and what it was asked and answered is added. `conversation: none` on a task or an `ask` keeps it out. `conversation` is the key ([One conversation for a whole workflow](ch12-01-memory.md#one-conversation-for-a-whole-workflow)) |
 | `autonomy:` | see [autonomy](#autonomy) |
 | `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow; not time spent waiting (see [try](#try) `within`) |
 | `access { … }` | see [access](#access) |
@@ -4789,6 +4791,7 @@ ask <role>[(<person>, ... | not <person>, not starter, ...)][, <role>[(...)]] ..
   [release [fresh] after <duration>]  [suspend up to <duration>]  [begin at once]
   [timeout <duration> then <notify ... | abort | skip>]
   [early: yes]
+  [conversation: none]
 }
 ```
 
@@ -8433,6 +8436,7 @@ test "an answer cites what it was given" {
 session <name> by <key> {
   window <N> turns
   calls                                                // a turn keeps what its agent's tools answered
+  names                                                // a turn keeps who spoke and which agent answered
   summarized                                           // what leaves the window waits for a summary
   keep <duration>
   redact <kinds> after <duration>
@@ -8460,6 +8464,12 @@ called and what they answered, a line each. The engine writes it, and
 
 An answer is written as JSON writes a text, so that a call is one line; `- (2 before these are left out)`
 heads a turn that called for more than the 8000 characters kept.
+
+With `names`, a turn has `by: Text?`, the agent that answered, and `from: Text?`, who spoke to it. `history: chat` sends what another
+agent answered on the user's side, with its name before it.
+
+`conversation: chat` in the head of a workflow puts all its steps in one conversation of the session
+([Workflow settings](#workflow-settings)).
 
 With `summarized`, the turns that leave the window are kept beside it (at most
 1000, and within what a conversation may weigh) until a task reads them with

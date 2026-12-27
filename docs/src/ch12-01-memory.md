@@ -635,6 +635,7 @@ The form:
 session <name> by <key> {
   window <N> turns
   calls
+  names
   summarized
   keep <duration>
   redact <kinds> after <duration>
@@ -714,6 +715,121 @@ The turn has a third field for it, `calls: Text?`, a line for each call. The eng
 one answer, 8000 of a turn), and `history: chat` sends the calls back as the calls they were, each with its answer: the model
 sees its own work, and not a report of it. (Where the task has no tools, they are words beside the turn.) It is what a service said: untrusted, like the
 rest of the turn, and kept, redacted and erased with it. A `remember` step says it itself, `calls: work(reply).called`, or leaves it out.
+
+### One conversation for a whole workflow
+
+When every step of a workflow belongs to the same conversation, writing `reads:`, `history:` and `remembers:` on each is
+work, and one that is forgotten leaves a hole. Say `conversation: talk` in the head of the workflow instead. Each task is then sent all that was said
+before it, and what it was asked and what it answered are added after it:
+
+*Listing 12-2b: a plan, a critic and a person in one conversation (main.leash)*
+
+```leash
+use roles { owner }
+
+agent planner { provider: anthropic  model: "claude-haiku-5-5"  system: "You plan small events." }
+agent critic  { provider: anthropic  model: "claude-haiku-5-5"  system: "You say what a plan forgets." }
+
+session talk by run { window 40 turns  keep 30d }
+
+workflow review() -> Text {
+  conversation: talk
+  task look -> gap: Text { by: critic  goal: "What does the plan forget?"  ensure gap.words <= 60 }
+  return gap
+}
+
+main(topic: Text) -> Text {
+  conversation: talk
+  access { run: [owner]  decide: [owner] }
+  task plan -> first: Text { by: planner  goal: "Plan {topic}."  ensure first.words <= 200 }
+  run review() -> gap
+  ask owner -> wish: Text { label: "Anything to change?"  show: gap }
+  task revise -> plan: Text { by: planner  goal: "Write the plan again."  ensure plan.words <= 200 }
+  task title -> name: Text { by: planner  conversation: none  goal: "A title for: {plan}"  ensure name.words <= 8 }
+  return "{name}\n\n{plan}"
+}
+
+test "each is told what was said before" {
+  run main(topic: "a tea for twelve") as owner
+  task plan returns "Tea at four, two pots."
+  task look returns "Nobody buys milk."
+  answer wish with provide "Make it five o'clock" as owner
+  task revise returns "Tea at five, two pots, and milk."
+  task title returns "Tea at five"
+  expect done
+  expect told look "Tea at four"
+  expect told revise "Nobody buys milk."
+  expect told revise "Make it five o'clock"
+  expect !told title "Make it five o'clock"
+}
+```
+
+`leash explain` shows what `revise` is sent. The question of the critic is there though `review` is another workflow, because its
+head says the same:
+
+```bash
+$ leash explain .
+```
+
+```text
+main/revise  (agent planner, attempt 1)
+  system
+    | You plan small events.
+    | 
+    | `plan` is accepted only if every one of these holds:
+    | - plan.words <= 200 (write about 160 words)
+  said before, by the user
+    | Plan a tea for twelve.
+  said before, by the assistant
+    | Tea at four, two pots.
+  said before, by the user
+    | What does the plan forget?
+  said before, by the assistant
+    | Nobody buys milk.
+    | 
+    | Anything to change?
+  sent
+    | Make it five o'clock
+    | 
+    | Write the plan again.
+```
+
+- A task adds its goal and its answer, a `say` its text, and an `ask` its label, what it shows and what the person answered.
+- A task or an `ask` with `conversation: none` is told nothing of it and adds nothing, as `title` above.
+- A workflow played with `run` takes part only if its head says the same session. One that says nothing is told nothing.
+- Steps side by side (`parallel`) are told what was said before they began, not what the others are saying.
+
+With no key, the conversation is the run's own. It stays until `keep` lets it go, so give the session one: `keep 30d`. To go on in the next run, name
+the conversation by what it is about:
+
+```leash,fragment
+main(ticket: Text, text: Text) -> Text {
+  conversation: talk(ticket)
+  …
+}
+```
+
+In the workflow, `conversation` is that key: `recall talk(conversation) -> all` reads the turns, and `remember
+talk(conversation) { user: "…"  assistant: "" }` adds one that no step said.
+
+What people and models said is untrusted, so a task of such a workflow is not offered a tool that acts without a
+person's approval. If only your own staff writes in it, say so, once for all its tasks: `conversation: talk(ticket).vouch("only our own desk writes there")`.
+Or give the tool to a task with `conversation: none`, and hand it values the program has checked.
+
+### Who said it: `names`
+
+To a model, whatever was answered before looks like its own answer. With several agents in one conversation, that is wrong: the planner above is told that it said itself what the critic
+said. Say `names` in the session, `session talk by run { window 40 turns  keep 30d  names }`, and a turn also keeps who
+spoke: `by`, the agent that answered, and `from`, the person. Another agent's answer is then sent with its name before it, on the user's side:
+
+```text
+  said before, by the user
+    | What does the plan forget?
+    | 
+    | critic: Nobody buys milk.
+```
+
+What a person said is sent with a name too: `owner: Make it five o'clock`.
 
 ### Summarizing what leaves the window
 
@@ -805,6 +921,8 @@ that reads them and writes a memory ([above](#summarizing-what-leaves-the-window
   keep; the engine writes it only after every `ensure` passed, held to the
   version read.
 - `recall`, `remember` and `forget` are steps that do the same without a model.
+- `conversation: talk` in the head of a workflow puts all its steps in one
+  conversation.
 - Untrusted text is kept only in fields marked `untrusted`.
 - `keep`, `redact` and `erase on request` say what is kept, and for how
   long; `leash memory` shows and erases.

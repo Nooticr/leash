@@ -46,6 +46,7 @@ mod rubric;
 mod several;
 use several::received;
 mod stops;
+mod talk;
 mod together;
 mod tries;
 mod turnstile;
@@ -1203,6 +1204,11 @@ pub struct Runtime<'a, 'h> {
     /// first, with how many hooks held as it did: a hook reads the names of
     /// the workflow that says it, however deep it is played.
     callers: Vec<(usize, Arc<Scopes>)>,
+    /// The conversation the workflow being played shares: the session that
+    /// keeps it, and its key (`crate::talk`).
+    talk: Option<(String, String)>,
+    /// Those of the workflows that called it, the nearest last.
+    talks: Vec<Option<(String, String)>>,
     /// Inside a `for` or a `repeat`: which of `scopes` holds the item (the
     /// round) being played. What stands before it is the same for every
     /// item; what stands from it on is this item's own.
@@ -1492,6 +1498,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect(),
             scopes: vec![],
             callers: vec![],
+            talk: None,
+            talks: vec![],
             item_at: None,
             hooks: vec![],
             levels: vec![],
@@ -1944,6 +1952,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
             callers: self.callers.clone(),
+            talk: self.talk.clone(),
+            talks: self.talks.clone(),
             item_at: self.item_at,
             hooks: self.hooks.clone(),
             levels: self.levels.clone(),
@@ -4818,10 +4828,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn goes_in(&mut self, own: HashMap<String, Value>) {
         let around = std::mem::replace(&mut self.scopes, vec![own]);
         self.callers.push((self.hooks.len(), Arc::new(around)));
+        self.talks.push(self.talk.take());
     }
 
     fn comes_out(&mut self) {
         let (_, around) = self.callers.pop().expect("a workflow was called");
+        self.talk = self.talks.pop().flatten();
         self.scopes = Arc::try_unwrap(around).unwrap_or_else(|a| (*a).clone());
     }
 
@@ -5634,6 +5646,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         let word = say.word();
                         let data = self.told_by(say).map_err(Stop::Failed)?;
                         self.emit(&a, &format!("{path}/{word}{idx}"), say.event(), 0, data);
+                    }
+                    if say.talks {
+                        let p = format!("{path}/{}{idx}", say.word());
+                        self.said_by_step(&a, &p, say.event())?;
                     }
                 }
                 Step::Wait(w) => {
@@ -8201,16 +8217,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !whole && !self.needs_met(t, addr, path, idx)? {
             return Ok(());
         }
-        if t.kept.is_empty() {
-            return self.task_run(t, addr, path, idx);
-        }
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
+        if t.kept.is_empty() {
+            self.task_run(t, addr, path, idx)?;
+            return self.said_by_task(t, &a, &p);
+        }
         // Done already: what it proposed to write is on its line, and is
         // written if the run stopped before it was.
         if self.journal.done(&a).is_some() {
             self.task_run(t, addr, path, idx)?;
-            return self.kept_finish(&a, &p);
+            self.kept_finish(&a, &p)?;
+            return self.said_by_task(t, &a, &p);
         }
         self.stop_task(t, &a, &p)?;
         let mut saved = vec![];
@@ -8219,6 +8237,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Ok(()) => self.task_run(t, addr, path, idx),
             Err(e) => Err(e),
         };
+        let r = r.and_then(|()| self.said_by_task(t, &a, &p));
         self.kept_end(saved);
         r
     }
@@ -9718,7 +9737,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some((e, _)) => {
                 let said = |m| format!("the `history` of task `{}`: {m}", t.name);
                 let v = self.eval(e).map_err(|m| Fault::Attempt(said(m), 0))?;
-                crate::history::messages(&v)
+                crate::history::messages(&v, &agent.name)
             }
         };
         let conversation = match &t.conversation {
@@ -16208,7 +16227,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // What the task proposes to write to memory, worked out now from
         // its result, and written once its line is on the record.
-        let remembers = match self.kept_proposals(t, a, &v) {
+        let remembers = match self.kept_proposals(t, a, &v, by) {
             Ok(r) => r,
             Err(m) => return self.task_failed(a, p, &m),
         };
@@ -17220,6 +17239,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     // The person who said no knows.
                     self.heard();
+                    self.said_by_person(s, &a, &p, &show, &ans)?;
                     let why = format!("{p}: rejected by {by}{why}");
                     return Err(Stop::Failed(failure::coded(failure::REJECTED, why)));
                 }
@@ -17242,6 +17262,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     json!({"reason": format!("declined by {by}{why}")}),
                 );
                 self.heard();
+                self.said_by_person(s, &a, &p, &show, &ans)?;
                 let why = format!("{p}: declined by {by}{why}");
                 return Err(Stop::Failed(failure::coded(failure::REJECTED, why)));
             } else {
@@ -17270,6 +17291,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         done["declined"] = json!(true);
                     }
                     self.emit(&a, &p, "ask.done", 0, done);
+                    self.said_by_person(s, &a, &p, &show, &ans)?;
                     self.bind(&s.out_name, value);
                     return Ok(());
                 }

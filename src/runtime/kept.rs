@@ -133,7 +133,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             (v, d["version"].as_u64().unwrap_or(0), none)
         } else {
             let seen = self.kept_seen.lock().unwrap().get(&slot).cloned();
-            let (held, version, cached) = match seen.filter(|_| !now) {
+            // Who else speaks in a conversation its steps share is heard.
+            let shared = (self.talk.as_ref()).is_some_and(|(s, k)| *s == r.name && *k == key);
+            let (held, version, cached) = match seen.filter(|_| !now && !shared) {
                 Some((version, value)) => (value, version, true),
                 None => {
                     let board = self.board.clone().ok_or_else(|| {
@@ -698,18 +700,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         t: &Task,
         a: &str,
         out: &Value,
+        by: &str,
     ) -> Result<Vec<Value>, String> {
         if t.kept.remembers.is_empty() {
             return Ok(vec![]);
         }
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), out.clone())]));
-        let r = self.proposals_inner(t, a);
+        let r = self.proposals_inner(t, a, by);
         self.scopes.pop();
         r
     }
 
-    fn proposals_inner(&mut self, t: &Task, a: &str) -> Result<Vec<Value>, String> {
+    fn proposals_inner(&mut self, t: &Task, a: &str, by: &str) -> Result<Vec<Value>, String> {
         let mut out = vec![];
         let calls = |s: &crate::ast::SessionDecl| s.calls;
         let made = t
@@ -733,7 +736,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .ok_or_else(|| {
                     format!("{shown}: the task has not read `{}` for `{key}`", r.name)
                 })?;
-            let value = self.proposed(r, &shown, &stored, made.as_deref())?;
+            let value = self.proposed(r, &shown, &stored, made.as_deref(), Some(by))?;
             let kind = match self.file.session(&r.name) {
                 Some(_) => "session",
                 None => "memory",
@@ -768,13 +771,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What would be kept once `r` is written over `stored`: the record with
     /// its new fields, or the turns with one more. `made`: the calls of the
-    /// task it is a turn of.
+    /// task it is a turn of; `by`: who did that task.
     fn proposed(
         &mut self,
         r: &Remembers,
         shown: &str,
         stored: &Value,
         made: Option<&str>,
+        by: Option<&str>,
     ) -> Result<Value, String> {
         let mut values = vec![];
         for (field, e, src) in &r.fields {
@@ -817,7 +821,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return Err(format!("{shown}: `{name}` is not a Text"));
                 }
             }
-            let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
             let mut turn = json!({"user": user, "assistant": assistant});
             let calls = match get("calls") {
                 Value::Null => json!(made),
@@ -826,29 +829,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if s.calls && calls.as_str().is_some_and(|c| !c.is_empty()) {
                 turn["calls"] = calls;
             }
-            turns.push(turn);
-            let from = crate::memory::weigh(&mut turns, s.window);
-            if s.summarized {
-                // What leaves the window waits beside it for the task
-                // that summarizes it, up to a bound past which the
-                // oldest go anyway.
-                let mut leaving = stored["leaving"].as_array().cloned().unwrap_or_default();
-                leaving.extend_from_slice(&turns[..from]);
-                let mut gone = leaving.len().saturating_sub(LEAVING_MOST);
-                let kept = turns[from..].to_vec();
-                // Nor past what a conversation may weigh.
-                let mut weight: usize = leaving[gone..]
-                    .iter()
-                    .map(|t| t.to_string().len() + 1)
-                    .sum();
-                while weight > crate::memory::TALK && gone < leaving.len() {
-                    weight -= leaving[gone].to_string().len() + 1;
-                    gone += 1;
+            if s.names {
+                for (name, own) in [("from", None), ("by", by)] {
+                    let who = match get(name) {
+                        Value::Null => json!(own),
+                        said => said,
+                    };
+                    if who.as_str().is_some_and(|w| !w.trim().is_empty()) {
+                        turn[name] = who;
+                    }
                 }
-                Ok(json!({"turns": kept, "leaving": leaving[gone..].to_vec()}))
-            } else {
-                Ok(json!({"turns": turns[from..].to_vec()}))
             }
+            Ok(and_said(s, stored, vec![turn]))
         }
     }
 
@@ -873,7 +865,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// What is held, or, where nothing is, what a memory or a session holds
     /// before anything is written.
-    fn or_blank(&self, held: Value, name: &str, key: &str) -> Value {
+    pub(super) fn or_blank(&self, held: Value, name: &str, key: &str) -> Value {
         if !held.is_null() {
             return self.as_now(held, name);
         }
@@ -938,7 +930,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         crate::memory::key_of(&v).map_err(|m| Stop::Failed(format!("{shown}: {m}")))
     }
 
-    fn memorized(&self, id: &str, op: Mop, shown: &str) -> R<Value> {
+    pub(super) fn memorized(&self, id: &str, op: Mop, shown: &str) -> R<Value> {
         let fail = |m: String| Stop::Failed(format!("{shown}: {m}"));
         let board = self.board.clone();
         let board = board.ok_or_else(|| fail("this run has nowhere to keep it".into()))?;
@@ -1016,7 +1008,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => stored.clone(),
             };
             self.scopes.push(HashMap::from([(w.name.clone(), now)]));
-            let value = self.proposed(w, &shown, &stored, None);
+            let value = self.proposed(w, &shown, &stored, None, None);
             self.scopes.pop();
             let value = value.map_err(Stop::Failed)?;
             let put = Mop::Put {
@@ -1281,6 +1273,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .unwrap_or_default();
         self.kept_apply(a, p, &proposals)
     }
+}
+
+/// What a session holds once these turns are said after those it holds.
+pub(super) fn and_said(s: &crate::ast::SessionDecl, stored: &Value, more: Vec<Value>) -> Value {
+    let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
+    turns.extend(more);
+    let from = crate::memory::weigh(&mut turns, s.window);
+    if !s.summarized {
+        return json!({"turns": turns[from..].to_vec()});
+    }
+    // What leaves the window waits beside it for the task that summarizes
+    // it, up to a bound past which the oldest go anyway.
+    let mut leaving = stored["leaving"].as_array().cloned().unwrap_or_default();
+    leaving.extend_from_slice(&turns[..from]);
+    let mut gone = leaving.len().saturating_sub(LEAVING_MOST);
+    let kept = turns[from..].to_vec();
+    // Nor past what a conversation may weigh.
+    let size = |t: &Value| t.to_string().len() + 1;
+    let mut weight: usize = leaving[gone..].iter().map(size).sum();
+    while weight > crate::memory::TALK && gone < leaving.len() {
+        weight -= size(&leaving[gone]);
+        gone += 1;
+    }
+    json!({"turns": kept, "leaving": leaving[gone..].to_vec()})
 }
 
 /// What a question is compared with of one subject: the fields named after

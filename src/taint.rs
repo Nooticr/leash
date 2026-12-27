@@ -2457,6 +2457,10 @@ impl<'f> Taint<'f> {
                     for e in &u.args {
                         of = self.ev(e, &mut vec![]);
                     }
+                    if u.what == Making::Talk && u.args.len() > 1 {
+                        let shown = crate::talk::shown(u).unwrap_or_default();
+                        self.subject(&of, &shown, u.line);
+                    }
                     // One of a list comes from where the list does.
                     let v = match u.of_list() {
                         Some(_) => self.item(&of),
@@ -3080,7 +3084,11 @@ impl<'f> Taint<'f> {
                         first.full,
                         some_asked(self.f, &first.full),
                         match self.kept_untrusted(t) {
-                            Some(r) => format!(". Where whoever speaks in `{r}` may have these tools used, say so and why: `reads: [{r}.vouch(\"...\")]`"),
+                            Some(r) => format!(". Where whoever speaks in `{r}` may have these tools used, say so and why: {}",
+                                match r.strip_suffix(&format!("({})", crate::talk::KEY)) {
+                                    Some(of) => format!("`conversation: {of}.vouch(\"...\")` in the head of its workflow, or leave the task out of it with `conversation: none`"),
+                                    None => format!("`reads: [{r}.vouch(\"...\")]`"),
+                                }),
                             None => String::new(),
                         },
                     ),
@@ -3698,7 +3706,12 @@ pub fn vouched(f: &File) -> Vec<(usize, String)> {
             }
             if let Step::Task(t) = s {
                 let kept = t.kept.reads.iter();
-                out.extend(kept.filter_map(|r| Some((r.line, r.vouched.clone()?))));
+                for said in kept.filter_map(|r| Some((r.line, r.vouched.clone()?))) {
+                    // (A conversation is vouched for once, for all its steps.)
+                    if !out.contains(&said) {
+                        out.push(said);
+                    }
+                }
             }
             for b in s.blocks_mut() {
                 steps(b, out);

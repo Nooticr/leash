@@ -2228,6 +2228,10 @@ the program says so. Each request was held to the types of OpenAI's own library,
 **Claude's newest models.** An answer that never fits the shape it was asked for (`schema_enforcement_failed`) is asked for another way in the same attempt, and one cut where the model's context ended makes room and is asked again: both were read as an answer that is no JSON.
 A variant that says `tools: none` of an `openai` agent is asked for its result directly, as an agent that says it itself is: it was offered `submit`.
 
+**One conversation for all the steps of a workflow: `conversation: talk` in its head.** ([One conversation for a whole workflow](docs/src/ch12-01-memory.md#one-conversation-for-a-whole-workflow)) Each task is told what was asked, answered, said and decided before it, without
+`reads:`, `history:` and `remembers:` on each. A workflow it plays goes on in it where it says the same; `conversation: talk(ticket)` goes on from run to run; `conversation: none` keeps a step out. With `names` in the session,
+a turn keeps who spoke, and one agent is not told that it said itself what another did.
+
 ## 2.8.0 (2026-12-22)
 
 Many runs at once, kept apart: `lock` and `hold` say what one run does at a

@@ -12114,6 +12114,49 @@ conversation may weigh (512 KB with its window); past that the oldest go. A conv
 never refused for being long: past that weight what was called for its turns goes first, then its oldest
 turns, and a last turn too heavy by itself is cut, which it says (`… (cut: it was 900000 characters)`).
 
+**Who spoke: `names`.** With `names` in the braces of the session, a turn has two more fields: `by: Text?`, the agent that
+answered, and `from: Text?` (untrusted), who spoke to it. The engine writes `by` when a task adds the turn; a step says either itself. In a `history:`, what
+another agent than the task's own answered is not sent as its own answer, but on the user's side with the name before it
+(`critic: Nobody buys milk.`), and so is what somebody with a name said. Without `names`, all that was answered is sent as the agent's own.
+
+### A conversation its steps share: `conversation`
+
+A workflow whose tasks belong to one conversation says so once, in its head:
+
+```
+session talk by run { window 40 turns  keep 30d }
+
+main(topic: Text) -> Text {
+  conversation: talk
+  task plan -> first: Text { by: planner  goal: "Plan {topic}." }
+  ask owner -> wish: Text { label: "Anything to change?" }
+  task revise -> plan: Text { by: planner  goal: "Write the plan again." }     // is sent all of the above
+  return plan
+}
+```
+
+- **What a task is given.** Each task is given the turns so far, as if it said `reads: [talk(conversation)]  history: talk`: they are
+  untrusted, and all that is said of a session read by hand holds. It reads them as they are when it begins, so that
+  branches side by side hear what was said before they began, and not each other. A task that says a `history:`, reads the
+  session or adds a turn of it itself is left as it is written. One given to a `remote` agent, or to one that hears, speaks or draws, is sent none; its turn is added.
+- **What is added.** After a task: its goal, as it was sent, and what it handed in. After a `say` that has neither a name nor somebody it is for:
+  its text. After an `ask`: its label and what it shows, and then what the person answered (`Approved.`, `Rejected: <why>`, or the value). What the
+  agent has just answered is not written again where the program says it, or shows it to a person. A task skipped or failed adds nothing, and of `explore: N` the one that is kept
+  is what was answered. A `notify` is no part of it.
+- **`conversation: none`** on a task or an `ask` keeps it out: it is told nothing, and adds nothing.
+- **Which conversation.** `conversation: talk(ticket)` names it by a key, a text or a number, worked out where the workflow begins: runs with the
+  same key go on in the same one. With no key it is the run's own, under an id that no other run has; `begin again` begins a new one, and a run forked from
+  another goes on from what had been said there, in one of its own. `conversation` is the key, for a step that reads or writes the session itself: `recall talk(conversation) -> all`.
+- **A workflow it plays** with `run` goes on in it where its own head says the same session with no key. One that says nothing takes no part, and
+  what it plays takes none either. One written in place is of the conversation around it.
+- **`.vouch("why")`**, `conversation: talk.vouch("only our own desk writes there")`, trusts what is said in it, for every task (§3). Without it, a task that
+  is given the conversation has no tool that acts, unless a person approves the call.
+- **On the journal** the key is `conversation.joined`, and each turn a `memory.written` with `said`, how many turns it added. A run
+  that was killed says nothing twice, and steps side by side that speak at once are all kept. `window`, `calls`, `names`, `summarized`, `keep`,
+  `redact` and `erase on request` are the session's, and hold.
+- **Refused by the compiler:** a session that is not declared, one of `lessons`, an input named `conversation`, a second
+  `conversation:` in one head, one in a workflow written in place, `conversation: none` where nothing is shared, and a task that names a session instead of its workflow.
+
 ### What a business learns from what is refused: `lessons`
 
 The employee's content improves from what its customers and its owner say
@@ -12597,7 +12640,7 @@ by without being judged), so that a test can play a run that is passed over. `ex
 `judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `output.taken`, `tool.called`, `tools.together`, `tool.denied`,
 `context.trimmed`, `context.summed`, `task.reused`, `gate.blocked`, `notify.sent`, `branch.taken`, `fail.given`, `memory.read`, `memory.forgotten`,
-`memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
+`memory.written`, `conversation.joined`, `knowledge.retrieved`, `data.masked`, `data.denied`,
 `spotlight.applied`, `task.made`, `workflow.made`, `made.refused`. `expect told describe "text"` holds if the agent of task
 `describe` was sent that text in its first message of any attempt, or as the answer to a
 result it handed in (`Not taken yet, ...`). A judge of a
@@ -14640,6 +14683,9 @@ waits for it. Another server that takes a run up sends what is played from
 there on. A stop sends what has ended; a server that is killed may leave out
 the spans of its last seconds, which `leash trace RUN --to URL` sends (the ids
 are the same).
+
+**What has begun** is in no trace until it has ended. Whoever must be told of a start as it happens listens to the journal: `on event task.started { call begun }`
+(§6; `handlers`), or the live feed of a run, `GET /runs/{id}/events`.
 
 **The trace of whoever called.** A run begun by a request that has a W3C
 `traceparent` header (over HTTP, at an `expose`, a `route` or a `webhook`) is

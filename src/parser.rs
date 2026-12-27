@@ -11983,6 +11983,14 @@ impl<'s> Parser<'s> {
                 b.schedules.push(self.schedule()?);
             } else if self.is_kw("notes") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.notes.extend(self.notes_block()?);
+            } else if self.setting("conversation")? {
+                let line = self.toks[self.pos - 2].line;
+                if b.conversation.is_some() {
+                    return Err(format!(
+                        "line {line}: a workflow shares one conversation: it says `conversation:` once"
+                    ));
+                }
+                b.conversation = Some(self.shares(line)?);
             } else if self.is_kw("one") && self.is_kw_at(1, "per") {
                 let line = self.line();
                 self.bump();
@@ -14535,6 +14543,7 @@ impl<'s> Parser<'s> {
             to,
             name,
             text,
+            talks: false,
             line,
             num: next_num(n),
             def: self.fingerprint(start),
@@ -17945,6 +17954,7 @@ impl<'s> Parser<'s> {
             format!("{out}_choice"),
         );
         let mut candidate = t.clone();
+        candidate.talks = Talks::Reads;
         candidate.goal.push(Part::Lit(
             // In brackets and addressed to the agent: a small model handed
             // this as a plain sentence gave the sentence back as its answer.
@@ -18019,7 +18029,8 @@ impl<'s> Parser<'s> {
             unless: vec![],
             answer_from: vec![],
             questions: None,
-            conversation: None,
+            conversation: t.conversation.clone().filter(|_| crate::talk::apart(&t)),
+            talks: Talks::Picks(list.clone()),
             delegates: vec![],
             makes: None,
             autonomy: t.autonomy,
@@ -18152,6 +18163,7 @@ impl<'s> Parser<'s> {
             answer_from: vec![],
             questions: None,
             conversation: None,
+            talks: Default::default(),
             delegates: vec![],
             makes: None,
             autonomy: None,
@@ -18726,6 +18738,8 @@ impl<'s> Parser<'s> {
             early: false,
             press: Work::default(),
             teaches: None,
+            talks: false,
+            apart: None,
             ensures: vec![],
             line,
             num: 0,
@@ -18743,6 +18757,12 @@ impl<'s> Parser<'s> {
             } else if self.setting("teaches")? {
                 let l = self.line();
                 a.teaches = Some((self.ident()?, l));
+            } else if self.setting("conversation")? {
+                let l = self.line();
+                if !self.eat_kw("none") {
+                    return self.stop("a question is of the conversation its workflow shares by itself: `conversation: none` keeps one out of it");
+                }
+                a.apart = Some(l);
             } else if self.setting("early")? {
                 let l = self.line();
                 a.early = self.yes_or_no("early", l)?;
@@ -18765,9 +18785,21 @@ impl<'s> Parser<'s> {
                     };
                     return self.stop(&habits::nobody_answered(&word, &d));
                 }
-                const SETTINGS: [&str; 13] = [
-                    "label", "show", "ensure", "teaches", "early", "priority", "due", "timeout",
-                    "else", "pass", "release", "suspend", "begin",
+                const SETTINGS: [&str; 14] = [
+                    "label",
+                    "show",
+                    "ensure",
+                    "teaches",
+                    "conversation",
+                    "early",
+                    "priority",
+                    "due",
+                    "timeout",
+                    "else",
+                    "pass",
+                    "release",
+                    "suspend",
+                    "begin",
                 ];
                 a.timeout = Some((d, self.actions_up_to(&SETTINGS)?));
             } else if self.is_kw("else") && a.backup.is_none() {
@@ -18811,7 +18843,7 @@ impl<'s> Parser<'s> {
                 if let Some(why) = self.no_colon(&["label", "show", "teaches", "early"]) {
                     return self.stop(&why);
                 }
-                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
+                return self.err("an ask takes `label`, `show`, `ensure`, `teaches`, `conversation: none`, `early`, `priority`, `due`, `timeout`, `else <role> after <duration>`, `pass to <role> after <duration>`, `release after <duration>`, `suspend up to <duration>` (a minute or more) and `begin at once`");
             }
         }
         self.expect_sym("}")?;

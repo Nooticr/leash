@@ -494,6 +494,7 @@ fn probe(file: &File) -> Vec<String> {
         goal: vec![Part::Lit("probe".into())],
         history: None,
         conversation: None,
+        talks: Default::default(),
         tools_when: vec![],
         without: vec![],
         tools: vec![],

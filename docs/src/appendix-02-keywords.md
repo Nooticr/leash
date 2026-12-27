@@ -294,6 +294,7 @@ anywhere else: a value may be called `note` or `limit`.
 | `seed` | in an agent: a seed for its model; in `random(...)`: what the draw hangs on | [Locks and unique ids](ch12-04-locks.md) |
 | `handoffs` | in a task: the agents it may be given to while it is worked on, with `a -> b` who may give it to whom | [Agents that work together](ch08-05-together.md#handing-a-task-over-handoffs) |
 | `questions` | in a task given to a `remote` agent: the workflow that answers what it asks | [When the other agent asks back](ch05-02-providers.md#when-the-other-agent-asks-back) |
+| `conversation` | in the head of a workflow: the session all its steps speak in; `conversation: none` keeps a step out | [One conversation for a whole workflow](ch12-01-memory.md#one-conversation-for-a-whole-workflow) |
 | `conversation` | in a task given to a `remote` agent: the conversation it goes on in | [The same conversation](ch05-02-providers.md#the-same-conversation-and-an-answer-as-it-comes) |
 | `a2a`, `call_back` | in an `api`: its tools are calls of Agent2Agent; the webhook the agent calls when a task goes on. `a2a: yes` in an `expose`: other agents may call the workflow | [An agent that is a service](ch08-01-declaring.md#an-agent-that-is-a-service) |
 | `speakers` | in a task: the agents and people that talk, led by the task's own agent | [Agents that talk](ch08-05-together.md#agents-that-talk-speakers) |

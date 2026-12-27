@@ -659,6 +659,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// `let id = uuid()`, `let at = now()`, `let n = events()`: made once; a run played again
     /// reads it back.
     pub(super) fn made_step(&mut self, u: &'a Made, addr: &str, path: &str, idx: &str) -> R<()> {
+        if u.what == Making::Talk {
+            return self.joins(u, addr, path, idx);
+        }
         let a = format!("{addr}.{}{idx}", u.num);
         let made = match self.journal.recorded(&a, u.what.event(), 0) {
             Some(e) => e["data"]["value"].clone(),
@@ -700,7 +703,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             None => self.with_a_key(u, &a)?,
                         }
                     }
-                    Making::Turn | Making::Least => unreachable!("it is given one list"),
+                    Making::Turn | Making::Least | Making::Talk => {
+                        unreachable!("it is given one list, or a session")
+                    }
                     Making::Worked => match self.host.given_whole(&u.name) {
                         Some(said) => said,
                         None => self.worked(u)?,
