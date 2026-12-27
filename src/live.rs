@@ -5,6 +5,7 @@
 
 mod a2a;
 pub mod accounts;
+pub(crate) mod oracle;
 mod responses;
 mod rpc;
 
@@ -1938,6 +1939,20 @@ impl LiveHost {
         let mut body = body.clone();
         body["stream"] = json!(true);
         body["stream_options"] = json!({"include_usage": true});
+        self.chat_streamed(req, url, headers, &body, shown, Ok)
+    }
+
+    /// An answer put together from its pieces, each told as it comes. `turned`
+    /// puts a piece into the form of a chat completion.
+    fn chat_streamed(
+        &self,
+        req: &TurnRequest,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        shown: bool,
+        mut turned: impl FnMut(Value) -> Result<Value, String>,
+    ) -> Result<Value, String> {
         let mut text = String::new();
         let mut refusal = String::new();
         let mut calls: Vec<Value> = vec![];
@@ -1946,7 +1961,8 @@ impl LiveHost {
         let mut timings = Value::Null;
         self.begun(req, |p| *p = Default::default());
         let (mut words, mut said, mut spoke) = (handing(req), handing(req), false);
-        let told = self.post_events(url, headers, &body, |_, v| {
+        let told = self.post_events(url, headers, body, |_, v| {
+            let v = turned(v)?;
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
             }
@@ -2609,8 +2625,10 @@ impl LiveHost {
         if a.answers_json() {
             return self.openai_json(req);
         }
-        // The Responses API: the same request, and its answer, in its form.
+        // The Responses API, and Oracle's: the same request, and its answer,
+        // in their form.
         let newer = a.interface.as_deref() == Some("responses");
+        let oracle = a.interface.as_deref() == Some("oci");
         let mut messages = vec![];
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
@@ -2687,6 +2705,7 @@ impl LiveHost {
         }
         match a.thinking.as_deref() {
             None => {}
+            Some("off") if oracle => body["reasoning_effort"] = json!("none"),
             // As a server of one's own is told it: its chat template.
             Some("off") if !newer && !hosted(a) => {
                 body["chat_template_kwargs"] = json!({"enable_thinking": false});
@@ -2713,6 +2732,8 @@ impl LiveHost {
         let ask = |body: &Value| match pieces {
             true if newer => self.responded(req, base, &headers, body, true, Wait::Pieces),
             false if newer => self.responded(req, base, &headers, body, true, Wait::Whole),
+            true if oracle => self.oracle(req, base, &headers, body, true, Wait::Pieces),
+            false if oracle => self.oracle(req, base, &headers, body, true, Wait::Whole),
             true => self.openai_streamed(req, &url, &headers, body, true),
             false => self.post_json(&url, &headers, body),
         };
@@ -2877,9 +2898,11 @@ impl LiveHost {
         // field it does not know, so it is not sent there.
         let hosted = hosted(a);
         let newer = a.interface.as_deref() == Some("responses");
+        let oracle = a.interface.as_deref() == Some("oci");
         match a.thinking.as_deref() {
             Some("off") if hosted || newer => {}
-            Some(level) if hosted || newer => body["reasoning_effort"] = json!(level),
+            Some("off") if oracle => body["reasoning_effort"] = json!("none"),
+            Some(level) if hosted || newer || oracle => body["reasoning_effort"] = json!(level),
             Some(level) => {
                 body["chat_template_kwargs"] = json!({"enable_thinking": level != "off"});
             }
@@ -2950,6 +2973,8 @@ impl LiveHost {
         let ask = |body: &Value| match pieces {
             true if newer => self.responded(req, base, &headers, body, worded, Wait::Pieces),
             false if newer => self.responded(req, base, &headers, body, worded, Wait::Whole),
+            true if oracle => self.oracle(req, base, &headers, body, worded, Wait::Pieces),
+            false if oracle => self.oracle(req, base, &headers, body, worded, Wait::Whole),
             true => self.openai_streamed(req, &url, &headers, body, worded),
             false => self.post_json(&url, &headers, body),
         };
@@ -2985,6 +3010,9 @@ impl LiveHost {
                         true => ask(&body),
                         false => match match newer {
                             true => self.responded(req, base, &headers, &body, worded, Wait::Once),
+                            _ if oracle => {
+                                self.oracle(req, base, &headers, &body, worded, Wait::Once)
+                            }
                             false => self.post_json_once(&url, &headers, &body),
                         } {
                             Err(e) if !refused(&e) => ask(&body),

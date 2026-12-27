@@ -425,7 +425,7 @@ fn what_it_does_not_take_is_said_before_a_run() {
     );
     refused(
         &with("").replace("interface: responses", "interface: assistants"),
-        "`interface` is `chat` (OpenAI's chat completions, as unsaid) or `responses`",
+        "`interface` is `chat` (OpenAI's chat completions, as unsaid), `responses`",
     );
     refused(
         &with("").replace("provider: openai", "provider: anthropic"),

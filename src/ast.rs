@@ -6431,7 +6431,8 @@ pub struct AgentDecl {
     /// for small models and servers that have no tool calls of their own.
     pub tool_calls: Option<String>,
     /// Which of OpenAI's two interfaces the agent is asked over: `chat`
-    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`).
+    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`);
+    /// or `oci`, Oracle's own (`live/oracle.rs`).
     pub interface: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.

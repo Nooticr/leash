@@ -1802,6 +1802,32 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `interface: oci`: where the service is, whose request it is, and what
+    /// its models take.
+    fn oracle(&mut self, a: &AgentDecl) {
+        use crate::live::oracle::{Form, COMPARTMENT};
+        let whose = |h: &crate::ast::Header| h.name.eq_ignore_ascii_case(COMPARTMENT);
+        let said = a.parameters.iter().find(|(k, _)| k == "apiFormat");
+        let form = Form::of(&a.model, said.map(|(_, v)| v));
+        let why = if a.url.is_none() {
+            "it needs the `url` of the service in one's region: `url: \"https://inference.generativeai.us-chicago-1.oci.oraclecloud.com\"`".to_string()
+        } else if !a.headers.iter().any(whose) {
+            format!("each request says whose compartment it is of: `headers {{ {COMPARTMENT:?}: OCI_COMPARTMENT }}`")
+        } else if let Err(why) = form {
+            why
+        } else if form == Ok(Form::Cohere) && a.thinking.is_some() {
+            "a model of Cohere is told how to think in its newer form alone: `parameters: { apiFormat: \"COHEREV2\" }`".into()
+        } else if let Some(t) = (a.thinking.as_deref()).filter(|t| matches!(*t, "xhigh" | "max")) {
+            format!("`thinking` is off, low, medium or high there, not `{t}`")
+        } else {
+            return;
+        };
+        self.err(
+            a.line,
+            format!("agent `{}`: `interface: oci`: {why}", a.name),
+        );
+    }
+
     /// `as xml "order"` and `as "text/csv"`: why a body cannot be written so.
     fn body_words(&self, t: &ApiTool) -> Option<String> {
         let of = |b: &String| t.inputs.iter().find(|(n, _)| n == b).map(|(_, ty)| ty);
@@ -6359,10 +6385,10 @@ impl<'a> Checker<'a> {
                 ),
             }
             match a.interface.as_deref() {
-                Some(i) if !matches!(i, "chat" | "responses") => self.err(
+                Some(i) if !matches!(i, "chat" | "responses" | "oci") => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: `interface` is `chat` (OpenAI's chat completions, as unsaid) or `responses` (its Responses API), not `{i}`",
+                        "agent `{}`: `interface` is `chat` (OpenAI's chat completions, as unsaid), `responses` (its Responses API) or `oci` (Oracle's Generative AI service), not `{i}`",
                         a.name
                     ),
                 ),
@@ -6373,6 +6399,7 @@ impl<'a> Checker<'a> {
                         a.name, a.provider
                     ),
                 ),
+                Some("oci") if a.provider == "openai" => self.oracle(a),
                 _ => {}
             }
             if let Some(t) = &a.thinking {

@@ -255,6 +255,32 @@ fn settings(a: &AgentDecl) -> Vec<String> {
             continue;
         }
         let newer = a.interface.as_deref() == Some("responses");
+        if a.interface.as_deref() == Some("oci") {
+            let own = match k.as_str() {
+                "topP" => "`top_p: ...`",
+                "maxTokens" | "maxCompletionTokens" => "`max_tokens: ...`",
+                "reasoningEffort" => "`thinking: ...`",
+                "stopSequences" => "`stop: [...]`",
+                "preambleOverride" => "`system: ...`",
+                "message" | "chatHistory" | "toolResults" | "toolChoice" | "toolsChoice"
+                | "isStream" | "streamOptions" | "responseFormat" | "numGenerations" | "isEcho"
+                | "isRawPrompting" | "compartmentId" | "servingMode" => {
+                    refuse(
+                        "parameters",
+                        &format!("holds `{k}`, which the engine writes itself in each request"),
+                    );
+                    continue;
+                }
+                _ => "",
+            };
+            if !own.is_empty() {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which is a setting of the agent: {own}"),
+                );
+                continue;
+            }
+        }
         // How much of its reasoning is told, which has no word of its own.
         if newer && k == "reasoning" && v.is_object() && v.get("effort").is_none() {
             continue;
