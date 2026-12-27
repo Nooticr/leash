@@ -89,7 +89,8 @@ true
 With a `Number` on either side it is not. `right.to_number` makes one of an
 `Int`, and a number written with a point, `7.0`, is one already.
 
-A `Number` is worked out in decimal, so `0.1 + 0.2` is 0.3. Leash has no
+A `Number` far from one is written with an exponent: `6.02e23`, `1.5e-20`. It
+is worked out in decimal, so `0.1 + 0.2` is 0.3. Leash has no
 binary floating-point number, the `float` of other languages: it cannot hold
 0.10 exactly, and ten of them do not make 1.00.
 

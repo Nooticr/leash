@@ -37,11 +37,14 @@ $ leash run . --quiet yes
 
 ## What a Number holds
 
-A `Number` keeps **15 digits**, at most 18 of them after the point, and is
-under 1,000,000,000,000,000 (a million billion), above zero or below. A sum, a
+A `Number` keeps **15 digits**, however large or small it is: `6.02e23` and
+`1.5e-20` are held as exactly as `0.87`. A sum, a
 product or a division that needs more digits is rounded to those 15, a half
-away from zero: `1 / 3.0` is `0.333333333333333`. One that would be too large
-stops the run.
+away from zero: `1 / 3.0` is `0.333333333333333`. One that is whole keeps every
+digit where an [`Int`](numbers.md) can hold it, up to about nine billion billion.
+
+The largest is what a JSON number holds, about 1.8 × 10^308. One that would be
+larger stops the run.
 
 A number written in a program with more than 15 digits is refused:
 
@@ -53,7 +56,7 @@ main {
 ```
 
 ```text
-main.leash:2:12: `3.1415926535897932`: a Number keeps 15 digits, and is under 1,000,000,000,000,000
+main.leash:2:12: `3.1415926535897932`: a Number keeps 15 digits
 ```
 
 Outside the program it is a JSON number, in a tool's inputs, a model's
@@ -87,7 +90,8 @@ be written. `7 / 2` is 3, because both are `Int`s. `score / 2` is 1.5 when
 ## Making a Number
 
 It is written with a point and a digit on each side: `0.5`, `-2.75`, `3.0`.
-There is no `.5`, and no exponent. An `Int` becomes one with
+There is no `.5`. An exponent says by how many places the point moves:
+`6.02e23`, `1.5e-20`, `1e6`. An `Int` becomes one with
 [`to_number`](numbers.md#to_numberself---number), and a text with
 [`to_number`](text.md#to_numberself---number), which gives `none` when the
 text is no number.
@@ -159,6 +163,7 @@ test "to a whole number" {
   expect 2.5.round == 3
   expect 3.7.floor == 3
   expect (-0.5).floor == -1
+  expect 1e6.floor == 1000000
   expect 3.2.ceil == 4
   expect 3.0.ceil == 3
 }
@@ -167,7 +172,8 @@ test "to a whole number" {
 ## Writing it for a person
 
 Written into a text, a `Number` has the digits it needs and no more: 3 is
-`3`, not `3.0`. These write it with a fixed number of places, and round it to
+`3`, not `3.0`. From 10^21 up, and under 10^-18, it has an exponent: `6.02e23`.
+These write it with a fixed number of places, and round it to
 them.
 
 ### `fixed(self, places: Int) -> Text`

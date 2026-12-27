@@ -6240,11 +6240,12 @@ the moment in UTC).
 
 **Number.** An `Int` is whole and counts; a `Number` need not be, and
 measures: a score, a rate, a share. It is written with a point and digits on
-both sides, `0.87`, `3.0`, and worked out in decimal: `0.1 + 0.2` is 0.3 and
-nothing is ever a binary float. It keeps 15 digits, at most 18 of them after
-the point, and is under 10^15: what needs more digits is rounded, a half away
+both sides, `0.87`, `3.0`, or with an exponent, `6.02e23`, `1e-9`, and worked out in decimal: `0.1 + 0.2` is 0.3 and
+nothing is ever a binary float. It keeps 15 digits, however large or small it is, up to what a JSON number
+holds (1.8 × 10^308): what needs more digits is rounded, a half away
 from zero (`1 / 3.0` is 0.333333333333333), and what would be too large stops
-the run. A literal of more than 15 digits does not compile.
+the run. One that is whole keeps every digit where an `Int` can hold it. A literal of more than 15 digits does not compile. Written into a text, one of
+10^21 or more, or under 10^-18, has an exponent: `6.02e23`, `1.5e-20`.
 
 An `Int` may be given where a `Number` is expected, in a list of them too
 (`[1, 2.5]` is a `List<Number>`), and an operator with a `Number` on either

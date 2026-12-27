@@ -584,9 +584,8 @@ Lead { name: "Ana", size: 3 }   // a value of the type Lead
 **Meaning.**
 
 - An `Int` is whole, 64 bits, and `7 / 2` is `3`. A `Number` is written with
-  a point and worked out in decimal: `7.0 / 2` is `3.5` and `0.1 + 0.2` is
-  `0.3`. It keeps 15 digits, at most 18 of them after the point, and is under
-  10^15: `0.000000001 * 0.000000003` has no digit left, and is 0. An `Int` may stand where a `Number` is expected;
+  a point or an exponent (`6.02e23`, `1e-9`) and worked out in decimal: `7.0 / 2` is `3.5` and `0.1 + 0.2` is
+  `0.3`. It keeps 15 digits, however large or small it is. An `Int` may stand where a `Number` is expected;
   the other way takes `.round`, `.floor` or `.ceil`.
 - A record is written `Type { field: value, ... }`. A field named alone
   takes the value of the name: `{ name }` is `{ name: name }`.

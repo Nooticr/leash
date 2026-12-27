@@ -237,7 +237,14 @@ fn what_comes_from_outside_is_a_number() {
     assert_eq!(read(json!("0.5")).unwrap(), json!(0.5));
     assert_eq!(read(json!(0.30000000000000004)).unwrap(), json!(0.3));
     assert!(read(json!("high")).is_err());
-    assert!(read(json!(1e18)).unwrap_err().contains("too large"));
+    // Fifteen digits, however large or small it is.
+    assert_eq!(read(json!(6.02e23)).unwrap(), json!(6.02e23));
+    assert_eq!(read(json!(1.5e-20)).unwrap(), json!(1.5e-20));
+    assert_eq!(
+        read(json!(1e18)).unwrap(),
+        json!(1_000_000_000_000_000_000i64)
+    );
+    assert_eq!(read(json!(f64::MAX)).unwrap(), json!(1.79769313486231e308));
     let rows = r#"
 type Row { name: Text, score: Number }
 workflow main(t: Text) -> Number { return Row.from_csv(t).sum_by(r => r.score) }
@@ -247,6 +254,58 @@ test "csv" {
 }
 "#;
     assert_eq!(failed(rows), Vec::<String>::new());
+}
+
+/// A number is written with an exponent where it is far from one, and is
+/// reckoned with, shown and written as any other.
+#[test]
+fn a_number_may_be_far_from_one() {
+    let src = r#"
+type Cell { v: Number }
+main(n: Number = 6.02e23, j: Json = { v: 1.5e-20 }) -> Text {
+  let v = Cell.from_json(j).v
+  return "{n} {v} {n * v} {1e5} {2.5E-3} {1.0e+2} {-3e4} {n > 1e20} {v == 0} {j.jq(r".v * 2")}"
+}
+test "far from one" {
+  run main()
+  expect result == "6.02e23 1.5e-20 9030 100000 0.0025 100 -30000 true false 3e-20"
+}
+"#;
+    assert_eq!(failed(src), Vec::<String>::new());
+    let main = |e: &str| format!("main {{\n  let n = {e}\n  return \"{{n}}\"\n}}\n");
+    // Beyond what a JSON number holds there is none.
+    assert!(said(&main("1e309")).contains("`1e309`: a Number is under 1.8e308"));
+    // `e` with nothing after it, or a word, is what it always was.
+    for wrong in ["1e", "1ex", "1e5x", "1e+", "1e3 EUR"] {
+        assert_ne!(said(&main(wrong)), "", "{wrong}");
+    }
+    let whole = "fn f(n: Int) -> Int { n }\nmain {\n  return \"{f(1e5)}\"\n}\n";
+    assert!(said(whole).contains("is a Number, where an Int"));
+}
+
+/// What does not fit ends the step, and is not another number.
+#[test]
+fn a_number_too_large_stops_the_run() {
+    let src = r#"
+main(n: Number = 1e300) -> Text {
+  let much = n * n
+  return "{much}"
+}
+test "too large" {
+  run main()
+  expect failed "the number is too large"
+}
+test "a whole number keeps every digit" {
+  run main(n: 1)
+  expect 9007199254740991.to_number + 2 == 9007199254740993
+  expect "{6.02e23.floor}" == ""
+}
+"#;
+    let got = failed(src);
+    assert!(
+        got.len() == 1 && got[0].contains("6.02e23 is too large for an Int"),
+        "{got:?}"
+    );
 }
 
 /// A program that has a type of its own by that name keeps it.

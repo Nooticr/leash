@@ -1488,9 +1488,9 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
         return match name {
             "pow" => {
                 let (a, times) = (number(a)?, number(b)?);
-                match (times.parts(), a.sign()) {
-                    ((n, 0), s) if n.abs() <= 1_000 && (n >= 0 || s != 0) => {
-                        made(a.power(n as i64))
+                match (times.int(), a.sign()) {
+                    (Some(n), s) if (-1_000..=1_000).contains(&n) && (n >= 0 || s != 0) => {
+                        made(a.power(n))
                     }
                     _ => real(x.powf(y)),
                 }
@@ -1522,11 +1522,12 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
     }
     let (n, x) = (number(v)?, float(v)?);
     let whole = |n: i64| Ok(Val::from(n));
+    // Without what follows its point.
+    let cut = |n: &Num| if n.sign() < 0 { n.up() } else { n.down() };
     match name {
-        "floor" => whole(down(&n)),
-        "ceil" => whole(up(&n)),
-        "trunc" if n.sign() < 0 => whole(up(&n)),
-        "trunc" => whole(down(&n)),
+        "floor" => made(Ok(n.down())),
+        "ceil" => made(Ok(n.up())),
+        "trunc" => made(Ok(cut(&n))),
         "round" => made(n.rounded(0)),
         "rint" | "nearbyint" => real(x.round_ties_even()),
         "fabs" if n.sign() < 0 => negated(v),
@@ -1564,9 +1565,9 @@ fn reckoned(name: &str, v: &Val, given: &[Val]) -> V {
             Ok(Val::from(vec![real(part)?, Val::from(i64::from(by))]))
         }
         "modf" => {
-            let below = if n.sign() < 0 { up(&n) } else { down(&n) };
-            let rest = made(n.minus(&number(&Val::from(below))?))?;
-            Ok(Val::from(vec![rest, whole(below)?]))
+            let below = cut(&n);
+            let rest = made(n.minus(&below))?;
+            Ok(Val::from(vec![rest, made(Ok(below))?]))
         }
         _ => fail(format!("jq has no function `{name}`")),
     }

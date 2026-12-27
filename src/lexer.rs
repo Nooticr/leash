@@ -45,6 +45,22 @@ pub fn braces(text: &str) -> String {
     text.chars().map(one).collect()
 }
 
+/// Where the `e23` or `e-9` that stands at `i` ends: there, when none does.
+/// What a letter or a digit follows is something else.
+fn past_exponent(b: &[u8], i: usize) -> usize {
+    let signed = matches!(b.get(i + 1), Some(b'+' | b'-'));
+    let from = i + 1 + usize::from(signed);
+    let digits = (b.iter().skip(from))
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    let end = from + digits;
+    let ends = |c: &u8| !(c.is_ascii_alphanumeric() || *c == b'_' || !c.is_ascii());
+    match matches!(b.get(i), Some(b'e' | b'E')) && digits > 0 && b.get(end).is_none_or(ends) {
+        true => end,
+        false => i,
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Token>, String> {
     let mut out = Vec::new();
     match read(src, &mut out) {
@@ -174,12 +190,16 @@ fn read(src: &str, out: &mut Vec<Token>) -> Result<(), String> {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
-            // `2.50`: an amount of money in the policy, and nothing else.
+            // `2.50`, `6.02e23`, `1e-9`: a number that need not be whole.
+            let whole = i;
             if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) {
                 i += 1;
                 while i < b.len() && b[i].is_ascii_digit() {
                     i += 1;
                 }
+            }
+            i = past_exponent(b, i);
+            if i > whole {
                 out.push(Token {
                     tok: Tok::Dec(src[start..i].to_string()),
                     line,

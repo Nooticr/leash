@@ -19612,16 +19612,16 @@ impl<'s> Parser<'s> {
     /// `0.87`: a number that is not whole. Written `3.0` it is one too: it
     /// is divided as they are.
     fn decimal(&mut self, d: &str) -> PResult<Expr> {
-        let digits = d.trim_start_matches(['0', '.']).replace('.', "");
-        let read =
-            crate::number::Num::parse(d).filter(|_| digits.trim_end_matches('0').len() <= 15);
-        let Some(n) = read else {
-            return self.stop(&format!(
-                "`{d}`: a Number keeps 15 digits, and is under 1,000,000,000,000,000"
-            ));
+        let digits = d.split(['e', 'E']).next().unwrap_or(d);
+        let digits = digits.trim_start_matches(['0', '.']).replace('.', "");
+        if digits.trim_end_matches('0').len() > 15 {
+            return self.stop(&format!("`{d}`: a Number keeps 15 digits"));
+        }
+        let Some(n) = crate::number::Num::parse(d) else {
+            return self.stop(&format!("`{d}`: a Number is under 1.8e308"));
         };
         self.bump();
-        let held = n.to_string().parse::<f64>().unwrap_or(0.0);
+        let held = n.number().as_f64().unwrap_or(0.0);
         Ok(Expr::Lit(Value::from(held)))
     }
 

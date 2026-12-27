@@ -873,14 +873,13 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     if m.on == On::Number {
         let it = Num::read(recv)?;
         let other = |i: usize| Num::read(&args[i]);
-        let half = |n: Num| n.rounded(0).and_then(|n| n.whole());
         let whole =
-            |n: i128| i64::try_from(n).map_err(|_| format!("`.{name}`: the number is too large"));
+            |n: Num| (n.int()).ok_or_else(|| format!("`.{name}`: {n} is too large for an Int"));
         return Ok(match name {
             "rounded" => it.rounded(int_arg(0)?)?.value(),
-            "round" => Value::from(half(it)?),
-            "floor" => Value::from(whole(it.floor())?),
-            "ceil" => Value::from(whole(-it.negated().floor())?),
+            "round" => Value::from(whole(it.rounded(0)?)?),
+            "floor" => Value::from(whole(it.down())?),
+            "ceil" => Value::from(whole(it.up())?),
             "fixed" => Value::from(it.fixed(int_arg(0)?, false)?),
             "grouped" => Value::from(it.fixed(int_arg(0)?, true)?),
             "percent" => {

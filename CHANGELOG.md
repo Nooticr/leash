@@ -1789,7 +1789,7 @@ others, and one run of them all is at an account at a time.
 
 **Numbers that are not whole.** `0.87` is a value of a new type, `Number`, for a
 score, a rate, a share. It is worked out in decimal, so `0.1 + 0.2` is 0.3, and
-keeps fifteen digits. An `Int` goes wherever a `Number` does; the other way says
+keeps fifteen digits, however large or small it is (`6.02e23`, `1.5e-20`). An `Int` goes wherever a `Number` does; the other way says
 how, with `.round`, `.floor` or `.ceil`.
 
 - What `/` does is said by the types, never by how a value happened to be

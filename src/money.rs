@@ -178,8 +178,12 @@ impl Money {
 
     /// The amount at a rate that is a number.
     pub fn at(&self, rate: &crate::number::Num, currency: &str) -> Result<Money, String> {
-        let (n, scale) = rate.parts();
-        self.at_rate(n, scale, &rate.to_string(), currency)
+        // Past thirty places it changes no unit of any amount.
+        let big = || format!("{self} at {rate} is too large an amount");
+        let (n, places) = rate.cut_to(30)?.parts();
+        let up = u32::try_from(-places.min(0)).map_err(|_| big())?;
+        let n = (10i128.checked_pow(up).and_then(|ten| n.checked_mul(ten))).ok_or_else(big)?;
+        self.at_rate(n, places.max(0) as u32, &rate.to_string(), currency)
     }
 
     fn at_rate(&self, n: i128, scale: u32, rate: &str, currency: &str) -> Result<Money, String> {

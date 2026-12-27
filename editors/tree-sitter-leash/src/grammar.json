@@ -4187,7 +4187,7 @@
     },
     "decimal": {
       "type": "PATTERN",
-      "value": "\\d+\\.\\d+"
+      "value": "\\d+(\\.\\d+([eE][+-]?\\d+)?|[eE][+-]?\\d+)"
     },
     "amount": {
       "type": "PATTERN",

@@ -424,7 +424,7 @@ pub fn worked(op: &str, a: &Value, b: &Value) -> Result<Value, String> {
         let d = Num::parse(&ms(d)?.to_string()).ok_or_else(far)?;
         let by = Num::read(by)?;
         let n = if over { d.over(&by)? } else { d.times(&by)? };
-        made(n.rounded(0)?.to_string().parse().ok())
+        made(n.rounded(0)?.int())
     };
     match (op, a, b) {
         ("*", a, Value::Number(_)) => return at(a, b, false),

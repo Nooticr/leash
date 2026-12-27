@@ -673,7 +673,8 @@ module.exports = grammar({
 
     integer: _ => /\d+/,
 
-    decimal: _ => /\d+\.\d+/,
+    // `0.87`, `6.02e23`, `1e-9`.
+    decimal: _ => /\d+(\.\d+([eE][+-]?\d+)?|[eE][+-]?\d+)/,
 
     // `18.50 EUR`, `1500 JPY`: an amount and its currency
     amount: _ => /\d+(\.\d+)? +[A-Z][A-Z][A-Z]/,

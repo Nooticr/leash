@@ -178,8 +178,7 @@ Its functions are those of jq 1.8. These things are different, on purpose:
   its record gives what it gave. There is no `now`, `env`, `input`, `debug` or `halt`: give it the moment:
   `let start = now()`, and then `.jq(r"…", at: start)`.
 - Numbers are the [numbers of the language](numbers.md): `0.1 + 0.2` is `0.3`, `1.0` is written `1`, a whole number has 64 bits and
-  any other 15 digits, and there is no `nan` and no `infinite`. One beyond them (`1.5e300`) is passed on as it is, and
-  working something out with it fails the step.
+  any other 15 digits, however large or small, and there is no `nan` and no `infinite`: what would be one fails the step.
 - `test`, `match` and `sub` take the patterns of the language, with no look-around.
 - `import` and `include` are not there: share a jq program by the `fn` that asks it.
 
