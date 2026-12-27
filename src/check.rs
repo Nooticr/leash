@@ -1828,6 +1828,30 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// `provider: remote  interface: oci`: an agent that Oracle's cloud runs
+    /// stands at an endpoint of its own, and is given words.
+    fn oracle_runs(&mut self, a: &AgentDecl) {
+        use crate::live::hosted::PLACE;
+        let place = "https://agent-runtime.generativeai.us-chicago-1.oci.oraclecloud.com/20240531/agentEndpoints/ocid1.genaiagentendpoint...";
+        let file = |p: &&crate::ast::Param| crate::sent::holds_a_file(&p.ty, self.f);
+        let why = if a.url.as_ref().is_some_and(|u| !u.contains(PLACE)) {
+            format!("its `url` is that of the agent's endpoint: \"{place}\"")
+        } else if let Some(p) = a.params.iter().find(file) {
+            format!(
+                "such an agent is given words, and `{}` holds a file",
+                p.name
+            )
+        } else if a.poll.is_some() {
+            "it answers in the request itself, and there is nothing to `poll`".into()
+        } else {
+            return;
+        };
+        self.err(
+            a.line,
+            format!("agent `{}`: `interface: oci`: {why}", a.name),
+        );
+    }
+
     /// `as xml "order"` and `as "text/csv"`: why a body cannot be written so.
     fn body_words(&self, t: &ApiTool) -> Option<String> {
         let of = |b: &String| t.inputs.iter().find(|(n, _)| n == b).map(|(_, ty)| ty);
@@ -6237,7 +6261,7 @@ impl<'a> Checker<'a> {
                         ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
                         ("thinking", a.thinking.is_some() || gives("thinking")),
                         ("tool_calls", a.tool_calls.is_some()),
-                        ("interface", a.interface.is_some()),
+                        ("interface", a.interface.is_some() && !a.hosted()),
                         ("tools", a.no_tools),
                         ("context", a.context.is_some()),
                         ("long_messages", a.long_messages.is_some()),
@@ -6250,7 +6274,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             a.line,
                             format!(
-                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`",
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `interface: oci` (an agent that Oracle's cloud runs), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`",
                                 a.name
                             ),
                         );
@@ -6400,6 +6424,7 @@ impl<'a> Checker<'a> {
                     ),
                 ),
                 Some("oci") if a.provider == "openai" => self.oracle(a),
+                Some("oci") => self.oracle_runs(a),
                 _ => {}
             }
             if let Some(t) = &a.thinking {
@@ -10796,9 +10821,13 @@ impl<'a> Checker<'a> {
         {
             let mut offered = t.tools_of(&remote.name);
             offered.retain(|n| Some(n) != t.questions.as_ref());
+            // One that Oracle's cloud runs may have functions that its
+            // caller plays: the tools of the task that have their names.
+            let (none, hosted) = (vec![], remote.hosted());
+            let its = |names| if hosted { &none } else { names };
             for (what, names) in [
-                ("tools", &offered),
-                ("requires", &t.requires),
+                ("tools", its(&offered)),
+                ("requires", its(&t.requires)),
                 ("answer", &t.answer_from),
             ] {
                 if !names.is_empty() {

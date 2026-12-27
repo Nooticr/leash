@@ -530,7 +530,7 @@ fn read_whole<'e>(events: impl IntoIterator<Item = &'e Value>) -> Value {
                 tokens_in += of("input_tokens") + of("cache_read") + of("cache_write");
                 tokens_out += of("output_tokens");
                 let raw = &d["reply"]["raw"];
-                if raw["a2a"].is_string() {
+                if raw["a2a"].is_string() || raw["oci"].is_string() {
                     conversation = raw["context"].clone();
                 }
                 let said = d["reply"]["text"].as_str().or(d["text"].as_str());

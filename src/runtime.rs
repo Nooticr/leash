@@ -11013,7 +11013,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // the other side, and a refused result is a failed attempt.
         // So with a model that hears, speaks or draws: asked the same
         // again, it would answer the same.
-        let by_default = if agent.provider == "remote" || agent.does.is_some() {
+        // (One that Oracle's cloud runs is spoken with: it may call tools of
+        // the task, and is told what was wrong with its answer.)
+        let handed = agent.provider == "remote" && !agent.hosted();
+        let by_default = if handed || agent.does.is_some() {
             1
         } else {
             12

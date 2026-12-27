@@ -5,6 +5,7 @@
 
 mod a2a;
 pub mod accounts;
+pub(crate) mod hosted;
 pub(crate) mod oracle;
 mod responses;
 mod rpc;
@@ -3350,7 +3351,8 @@ impl LiveHost {
                 None => format!("its `url` is an http(s) address, and \"{url}\" is not one"),
             });
         }
-        let its_own = |n: &str| n == "submit" || req.asked.is_some_and(|q| q.tool == n);
+        let hosted = a.hosted();
+        let its_own = |n: &str| hosted || n == "submit" || req.asked.is_some_and(|q| q.tool == n);
         if let Some(extra) = req.tools.iter().find(|t| !its_own(&t.name)) {
             return Err(format!(
                 "it is a remote agent and works with its own tools: `{}` cannot be handed over",
@@ -3374,6 +3376,7 @@ impl LiveHost {
         let known = self.cards.lock().ok().and_then(|c| c.get(url).cloned());
         let card = match known {
             Some(card) => card,
+            None if hosted => Value::Null,
             None => {
                 let (code, card) = self.get_json(url, &headers, Duration::from_secs(30))?;
                 let card = if card["contract"] == crate::endpoint::CONTRACT {
@@ -3433,6 +3436,9 @@ impl LiveHost {
             }
             told.join("\n\n")
         };
+        if hosted {
+            return hosted::turn(self, req, url, &headers, &the_task(), &out);
+        }
         // Begun under a name of its own: a process that died while it
         // waited asks again and finds the run it had begun.
         use sha2::{Digest, Sha256};

@@ -418,6 +418,215 @@ fn an_answer_that_did_not_end_well_fails_as_what_it_was() {
     assert!(said.contains("Too many requests (429)"), "{said}");
 }
 
+// ---- an agent that Oracle's cloud runs ----
+
+fn hosted(url: &str, tasks: &str) -> String {
+    format!(
+        r#"use roles {{ owner }}
+agent help(plan: Text) {{
+  provider: remote  interface: oci  url: "{url}/20240531/agentEndpoints/ocid1.genaiagentendpoint.a"
+  oci {{ tenancy: "ocid1.tenancy.a"  user: "ocid1.user.b"  fingerprint: "20:3b"  key: ORACLE_TEST_KEY }}
+  on fail {{ retry 0  notify owner "The desk did not answer"  abort }}
+}}
+type Order {{ item: Text, count: Int }}
+/// How many are left.
+workflow left(sku: Text) -> Int {{ return sku.len }}
+workflow agree(question: Text, choices: List<Text>) -> Text {{ return (choices.first ?? "").lower }}
+main() -> Text {{
+  {tasks}
+}}
+"#
+    )
+}
+
+/// A key of this test alone, made as it begins.
+fn with_a_key() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let made = std::process::Command::new("openssl")
+            .args([
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+            ])
+            .output()
+            .expect("openssl makes the key of this test");
+        assert!(made.status.success());
+        std::env::set_var("ORACLE_TEST_KEY", String::from_utf8(made.stdout).unwrap());
+    });
+}
+
+fn says(text: &str) -> Value {
+    json!({"message": {"role": "AGENT", "content": {"text": text}, "timeCreated": "2026-12-27T10:00:00Z"}})
+}
+
+/// The first request opens a session, and each after it is answered with the
+/// next of these.
+fn agent(answers: Vec<Value>) -> (String, Asked) {
+    with_a_key();
+    service(move |_, n| match n {
+        0 => (200, json!({"id": "ocid1.session.s"})),
+        n => (200, answers[(n - 1).min(answers.len() - 1)].clone()),
+    })
+}
+
+#[test]
+fn an_agent_of_oracles_cloud_is_given_a_task_and_goes_on_with_the_next() {
+    let mut first = says("```json\n{\"item\": \"cup\", \"count\": 2}\n```");
+    first["traces"] = json!([{"traceType": "GENERATION_TRACE", "usage": [
+        {"modelDetails": {"modelName": "m"}, "usageDetails": {"inputTokenCount": 30, "outputTokenCount": 4}}]}]);
+    let mut second = says("Two cups it is.");
+    second["message"]["content"]["citations"] =
+        json!([{"sourceText": "Cups are sold in pairs.", "title": "House rules"}]);
+    let (url, asked) = agent(vec![first, second]);
+    let (out, journal) = play(&hosted(
+        &url,
+        r#"order: Order = task read { by: help("gold")  goal: "What do they want?"  ensure order.count > 0 }
+  told: Text = task tell { by: help("gold")  goal: "Say it."  conversation: work(read).conversation  ensure told.len > 1 }
+  return "{order.count}: {told}""#,
+    ));
+    done(&out, "2: Two cups it is.");
+    let asked = asked.lock().unwrap();
+    let paths: Vec<&str> = asked.iter().map(|a| a.0.as_str()).collect();
+    let at = "/20240531/agentEndpoints/ocid1.genaiagentendpoint.a";
+    let (session, chat) = (format!("{at}/sessions"), format!("{at}/actions/chat"));
+    // One session for both: the second task goes on in it.
+    assert_eq!(paths, [session.as_str(), &chat, &chat]);
+    let mut names = vec![];
+    for (_, heads, _) in asked.iter() {
+        assert!(
+            heads.contains("authorization: signature version=\"1\""),
+            "{heads}"
+        );
+        let name = heads.lines().find(|l| l.starts_with("opc-retry-token:"));
+        names.push(name.expect("a name to be sent again under").to_string());
+    }
+    names.dedup();
+    assert_eq!(names.len(), 3, "each request has a name of its own");
+    let sent = &asked[1].2;
+    assert_eq!(sent["sessionId"], "ocid1.session.s");
+    assert_eq!(sent["shouldStream"], false);
+    let words = sent["userMessage"].as_str().unwrap();
+    for part in [
+        "What do they want?",
+        r#"{"plan":"gold"}"#,
+        "Answer with JSON",
+    ] {
+        assert!(words.contains(part), "{words}");
+    }
+    assert!(!asked[2].2["userMessage"].as_str().unwrap().contains("JSON"));
+    let turns: Vec<&Value> = journal
+        .iter()
+        .filter(|e| e["kind"] == "agent.turn")
+        .collect();
+    assert_eq!(turns[0]["data"]["input_tokens"], 30, "{}", turns[0]);
+    assert_eq!(turns[0]["data"]["output_tokens"], 4);
+}
+
+#[test]
+fn an_agent_of_oracles_cloud_calls_a_tool_and_asks_for_a_yes() {
+    let wants = json!({"requiredActions": [
+        {"requiredActionType": "FUNCTION_CALLING_REQUIRED_ACTION", "actionId": "a1",
+         "functionCall": {"name": "left", "arguments": "{\"sku\": \"cups\"}"}},
+        {"requiredActionType": "HUMAN_APPROVAL_REQUIRED_ACTION", "actionId": "a2",
+         "message": "Look into the stock?", "options": ["APPROVE", "DENY"]}]});
+    let task = r#"r: Text = task ask { by: help("gold")  goal: "How many cups are left?"  tools: [left]  questions: agree  ensure r.contains("4")  on fail { retry 1 in place  notify owner "Refused"  abort } }
+  return r"#;
+    let answers = vec![wants, says("Some are left."), says("There are 4.")];
+    let (url, asked) = agent(answers);
+    let (out, _) = play(&hosted(&url, task));
+    done(&out, "There are 4.");
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 4);
+    let sent = &asked[2].2;
+    assert_eq!(sent["sessionId"], "ocid1.session.s");
+    assert!(sent["userMessage"].is_null(), "{sent}");
+    assert_eq!(
+        sent["performedActions"],
+        json!([
+            {"performedActionType": "FUNCTION_CALLING_PERFORMED_ACTION", "actionId": "a1", "functionCallOutput": "4"},
+            {"performedActionType": "HUMAN_APPROVAL_PERFORMED_ACTION", "actionId": "a2", "chosenOption": "APPROVE"}
+        ])
+    );
+    // What was refused is said in the same session, and nothing is said twice.
+    let again = asked[3].2["userMessage"].as_str().unwrap();
+    assert!(
+        again.starts_with("Your last result was refused: "),
+        "{again}"
+    );
+    assert!(!again.contains("How many cups"), "{again}");
+}
+
+#[test]
+fn what_an_agent_of_oracles_cloud_cannot_be_given_is_said() {
+    let task = |settings: &str| {
+        format!(
+            r#"r: Text = task ask {{ by: help("gold")  goal: "How many?"  ensure r.len > 1  {settings} }}  return r"#
+        )
+    };
+    let fails = |answer: Value, settings: &str, why: &str| {
+        let (url, _) = agent(vec![answer]);
+        let (out, _) = play(&hosted(&url, &task(settings)));
+        let Outcome::Failed(said) = &out else {
+            panic!("{out:?}, for {why}")
+        };
+        assert!(said.contains(why), "{said}\nnot: {why}");
+    };
+    let call = json!({"requiredActions": [{"requiredActionType": "FUNCTION_CALLING_REQUIRED_ACTION",
+        "actionId": "a", "functionCall": {"name": "price", "arguments": "{}"}}]});
+    fails(
+        call,
+        "tools: [left]",
+        "the task has no tool of that name: `tools: [price]`",
+    );
+    let yes = json!({"requiredActions": [{"requiredActionType": "HUMAN_APPROVAL_REQUIRED_ACTION",
+        "actionId": "a", "message": "Shall I?", "options": ["YES", "DENY"]}]});
+    fails(yes.clone(), "", "asks its caller for a yes: \"Shall I?\"");
+    let mut other = yes;
+    other["requiredActions"][0]["requiredActionType"] = json!("SING_REQUIRED_ACTION");
+    fails(
+        other,
+        "",
+        "waits for its caller to do something this engine does not know",
+    );
+    let guarded = json!({"guardrailResult": "{\"input\": \"blocked\"}"});
+    fails(guarded, "", "answered nothing, and its guardrails say");
+    let failed =
+        json!({"traces": [{"traceType": "ERROR_TRACE", "errorMessage": "The tool is gone"}]});
+    fails(failed, "", "failed: The tool is gone");
+
+    let ok = hosted("https://a.example", &task(""));
+    assert!(Program::parse(&ok).is_ok());
+    let refused = |src: String, why: &str| {
+        let said = Program::parse(&src)
+            .err()
+            .unwrap_or_else(|| panic!("accepted, for {why}"));
+        assert!(
+            said.join("\n").contains(why),
+            "{}\nnot: {why}",
+            said.join("\n")
+        );
+    };
+    refused(
+        ok.replace("/agentEndpoints/", "/agents/"),
+        "its `url` is that of the agent's endpoint",
+    );
+    refused(
+        ok.replace("plan: Text", "plan: File"),
+        "`plan` holds a file",
+    );
+    refused(
+        ok.replace("interface: oci", "interface: oci  poll: 1s"),
+        "nothing to `poll`",
+    );
+    // Any other remote agent works with its own tools.
+    let with = hosted("https://a.example", &task("tools: [left]"));
+    assert!(Program::parse(&with).is_ok());
+    refused(with.replace("interface: oci", ""), "cannot be handed over");
+}
+
 #[test]
 fn what_oracle_would_refuse_is_refused_before() {
     let ok = program("https://a.example", "meta.llama", "", HALVES);

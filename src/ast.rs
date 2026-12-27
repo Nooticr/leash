@@ -6432,7 +6432,8 @@ pub struct AgentDecl {
     pub tool_calls: Option<String>,
     /// Which of OpenAI's two interfaces the agent is asked over: `chat`
     /// (chat completions), as unsaid, or `responses` (`live/responses.rs`);
-    /// or `oci`, Oracle's own (`live/oracle.rs`).
+    /// or `oci`, Oracle's own (`live/oracle.rs`), of a model or of a
+    /// `remote` agent that its cloud runs (`live/hosted.rs`).
     pub interface: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
@@ -8844,6 +8845,11 @@ impl Workflow {
 }
 
 impl AgentDecl {
+    /// An agent that Oracle's cloud runs, spoken with at its endpoint.
+    pub fn hosted(&self) -> bool {
+        self.provider == "remote" && self.interface.as_deref() == Some("oci")
+    }
+
     /// Why no silence of it can be told from work, if none can: its answer
     /// does not come in pieces.
     pub fn answers_whole(&self) -> Option<String> {
