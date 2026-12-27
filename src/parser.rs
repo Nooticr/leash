@@ -6140,15 +6140,12 @@ impl<'s> Parser<'s> {
         if t.method == "method" {
             // Any other: `method "PROPFIND" "/files/{+path}"`.
             let said = self.string()?;
-            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-            let why = match said.to_ascii_uppercase().as_str() {
-                "CONNECT" | "TRACE" => {
-                    "is a word between a client and a proxy, and no request to a service"
-                }
-                m if m.is_empty() || !m.chars().all(plain) => {
-                    "is no method of a request: one word, as in \"PROPFIND\""
-                }
-                _ => "",
+            // `method "{verb}"`: the word is an input of the tool.
+            t.method_in = crate::uri_template::alone(&said, crate::uri_template::Op::Plain)
+                .map(str::to_string);
+            let why = match &t.method_in {
+                Some(_) => "",
+                None => crate::endpoint::no_method(&said).unwrap_or(""),
             };
             if !why.is_empty() {
                 return Err(format!(
@@ -6156,7 +6153,10 @@ impl<'s> Parser<'s> {
                     t.name
                 ));
             }
-            t.method = said.to_ascii_lowercase();
+            t.method = match &t.method_in {
+                Some(_) => said.clone(),
+                None => said.to_ascii_lowercase(),
+            };
             if !matches!(self.peek(), Tok::Str(_)) {
                 return self.stop(&format!(
                     "after its method comes the path of the request: `method {said:?} \"/files/{{id}}\"`"

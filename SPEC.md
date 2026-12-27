@@ -1984,6 +1984,15 @@ tool look(path: Text, depth: Int as header "Depth") -> Text reads method "PROPFI
 tool remove(path: Text, sha: Text, message: Text) -> Json once by sha delete "/contents/{+path}" as json "Deletes a file."
 ```
 
+**A method that a call says.** `method "{verb}"` is the word that the input `verb` holds, whose type is one of the methods the program names. A `Text` is refused there, and so are
+`CONNECT` and `TRACE`. What is left of its inputs goes where that method puts it: in the query of a `GET`, in the body of a `POST`. `leash check` holds the tool to its rules under each of the
+methods, so one of them that has no body refuses a `body`. The tool acts, unless marked `reads`. The input is sent nowhere else, unless the path names it or it says another place.
+
+```
+type Verb = "GET" | "POST" | "DELETE"
+tool ask(verb: Verb, id: Text, note: Text? = none) -> Json method "{verb}" "/notes/{id}" "Reads, writes or deletes a note."
+```
+
 **Under the service's own name, and where it reads it.** An input may say, after its type, what the service calls it, and that it goes
 in the query, in a header or in a cookie:
 

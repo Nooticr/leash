@@ -106,7 +106,9 @@ How a call becomes a request:
   another file is sent itself: [A file that is sent](#a-file-that-is-sent).
 - A `delete` that must have a body says so: `delete "/files/{path}" as json` sends
   its other inputs as JSON. Any other method is named:
-  `method "PROPFIND" "/files/{+path}"`. It acts unless you mark it `reads`, and it
+  `method "PROPFIND" "/files/{+path}"`. Where each call says which, write
+  `method "{verb}"`, with an input whose type lists them:
+  `type Verb = "GET" | "DELETE"`. Such a tool acts unless you mark it `reads`, and it
   sends what is not in the path as JSON.
 - A list in a query is sent once for each value (`status=open&status=held`). A
   record is sent as its JSON.

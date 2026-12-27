@@ -1770,6 +1770,15 @@ impl<'a> Checker<'a> {
             }
         }
         let Some(body) = t.shaped() else { return };
+        let asks = |word: &String| t.with_method(word).only_asks();
+        if let Some(word) = self.methods_of(t).iter().find(|w| asks(w)) {
+            let name = t.method_in.as_deref().unwrap_or("");
+            self.err(body.line, format!("tool `{}`: where `{name}` is {word:?} its request has no body, and this one is written out: a tool of its own does that", t.name));
+            return;
+        }
+        let mut no = |line: usize, why: String| {
+            self.err(line, format!("tool `{}`: {why}", t.name));
+        };
         if t.only_asks() {
             no(body.line, format!("a `{}` has no body: what it asks for goes in its path, `get \"/search?q={{words}}\"`", t.method));
             return;
@@ -2577,108 +2586,21 @@ impl<'a> Checker<'a> {
                         format!("tool `{}`: the path starts with `/`, or with `?` when nothing but a query follows the `url` (or is `{{to}}` alone, a `Url` the tool is given, in an api with no `url`)", t.name),
                     );
                 }
-                if t.method == "head" && !crate::endpoint::gives_reply(t.output.as_ref()) {
-                    self.err(
-                        t.line,
-                        format!("tool `{}`: a `head` is answered with no body, and its status and headers are read of the whole reply: `-> HttpReply`", t.name),
-                    );
-                }
-                if let Some(body) = &t.whole {
-                    let of = t.inputs.iter().find(|(n, _)| n == body);
-                    let in_path = t.holes().unwrap_or_default();
-                    let why = match of {
-                        _ if t.only_asks() => {
-                            format!("a `{}` has no body", t.method)
+                // `method "{verb}"`: as each of them, until one is wrong.
+                if t.method_in.is_some() {
+                    for word in self.each_method(t) {
+                        let before = self.errs.len();
+                        self.with_its_method(&t.with_method(&word));
+                        let name = t.method_in.as_deref().unwrap_or("");
+                        for e in &mut self.errs[before..] {
+                            e.push_str(&format!(" (where `{name}` is {word:?})"));
                         }
-                        None => {
-                            let names = t.inputs.iter().map(|(n, _)| n.as_str());
-                            let hint = match body.as_str() {
-                                "form" => ": to send its inputs as the fields of a form, `as form`"
-                                    .to_string(),
-                                _ => near(body, names),
-                            };
-                            format!("it has no input `{body}`{hint}")
+                        if self.errs.len() > before {
+                            break;
                         }
-                        _ if in_path.iter().any(|h| h.name == body) => {
-                            format!("`{body}` is in its path already")
-                        }
-                        Some((_, Type::Optional(_))) => {
-                            format!("`{body}` may be none, and the request has a body")
-                        }
-                        _ => String::new(),
-                    };
-                    if !why.is_empty() {
-                        self.err(
-                            t.line,
-                            format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
-                        );
                     }
-                }
-                if t.json && (t.whole.is_some() || t.only_asks()) {
-                    let why = match &t.whole {
-                        Some(b) => format!("the body is `{b}` alone, a JSON if it is no text"),
-                        None => format!("a `{}` has no body", t.method),
-                    };
-                    self.err(t.line, format!("tool `{}`: `as json`: {why}", t.name));
-                }
-                if t.parts && (t.whole.is_some() || t.bodiless()) {
-                    let why = match &t.whole {
-                        Some(b) => format!("the body is `{b}` alone"),
-                        None => format!("a `{}` has no body", t.method),
-                    };
-                    self.err(t.line, format!("tool `{}`: `as parts`: {why}", t.name));
-                }
-                if t.form.is_some() {
-                    let whole = t.whole.as_ref();
-                    let whole = whole.and_then(|b| t.inputs.iter().find(|(n, _)| n == b));
-                    let named = |ty: &Type| {
-                        !matches!(
-                            ty.solid(),
-                            Type::List(_)
-                                | Type::Int
-                                | Type::Bool
-                                | Type::Number
-                                | Type::Money
-                                | Type::Duration
-                        )
-                    };
-                    let why = if t.bodiless() {
-                        format!("a `{}` has no body", t.method)
-                    } else if let Some((n, _)) = whole.filter(|(_, ty)| !named(ty)) {
-                        format!("`{n}` has no fields with names")
-                    } else {
-                        String::new()
-                    };
-                    if !why.is_empty() {
-                        self.err(t.line, format!("tool `{}`: `as form`: {why}", t.name));
-                    }
-                }
-                if let Some(why) = self.body_words(t) {
-                    self.err(t.line, format!("tool `{}`: {why}", t.name));
-                }
-                // A file goes in a body: its path is of no use elsewhere.
-                let in_path = t.holes().unwrap_or_default();
-                let bodied = !t.bodiless();
-                for (name, ty) in &t.inputs {
-                    let alone = |t: &Type| match t.solid() {
-                        Type::List(i) => crate::sent::is_file(i),
-                        t => crate::sent::is_file(t),
-                    };
-                    let named = in_path.iter().any(|h| h.name == name);
-                    if named || !crate::sent::holds_a_file(ty, self.f) {
-                        continue;
-                    }
-                    let why = if !bodied {
-                        format!("is a file, which is sent in the body of a request, and a `{}` has none. (The address of a file is a `Url`, and its name a `Text`.)", t.method)
-                    } else if let Some(b) = t.whole.as_ref().filter(|b| *b != name) {
-                        format!("is a file, and the body of the request is `{b}` alone (`body {b}`): what else it takes goes in the address, which holds no file. Without `body {b}`, its inputs go as the parts of a form, the file with them")
-                    } else if !alone(ty) {
-                        "holds a file inside another value: a file is sent as an input of its own"
-                            .to_string()
-                    } else {
-                        continue;
-                    };
-                    self.err(t.line, format!("tool `{}`: `{name}` {why}", t.name));
+                } else {
+                    self.with_its_method(t);
                 }
                 let mut seen = HashSet::new();
                 for (name, ty) in &t.inputs {
@@ -2693,6 +2615,154 @@ impl<'a> Checker<'a> {
                 self.sent_as(e, t);
                 self.holes(t, "path");
             }
+        }
+    }
+
+    /// The words that `method "{verb}"` may be: those of the type of its input.
+    fn methods_of(&self, t: &ApiTool) -> Vec<String> {
+        let of = |name: &String| t.inputs.iter().find(|(n, _)| n == name);
+        match t.method_in.as_ref().and_then(of) {
+            Some((_, ty)) => match self.f.solid(ty) {
+                Type::Named(n) => (self.f.type_decl(n))
+                    .filter(|d| d.fields.is_empty())
+                    .map_or(vec![], |d| d.choices.clone()),
+                _ => vec![],
+            },
+            None => vec![],
+        }
+    }
+
+    /// The same, and what is wrong with them said.
+    fn each_method(&mut self, t: &ApiTool) -> Vec<String> {
+        let Some(name) = &t.method_in else {
+            return vec![];
+        };
+        let all = self.methods_of(t);
+        let why = if !t.inputs.iter().any(|(n, _)| n == name) {
+            let names = t.inputs.iter().map(|(n, _)| n.as_str());
+            format!("it has no input `{name}`{}", near(name, names))
+        } else if all.is_empty() {
+            format!("`{name}` is one of the methods that the program names, `type Verb = \"GET\" | \"DELETE\"`, so that no call makes a request of another kind")
+        } else if let Some((word, no)) =
+            (all.iter()).find_map(|w| Some((w, crate::endpoint::no_method(w)?)))
+        {
+            format!("`{name}` may be {word:?}, which {no}")
+        } else {
+            return all;
+        };
+        self.err(
+            t.line,
+            format!("tool `{}`: `method \"{{{name}}}\"`: {why}", t.name),
+        );
+        vec![]
+    }
+
+    /// What a tool sends goes with its method: a `get` has no body, and a
+    /// `head` is answered with none.
+    fn with_its_method(&mut self, t: &ApiTool) {
+        if t.method == "head" && !crate::endpoint::gives_reply(t.output.as_ref()) {
+            self.err(
+                        t.line,
+                        format!("tool `{}`: a `head` is answered with no body, and its status and headers are read of the whole reply: `-> HttpReply`", t.name),
+                    );
+        }
+        if let Some(body) = &t.whole {
+            let of = t.inputs.iter().find(|(n, _)| n == body);
+            let in_path = t.holes().unwrap_or_default();
+            let why = match of {
+                _ if t.only_asks() => {
+                    format!("a `{}` has no body", t.method)
+                }
+                None => {
+                    let names = t.inputs.iter().map(|(n, _)| n.as_str());
+                    let hint = match body.as_str() {
+                        "form" => {
+                            ": to send its inputs as the fields of a form, `as form`".to_string()
+                        }
+                        _ => near(body, names),
+                    };
+                    format!("it has no input `{body}`{hint}")
+                }
+                _ if in_path.iter().any(|h| h.name == body) => {
+                    format!("`{body}` is in its path already")
+                }
+                Some((_, Type::Optional(_))) => {
+                    format!("`{body}` may be none, and the request has a body")
+                }
+                _ => String::new(),
+            };
+            if !why.is_empty() {
+                self.err(
+                            t.line,
+                            format!("tool `{}`: `body {body}` sends one of its inputs as the whole body of its request, and {why}", t.name),
+                        );
+            }
+        }
+        if t.json && (t.whole.is_some() || t.only_asks()) {
+            let why = match &t.whole {
+                Some(b) => format!("the body is `{b}` alone, a JSON if it is no text"),
+                None => format!("a `{}` has no body", t.method),
+            };
+            self.err(t.line, format!("tool `{}`: `as json`: {why}", t.name));
+        }
+        if t.parts && (t.whole.is_some() || t.bodiless()) {
+            let why = match &t.whole {
+                Some(b) => format!("the body is `{b}` alone"),
+                None => format!("a `{}` has no body", t.method),
+            };
+            self.err(t.line, format!("tool `{}`: `as parts`: {why}", t.name));
+        }
+        if t.form.is_some() {
+            let whole = t.whole.as_ref();
+            let whole = whole.and_then(|b| t.inputs.iter().find(|(n, _)| n == b));
+            let named = |ty: &Type| {
+                !matches!(
+                    ty.solid(),
+                    Type::List(_)
+                        | Type::Int
+                        | Type::Bool
+                        | Type::Number
+                        | Type::Money
+                        | Type::Duration
+                )
+            };
+            let why = if t.bodiless() {
+                format!("a `{}` has no body", t.method)
+            } else if let Some((n, _)) = whole.filter(|(_, ty)| !named(ty)) {
+                format!("`{n}` has no fields with names")
+            } else {
+                String::new()
+            };
+            if !why.is_empty() {
+                self.err(t.line, format!("tool `{}`: `as form`: {why}", t.name));
+            }
+        }
+        if let Some(why) = self.body_words(t) {
+            self.err(t.line, format!("tool `{}`: {why}", t.name));
+        }
+        // A file goes in a body: its path is of no use elsewhere.
+        let in_path = t.holes().unwrap_or_default();
+        let bodied = !t.bodiless();
+        for (name, ty) in &t.inputs {
+            let alone = |t: &Type| match t.solid() {
+                Type::List(i) => crate::sent::is_file(i),
+                t => crate::sent::is_file(t),
+            };
+            let named = in_path.iter().any(|h| h.name == name);
+            if named || !crate::sent::holds_a_file(ty, self.f) {
+                continue;
+            }
+            let why = if !bodied {
+                format!("is a file, which is sent in the body of a request, and a `{}` has none. (The address of a file is a `Url`, and its name a `Text`.)", t.method)
+            } else if let Some(b) = t.whole.as_ref().filter(|b| *b != name) {
+                format!("is a file, and the body of the request is `{b}` alone (`body {b}`): what else it takes goes in the address, which holds no file. Without `body {b}`, its inputs go as the parts of a form, the file with them")
+            } else if !alone(ty) {
+                "holds a file inside another value: a file is sent as an input of its own"
+                    .to_string()
+            } else {
+                continue;
+            };
+            self.err(t.line, format!("tool `{}`: `{name}` {why}", t.name));
         }
     }
 

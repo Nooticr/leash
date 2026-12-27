@@ -7366,7 +7366,10 @@ pub struct ApiTool {
     /// (`shop.v1.Orders/GetOrder`); `sql` in a `db`; in the
     /// set of an MCP server, `resource` for what is read there by its
     /// address, or nothing for a tool, whose request is the server's.
+    /// `{verb}` is one that an input says: see `method_in`.
     pub method: String,
+    /// `method "{verb}"`: the input that says it, with each call.
+    pub method_in: Option<String>,
     /// The path after the api's `url`, with `{input}` where one goes in. Of
     /// a `resource`, its address: `docs://{name}`, or `docs://{+path}` for an
     /// input that is a path and keeps its slashes.
@@ -7452,10 +7455,19 @@ impl ApiTool {
         self.made.iter().find(|m| m.header.is_none())
     }
 
-    /// Whether what is worked out of its inputs reads this one: it goes
-    /// there, and nowhere by itself.
+    /// Whether its method, or what is worked out of its inputs, reads this
+    /// one: it goes there, and nowhere by itself.
     pub fn told(&self, name: &str) -> bool {
-        self.made.iter().any(|m| m.reads.iter().any(|r| r == name))
+        self.method_in.as_deref() == Some(name)
+            || self.made.iter().any(|m| m.reads.iter().any(|r| r == name))
+    }
+
+    /// The same tool as if the program had written this method.
+    pub fn with_method(&self, word: &str) -> ApiTool {
+        ApiTool {
+            method: word.to_ascii_lowercase(),
+            ..self.clone()
+        }
     }
 
     /// How its body is written, in the program's words, when it says so.
@@ -7501,6 +7513,7 @@ impl ApiTool {
         match self.method.as_str() {
             "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "rpc" | "sql"
             | "resource" | "prompt" | "list" | "operation" => self.method.clone(),
+            by if self.method_in.is_some() => format!("method {by:?}"),
             other => format!("method {:?}", other.to_uppercase()),
         }
     }

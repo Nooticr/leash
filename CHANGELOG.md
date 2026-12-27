@@ -2272,7 +2272,7 @@ another than `/connected`. Each service may have one of its own; an answer that 
 ([What the service has to know](docs/src/ch08-06-accounts.md#what-the-service-has-to-know).)
 
 **A request's body and headers, written out.** `post "/graphql" body { query: one_issue, variables: { id: id } }` sends a value made of the tool's inputs, and `headers { "X-Request": "issue-{id}" }`
-a header made of them. Until now a body had the inputs as its fields or was one input whole, so a GraphQL service needed a workflow in between. Each input has to go somewhere, or `leash check` says so, and
+a header made of them. `method "{verb}"` is the method that the call says, one of those the type of `verb` lists. Until now a body had the inputs as its fields or was one input whole, so a GraphQL service needed a workflow in between. Each input has to go somewhere, or `leash check` says so, and
 `leash analyze` warns of words put into XML or JSON as they are. `leash fmt` sets these lines, and those after them, under their tool.
 ([A body and headers written out](docs/src/ch08-01-declaring.md#a-body-and-headers-written-out).)
 

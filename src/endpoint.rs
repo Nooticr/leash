@@ -365,6 +365,20 @@ pub fn fields(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Why a word is no method of a request to a service, if it is none.
+pub fn no_method(word: &str) -> Option<&'static str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    match word.to_ascii_uppercase().as_str() {
+        "CONNECT" | "TRACE" => {
+            Some("is a word between a client and a proxy, and no request to a service")
+        }
+        m if m.is_empty() || !m.chars().all(plain) => Some(
+            "is no method of a request: one word, as in \"PROPFIND\", or one input that says it, `\"{verb}\"`",
+        ),
+        _ => None,
+    }
+}
+
 /// Whether a value of this type can be written in an address: one word or
 /// number, not a record nor a list.
 pub fn in_an_address(ty: &Type, file: &File) -> bool {

@@ -252,6 +252,59 @@ fn a_body_reads_a_file_of_the_program() {
     assert_eq!(sent[1].2, r#"{"id":"8"}"#);
 }
 
+/// `method "{verb}"`: what each call says, of those the program names.
+#[test]
+fn a_method_comes_with_the_call() {
+    let (port, asked) = service();
+    let tool = r#"tool ask(verb: Verb, id: Text, note: Text? = none, n: Int as header "X-N" = 1) -> Json method "{verb}" "/notes/{id}" "A note."
+  tool clear(verb: Verb, id: Text) -> Json method "{verb}" "/clear/{id}" "Clears it."
+  tool made(verb: Loud, id: Text) -> Json method "{verb}" "/made" body { id: id } headers { "X-Verb": verb } "Made.""#;
+    let types = "type Verb = \"GET\" | \"POST\" | \"delete\" | \"PURGE\"\ntype Loud = \"PUT\" | \"PATCH\"\n";
+    let src = types.to_string()
+        + &api(
+            port,
+            tool,
+            r#"  let all: List<Verb> = ["GET", "POST", "delete", "PURGE"]
+  for v in all { call ask(verb: v, id: "7", note: "a b") -> a: Json }
+  call ask(verb: "PURGE", id: "8") -> b: Json
+  call clear(verb: "PURGE", id: "8") -> d: Json
+  call made(verb: "PATCH", id: "9") -> c: Json"#,
+        );
+    let (out, _) = play("method", &src);
+    assert!(matches!(&out, Outcome::Done(v) if v == "ok"), "{out:?}");
+    let sent = asked.lock().unwrap().clone();
+    let of: Vec<_> = (sent.iter())
+        .map(|s| (s.0.as_str(), s.2.as_str()))
+        .collect();
+    assert_eq!(
+        of,
+        [
+            ("GET /notes/7?note=a%20b", ""),
+            ("POST /notes/7", r#"{"note":"a b"}"#),
+            ("DELETE /notes/7?note=a%20b", ""),
+            ("PURGE /notes/7", r#"{"note":"a b"}"#),
+            ("PURGE /notes/8", "{}"),
+            ("PURGE /clear/8", ""),
+            ("PATCH /made", r#"{"id":"9"}"#),
+        ]
+    );
+    assert!(sent[6].1.contains("x-verb: PATCH\n"), "{:?}", sent[6]);
+
+    for (tool, why) in [
+        (r#"tool s(verb: Text) -> Json method "{verb}" "/x" "S.""#, "`verb` is one of the methods that the program names, `type Verb = \"GET\" | \"DELETE\"`"),
+        (r#"tool s(verb: Kind) -> Json method "{verbs}" "/x" "S.""#, "it has no input `verbs` (did you mean `verb`?)"),
+        (r#"tool s(verb: Kind) -> Json method "{verb}{verb}" "/x" "S.""#, "is no method of a request: one word"),
+        (r#"tool s(verb: Tunnel) -> Json method "{verb}" "/x" "S.""#, "`verb` may be \"CONNECT\", which is a word between a client and a proxy"),
+        (r#"tool s(verb: Verb, b: Json) -> Json method "{verb}" "/x" body b "S.""#, "a `get` has no body (where `verb` is \"GET\")"),
+        (r#"tool s(verb: Verb, b: Int) -> Json method "{verb}" "/x" body { b: b } "S.""#, "where `verb` is \"GET\" its request has no body, and this one is written out"),
+        (r#"tool s(verb: Head) -> Json method "{verb}" "/x" "S.""#, "a `head` is answered with no body"),
+    ] {
+        let src = types.to_string() + "type Tunnel = \"GET\" | \"CONNECT\"\ntype Head = \"GET\" | \"HEAD\"\n" + &api(9, tool, "");
+        let said = Program::parse(&src).err().unwrap_or_else(|| panic!("accepted: {tool}")).join("\n");
+        assert!(said.contains(why), "{tool}\n{said}\nnot: {why}");
+    }
+}
+
 #[test]
 fn a_query_with_braces_of_its_own_is_raw() {
     let src = api(9, "tool s(id: Text) -> Json post \"/x\" body { q: \"query($id: ID!) { issue(id: $id) { title } }\", v: id } \"S.\"", "");

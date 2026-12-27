@@ -727,7 +727,10 @@ impl LiveHost {
                             ToolSpec {
                                 name: t.name.clone(),
                                 description: if t.describe.is_empty() {
-                                    format!("{} {}", t.method.to_uppercase(), t.path)
+                                    match &t.method_in {
+                                        Some(_) => format!("{} {}", t.method, t.path),
+                                        None => format!("{} {}", t.method.to_uppercase(), t.path),
+                                    }
                                 } else {
                                     t.describe.clone()
                                 },
@@ -813,6 +816,17 @@ impl LiveHost {
             return self.by_grpc(ep, tool, args, key);
         }
         let mut left = args.as_object().cloned().unwrap_or_default();
+        // `method "{verb}"`: from here on, a tool of that method.
+        let by_word = match &tool.method_in {
+            None => None,
+            Some(name) => match left.get(name) {
+                Some(Value::String(word)) if crate::endpoint::no_method(word).is_none() => {
+                    Some(tool.with_method(word))
+                }
+                _ => return Err(format!("`{}` needs `{name}`, its method", tool.name)),
+            },
+        };
+        let tool = by_word.as_ref().unwrap_or(tool);
         // `body { ... }` and `headers { ... }`: worked out from all it takes.
         let mut shaped = None;
         let mut made = vec![];

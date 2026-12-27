@@ -2608,7 +2608,7 @@ api <name> {
 server. Each tool is one request. What the path names (`{email}`) goes into
 the path, percent-encoded as one segment (`{+path}` keeps the slashes of a path, `{?state,tags*}` begins a query and leaves out what is none:
 [the forms of an address](ch08-01-declaring.md#an-address-with-parts-that-may-be-left-out)); other inputs go in the query for
-`get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`). `body payload` sends that
+`get` and `delete`, and in a JSON body for `post`, `put`, `patch`, a `delete` that says `as json` and any other method (`method "PROPFIND" "/files"`; `method "{verb}"` is an input whose type lists the methods). `body payload` sends that
 one input as the whole body, as it is, and the others in the query. `body { query: "…", variables: { id: id } }` sends a value made of the inputs, and
 `headers { "X-Run": "run-{id}" }` a header made of them ([a body and headers written out](ch08-01-declaring.md#a-body-and-headers-written-out)). `as form` sends the fields of a form
 (`application/x-www-form-urlencoded`) in place of JSON, for services such as Stripe and Twilio: `metadata[order]=A-1` for what is inside another, a list as

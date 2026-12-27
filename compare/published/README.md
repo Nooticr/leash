@@ -682,12 +682,12 @@ What they found partly met, and why:
 They found faults too. The worst: a key that two services share was cut out of what the first of them said back, and not the second; a test let two branches write one note, where every real run failed; a number like 1.5e-20 was read as 0 without a word. Those are mended, and the
 [changelog](../../CHANGELOG.md) has them all.
 
-**Since:** signing in [as the machine](../../docs/src/ch08-01-declaring.md#a-program-on-a-clouds-own-machine) at four clouds (7, 24); [a body and headers written out](../../docs/src/ch08-01-declaring.md#a-body-and-headers-written-out) (11, 20); a talk's words in [the conversation of the workflow](../../docs/src/ch12-01-memory.md#one-conversation-for-a-whole-workflow) (15); an unknown
+**Since:** signing in [as the machine](../../docs/src/ch08-01-declaring.md#a-program-on-a-clouds-own-machine) at four clouds (7, 24); [a body and headers written out](../../docs/src/ch08-01-declaring.md#a-body-and-headers-written-out), and a method that the call says (11, 20); a talk's words in [the conversation of the workflow](../../docs/src/ch12-01-memory.md#one-conversation-for-a-whole-workflow) (15); an unknown
 certificate asked once (20); `poll` for a remote agent (24); a client's certificate for a database (27); [`long_messages`](../../docs/src/ch05-01-declaring.md#summing-up-what-is-long), sessions summed up, and `reuse … at most` (28); [`redirect`](../../docs/src/ch08-06-accounts.md#what-the-service-has-to-know) (30);
 [steps told to a trace as they begin](../../docs/src/ch15-02-serving.md#traces), with what each gave (34); [cases by id and from a service](../../docs/src/ch14-02-evals.md#cases-from-a-database-or-a-service), and [what each score took](../../docs/src/ch14-02-evals.md#what-each-score-took) (35); `emit … sent within` (O12); numbers of any size, to fifteen digits (S4); `trip over` (S29);
 `uuid(4)` (S31). Nobody has rated any of this again.
 
-Left as it is, on purpose: a key in the program, PKCE without a hash, a kind of step that a package invents. The method as a value takes one tool for each. Oracle's databases and the three protocols have no driver here. And a year's notice is a promise that only the owner of the project can make.
+Left as it is, on purpose: a key in the program, PKCE without a hash, a kind of step that a package invents. Oracle's databases and the three protocols have no driver here. And a year's notice is a promise that only the owner of the project can make.
 
 ## What it was worth
 
