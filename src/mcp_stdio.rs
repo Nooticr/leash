@@ -347,6 +347,11 @@ impl Server {
     }
 
     fn missed(&mut self, m: Missed, method: &str, limit: Duration) -> String {
+        // What closed its output is about to stop, and says why as it does.
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while matches!(m, Missed::Gone) && self.alive() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.failed(&match m {
             Missed::Late => crate::quiet::overdue()
                 .unwrap_or_else(|| format!("no answer to `{method}` within {}s", limit.as_secs())),

@@ -244,10 +244,13 @@ pub struct Ws {
 pub(crate) const NOT_IN: &str = "it does not let this program in";
 
 /// Whether a connection was refused for what the program says it is, and not
-/// for what it may do.
+/// for what it may do: a 403, which the message says after these words. (What
+/// stands before them is the broker's address, and a port may be 46403.)
 pub(crate) fn kept_out(why: &str) -> bool {
     let not = [NOT_IN, "Authorization Violation"];
-    not.iter().any(|n| why.contains(n)) && !why.contains("403")
+    let of = |n: &&str| why.split_once(*n).map(|(_, after)| after);
+    let said = not.iter().find_map(of);
+    said.is_some_and(|s| !s.split(|c: char| !c.is_ascii_digit()).any(|w| w == "403"))
 }
 
 /// Whether a password may cross a network in clear text: said once, by who
@@ -851,6 +854,16 @@ pub fn bad_place(kind: Kind, place: &str, hears: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_is_no_status() {
+        let of =
+            |host: &str, status: &str| kept_out(&format!("{host}: {NOT_IN} (HTTP/1.1 {status})"));
+        assert!(of("127.0.0.1:46403", "401 Unauthorized"));
+        assert!(of("m403.example:443", "401 Unauthorized"));
+        assert!(!of("127.0.0.1:443", "403 Forbidden"));
+        assert!(!kept_out("127.0.0.1:443: it is away"));
+    }
 
     #[test]
     fn an_address_is_read() {
