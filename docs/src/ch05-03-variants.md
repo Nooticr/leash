@@ -59,7 +59,7 @@ main(mail: Text = "Where is my parcel?") {
 
 What goes together is replaced together: a `model:` is the model whole, and
 `price { }` and `on fail { }` are replaced as blocks, never merged. `none`
-works for `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `key`,
+works for `thinking`, `tool_calls`, `interface`, `max_tokens`, `max_turns`, `key`,
 `system`, `price`, `timeout`, `temperature`, `top_p`, `seed`, `stop`,
 `voice`, `size`, `language` and `serve`. A `policy for` the base, and
 `quarantined`, are inherited and cannot be taken off.

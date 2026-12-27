@@ -317,10 +317,14 @@ fn a_block_signs_in_to_a_web_address_in_one_way() {
         src.replace("\"/orders/{o.id}\"", "\"orders\"")
     };
     refused(
-        &to("kafka://hub.example", oauth),
-        "`oauth`: a broker of Kafka is no web address",
+        &to("sqs://sqs.eu-west-1.amazonaws.com", oauth),
+        "is no web address, and is signed in to with keys: `aws { ... }`",
     );
     let digest = "digest { user: U_NAME  password: U_PASSWORD }";
+    refused(
+        &to("kafka://hub.example", digest),
+        "`digest`: a broker of Kafka is no web address",
+    );
     refused(
         &shop("", digest).replace("HUB_URL", "\"wss://hub.example\""),
         "`digest` signs each request",

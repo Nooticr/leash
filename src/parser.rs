@@ -3755,6 +3755,7 @@ impl<'s> Parser<'s> {
                     key.as_str(),
                     "thinking"
                         | "tool_calls"
+                        | "interface"
                         | "max_tokens"
                         | "max_turns"
                         | "key"
@@ -4010,6 +4011,7 @@ impl<'s> Parser<'s> {
                     }
                 }
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
+                "interface" => a.interface = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
                 "tries" => match self.bump() {
@@ -4112,13 +4114,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
-                                "thinking", "tool_calls", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
+                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()

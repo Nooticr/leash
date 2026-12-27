@@ -41,9 +41,28 @@ main(name: Text = "Ana") {
 
 `model:` is Anthropic's id for the model. `thinking:` maps to the API's own
 setting: a level, or `off`. `off` is refused for a model that thinks on every
-call. Anthropic takes `temperature`, `top_p` and `stop`, but no `seed` (the
-compiler refuses one). `price` is per million tokens; add `cached: "0.10"`
+call. Anthropic takes `stop`, but no `seed`. `price` is per million tokens; add `cached: "0.10"`
 for a token read back from the provider's cache.
+
+Claude models from 4.7 on take no `temperature`, `top_p` or `top_k` either. Their API refuses the
+request, so the compiler refuses the program:
+
+*Listing 5-14a: a temperature for a model that takes none*
+
+```leash,fails
+agent writer { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY  temperature: 0.3 }
+
+main(name: Text = "Ana") {
+  return task "One friendly sentence thanking {name} for an order"
+}
+```
+
+```text
+main.leash:1:7: agent `writer`: `temperature` is not taken by claude-haiku-5-5: Claude models from 4.7 on sample their own way, and refuse a request that says another. Leave it out, and say in `system` or in the goal how much the answers may differ
+```
+
+An older one, such as Claude Haiku 4.5, takes a `temperature` from 0 to 1, or a
+`top_p`, while it does not think.
 
 Claude models can also search the web by themselves, with this same key and
 no other account. One line says so, and a task then has `web_search` like any
@@ -183,6 +202,59 @@ shape of the result, or of one tool call. A model decoding under that schema
 cannot hand in a text where a number was wanted, or call a tool that does not
 exist. The engine tries the strictest way the server takes first, and
 remembers what worked for that server and model.
+
+### OpenAI's Responses API
+
+OpenAI's own service has a second, newer interface. A model that reasons works
+better over it: what it thought before it called a tool goes back to it on the
+next turn, where the older one drops it. One line asks for it:
+
+*Listing 5-16b: a reasoning model, asked over the newer interface (desk/main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk {
+  provider:   openai
+  model:      "gpt-5.4-mini"
+  key:        OPENAI_API_KEY
+  interface:  responses
+  thinking:   medium
+  max_tokens: 4000
+}
+
+/// Says how many of an article are left.
+workflow in_stock(article: Text) -> Int {
+  return if article == "lamp" { 3 } else { 0 }
+}
+
+main(question: Text = "Can I have two lamps?") -> Text {
+  agent: desk
+  task reply -> answer: Text {
+    goal: "Answer the customer: {question}"
+    tools: [in_stock]
+    requires: [in_stock]
+    ensure answer.words <= 60 else "sixty words at the most"
+  }
+  return answer
+}
+
+test "the stock is looked up first" {
+  run main() as owner
+  task reply calls in_stock(article: "lamp") then returns "Yes: we have three."
+  expect "Yes: we have three."
+}
+```
+
+- The reasoning comes sealed. The journal keeps it as it came, and only the
+  model can read it.
+- Nothing is left with OpenAI: each request holds the whole conversation, and
+  says that it is not to be kept. `parameters: { store: true }` lets it be kept.
+- `stop` and `seed` are refused, since this interface has neither.
+- Other servers have it too. Name yours in `url:`, as in Listing 5-16.
+
+Everything else of the program stays as it is, and a [variant](ch05-03-variants.md)
+can go back with `interface: chat`.
 
 ### vLLM, and AWS Inferentia
 

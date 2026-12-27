@@ -1706,6 +1706,7 @@ main(name: Text = "Ana") {
 | `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
+| `interface:` | `chat`, `responses` | which of OpenAI's interfaces a `provider: openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)); `chat` where nothing is said |
 | `tools:` | `[refund, notion.*]`, or `none` | the tools it brings to every task it does, offered to it and to no other agent of that task ([What an agent brings](ch08-05-together.md#what-an-agent-brings-tools-and-knows)). `none`: a model that cannot call tools, which is asked for its result directly |
 | `knows:` | `[tariffs top 3]` | the [knowledge](#knowledge) it looks things up in before it begins any task it does |
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
@@ -2013,8 +2014,9 @@ agent <name> {
 ```
 
 **Meaning.** Sent with every turn to a provider that takes them; unsaid, the
-model's own default stands. `openai` and `local` take all four; `anthropic`
-takes all but `seed` (refused by the compiler); `http` receives them as a
+model's own default stands. `openai` and `local` take all four (over `interface: responses`, neither `stop`
+nor `seed`); `anthropic` takes `stop`, and `temperature` (0 to 1) or `top_p` for Claude models before 4.7
+only: the rest is refused by the compiler; `http` receives them as a
 `settings` object in the turn; `remote` takes none. `from` carries them and
 `temperature: none` leaves one unsaid. `parameters` go into each request as they are
 written, at its top. A setting with a word of its own is refused among them, and so is what the
@@ -2178,7 +2180,7 @@ inputs, by name; an input named `goal` there receives the task's goal. Another
 agent is sent the goal, the checks and the shape of the answer in words, and
 the inputs as data. What comes back is held to the task's type and `ensure`s here. A failure there, an
 address that does not answer, or a result refused here is a failed attempt.
-`model`, `system`, `thinking`, `max_tokens`, `tool_calls`, and a task's
+`model`, `system`, `thinking`, `max_tokens`, `tool_calls`, `interface`, and a task's
 `tools:`, `requires:` and `answer:` are refused for a remote agent.
 `questions: <workflow>[(<input>: <value>, …)]` in the task names the workflow
 that answers what the agent asks: the question goes in its first `Text` that is

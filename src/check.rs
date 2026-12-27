@@ -5869,6 +5869,7 @@ impl<'a> Checker<'a> {
                     ),
                     ("thinking", a.thinking.is_some() || gives("thinking")),
                     ("tool_calls", a.tool_calls.is_some()),
+                    ("interface", a.interface.is_some()),
                     ("tools", a.no_tools),
                     ("context", a.context.is_some()),
                     ("long_answers", a.long_answers.is_some()),
@@ -5991,6 +5992,7 @@ impl<'a> Checker<'a> {
                         ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
                         ("thinking", a.thinking.is_some() || gives("thinking")),
                         ("tool_calls", a.tool_calls.is_some()),
+                        ("interface", a.interface.is_some()),
                         ("tools", a.no_tools),
                         ("context", a.context.is_some()),
                         ("long_answers", a.long_answers.is_some()),
@@ -6135,6 +6137,23 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
+            }
+            match a.interface.as_deref() {
+                Some(i) if !matches!(i, "chat" | "responses") => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `interface` is `chat` (OpenAI's chat completions, as unsaid) or `responses` (its Responses API), not `{i}`",
+                        a.name
+                    ),
+                ),
+                Some(i) if !matches!(a.provider.as_str(), "openai" | "remote") => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `interface: {i}` is for `provider: openai`, whose servers have two: `{}` has one",
+                        a.name, a.provider
+                    ),
+                ),
+                _ => {}
             }
             if let Some(t) = &a.thinking {
                 if !["off", "low", "medium", "high", "xhigh", "max"].contains(&t.as_str()) {

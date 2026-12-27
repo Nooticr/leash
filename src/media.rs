@@ -388,13 +388,12 @@ pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<Str
             "it is a media model (`does:`), which does not judge a result in words".into(),
         );
     }
-    let sees = (a.provider == "anthropic" || a.provider == "openai")
-        && a.tool_calls.as_deref() != Some("json");
+    let sees = (a.provider == "anthropic" || a.provider == "openai") && !a.answers_json();
     if !sees {
         return Some(format!(
             "its provider (`{}`{}) cannot be sent pictures: only `anthropic` and `openai` agents can",
             a.provider,
-            if a.tool_calls.as_deref() == Some("json") { ", `tool_calls: json`" } else { "" }
+            if !a.answers_json() { "" } else if a.no_tools { ", `tools: none`" } else { ", `tool_calls: json`" }
         ));
     }
     let masked = crate::data_policy::masked(f, &a.name);

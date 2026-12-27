@@ -93,7 +93,7 @@ fn a_signal_is_read_by_the_name_it_is_given() {
 #[test]
 fn an_address_events_do_not_go_to_is_answered_with_those_they_do() {
     refused(
-        "signal s: Text\nevents hub { url: \"pulsar://b.example\"  source: \"https://a.example\"  send s to \"t\" }\nmain() { emit s(\"x\") }",
+        "signal s: Text\nevents hub { url: \"ibmmq://b.example\"  source: \"https://a.example\"  send s to \"t\" }\nmain() { emit s(\"x\") }",
         "or to a message broker, by `mqtt`",
     );
 }

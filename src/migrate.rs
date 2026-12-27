@@ -189,6 +189,9 @@ fn declarations(file: &File) -> u32 {
                 c.by, c.over, c.turns, c.keep
             ));
         }
+        if let Some(i) = &a.interface {
+            all.push_str(&format!(" interface {i}\n"));
+        }
         // What the agent says it can hold and cannot do, when it says.
         if a.context.is_some() || a.no_tools {
             all.push_str(&format!(" limits {:?} {}\n", a.context, a.no_tools));

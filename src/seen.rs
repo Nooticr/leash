@@ -425,7 +425,7 @@ pub fn reach(f: &Program, a: &AgentDecl) -> Reach {
     }
     match a.provider.as_str() {
         "remote" => Reach::Nothing,
-        "anthropic" | "openai" | "http" if a.tool_calls.as_deref() != Some("json") => {
+        "anthropic" | "openai" | "http" if !a.answers_json() => {
             // A picture cannot be masked: under a policy that masks or
             // denies something to the model, a file is shown as words,
             // which are masked as any.

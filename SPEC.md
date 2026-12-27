@@ -756,7 +756,7 @@ agent backed from small {               // its own `on fail`: the base's is not 
 ```
 
 - Every setting an agent does not write is its base's: `provider`, `model`,
-  `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
+  `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `interface`,
   `max_tokens`, `max_turns`, `tries`, `can`, `timeout`, `quiet`, `voice`, `size`, `language`, the
   `price` and the `on fail`.
 - An agent that says another way in than its base's (`key`, or a [sign-in](#an-agent-that-is-signed-in-to)) has that one alone.
@@ -764,7 +764,7 @@ agent backed from small {               // its own `on fail`: the base's is not 
   file, its place on the hub, what it does): the new agent never has the
   base's file with its own source. `price { ... }` and `on fail { ... }` are
   blocks, replaced as blocks.
-- `thinking: none` (also `tool_calls`, `max_tokens`, `max_turns`, `key`,
+- `thinking: none` (also `tool_calls`, `interface`, `max_tokens`, `max_turns`, `key`,
   `system`, `timeout`, `quiet`, `voice`, `size`, `language`, `serve`) says the agent
   leaves the setting unsaid, whatever its base says of it.
 - `+=` adds to what the base says, where `:` takes its place: `system += "Answer in French."`
@@ -909,13 +909,18 @@ model's own default stands. What each door takes:
 
 | `provider` | `temperature` | `top_p` | `stop` | `seed` |
 |---|---|---|---|---|
-| `anthropic` | yes | yes | yes (`stop_sequences`) | refused: the Messages API has none |
+| `anthropic` | 0 to 1, by Claude models before 4.7 only | by the same, without a `temperature` | yes (`stop_sequences`) | refused: the Messages API has none |
 | `openai`, `local` | yes | yes | yes | yes (best effort: the server decides if it can honour it) |
+| `openai`, `interface: responses` | yes | yes | refused: the Responses API has none | refused: so |
 | `http` | sent to the agent as `"settings": {…}` in the turn it receives; what it does with them is its own | | | |
 | `remote` | refused: the model is the other program's | | | |
 
-A model that thinks may refuse some (an extended-thinking Claude model takes
-the default temperature only, a reasoning model of another provider takes none):
+Claude models from 4.7 on sample their own way, and their API refuses a request with
+a `temperature`, a `top_p` or a `top_k` (which stands in `parameters`): `leash check` says so.
+So it does of two of them on one Claude agent, and of one beside `thinking`. An older Claude is
+asked by the version of the API that still takes them (`2023-06-01`), every other request by
+`2026-10-21`. Of a `model` that is not one of Anthropic's names, a gateway's own, nothing is known: it is asked.
+A reasoning model of another provider may take none:
 the provider's refusal is the failure of the turn, with what it said, and a
 stuck attempt's retry still raises `temperature` by itself on a local model
 as it does without the setting. A setting is the agent's, never a run's: it
@@ -1476,6 +1481,35 @@ remembers what the first reply settled, for that server and that model. A
 request refused however the shape is said settles nothing. With a server
 that takes none, the shape is asked for in words
 only, as before.
+
+### OpenAI's two interfaces: `interface`
+
+```
+agent desk {
+  provider:   openai
+  model:      "gpt-5.4-mini"
+  interface:  responses              // chat, as unsaid, or responses
+  thinking:   medium
+  parameters: { text: { verbosity: "low" }  reasoning: { summary: "auto" } }
+}
+```
+
+OpenAI's service answers at two addresses: `/chat/completions`, which every server that
+speaks its protocol has, and `/responses`, its newer one, which some of them have too
+(`url` says whose). `interface: responses` asks at the second. Nothing else of the program changes.
+
+- **What a reasoning model thought goes back to it.** Over chat completions it is lost from one
+  turn to the next. Here it comes sealed, is kept in the run's journal as it came, and is sent back with what the model wrote. Only the model can read it.
+- **Nothing is left with the provider.** Each request holds the whole conversation and says
+  `store: false`, so a run is played again from its own journal alone. `parameters: { store: true }`
+  lets the provider keep the answers.
+- A server or a model that seals no reasoning refuses to be asked for it. It is asked again
+  without, once for all, and its reasoning is then left out of what goes back.
+- `seed`, and `stop`, are refused: this interface has neither. So are the `parameters` that would have the
+  provider hold the conversation: `previous_response_id`, `conversation`, `background`, `input` and `instructions`.
+- `parameters: { reasoning: { summary: "auto" } }` asks for a summary of the reasoning, which is shown where answers are watched as they come. How much it thinks stays `thinking`.
+- `tool_calls: json` and `tools: none` hold as they do over the other interface.
+- It is for `provider: openai` alone, and for a model that writes words: not with `does`.
 
 ### What a model holds, and what it cannot do
 

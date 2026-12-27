@@ -10056,7 +10056,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ),
             schema: json!({
                 "type": "object",
-                "properties": {t.out_name.clone(): self.result_schema(t, agent.tool_calls.as_deref() == Some("json"))},
+                "properties": {t.out_name.clone(): self.result_schema(t, agent.answers_json())},
                 "required": [t.out_name],
             }),
         });
@@ -10077,7 +10077,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.tool_files.clear();
             self.worked_at = a.to_string();
         }
-        if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
+        if agent.answers_json() && t.fixes.is_empty() {
             self.drawn_from(t, &mut tools);
             // On the record now, under this task, whatever comes of the turn.
             self.flush_checks(a, p, attempt);
@@ -10093,9 +10093,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // is written, or put the task before a block of JSON, the smallest
         // (under a billion weights) hand in a piece of the message itself
         // ("<text>", "What you can read:") more often than a result.
-        let plain = !t.exact
-            && (agent.provider == "local" || agent.tool_calls.as_deref() == Some("json"))
-            && tools.len() == 1;
+        let plain =
+            !t.exact && (agent.provider == "local" || agent.answers_json()) && tools.len() == 1;
         // A long text the task writes out whole is sent once, not twice:
         // where it would be said again, its place is kept and its size.
         let mut read = inputs.clone();
@@ -10443,7 +10442,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             && contract.iter().chain(&wished).any(|(_, same)| *same)
             && (agent.provider == "anthropic" || agent.provider == "openai")
             && agent.does.is_none()
-            && agent.tool_calls.is_none();
+            && agent.tool_calls.is_none()
+            && !agent.answers_json();
         let told = |of: &[(String, bool)], same: Option<bool>| -> String {
             of.iter()
                 .filter(|(_, s)| same.is_none_or(|same| *s == same))
@@ -11236,7 +11236,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // earlier turn is bound to the list it was given then (found
             // with Claude Haiku 5.5, which refused the changed request).
             // There the rule is held by the engine alone, below.
-            let shaped = agent.tool_calls.as_deref() == Some("json");
+            let shaped = agent.answers_json();
             let offered: Vec<ToolSpec> = tools
                 .iter()
                 .filter(|spec| {
@@ -17932,7 +17932,7 @@ const APPROVED: &str = "A person approved these calls. Make them exactly as writ
 /// is sent with the tools the task names and no other.
 fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
     let mut out = t.tools_of(&agent.name);
-    let small = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
+    let small = agent.provider == "local" || agent.answers_json();
     if !small && !t.exact && agent.provider != "remote" && !out.iter().any(|n| n == "calc") {
         out.push("calc".into());
     }

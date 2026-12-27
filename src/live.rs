@@ -5,6 +5,7 @@
 
 mod a2a;
 pub mod accounts;
+mod responses;
 mod rpc;
 
 use crate::ast::{AgentDecl, ApiTool, Endpoint, File, KeyVar, Login, OAuth, Place, Repeats, Type};
@@ -14,6 +15,7 @@ use crate::host::{
 use crate::quiet::{attended, watched, Quiet, Racing, LOST};
 use crate::wire::Wire;
 use crate::work::Handing;
+use responses::Wait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -482,6 +484,10 @@ fn broke_off(url: &str) -> String {
 
 /// An answer that stopped at the model's limit is not an answer: what is
 /// missing is its end, and nothing in it says so.
+/// Why the newest Claude models stop where what they write never fits the
+/// shape asked for.
+const UNSHAPED: &str = "schema_enforcement_failed";
+
 fn cut_short(a: &AgentDecl) -> String {
     let limit = match a.max_tokens {
         Some(n) => format!("`max_tokens: {n}`"),
@@ -2184,7 +2190,7 @@ impl LiveHost {
             (Err(e), Some(this)) if shape.is_some() && first => {
                 let key = if e.starts_with("HTTP 400") {
                     known
-                } else if e.starts_with("the model declined") {
+                } else if e.starts_with("the model declined") || e.contains(UNSHAPED) {
                     this
                 } else {
                     return Err(e);
@@ -2373,7 +2379,16 @@ impl LiveHost {
             body["max_tokens"] = json!(r);
         }
         crate::house::sampling(&mut body, a, crate::house::Door::Anthropic);
-        let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
+        // The newest version of the API refuses these three of every model; the
+        // one before leaves it to the model.
+        let sampled = ["temperature", "top_p", "top_k"]
+            .iter()
+            .any(|k| body.get(*k).is_some());
+        let version = match sampled {
+            true => "2023-06-01",
+            false => "2026-10-21",
+        };
+        let mut headers = vec![("anthropic-version", version.to_string())];
         headers.extend(self.lets_in(a)?);
         headers.extend(beside(a)?);
         let url = format!("{base}/v1/messages");
@@ -2465,6 +2480,18 @@ impl LiveHost {
                 ))
             }
             Some("max_tokens") => return Err(cut_short(a)),
+            // (Room is made, and it is asked again.)
+            Some(s @ "model_context_window_exceeded") => {
+                return Err(format!(
+                    "the model's answer was cut where its context window ended ({s})"
+                ))
+            }
+            // What it wrote is cut off, or nothing: no call in it is made.
+            Some(UNSHAPED) => {
+                return Err(format!(
+                    "the model gave no answer in the shape it was asked for ({UNSHAPED})"
+                ))
+            }
             _ => {}
         }
         let mut turn = Turn {
@@ -2516,9 +2543,11 @@ impl LiveHost {
 
     fn openai(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
-        if a.tool_calls.as_deref() == Some("json") {
+        if a.answers_json() {
             return self.openai_json(req);
         }
+        // The Responses API: the same request, and its answer, in its form.
+        let newer = a.interface.as_deref() == Some("responses");
         let mut messages = vec![];
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
@@ -2556,7 +2585,8 @@ impl LiveHost {
                     messages.push(json!({"role": "user", "content": blocks}));
                 }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
-                Msg::Assistant { raw, .. } => messages.push(raw.clone()),
+                Msg::Assistant { raw, .. } if newer => messages.push(raw.clone()),
+                Msg::Assistant { raw, .. } => messages.push(responses::plain(raw)),
                 Msg::ToolResults(rs) => {
                     for r in rs {
                         messages.push(
@@ -2610,10 +2640,11 @@ impl LiveHost {
         let mut headers = self.lets_in(a)?;
         headers.extend(beside(a)?);
         let url = format!("{base}/chat/completions");
-        let v = if self.in_pieces(req) {
-            self.openai_streamed(req, &url, &headers, &body, true)?
-        } else {
-            self.post_json(&url, &headers, &body)?
+        let v = match self.in_pieces(req) {
+            true if newer => self.responded(req, base, &headers, &body, true, Wait::Pieces)?,
+            false if newer => self.responded(req, base, &headers, &body, true, Wait::Whole)?,
+            true => self.openai_streamed(req, &url, &headers, &body, true)?,
+            false => self.post_json(&url, &headers, &body)?,
         };
         let msg = &v["choices"][0]["message"];
         if !msg.is_object() {
@@ -2774,8 +2805,14 @@ impl LiveHost {
             && a.url
                 .as_deref()
                 .is_none_or(|u| u.contains("api.openai.com"));
-        if let Some(level) = a.thinking.as_deref().filter(|_| !hosted) {
-            body["chat_template_kwargs"] = json!({"enable_thinking": level != "off"});
+        let newer = a.interface.as_deref() == Some("responses");
+        match a.thinking.as_deref() {
+            Some("off") if hosted || newer => {}
+            Some(level) if hosted || newer => body["reasoning_effort"] = json!(level),
+            Some(level) => {
+                body["chat_template_kwargs"] = json!({"enable_thinking": level != "off"});
+            }
+            None => {}
         }
         // Stuck on the same failing call: asked with more variety, so the
         // next reply is not the last one again.
@@ -2833,6 +2870,8 @@ impl LiveHost {
             false => req.begun.is_some() || crate::quiet::limit().is_some(),
         };
         let ask = |body: &Value| match pieces {
+            true if newer => self.responded(req, base, &headers, body, worded, Wait::Pieces),
+            false if newer => self.responded(req, base, &headers, body, worded, Wait::Whole),
             true => self.openai_streamed(req, &url, &headers, body, worded),
             false => self.post_json(&url, &headers, body),
         };
@@ -2865,7 +2904,10 @@ impl LiveHost {
                     // silent is not asked again here, the program says.
                     let asked = match pieces {
                         true => ask(&body),
-                        false => match self.post_json_once(&url, &headers, &body) {
+                        false => match match newer {
+                            true => self.responded(req, base, &headers, &body, worded, Wait::Once),
+                            false => self.post_json_once(&url, &headers, &body),
+                        } {
                             Err(e) if !refused(&e) => ask(&body),
                             other => other,
                         },
@@ -6059,6 +6101,15 @@ pub fn without_thinking(agent: &AgentDecl, raw: &mut Value) {
     if let Some(blocks) = raw.as_array_mut() {
         blocks.retain(|b| b["type"] != "thinking" && b["type"] != "redacted_thinking");
     }
+    // Of the Responses API: what else it wrote is no longer named by an id,
+    // which would be looked for beside its reasoning.
+    if let Some(items) = raw.get_mut("items").and_then(Value::as_array_mut) {
+        let had = items.len();
+        items.retain(|i| i["type"] != "reasoning");
+        if items.len() < had {
+            responses::nameless(items);
+        }
+    }
 }
 
 fn thinks_by_budget(model: &str) -> bool {
@@ -6087,9 +6138,19 @@ pub fn answer_of(content: &str) -> &str {
 /// The Claude models that think on every call: they refuse a request that
 /// turns thinking off, whatever its effort.
 pub fn always_thinks(model: &str) -> bool {
-    ["opus-5-5", "fable-5", "mythos-5"]
+    ["opus-5-5", "opus-5-6", "sonnet-5-6", "fable-5", "mythos-5"]
         .iter()
         .any(|m| model.contains(m))
+}
+
+/// The Claude models that sample by their own default alone (from 4.7 on):
+/// they refuse a request with a `temperature`, a `top_p` or a `top_k`.
+/// Nothing is known of a name that is not one of theirs: a gateway's own.
+pub fn samples_by_default(model: &str) -> bool {
+    let older = ["claude-2", "claude-instant", "-4-6"];
+    model.contains("claude")
+        && !thinks_by_budget(model)
+        && !older.iter().any(|old| model.contains(old))
 }
 
 /// The `thinking` field, the effort and the raised `max_tokens` of a request.

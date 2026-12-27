@@ -19,6 +19,7 @@
 | A service asked over `https://` that hangs up while a large request is being sent to it ends the whole of `leash`, with every run it is playing | have what starts the server start it again: its runs go on |
 | The reason of a failed untrusted service reaches agents that can act, as clean text | do not hand a `lost` reason to one |
 | A service that says in its answer the key it was sent (`"you sent Bearer …"`) gives that key to the program and the model: only the run's record has `[secret:NAME]` in its place | do not give an agent a tool of such a service |
+| An `anthropic` agent with a `temperature`, a `top_p` or, in its `parameters`, a `top_k` fails on every call: Anthropic's API refuses the request (HTTP 400), whatever the model | take the setting out |
 | `leash trace`, and `--trace`, send the reasons of failures (a service's own words among them) and the text of a question about a call, with its inputs, to the collector | send traces only where you would send the runs' records |
 
 **What was begun goes on.** Runs that 2.8.0 left waiting for a person, a signal or a lock, its notes, its lines for a lock and its journals are read
@@ -31,6 +32,7 @@ What stopped the others, and what else a program may meet:
   apart by a comma. A record written with no type, `run answer({ … })`, has the fields of the type it is given for and no other: one more was carried along, unread. A `lost` reason of an untrusted tool is refused where a tool acts on it. An agent asked at an address of its own names its `key:`, where that address wants one.
   The condition of a listener (`on signal order as clerk skip o when …`) is held to the types like any other: ask what may be none before you compare it. A set of the machine's programs (`allow: [...]`) that is given untrusted text
   names those that only read, `reads: [...]`. `+` joins a text to a text and nothing else: `"n=" + 3` is `"n={3}"`.
+- *In an agent of Anthropic's.* `temperature`, `top_p` and `top_k` are refused at `leash check` for Claude models from 4.7 on, which take none, and so is `thinking: off` for Claude Opus 5.6 and Sonnet 5.6, which think on every call: each request failed. Older models are sent a `temperature` or a `top_p` again.
 - *Words that are the language's now.* `together` where a `{` follows; `seal(…)`, `unseal(…)`, `sign(…)` and `signed(…)` after `let x =`, unless the program has an `fn` of that name; a line `require …` in a type, unless a `:` follows; a type
   `Hop` in a program that reads `received(…).trail`.
 - *In a request.* A list of plain values in a query is sent once for each value, `status=open&status=held`, where it was the text `["open","held"]`. An input
@@ -2219,6 +2221,12 @@ The first three were tried with RabbitMQ, ActiveMQ, Pulsar and two versions of a
 
 **An AsyncAPI document's operations by their names: `send order_placed o to operation "placeOrder" { city: o.city }`, `hear operation "onMoved" as carrier { … }`.** ([An operation by its name](docs/src/ch15-02-serving.md#an-operation-by-its-name)) And a block is held to which way
 each message goes: what the document says its service sends and what those who use it send do not stand in one block. A program that has both in one block splits it in two, each with the document.
+
+**OpenAI's Responses API: `interface: responses` on an `openai` agent.** ([OpenAI's Responses API](docs/src/ch05-02-providers.md#openais-responses-api)) What a reasoning model thought before it called a tool goes back to it, sealed, on the next turn. Nothing is left with the provider unless
+the program says so. Each request was held to the types of OpenAI's own library, against a stand-in: it was not tried with OpenAI's service.
+
+**Claude's newest models.** An answer that never fits the shape it was asked for (`schema_enforcement_failed`) is asked for another way in the same attempt, and one cut where the model's context ended makes room and is asked again: both were read as an answer that is no JSON.
+A variant that says `tools: none` of an `openai` agent is asked for its result directly, as an agent that says it itself is: it was offered `submit`.
 
 ## 2.8.0 (2026-12-22)
 

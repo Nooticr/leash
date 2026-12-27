@@ -229,15 +229,36 @@ fn settings(a: &AgentDecl) -> Vec<String> {
             a.line, a.name
         ));
     };
+    // (Of a gateway's own name for a model nothing is known: it is asked.)
+    let claude = a.provider == "anthropic" && a.model.contains("claude");
     for k in &said {
         match (a.provider.as_str(), *k) {
+            // Every request with one is refused by the API: said here, before
+            // a run is begun that can only fail.
+            ("anthropic", "temperature" | "top_p") if crate::live::samples_by_default(&a.model) => refuse(k, &format!("is not taken by {}: Claude models from 4.7 on sample their own way, and refuse a request that says another. Leave it out, and say in `system` or in the goal how much the answers may differ", a.model)),
+            (_, "temperature" | "top_p") if claude && a.thinking.as_deref().is_some_and(|t| t != "off") => refuse(k, "is not taken beside `thinking`: a Claude model that thinks has its own; leave one of the two out"),
+            (_, "top_p") if claude && a.temperature.is_some() => refuse(k, "is not taken beside `temperature`: a Claude model takes one of the two"),
+            (_, "temperature") if claude && a.temperature > Some(1000) => refuse(k, "is from 0 to 1 for a Claude model"),
+            ("openai", "seed" | "stop") if a.interface.as_deref() == Some("responses") => refuse(k, "is not taken by OpenAI's Responses API (`interface: responses`): leave it out, or ask the agent over `interface: chat`"),
             ("anthropic", "seed") => refuse(k, "is not taken by the Anthropic provider (the Messages API has no seed): leave it out, or give the agent a provider that takes it (`openai`, `local`)"),
             ("remote", _) => refuse(k, "is the model's, and a `remote` agent hands the whole task to another program: set it there"),
             _ if a.does.is_some() => refuse(k, "is for a model that writes words: this agent hears, speaks or draws"),
             _ => {}
         }
     }
-    for (k, _) in &a.parameters {
+    for (k, v) in &a.parameters {
+        if k == "top_k" && a.provider == "anthropic" && crate::live::samples_by_default(&a.model) {
+            refuse(
+                "parameters",
+                &format!("holds `top_k`, which {} does not take: Claude models from 4.7 on sample their own way, and refuse a request that says another", a.model),
+            );
+            continue;
+        }
+        let newer = a.interface.as_deref() == Some("responses");
+        // How much of its reasoning is told, which has no word of its own.
+        if newer && k == "reasoning" && v.is_object() && v.get("effort").is_none() {
+            continue;
+        }
         let own = match k.as_str() {
             "temperature" | "top_p" | "seed" | "stop" | "max_tokens" => format!("`{k}: ...`"),
             "stop_sequences" => "`stop: [...]`".into(),
@@ -253,6 +274,15 @@ fn settings(a: &AgentDecl) -> Vec<String> {
                 refuse(
                     "parameters",
                     &format!("holds `{k}`, which the engine writes itself in each request"),
+                );
+                continue;
+            }
+            "input" | "instructions" | "previous_response_id" | "conversation" | "background"
+                if newer =>
+            {
+                refuse(
+                    "parameters",
+                    &format!("holds `{k}`, which the engine writes itself, or does without: each request holds the whole conversation"),
                 );
                 continue;
             }

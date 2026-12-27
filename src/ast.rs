@@ -4087,7 +4087,7 @@ impl Task {
             Type::Optional(inner) => **inner == Type::Text,
             t => *t == Type::Text,
         };
-        let shaped = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
+        let shaped = agent.provider == "local" || agent.answers_json();
         self.exact
             && text
             && agent.does.is_none()
@@ -6369,6 +6369,9 @@ pub struct AgentDecl {
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.
     pub tool_calls: Option<String>,
+    /// Which of OpenAI's two interfaces the agent is asked over: `chat`
+    /// (chat completions), as unsaid, or `responses` (`live/responses.rs`).
+    pub interface: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
@@ -8710,6 +8713,16 @@ impl AgentDecl {
         (self.url_var.is_some() && self.url.is_none()) || model == Some(self.model.as_str())
     }
 
+    /// Whether the model is asked for one JSON object in words: it calls no
+    /// tools its own way (`tool_calls: json`), or none at all (`tools: none`,
+    /// which a variant may say of its base's model).
+    pub fn answers_json(&self) -> bool {
+        match self.tool_calls.as_deref() {
+            Some(how) => how == "json",
+            None => self.no_tools && self.provider == "openai",
+        }
+    }
+
     /// The variable that holds its key: the one it names, or else its
     /// maker's (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), which is for the
     /// maker's own address. One that is asked anywhere else (`url:`) names
@@ -8834,6 +8847,9 @@ impl AgentDecl {
         }
         if !writes(self, "tool_calls") {
             self.tool_calls = base.tool_calls.clone();
+        }
+        if !writes(self, "interface") {
+            self.interface = base.interface.clone();
         }
         if !writes(self, "context") {
             self.context = base.context;

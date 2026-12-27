@@ -4,7 +4,9 @@
 
 use super::{Address, Came, Kind};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A connection to the address of one: `http(s)://host[:port]`.
@@ -120,8 +122,10 @@ impl Web {
 
 /// What several threads bring, one for each place.
 pub(super) struct Brought {
-    rx: Receiver<Result<Vec<Came>, String>>,
+    rx: Receiver<Result<Arc<Vec<Came>>, String>>,
     held: VecDeque<Came>,
+    /// Nobody hears any more: what comes from now on is given back.
+    over: Arc<AtomicBool>,
 }
 
 /// Asks at each place for as long as somebody hears. `get` is asked again
@@ -134,15 +138,17 @@ where
     // (One batch waits, and no more: what was given is to be dealt with
     // before its time is over.)
     let (tx, rx) = sync_channel(1);
+    let over = Arc::new(AtomicBool::new(false));
     for i in 0..places {
         let (tx, get, back) = (tx.clone(), get.clone(), back.clone());
+        let over = over.clone();
         std::thread::spawn(move || loop {
             let began = Instant::now();
-            let got = get(i);
+            let got = get(i).map(Arc::new);
             let ends = got.is_err();
             if matches!(&got, Ok(all) if all.is_empty()) {
                 // Whether somebody still hears is known by saying something.
-                if tx.send(Ok(vec![])).is_err() {
+                if tx.send(Ok(Arc::default())).is_err() {
                     return;
                 }
                 // (One that does not wait before it says there is nothing.)
@@ -150,9 +156,12 @@ where
                 std::thread::sleep(least.saturating_sub(began.elapsed()));
                 continue;
             }
-            if let Err(left) = tx.send(got) {
-                if let Ok(all) = left.0 {
-                    back(i, all);
+            // Told of just as the hearing ended, it may be read by nobody: it
+            // is given back here, and once more there if it was read after all.
+            let all = got.as_ref().ok().cloned();
+            if tx.send(got).is_err() || over.load(Ordering::SeqCst) {
+                if let Some(all) = all {
+                    back(i, all.to_vec());
                 }
                 return;
             }
@@ -164,6 +173,7 @@ where
     Brought {
         rx,
         held: VecDeque::new(),
+        over,
     }
 }
 
@@ -176,7 +186,7 @@ impl Brought {
             }
             let left = end.saturating_duration_since(Instant::now());
             match self.rx.recv_timeout(left) {
-                Ok(Ok(all)) => self.held.extend(all),
+                Ok(Ok(all)) => self.held.extend(Arc::unwrap_or_clone(all)),
                 Ok(Err(m)) => return Err(m),
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
                 Err(RecvTimeoutError::Disconnected) => {
@@ -186,9 +196,11 @@ impl Brought {
         }
     }
 
-    /// What came and was dealt with by nobody.
+    /// Ends the hearing: what came and was dealt with by nobody.
     pub fn left(&mut self) -> Vec<Came> {
-        let waiting = self.rx.try_iter().flatten().flatten().collect::<Vec<_>>();
+        self.over.store(true, Ordering::SeqCst);
+        let waiting = self.rx.try_iter().flatten();
+        let waiting: Vec<Came> = waiting.flat_map(Arc::unwrap_or_clone).collect();
         self.held.drain(..).chain(waiting).collect()
     }
 }

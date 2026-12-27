@@ -300,6 +300,9 @@ pub(crate) fn print_of(a: &AgentDecl) -> Value {
             all.push(json!([what, c.by, c.over, c.turns, c.keep]));
         }
     }
+    if let (Some(i), Some(all)) = (&a.interface, all.as_array_mut()) {
+        all.push(json!(["interface", i]));
+    }
     all
 }
 

@@ -147,7 +147,7 @@ the provider's or the model's own default stands.
 |---|---|---|
 | `system:` | `"text {input}"`, or an imported text | The system prompt. It may read the agent's inputs. |
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | How much the model thinks before it answers. Unset keeps the model's default. |
-| `temperature:`, `top_p:` | `0.3`, `0.9` (three decimals at most) | Sampling, sent with every turn. |
+| `temperature:`, `top_p:` | `0.3`, `0.9` (three decimals at most) | Sampling, sent with every turn. Claude models from 4.7 on take neither. |
 | `stop:` | `["###"]` | Words that end the reply. |
 | `seed:` | `7` | A seed, for providers that take one. |
 | `parameters:` | `{ service_tier: "flex"  presence_penalty: 0.4 }` | What the provider takes and Leash has no word for. It is sent as you write it, and the compiler cannot tell you that a name is misspelt. |
@@ -161,6 +161,7 @@ the provider's or the model's own default stands.
 | `context:` | a number | The tokens the model holds, what it reads and writes together. A task that cannot fit is not sent, and the attempt fails at once; a long conversation [makes room](#a-conversation-that-grows-long). |
 | `tools: none` | | A model that cannot call tools. It is asked for its result directly. |
 | `tool_calls:` | `native`, `json` | `json` for a server with no tool calls of its own: the engine describes the tools in words and reads one JSON object a turn. |
+| `interface:` | `chat`, `responses` | Which of OpenAI's two interfaces an `openai` agent is asked over ([OpenAI's Responses API](ch05-02-providers.md#openais-responses-api)). |
 | `skills:` | `[name, ...]`, or `none` | The [skills](#skills) the agent may load. |
 | `can:` | `["French", "contracts"]` | What it is good for, in your own words: for the program, to [choose among several](ch12-05-who.md#whoever-can-can), and for a model that chooses. The agent itself is not told. |
 
@@ -206,7 +207,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
+main.leash:5:3: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `effort`
 ```
 
 The compiler also knows which provider takes which setting. Anthropic's API
@@ -377,7 +378,6 @@ agent writer(shop: Text, tone: Text = "warm") {
   key:         ANTHROPIC_API_KEY
   system:      "You write for the customers of {shop}. Your tone is {tone}."
   thinking:    off
-  temperature: 0.3
   max_tokens:  400
   max_turns:   4
   price { input: "1.00" output: "5.00" currency: USD }
