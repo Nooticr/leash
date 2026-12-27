@@ -6513,6 +6513,9 @@ pub struct AgentDecl {
     /// `quiet: 30s`: a turn of its model from which nothing comes for that
     /// long is given up.
     pub quiet: Option<String>,
+    /// `poll: 10s`: how long a `remote` agent is left alone between two looks
+    /// at the task it was given.
+    pub poll: Option<String>,
     /// `rest: 10m after 5 failures`: left alone for a while when its service
     /// does not work, whichever run finds out.
     pub rest: Option<crate::rest::Rest>,
@@ -6960,6 +6963,9 @@ pub struct Endpoint {
     /// `quiet: 20s`: a call from which nothing comes for that long is given
     /// up, however long one may take.
     pub quiet: Option<String>,
+    /// `poll: 10s`, of an api that is an agent: the time between two looks at
+    /// a task that a tool waits for.
+    pub poll: Option<String>,
     /// For an `api`: how many times the engine sends one call at most, while
     /// the service is busy or briefly down. Six if unset.
     pub tries: Option<u64>,
@@ -8975,6 +8981,9 @@ impl AgentDecl {
         }
         if !writes(self, "quiet") {
             self.quiet = base.quiet.clone();
+        }
+        if !writes(self, "poll") {
+            self.poll = base.poll.clone();
         }
         if !writes(self, "rest") {
             self.rest = base.rest.clone();

@@ -1731,6 +1731,7 @@ main(name: Text = "Ana") {
 | `headers { … }` | `"X-Team": "growth"`, or a VARIABLE | said in every request to the model or to the `remote` agent, beside the key; those of the agent it starts `from` too |
 | `timeout:` | a duration, 1s to 24h | how long one whole answer of the model may take; past it, the turn is given up, a `transient` failure. For a `remote` agent, how long its run is waited for (10m if unset): past it, the run is told to stop, a `transient` failure too. Not on one that `does:` |
 | `quiet:` | a duration, 1s to 24h | how long the model may say nothing at all; past it, the turn is given up, a `transient` failure ([a step that has stopped](ch10-02-kinds.md#a-step-that-takes-too-long-and-one-that-has-stopped)). Not on a `remote` agent, nor one that `does:` |
+| `poll:` | a duration, 100ms to 1h | how long a `remote` agent that is no Leash program is left alone between two looks at its task (unset: a quarter of a second at first, 5s in the end). Less than its `timeout` |
 | `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
 | `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
 | `voice:`, `size:`, `language:` | a text | for models that speak, draw, hear |
@@ -2589,6 +2590,7 @@ api <name> {
   [headers { "<header name>": "<text>" | <VARIABLE> ... }]
   [timeout: <duration>]
   [quiet: <duration>]
+  [poll: <duration>]   // with a2a: yes
   [tries: <N>]
   [metadata: { <name>: <value> ... }]
   tool <name>(<input>: <type> [as [query | header | cookie] "<name>" | as query | as headers] [= <default>], ...) -> <type> [once [by <input>]] <get|post|put|patch|delete|head|options|method "<METHOD>"> "<path with {input}>" [body <input>] [as form | as form[] | as parts | as json | as xml "<root>" | as "<media type>"] "<description>"
@@ -2849,7 +2851,7 @@ goes with it: `key`, `oauth`, `timeout`, `tries`, limits, approvals.
   the message, and `metadata` of the request. The protocol's names for an input are understood: `taskId`, `contextId`, `historyLength`, `acceptedOutputModes`, `referenceTaskIds`.
 - `body params` gives the call its parameters whole: one input, a `Json`, a map or a record, by the protocol's names of either version. A `messageId`, a `role` and the address of `call_back` are added where they are missing.
 - An event of a `List<Json>` is in the words of 1.0. One of a `List<RemoteTask>` holds what came with it alone. The list comes whole, at the end of the stream, with at most 10,000 of them.
-- A tool that waits does so for the `timeout` of the `api` (60 seconds if it says none). One that gives a `RemoteTask` then gives it as it stands; one that gives a value fails, and the task it
+- A tool that waits does so for the `timeout` of the `api` (60 seconds if it says none), and looks at the task every `poll: 10s` (unsaid, less and less often, from a quarter of a second to 5 seconds). One that gives a `RemoteTask` then gives it as it stands; one that gives a value fails, and the task it
   had begun is told to stop.
 - The calls that look are asked again after a failure of the network. A message is sent once, unless the `api` says `tries`.
 - An error of the protocol has a `failure_status` as one of HTTP has: 404 for a task that is not there, 409 for one that cannot be stopped any more, 501 for a call the agent does not have.
@@ -6778,7 +6780,7 @@ tls <name> {
 
 **Meaning.** For what the program sends to these hosts: the certificate it shows (`cert`, with its private `key`), and the authority whose word is taken for theirs
 (`ca`), in place of the machine's. Each is PEM: a variable that holds it or the path of its file, or a file beside the program. A key is a variable, always. It holds for an [`api`](#api), a
-[tool server](#tools), a model, a sign-in and a broker of [`events`](#events). Refused: a host in two blocks, `*` alone, an `http://` address at one of the hosts, and a host that no address of the program is at.
+[tool server](#tools), a model, a sign-in, a database ([`db`](#db)) and a broker of [`events`](#events). Refused: a host in two blocks, `*` alone, an `http://` address at one of the hosts, and a host that no address of the program is at.
 
 **Example.**
 

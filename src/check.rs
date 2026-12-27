@@ -103,6 +103,19 @@ fn with_it(name: &str) -> HashSet<String> {
     HashSet::from([name.to_string(), crate::attributes::key(name)])
 }
 
+/// Why a `poll` is not one: a task is looked at while it is waited for.
+fn misses(poll: &str, waited: &str) -> Option<String> {
+    let (least, most) = crate::span::POLL;
+    let each = crate::expr::fine_ms(poll).filter(|ms| (least..=most).contains(ms));
+    let Some(each) = each else {
+        return Some("`poll` is between 100ms and 1h".into());
+    };
+    let whole = crate::expr::fine_ms(waited)?;
+    (each >= whole).then(|| {
+        format!("its task is looked at every {poll} (`poll`) and waited for {waited} (`timeout`): it would be given up before the first look")
+    })
+}
+
 /// " (did you mean `x`?)" when a known name is one or two keystrokes away.
 pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
@@ -2373,6 +2386,14 @@ impl<'a> Checker<'a> {
             }
             if e.a2a.is_some() {
                 self.agent_api(e);
+            }
+            if let Some(t) = &e.poll {
+                let waited = e.timeout.as_deref().unwrap_or("60s");
+                if e.a2a.is_none() {
+                    self.err(e.line, format!("api `{}`: `poll` is how often an agent is asked how a task stands (`a2a: yes`). Another service is asked again by the program: `repeat up to 20 until order.done {{ call look(id: id) -> order: Order  wait 10s }}`", e.name));
+                } else if let Some(why) = misses(t, waited) {
+                    self.err(e.line, format!("api `{}`: {why}", e.name));
+                }
             }
             let mut names = HashSet::new();
             for t in &e.apis {
@@ -5795,6 +5816,17 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            if let Some(t) = &a.poll {
+                let waited = a.timeout.as_deref().unwrap_or("10m");
+                if a.provider != "remote" {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `poll` is how often an agent of another program (`provider: remote`) is asked how its task stands: a model answers in the request itself", a.name),
+                    );
+                } else if let Some(why) = misses(t, waited) {
+                    self.err(a.line, format!("agent `{}`: {why}", a.name));
+                }
+            }
             // What the model is sent as the file itself: no more than its
             // provider takes. Who writes down what it hears: a model that
             // hears.
@@ -6007,7 +6039,7 @@ impl<'a> Checker<'a> {
                         self.err(
                             a.line,
                             format!(
-                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `max_turns`, `price` and `on fail`",
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`",
                                 a.name
                             ),
                         );

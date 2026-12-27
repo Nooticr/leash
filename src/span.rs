@@ -114,6 +114,8 @@ pub fn of_list(name: &str, list: &Value, args: &[Value]) -> Result<Value, String
 /// agent, and `quiet:` and `rest:` in both.
 const TIMEOUT: (i64, i64) = (10, 3_650 * 86_400_000);
 const QUIET: (i64, i64) = (1_000, 86_400_000);
+/// The same of `poll:`, for an agent of another program.
+pub(crate) const POLL: (i64, i64) = (100, 3_600_000);
 
 /// Puts what a `fn` says where a set of tools or an agent names it,
 /// `timeout: patience()`: a time that several of them share is written
@@ -168,6 +170,9 @@ pub fn settle(file: &mut File) -> Vec<String> {
         if let Some(t) = &mut e.quiet {
             put(t, "quiet", &of, e.line, QUIET);
         }
+        if let Some(t) = &mut e.poll {
+            put(t, "poll", &of, e.line, POLL);
+        }
         if let Some(r) = &mut e.rest {
             put(&mut r.long, "rest", &of, e.line, QUIET);
         }
@@ -180,6 +185,9 @@ pub fn settle(file: &mut File) -> Vec<String> {
         }
         if let Some(t) = &mut a.quiet {
             put(t, "quiet", &of, a.line, QUIET);
+        }
+        if let Some(t) = &mut a.poll {
+            put(t, "poll", &of, a.line, POLL);
         }
         if let Some(r) = &mut a.rest {
             put(&mut r.long, "rest", &of, a.line, QUIET);

@@ -294,6 +294,10 @@ fn declarations(file: &File) -> u32 {
                         .as_ref()
                         .map(|q| format!(" quiet {q}"))
                         .unwrap_or_default()
+                    + &e.poll
+                        .as_ref()
+                        .map(|p| format!(" poll {p}"))
+                        .unwrap_or_default()
                     + &e.tries.map(|n| format!(" tries {n}")).unwrap_or_default()
                     + &e.rest
                         .as_ref()

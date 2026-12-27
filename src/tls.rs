@@ -97,6 +97,13 @@ pub struct Certs {
     made: Arc<Mutex<HashMap<usize, Made>>>,
 }
 
+/// The paths of what a block holds.
+pub(crate) struct Files {
+    pub ca: Option<PathBuf>,
+    /// The certificate that is shown, and its private key.
+    pub own: Option<(PathBuf, PathBuf)>,
+}
+
 /// What was made of a block, and of which texts: a certificate that is
 /// renewed while a server runs is read again.
 struct Made {
@@ -158,6 +165,40 @@ impl Certs {
             made.insert(i, Made { of, config, client });
         }
         Ok(with(made.get_mut(&i).expect("it was just made")))
+    }
+
+    /// The same as files, for a driver that reads no other.
+    pub(crate) fn files(&self, host: &str) -> Result<Option<Files>, String> {
+        let Some(i) = self.at(host) else {
+            return Ok(None);
+        };
+        let d = &self.all[i];
+        // What is wrong with them is said before the driver reads them.
+        self.kept(i, |_| ())?;
+        let from = |p: &str| {
+            let root = self.root.as_deref();
+            root.map_or_else(|| PathBuf::from(p), |r| r.join(p))
+        };
+        let one = |k: &Kept| {
+            match k {
+            Kept::File(p) => Ok(from(p)),
+            Kept::Var(v) => match std::env::var(v) {
+                Ok(t) if !t.contains("-----BEGIN") => Ok(from(t.trim())),
+                _ => Err(format!(
+                    "tls `{}`: for MySQL, `{v}` holds the path of a file, and not what is in it: its driver reads files alone",
+                    d.name
+                )),
+            },
+        }
+        };
+        let key = d.key.clone().map(Kept::Var);
+        let own = d.cert.as_ref().zip(key.as_ref());
+        Ok(Some(Files {
+            ca: d.ca.as_ref().map(one).transpose()?,
+            own: own
+                .map(|(c, k)| Ok::<_, String>((one(c)?, one(k)?)))
+                .transpose()?,
+        }))
     }
 
     /// Why nothing goes to this place as it stands: its host is one that TLS
@@ -268,17 +309,24 @@ fn config(d: &TlsDecl, of: &[Option<String>; 3]) -> Result<rustls::ClientConfig,
     };
     let its = d.key.clone().map(Kept::Var);
     let chain = certs(cert).map_err(|m| said(&d.cert, m))?;
-    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|_| {
-        let why = "no private key is in it (`-----BEGIN PRIVATE KEY-----`, without a password)";
-        said(&its, why.into())
+    shown(builder, chain, key.as_bytes()).map_err(|m| said(&its, m))
+}
+
+/// A connection that shows this certificate, with its private key.
+pub(crate) fn shown(
+    builder: rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>,
+    chain: Vec<CertificateDer<'static>>,
+    key: &[u8],
+) -> Result<rustls::ClientConfig, String> {
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(|_| {
+        "no private key is in it (`-----BEGIN PRIVATE KEY-----`, without a password)"
     })?;
-    builder.with_client_auth_cert(chain, key).map_err(|e| {
-        let why = match e {
+    builder
+        .with_client_auth_cert(chain, key)
+        .map_err(|e| match e {
             rustls::Error::InconsistentKeys(_) => "it is not the key of that certificate".into(),
             e => e.to_string(),
-        };
-        said(&its, why)
-    })
+        })
 }
 
 /// Why this is no host a block can be of.
@@ -374,7 +422,7 @@ fn spoken_to(f: &File) -> (Vec<String>, bool) {
     let doors = sets().filter_map(|e| e.oauth.as_ref());
     let doors = doors.chain(f.doors().filter_map(|e| e.oauth.as_ref()));
     let elsewhere = all.iter().any(|d| !d.literal)
-        || sets().any(|e| e.url_var.is_some() || !e.hosts.is_empty())
+        || sets().any(|e| e.url_var.is_some() || !e.hosts.is_empty() || (e.db && e.url.is_none()))
         || f.agents.iter().any(|a| a.url_var.is_some())
         || f.events
             .iter()

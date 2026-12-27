@@ -625,12 +625,12 @@ impl Desk<'_> {
     /// Looks at a task again and again until it is over or asks something,
     /// where that is what is waited for.
     fn until_done(&self, mut all: Gathered, waits: bool, ours: bool) -> Result<Value, No> {
-        let mut pause = Duration::from_millis(250);
+        let mut pace = client::Pace::of(self.ep.poll.as_deref());
         while waits && !all.rests() {
             let Some(id) = all.id().map(str::to_string) else {
                 break;
             };
-            let until = std::time::Instant::now() + pause;
+            let until = std::time::Instant::now() + pace.next();
             let over = loop {
                 if let Some(why) = watched().as_ref().and_then(crate::quiet::Watch::ended) {
                     break Some(why);
@@ -655,7 +655,6 @@ impl Desk<'_> {
                     false => of_whom(&self.shown, why),
                 }));
             }
-            pause = (pause * 2).min(Duration::from_secs(5));
             let known = json!({ "task": id });
             let known = known.as_object().cloned().unwrap_or_default();
             let params = calls::params(Does::Get, self.to.version, &known, None);

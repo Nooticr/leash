@@ -4109,6 +4109,12 @@ impl<'s> Parser<'s> {
                 }
                 "timeout" => a.timeout = Some(self.set_time("`timeout` is a duration: `timeout: 10m`", 0)?),
                 "quiet" => a.quiet = Some(self.silence()?),
+                "poll" => a.poll = Some(self.between_looks()?),
+                "poll_interval" | "polling_interval" | "poll_every" => {
+                    return self.stop(&format!(
+                        "how long an agent of another program is left alone between two looks at its task is `poll: 10s`, not `{key}`"
+                    ))
+                }
                 "rest" => a.rest = Some(self.rest_after()?),
                 "handoffs" | "handoff" | "speakers" | "agents" | "subagents" | "sub_agents"
                 | "transfer_to" => {
@@ -4125,13 +4131,13 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key` (or a sign-in: `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `system`, `thinking`, `tool_calls`, `interface`, `tools`, `knows`, `skills`, `context`, `long_answers`, `long_conversation`, `max_tokens`, `max_turns`, `tries`, `can`, `temperature`, `top_p`, `stop`, `seed`, `parameters`, `metadata`, `timeout`, `quiet`, `poll`, `rest`, `price`, `choices`, `voice`, `size`, `language`, `takes`, `hears`, `max_file`, `max_turn_files`, `rules`, `quarantined`, `spotlight`, `record`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "oauth", "basic", "digest", "aws", "oci", "headers", "system",
-                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "rest", "tries", "can",
+                                "thinking", "tool_calls", "interface", "tools", "knows", "skills", "context", "long_answers", "long_conversation", "max_tokens", "max_turns", "timeout", "quiet", "poll", "rest", "tries", "can",
                                 "price", "choices", "voice", "size", "language", "takes", "hears", "max_file", "max_turn_files", "temperature", "top_p", "stop", "seed", "parameters", "metadata", "rules", "quarantined", "spotlight", "record"
                             ]
                             .into_iter()
@@ -4459,6 +4465,14 @@ impl<'s> Parser<'s> {
             }
             _ => Err(format!("line {line}: {takes}")),
         }
+    }
+
+    /// `poll: 10s`, of an agent of another program.
+    fn between_looks(&mut self) -> PResult<String> {
+        self.set_time(
+            "`poll` is how long the other agent is left alone between two looks at its task, from 100ms to 1h: `poll: 10s`",
+            100,
+        )
     }
 
     /// `rest: 10m after 5 failures`, of an agent.
@@ -4823,6 +4837,11 @@ impl<'s> Parser<'s> {
                     Some(self.set_time("`timeout` takes a duration of 10ms or more: 30s, 2m", 10)?);
             } else if self.setting("quiet")? {
                 e.quiet = Some(self.silence()?);
+            } else if self.setting("poll")? {
+                if e.poll.is_some() {
+                    return Err(format!("line {line}: api `{}` has two `poll`", e.name));
+                }
+                e.poll = Some(self.between_looks()?);
             } else if self.setting("rest")? {
                 e.rest = Some(self.rest_after()?);
             } else if self.setting("tries")? {
@@ -4846,12 +4865,13 @@ impl<'s> Parser<'s> {
                     "grpc" if matches!(self.peek_n(1), Tok::Str(_)) => habits::RPC,
                     "agent" | "card" | "agent_card" => "an api that is an agent of another kind says `a2a: yes`, and its card is found from its `url`: ",
                     "callback" | "webhook" | "push" | "notify" => "what is told how a task there goes on is a `webhook` of this program, and the api names its path: `call_back: \"/told\"`: ",
+                    "poll_interval" | "polling_interval" | "poll_every" => "how long a tool that waits for a task leaves the agent alone between two looks is `poll: 10s`: ",
                     "document" | "swagger" | "spec" | "schema" => "the document that describes a service is its `openapi: \"service.yaml\"`, a file beside the program: ",
                     "grpc" | "protobuf" | "protos" => "the file that says which calls a gRPC service has is its `proto: \"orders.proto\"`: ",
                     _ => "",
                 };
                 return self.stop(&format!(
-                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `a2a` and `call_back` (for an agent), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
+                    "{of_tool}an api holds `url`, `hosts` (where the addresses may be that come with its calls), `openapi` (the document its tools name an `operation` of), `proto` (for a service that speaks gRPC), `a2a`, `call_back` and `poll` (for an agent), `key` or `oauth {{ ... }}`, `x402 {{ ... }}`, `header`, `headers {{ ... }}`, `timeout`, `quiet`, `tries`, `rest` and its `tool`s"
                 ));
             }
             self.eat_sym(",");

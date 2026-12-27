@@ -1369,6 +1369,8 @@ agent pricing(item: Text) {
   `messageId`; whether an agent knows a message it was already sent is its
   own to say. An engine that died while it waited sends the message again when
   it resumes, and an agent that does not know it does the work twice.
+- **It is asked how the task stands** while it works: after a quarter of a second, then twice as long each time, 5 seconds at most. `poll: 1m` says another pause, always the same (100ms to 1h, less than the `timeout`), and may name a `fn` of the program.
+  Another Leash program is asked once and answers when there is news: `poll` changes nothing there.
 - **Its answer is read as it comes** where somebody reads it so (a loop `as it comes`, a
   route or an endpoint that streams, `--stream yes`) and its card says it streams (`capabilities.streaming`): the
   words of a result that is a text go where a model's would, and what it says while it works
@@ -2124,7 +2126,7 @@ tls bank {
 
 A service that lets in only those it knows by their certificate (mutual TLS), or whose own certificate is signed by an authority that
 the machine does not know. What goes to one of the `hosts` is sent that way: the calls of an `api` (gRPC too) and of an MCP server, models and `embeddings`,
-the tokens of an `oauth`, whom a server asks about its callers' tokens, message brokers and a schema registry.
+the tokens of an `oauth`, whom a server asks about its callers' tokens, a database (`db`), message brokers and a schema registry.
 
 - **`hosts`** are names, without `https://`, path or port. `*.internal.example` is every host below it, at any depth; `*` alone is refused. Of two blocks that hold a host, the one that names it
   most exactly is used; the same name in two is refused. If every address of the program is written out, a name that none of them is at is refused, with the nearest one.
@@ -2491,7 +2493,7 @@ as for a `remote` agent (above), and where there is none the calls go to the `ur
   `text: Text` and `data: List<Json>`, what it hands over or, of a task that asks or failed, what it says; and `files: List<File>`,
   kept here. `RemoteState` is one of `"submitted"`, `"working"`, `"completed"`, `"failed"`, `"canceled"`, `"input-required"`, `"rejected"`,
   `"auth-required"`, `"unknown"`, the words of 0.3, in either version. `-> Json` gives what was answered, whole, in the words of 1.0.
-- **Waiting.** A tool that waits does so for as long as the `timeout` of the `api`, 60 seconds if it says none. `SendStreamingMessage` and `SubscribeToTask` then give the task
+- **Waiting.** A tool that waits does so for as long as the `timeout` of the `api`, 60 seconds if it says none, and looks at the task as often as its `poll` says (as an agent does, above). `SendStreamingMessage` and `SubscribeToTask` then give the task
   as it stands: it goes on there. A `SendMessage` that gives a value instead (`-> Text`, `-> Quote`) fails, as it does when the agent asks something,
   says no or fails; and the task it had begun is told to stop. An agent that does not stream, or whose stream breaks, is looked at in its place.
 - **What acts is sent once**: the two calls that send a message, unless the `api` says `tries`. `GetTask`, `ListTasks`, `SubscribeToTask` and those that read an address or a card are `reads` without
@@ -2832,8 +2834,12 @@ the SQL.
   certificate checked against the machine's authorities and the host it is for, whichever of them it says (`prefer`, the default, goes on without TLS when the
   server offers none; the last three do not); a server with a
   certificate of its own authority names it with `sslrootcert=/path/ca.pem` in
-  the string (or `PGSSLROOTCERT`). MySQL is reached over TLS when the string
+  the string (or `PGSSLROOTCERT`). `allow` is `prefer`. A server that lets in only who shows a certificate is given that of `sslcert=` with the private key of `sslkey=`, and
+  `sslcrl=` is a list of the certificates that were taken back: one of the server's chain that is on it, or that no list speaks of, or a list out of date, ends the connection (`PGSSLCERT`, `PGSSLKEY`, `PGSSLCRL`).
+  Each is the path of a file, PEM, the key without a password. MySQL is reached over TLS when the string
   asks: `ssl=true`, or `root_cert_path=/path/ca.pem` for its own authority.
+  A [`tls` block](#a-certificate-of-ones-own-tls) that holds the host says all of it for either: nothing is sent in clear, whatever the string leaves unsaid. A string that says otherwise (`sslmode=disable`, `ssl=false`), or names files of its own beside the block, fails the
+  call, and so do several hosts of one string that are not all in the same block. MySQL's driver reads certificates from files alone, so there the block's variables hold paths, and its `ca` is believed beside the web's authorities, not in their place.
 
 One tool is one statement. What changes several tables together, or has rules
 that live in the application, goes through the application's own tools.

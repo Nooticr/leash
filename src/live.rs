@@ -5583,7 +5583,7 @@ impl LiveHost {
                 }
             }
             return crate::db::query(
-                &dsn,
+                (&dsn, &self.certs),
                 self.file.root.as_deref(),
                 tool,
                 args,

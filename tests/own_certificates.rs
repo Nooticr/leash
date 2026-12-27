@@ -65,17 +65,21 @@ impl ClientCertVerifier for Anybody {
 /// What was asked, and whether a certificate was shown with it.
 type Asked = Arc<Mutex<Vec<(String, bool)>>>;
 
-/// A service of this test, over TLS: its port, and what it was asked.
-fn service() -> (u16, Asked) {
-    let certs = CertificateDer::pem_file_iter(fixture("cert.pem")).unwrap();
-    let key = PrivateKeyDer::from_pem_file(fixture("key.pem")).unwrap();
+fn asks_for_one(cert: &Path, key: &Path) -> Arc<rustls::ServerConfig> {
+    let certs = CertificateDer::pem_file_iter(cert).unwrap();
+    let key = PrivateKeyDer::from_pem_file(key).unwrap();
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(ring()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_client_cert_verifier(Arc::new(Anybody))
         .with_single_cert(certs.map(Result::unwrap).collect(), key)
         .unwrap();
-    let config = Arc::new(config);
+    Arc::new(config)
+}
+
+/// A service of this test, over TLS: its port, and what it was asked.
+fn service() -> (u16, Asked) {
+    let config = asks_for_one(&fixture("cert.pem"), &fixture("key.pem"));
     let on = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = on.local_addr().unwrap().port();
     let asked = Asked::default();
@@ -493,5 +497,195 @@ main() -> Text {{
         let (cert, key) = (path("cert.pem"), path("key.pem"));
         let (ok, said) = f.run(&[("BANK_CERT", &cert), ("BANK_KEY", &key)]);
         assert!(ok && said.contains(&format!("shown {shown}")), "{said}");
+    }
+}
+
+/// A stand-in for Postgres, as far as its door: it goes over to TLS when it
+/// is asked, and then refuses, in words that say who came and whether a
+/// certificate was shown.
+fn postgres(cert: &Path, key: &Path) -> u16 {
+    let config = asks_for_one(cert, key);
+    let on = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = on.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut s in on.incoming().flatten() {
+            let mut first = [0; 8];
+            if s.read_exact(&mut first).is_err() {
+                continue;
+            }
+            let safe = first[4..] == 80877103u32.to_be_bytes();
+            let refuse = |out: &mut dyn Write, why: &str| {
+                let fields = format!("SFATAL\0VFATAL\0C28000\0M{why}\0\0");
+                let mut m = vec![b'E'];
+                m.extend(((fields.len() + 4) as u32).to_be_bytes());
+                m.extend(fields.as_bytes());
+                let _ = out.write_all(&m).and_then(|()| out.flush());
+            };
+            if !safe {
+                refuse(&mut s, "in clear");
+                continue;
+            }
+            let _ = s.write_all(b"S");
+            let c = rustls::ServerConnection::new(config.clone()).unwrap();
+            let mut t = rustls::StreamOwned::new(c, s);
+            if t.read(&mut [0; 1024]).is_err() {
+                continue;
+            }
+            let shown = t.conn.peer_certificates().is_some_and(|c| !c.is_empty());
+            refuse(&mut t, &format!("certificate shown {shown}"));
+        }
+    });
+    port
+}
+
+fn shop(tls: &str) -> String {
+    format!(
+        r#"use roles {{ owner }}
+{tls}
+db shop {{ url: SHOP_DB  tenant: none
+  tool items() -> List<Text> sql "select item from sale" "What was sold." }}
+main() -> Text {{
+  access {{ run: [owner] }}
+  call items() -> s: List<Text>
+  return s.join(",")
+}}
+"#
+    )
+}
+
+/// A database is a host as any other, and Postgres has words of its own for
+/// the certificates of a connection.
+#[test]
+fn a_database_is_shown_a_certificate_too() {
+    let port = postgres(&fixture("cert.pem"), &fixture("key.pem"));
+    let (ca, cert, key) = (path("ca.pem"), path("cert.pem"), path("key.pem"));
+    let at = |host: &str, more: &str| format!("postgres://ana@{host}:{port}/shop?{more}");
+    let own = format!("sslrootcert={ca}&sslcert={cert}&sslkey={key}");
+
+    let f = Folder::new("db-string", &shop(""));
+    for (string, why) in [
+        (
+            format!("sslmode=verify-full&sslrootcert={ca}"),
+            "certificate shown false",
+        ),
+        (
+            format!("sslmode=verify-full&{own}"),
+            "certificate shown true",
+        ),
+        (format!("sslmode=allow&{own}"), "certificate shown true"),
+        (format!("sslmode=disable&{own}"), "in clear"),
+        (
+            format!("sslrootcert={ca}&sslcert={cert}"),
+            "`sslkey=/path/client.key`",
+        ),
+        (
+            format!("sslrootcert={ca}&sslkey={key}"),
+            "`sslcert=/path/client.crt`",
+        ),
+        (
+            format!("sslrootcert={ca}&sslcert={ca}&sslkey={key}"),
+            "it is not the key of that certificate",
+        ),
+        (
+            format!("sslrootcert={ca}&sslcert={cert}&sslkey={cert}"),
+            "no private key is in it",
+        ),
+        (
+            format!("sslcrl={ca}"),
+            "no list of revoked certificates in it",
+        ),
+        (format!("sslcert={cert}&sslkey={key}"), "UnknownIssuer"),
+    ] {
+        let (ok, said) = f.run(&[("SHOP_DB", &at("localhost", &string))]);
+        assert!(!ok && said.contains(why), "{string}: not `{why}`: {said}");
+    }
+    let (ok, said) = f.run(&[
+        ("SHOP_DB", &at("localhost", "sslmode=require")),
+        ("PGSSLROOTCERT", &ca),
+        ("PGSSLCERT", &cert),
+        ("PGSSLKEY", &key),
+    ]);
+    assert!(!ok && said.contains("certificate shown true"), "{said}");
+
+    let f = Folder::new("db-block", &shop(TLS));
+    let vars = [("BANK_CERT", cert.as_str()), ("BANK_KEY", key.as_str())];
+    for (string, why) in [
+        // Never in clear, though nothing but the block says so.
+        (at("localhost", ""), "certificate shown true"),
+        (at("localhost", "sslmode=disable"), "nothing was sent"),
+        (
+            at("localhost", &format!("sslrootcert={ca}")),
+            "one of them does",
+        ),
+        (
+            format!("postgres://ana@localhost:{port},elsewhere.example:5432/shop"),
+            "one block names them all",
+        ),
+        (at("127.0.0.1", "sslmode=require"), "UnknownIssuer"),
+    ] {
+        let mut all = vars.to_vec();
+        all.push(("SHOP_DB", &string));
+        let (ok, said) = f.run(&all);
+        assert!(!ok && said.contains(why), "{string}: not `{why}`: {said}");
+    }
+    let mysql = "mysql://ana@localhost:1/shop";
+    let (_, said) = f.run(&[
+        ("BANK_CERT", &std::fs::read_to_string(&cert).unwrap()),
+        ("BANK_KEY", &key),
+        ("SHOP_DB", mysql),
+    ]);
+    assert!(
+        said.contains("`BANK_CERT` holds the path of a file"),
+        "{said}"
+    );
+}
+
+/// A certificate that was taken back is not believed. (The authority of this
+/// test is made here, where the machine has `openssl`.)
+#[test]
+fn a_certificate_that_was_taken_back_is_not_believed() {
+    let f = Folder::new("db-revoked", &shop(""));
+    let script = r#"set -e
+key() { openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out $1.key; }
+printf '[ca]\ndefault_ca = d\n[d]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\ndefault_crl_days = 30\n[req]\ndistinguished_name = n\n[n]\n[of]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n' > ca.cnf
+: > index.txt; echo 01 > crlnumber
+key own; openssl req -x509 -new -key own.key -subj "/CN=Own" -days 30 -config ca.cnf -extensions of -out own.pem
+key door; openssl req -new -key door.key -subj "/CN=localhost" -config ca.cnf -out door.csr
+printf 'subjectAltName=DNS:localhost\nauthorityKeyIdentifier=keyid\n' > door.ext
+openssl x509 -req -in door.csr -CA own.pem -CAkey own.key -CAcreateserial -days 30 -extfile door.ext -out door.pem
+openssl ca -config ca.cnf -gencrl -keyfile own.key -cert own.pem -out nobody.crl
+openssl ca -config ca.cnf -revoke door.pem -keyfile own.key -cert own.pem
+openssl ca -config ca.cnf -gencrl -keyfile own.key -cert own.pem -out door.crl"#;
+    let dir = f.0.join("made");
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = Command::new("sh")
+        .args(["-c", script])
+        .current_dir(&dir)
+        .output();
+    let Some(made) = made.ok().filter(|_| {
+        let there = Command::new("openssl").arg("version").output();
+        there.is_ok_and(|o| o.status.success())
+    }) else {
+        eprintln!("no `openssl` here: a certificate that was taken back was not tried");
+        return;
+    };
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let its = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    let port = postgres(&dir.join("door.pem"), &dir.join("door.key"));
+    for (list, why) in [
+        ("nobody.crl", "certificate shown false"),
+        ("door.crl", "Revoked"),
+    ] {
+        let string = format!(
+            "postgres://ana@localhost:{port}/shop?sslmode=verify-full&sslrootcert={}&sslcrl={}",
+            its("own.pem"),
+            its(list)
+        );
+        let (ok, said) = f.run(&[("SHOP_DB", &string)]);
+        assert!(!ok && said.contains(why), "{list}: {said}");
     }
 }

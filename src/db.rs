@@ -11,8 +11,11 @@
 //! opened read-only (SQLite).
 
 use crate::ast::{ApiTool, File, Type};
+use crate::tls::Certs;
 use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
+
+mod safe;
 
 /// Past this many rows a query is refused, not cut: an agent reading a
 /// thousand rows is a query that lacks a `limit`.
@@ -606,7 +609,7 @@ fn once_id(tenant: &str, tool: &str, key: &str) -> String {
 /// name of its tool and the key of the call.
 #[allow(clippy::too_many_arguments)]
 pub fn query(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     root: Option<&std::path::Path>,
     tool: &ApiTool,
     args: &Value,
@@ -693,16 +696,16 @@ pub fn query(
             },
         };
         return match kind {
-            Kind::Postgres => postgres_change(dsn, &sql, &values, &how),
-            Kind::MySql => mysql_change(dsn, &sql, &each, &how),
+            Kind::Postgres => postgres_change((dsn, certs), &sql, &values, &how),
+            Kind::MySql => mysql_change((dsn, certs), &sql, &each, &how),
             Kind::Sqlite => sqlite_change(dsn, root, &sql, &values, &how),
         }
         .and_then(|c| answer(&c))
         .map_err(|m| format!("`{}`: {m}", tool.name));
     }
     let rows = match kind {
-        Kind::Postgres => postgres(dsn, &sql, &values, limit),
-        Kind::MySql => mysql(dsn, &sql, &each, limit),
+        Kind::Postgres => postgres((dsn, certs), &sql, &values, limit),
+        Kind::MySql => mysql((dsn, certs), &sql, &each, limit),
         Kind::Sqlite => sqlite(dsn, root, &sql, &values, limit),
     }
     .map_err(|m| format!("`{}`: {m}", tool.name))?;
@@ -941,42 +944,6 @@ fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
     (rest.join(" "), value)
 }
 
-/// The certificates a connection trusts: the machine's (else the web's), and
-/// those of `extra`, a PEM file of a private authority (`sslrootcert=`), as a
-/// database on a private network has.
-fn tls(extra: Option<&str>) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer};
-    let mut roots = rustls::RootCertStore::empty();
-    let native = rustls_native_certs::load_native_certs().unwrap_or_default();
-    roots.add_parsable_certificates(native);
-    if roots.is_empty() {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    }
-    if let Some(path) = extra {
-        let bytes = std::fs::read(path).map_err(|e| format!("sslrootcert {path}: {e}"))?;
-        let certs: Vec<CertificateDer> = CertificateDer::pem_slice_iter(&bytes)
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("sslrootcert {path}: {e:?}"))?;
-        if certs.is_empty() {
-            return Err(format!("sslrootcert {path}: no certificate in it"));
-        }
-        let (added, _) = roots.add_parsable_certificates(certs);
-        if added == 0 {
-            return Err(format!(
-                "sslrootcert {path}: no certificate it holds could be read"
-            ));
-        }
-    }
-    #[allow(deprecated)] // the ring provider is the one `ureq` links
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(std::sync::Arc::new(config))
-}
-
 /// A value bound in a Postgres query, sent as text for Postgres to read as
 /// the type it gave the parameter: an id goes where a `uuid` is, a day where
 /// a `date` is, a number where a `numeric` is, as Postgres parses them. Still
@@ -1017,22 +984,10 @@ impl postgres::types::ToSql for Loose {
     postgres::types::to_sql_checked!();
 }
 
-fn postgres_at(dsn: &str, limit: Duration) -> Result<postgres::Client, String> {
-    let (plain, rootcert) = take_param(dsn, "sslrootcert");
-    // Over TLS a certificate is always held to an authority and to the host
-    // it is for (`tls`): what `verify-full` asks, and more than `verify-ca`.
-    let plain = ["verify-full", "verify-ca"].iter().fold(plain, |d, how| {
-        d.replace(&format!("sslmode={how}"), "sslmode=require")
-    });
-    let rootcert = rootcert.or_else(|| std::env::var("PGSSLROOTCERT").ok());
-    let mut config: postgres::Config = plain.parse().map_err(|e| {
-        format!(
-            "its connection string is not one Postgres reads: {}",
-            said(e, dsn)
-        )
-    })?;
+fn postgres_at(dsn: &str, certs: &Certs, limit: Duration) -> Result<postgres::Client, String> {
+    let (mut config, tls) = safe::postgres(dsn, certs)?;
     config.connect_timeout(limit);
-    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls(rootcert.as_deref())?).clone());
+    let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls).clone());
     config
         .connect(tls)
         .map_err(|e| format!("the database could not be reached: {}", said(e, dsn)))
@@ -1063,13 +1018,13 @@ fn no_once(kind: Kind, m: String) -> String {
 
 /// Changes rows, and writes down in the same transaction that this call did.
 fn postgres_change(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     sql: &str,
     values: &[Bound],
     how: &Change,
 ) -> Result<Changed, String> {
     use postgres::types::ToSql;
-    let mut client = postgres_at(dsn, how.limit)?;
+    let mut client = postgres_at(dsn, certs, how.limit)?;
     if how.once.is_some() {
         let there = |c: &mut postgres::Client| -> Result<bool, String> {
             let q = format!("select to_regclass('{ONCE}') is not null");
@@ -1139,13 +1094,13 @@ fn postgres_change(
 }
 
 fn postgres(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     sql: &str,
     values: &[Bound],
     limit: Duration,
 ) -> Result<Vec<Map<String, Value>>, String> {
     use postgres::types::ToSql;
-    let mut client = postgres_at(dsn, limit)?;
+    let mut client = postgres_at(dsn, certs, limit)?;
     // Postgres turns each row into JSON itself: its numbers, its dates, its
     // JSON columns, as it knows them. One row past the most is fetched, to
     // tell a full answer from one cut short.
@@ -1171,9 +1126,10 @@ fn postgres(
     postgres_rows(&text)
 }
 
-fn mysql_at(dsn: &str, limit: Duration) -> Result<mysql::Conn, String> {
+fn mysql_at(dsn: &str, certs: &Certs, limit: Duration) -> Result<mysql::Conn, String> {
     use mysql::prelude::Queryable;
     let (dsn_mysql, ssl) = take_param(&dsn.replacen("mariadb://", "mysql://", 1), "ssl");
+    let off = ssl.as_deref() == Some("false");
     let ssl = match ssl.as_deref() {
         None | Some("false") => false,
         Some("true") => true,
@@ -1192,8 +1148,14 @@ fn mysql_at(dsn: &str, limit: Duration) -> Result<mysql::Conn, String> {
     // `ssl=true`: TLS with the machine's authorities; `root_cert_path=` (the
     // driver's own) adds one and asks for TLS too.
     let has_ssl = opts.get_ssl_opts().is_some();
+    let block = safe::mysql(&opts.get_ip_or_hostname(), certs)?;
+    if block.is_some() && (has_ssl || off) {
+        return Err("its connection string says how its host is spoken to (`ssl`, `root_cert_path`), and so does a `tls` block of the program: one of them does".into());
+    }
     let mut opts = mysql::OptsBuilder::from_opts(opts);
-    if ssl && !has_ssl {
+    if block.is_some() {
+        opts = opts.ssl_opts(block);
+    } else if ssl && !has_ssl {
         opts = opts.ssl_opts(Some(mysql::SslOpts::default()));
     }
     let opts = opts
@@ -1223,9 +1185,14 @@ fn mysql_at(dsn: &str, limit: Duration) -> Result<mysql::Conn, String> {
 }
 
 /// Changes rows, and writes down in the same transaction that this call did.
-fn mysql_change(dsn: &str, sql: &str, each: &[Bound], how: &Change) -> Result<Changed, String> {
+fn mysql_change(
+    (dsn, certs): (&str, &Certs),
+    sql: &str,
+    each: &[Bound],
+    how: &Change,
+) -> Result<Changed, String> {
     use mysql::prelude::Queryable;
-    let mut conn = mysql_at(dsn, how.limit)?;
+    let mut conn = mysql_at(dsn, certs, how.limit)?;
     let refused = |e: mysql::Error| format!("the database refused its query: {}", said(e, dsn));
     if how.once.is_some() {
         // Asked first: `if not exists` wants the right to make it all the same.
@@ -1300,13 +1267,13 @@ fn mysql_params(each: &[Bound]) -> mysql::Params {
 }
 
 fn mysql(
-    dsn: &str,
+    (dsn, certs): (&str, &Certs),
     sql: &str,
     each: &[Bound],
     limit: Duration,
 ) -> Result<Vec<Map<String, Value>>, String> {
     use mysql::prelude::Queryable;
-    let mut conn = mysql_at(dsn, limit)?;
+    let mut conn = mysql_at(dsn, certs, limit)?;
     let mut tx = conn
         .start_transaction(
             mysql::TxOpts::default().set_access_mode(Some(mysql::AccessMode::ReadOnly)),

@@ -609,7 +609,7 @@ main(company: Text = "Nord") {
   program's to say, and are refused here:
 
 ```text
-main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `headers`, `timeout`, `max_turns`, `price` and `on fail`
+main.leash:7:7: agent `sdr` is `remote`: `model` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key` (or `oauth`, `basic`, `digest`, `aws`, `oci`), `headers`, `timeout`, `poll`, `max_turns`, `price` and `on fail`
 ```
 
 ### What a gateway wants said
@@ -744,6 +744,10 @@ main(item: Text = "Oak table") {
   the reason.
 - A card cannot send your task, or your key, to another host: the program says
   which host it speaks to.
+- While it works, the engine asks how the task stands: after a quarter of a
+  second, then less and less often, every five seconds in the end. An agent
+  that takes hours, or counts what it is asked, is asked as often as you say:
+  `poll: 1m`, from 100ms to 1h and less than the `timeout`.
 
 #### When the other agent asks back
 

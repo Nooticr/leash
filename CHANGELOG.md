@@ -2245,6 +2245,10 @@ by the file that Google gives with an account. `leash doctor` says what it found
 **An `emit` that waits until the signal has gone: `sent within`.** ([Until it has gone](docs/src/ch15-02-serving.md#until-it-has-gone-sent-within)) `emit order_placed(o) sent within 10s` ends once the service or the broker of the `events` block has taken the event, and fails if it could not in that
 time, so that a `try` can do something else. What was given up is not sent later. In a test, `events shop fails "503" then sends`. Tried with MQTT, NATS, RabbitMQ, Kafka, Redis and Pulsar on one machine, there and not there.
 
+**How often another agent is asked how its task stands: `poll`.** ([An agent built with something else](docs/src/ch05-02-providers.md#an-agent-built-with-something-else)) `poll: 1m` in a `remote` agent, and in an `api` that says `a2a: yes`.
+
+**A database that asks for a certificate.** ([Databases](docs/src/ch08-08-databases.md#settings)) Postgres's own `sslcert`, `sslkey` and `sslcrl` are read from the connection string, and a `tls` block holds for the host of a `db` too, Postgres or MySQL. Tried against Postgres 16 and MariaDB 11 that let in nobody else.
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

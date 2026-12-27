@@ -1327,3 +1327,138 @@ main() -> Text { wait for signal told timeout 1d -> t  return t?.text ?? "nothin
     let needs = said(&["doctor", "main.leash"]);
     assert!(needs.contains("its calls are checked with it"), "{needs}");
 }
+
+/// An agent whose task is done at the `last`th look, and when it was asked.
+fn slow(last: usize) -> (Agent, Arc<Mutex<Vec<Instant>>>) {
+    let looks: Arc<Mutex<Vec<Instant>>> = Arc::default();
+    let seen = looks.clone();
+    let agent = Agent::new(false, false, move |method, _| {
+        let mut seen = seen.lock().unwrap();
+        seen.push(Instant::now());
+        match method {
+            "SendMessage" => Answers(json!({"task": task("TASK_STATE_WORKING", json!({}))})),
+            "GetTask" if seen.len() <= last => Answers(task("TASK_STATE_WORKING", json!({}))),
+            "GetTask" => Answers(task("TASK_STATE_COMPLETED", with_text("Done."))),
+            _ => Refuses(-32601),
+        }
+    });
+    (agent, looks)
+}
+
+/// `poll`: a task is looked at as often as the program says, by an agent and
+/// by a tool that waits.
+#[test]
+fn a_task_is_looked_at_as_often_as_the_program_says() {
+    let by_agent = |at: &str, poll: &str| {
+        given(
+            at,
+            r#"task count -> c: Text { by: far  goal: "Count"  ensure c != "" }  return c"#,
+        )
+        .replace("timeout: 5s", &format!("timeout: 1m  {poll}"))
+    };
+    let by_tool = |at: &str, poll: &str| {
+        program(
+            at,
+            &format!("timeout: 1m  {poll}"),
+            TOOLS,
+            r#"call words(text: "Count") -> c: Text  return c"#,
+        )
+    };
+    type Source<'a> = &'a dyn Fn(&str, &str) -> String;
+    let ways: [(&str, Source); 2] = [("agent", &by_agent), ("tool", &by_tool)];
+    for (who, src) in ways {
+        // Unsaid, eight looks take more than twenty seconds.
+        let (a, looks) = slow(8);
+        let began = Instant::now();
+        let (out, journal) = played(&format!("often-{who}"), &src(&a.at, "poll: 100ms"));
+        assert!(
+            matches!(&out, Outcome::Done(v) if v == "Done."),
+            "{out:?}\n{journal}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(12),
+            "{who}: {:?}",
+            began.elapsed()
+        );
+        assert_eq!(looks.lock().unwrap().len(), 9, "{who}");
+
+        let (a, looks) = slow(3);
+        let (out, journal) = played(&format!("seldom-{who}"), &src(&a.at, "poll: 700ms"));
+        assert!(
+            matches!(&out, Outcome::Done(v) if v == "Done."),
+            "{out:?}\n{journal}"
+        );
+        let looks = looks.lock().unwrap();
+        for two in looks.windows(2) {
+            assert!(
+                two[1] - two[0] >= Duration::from_millis(690),
+                "{who}: {looks:?}"
+            );
+        }
+        assert_eq!(looks.len(), 4, "{who}");
+    }
+}
+
+#[test]
+fn a_poll_that_looks_at_nothing_is_refused() {
+    let agent = |settings: &str| {
+        format!("use roles {{ owner }}\nfn often() -> Duration {{ 10s }}\nfn late() -> Duration {{ 2h }}\nagent far {{ {settings} }}\nmain() {{ access {{ run: [owner]  decide: [owner] }}  task t -> c: Text {{ by: far  goal: \"g\"  ensure c != \"\" }}  return c }}")
+    };
+    let far = |more: &str| {
+        agent(&format!(
+            "provider: remote  url: \"https://desk.example\"  {more}"
+        ))
+    };
+    let api = |more: &str| {
+        let ask = r#"tool ask(text: Text) -> RemoteTask rpc "SendMessage" "d""#;
+        format!("use roles {{ owner }}\napi desk {{ url: \"https://desk.example\"  {more} }}\nmain() {{ access {{ run: [owner] }}  return \"x\" }}")
+            .replace("ASK", ask)
+    };
+    for good in [
+        far("poll: 10s"),
+        far("poll: often()"),
+        far("poll: 20m  timeout: 2h"),
+        api("a2a: yes  poll: 5s  ASK"),
+    ] {
+        assert!(
+            Program::parse(&good).is_ok(),
+            "{good}\n{:?}",
+            Program::parse(&good).err()
+        );
+    }
+    for (src, why) in [
+        (far("poll: 10ms"), "from 100ms to 1h: `poll: 10s`"),
+        (
+            far("poll: 2h  timeout: 3h"),
+            "`poll` is between 100ms and 1h",
+        ),
+        (
+            far("poll: late()  timeout: 3h"),
+            "it is 2h, and `poll` takes 100ms to 1h",
+        ),
+        (
+            far("poll: 10m"),
+            "looked at every 10m (`poll`) and waited for 10m (`timeout`)",
+        ),
+        (
+            far("poll_interval: 10s"),
+            "is `poll: 10s`, not `poll_interval`",
+        ),
+        (
+            agent("provider: anthropic  model: \"claude-haiku-5-5\"  poll: 10s"),
+            "`poll` is how often an agent of another program (`provider: remote`)",
+        ),
+        (
+            api("a2a: yes  poll: 60s  ASK"),
+            "waited for 60s (`timeout`)",
+        ),
+        (api("a2a: yes  poll: 5s  poll: 6s  ASK"), "two `poll`"),
+        (api("a2a: yes  poll_every: 5s  ASK"), "is `poll: 10s`"),
+        (
+            api("poll: 5s  tool look(id: Text) -> Json reads get \"/x/{id}\" \"d\""),
+            "`poll` is how often an agent is asked how a task stands (`a2a: yes`)",
+        ),
+    ] {
+        refused(&src, why);
+    }
+}

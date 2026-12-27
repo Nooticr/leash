@@ -113,7 +113,7 @@ const TESTS: [&str; 16] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 51] = [
+const AGENT: [&str; 52] = [
     "can",
     "provider",
     "model",
@@ -157,6 +157,7 @@ const AGENT: [&str; 51] = [
     "persona",
     "timeout",
     "quiet",
+    "poll",
     "rest",
     "price",
     "choices",
@@ -1404,6 +1405,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                     "headers",
                     "timeout",
                     "quiet",
+                    "poll",
                     "tries",
                     "rest",
                 ]);

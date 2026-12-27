@@ -552,6 +552,32 @@ impl Line<'_> {
     }
 }
 
+/// How long an agent is left alone between two looks at its task: as long as
+/// the program says (`poll: 10s`), or a quarter of a second at first and five
+/// seconds in the end.
+pub(crate) struct Pace {
+    next: Duration,
+    said: bool,
+}
+
+impl Pace {
+    pub(crate) fn of(said: Option<&str>) -> Pace {
+        let said = said.and_then(crate::expr::fine_ms);
+        Pace {
+            next: Duration::from_millis(said.map_or(250, |ms| ms.max(1) as u64)),
+            said: said.is_some(),
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> Duration {
+        let now = self.next;
+        if !self.said {
+            self.next = (now * 2).min(Duration::from_secs(5));
+        }
+        now
+    }
+}
+
 /// The whole of a task, handed to the agent whose card this is.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hand_over(
@@ -688,7 +714,7 @@ pub(crate) fn hand_over(
             }
         }
     };
-    let mut pause = Duration::from_millis(250);
+    let mut pace = Pace::of(req.agent.poll.as_deref());
     loop {
         // An agent may answer at once, with no task to follow.
         if at["message"].is_object() {
@@ -763,7 +789,7 @@ pub(crate) fn hand_over(
         }
         // Between two looks: whether this side was told to stop, or has
         // waited long enough.
-        let until = Instant::now() + pause;
+        let until = Instant::now() + pace.next();
         loop {
             if req.halt.asked().is_some() {
                 line.let_go(&id);
@@ -783,7 +809,6 @@ pub(crate) fn hand_over(
             }
             std::thread::sleep(left.min(Duration::from_millis(200)));
         }
-        pause = (pause * 2).min(Duration::from_secs(5));
         at = look(&id)?;
     }
 }

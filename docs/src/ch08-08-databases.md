@@ -219,6 +219,40 @@ One tool is one statement. What changes several tables together, or has rules th
 The connection string says the rest. Over a network, use TLS: `postgres://…/shop?sslmode=verify-full` goes nowhere without it, and holds the certificate to an authority this
 machine trusts and to the name of the host. `sslrootcert=/path/ca.pem` names an authority of your own. For MySQL it is `?ssl=true`.
 
+Some databases let in only who shows a certificate. For Postgres, the string names its files as Postgres's own tools do: `sslcert=/path/client.crt&sslkey=/path/client.key`, and `sslcrl=/path/revoked.crl` for
+the certificates that were taken back. Or the program says it once for the host, whichever database is there, in a [`tls` block](appendix-01-reference.md#tls):
+
+*Listing 8-47: a database that asks for a certificate (safe/main.leash)*
+
+```leash
+use roles { owner }
+
+type Sale { name: Text  units: Int }
+
+tls house {
+  hosts: ["*.internal.example"]
+  cert:  DB_CERT
+  key:   DB_KEY
+  ca:    DB_CA
+}
+
+db shop {
+  url:    SHOP_DB
+  tenant: none
+  tool top(min: Int) -> List<Sale>
+    sql "select name, units from sales where units >= {min} order by units desc limit 10"
+    "The best sellers"
+}
+
+main() -> Text {
+  access { run: [owner] }
+  call top(min: 10) -> best: List<Sale>
+  return best.map(s => s.name).join(", ")
+}
+```
+
+With `SHOP_DB=postgres://leash@db.internal.example/shop`, nothing goes to that database in clear, though the string does not ask for TLS. The three variables hold the certificates themselves or the paths of their files; for MySQL, the paths.
+
 A query that answers more than 1,000 rows fails: it lacks a `limit`. What a customer wrote is still their text when it comes out of a database: say so in the type,
 `note: Text untrusted`, and [it is kept away from what acts](ch08-02-untrusted.md).
 
