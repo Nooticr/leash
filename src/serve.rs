@@ -1221,6 +1221,7 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
     *lock(&PREVIOUS_TOKEN) = previous;
     if programs.iter().any(|p| accounts::has(&p.file)) {
         crate::accounts::can_keep()?;
+        accounts::apart(programs)?;
     }
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);

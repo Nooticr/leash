@@ -48,14 +48,16 @@ pub fn sign_in(
     if whose.trim().is_empty() {
         return Err("`--for` says whose account it is, as the program names them".into());
     }
+    let to = accounts::set(&program.file, set);
+    let to = to.map_or(accounts::BACK, |(_, o)| o.back());
     let taken = |e: std::io::Error| {
-        format!("port {port} of this machine: {e}. `--port N` takes another, which the service has to know too (`http://localhost:N{}`); where the program is served there, its server gives a link (`POST /accounts/{set}`)", accounts::BACK)
+        format!("port {port} of this machine: {e}. `--port N` takes another, which the service has to know too (`http://localhost:N{to}`); where the program is served there, its server gives a link (`POST /accounts/{set}`)")
     };
     let four = TcpListener::bind(("127.0.0.1", port)).map_err(taken)?;
     let port = four.local_addr().map_err(taken)?.port();
     // A browser may take `localhost` for either of its two addresses.
     let six = TcpListener::bind(("::1", port)).ok();
-    let back = format!("http://localhost:{port}{}", accounts::BACK);
+    let back = format!("http://localhost:{port}{to}");
     let secret = format!(
         "{}{}",
         crate::login::own_number(),
@@ -90,7 +92,7 @@ pub fn sign_in(
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        let Some(query) = asked(&stream) else {
+        let Some(query) = asked(&stream, to) else {
             tell(&stream, 404, "There is nothing here.");
             continue;
         };
@@ -128,7 +130,7 @@ pub fn sign_in(
 }
 
 /// The query of somebody who comes back; None for any other request.
-fn asked(mut stream: &TcpStream) -> Option<String> {
+fn asked(mut stream: &TcpStream, back: &str) -> Option<String> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut head = vec![];
@@ -143,7 +145,7 @@ fn asked(mut stream: &TcpStream) -> Option<String> {
     let mut words = head.lines().next()?.split(' ');
     let (method, to) = (words.next()?, words.next()?);
     let (path, query) = to.split_once('?').unwrap_or((to, ""));
-    (method == "GET" && path == accounts::BACK).then(|| query.to_string())
+    (method == "GET" && path == back).then(|| query.to_string())
 }
 
 fn tell(mut stream: &TcpStream, status: u16, text: &str) {

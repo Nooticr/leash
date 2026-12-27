@@ -406,6 +406,15 @@ fn written(name: &str, service: &Service) -> PathBuf {
             "authorize: \"PLACE/authorize\"  token: \"PLACE/token\"  renew: \"PLACE/renew\"  register: \"PLACE/names\"",
         )
         .replace("PLACE", &service.url),
+        // The service was told of another address to send people back to; a
+        // second one was not.
+        n if n.starts_with("back") => {
+            let mail = "api mail {\n  url: CALENDAR_URL\n  oauth { account: per person  issuer: \"PLACE\"  client: register }\n  tool all() -> List<Text> reads get \"/events\" \"What came.\"\n}\nworkflow post(person: Text) -> List<Text> {\n  access { run: [owner] }\n  connect mail for person timeout 1d\n  call all() -> all: List<Text>\n  return all\n}\nworkflow book(";
+            PROGRAM
+                .replace("client: register", "client: register  redirect: \"/Sign-In/oidc.callback\"")
+                .replace("workflow book(", mail)
+                .replace("PLACE", &service.url)
+        }
         _ => PROGRAM.replace("PLACE", &service.url),
     };
     std::fs::write(dir.join("main.leash"), text).unwrap();
@@ -757,6 +766,15 @@ fn the_operator_gives_a_link_and_takes_an_account_away() {
 
 /// What `leash connect` shows, what its page says, and how it ends.
 fn connects(dir: &std::path::Path, service: &Service, who: &str) -> (String, i32) {
+    connects_at(dir, service, who, "/connected")
+}
+
+fn connects_at(
+    dir: &std::path::Path,
+    service: &Service,
+    who: &str,
+    comes_back: &str,
+) -> (String, i32) {
     let port = support_port::free_port().to_string();
     let args = ["connect", ".", "calendar", "--for", who, "--port", &port];
     let mut child = command(dir, service, &args)
@@ -775,9 +793,13 @@ fn connects(dir: &std::path::Path, service: &Service, who: &str) -> (String, i32
     };
     let mut b = Browser::default();
     // A code that nobody here asked for.
-    let stray = format!("http://127.0.0.1:{port}/connected?code=x&state=y");
+    let stray = format!("http://127.0.0.1:{port}{comes_back}?code=x&state=y");
     assert_eq!(b.goes(&stray).status, 400);
     let back = service.yes(&link, who);
+    assert!(
+        back.starts_with(&format!("http://localhost:{port}{comes_back}?")),
+        "{back}"
+    );
     let back = back.replace("localhost", "127.0.0.1");
     assert_eq!(b.goes(&back).status, 200);
     out.read_to_string(&mut shown).unwrap();
@@ -885,6 +907,85 @@ fn a_program_says_every_address_of_a_sign_in() {
             ("refresh_token", "/renew")
         ]
     );
+}
+
+/// A service that was told of another address sends people back there: to the
+/// server, and to the command line.
+#[test]
+fn a_program_says_where_people_come_back_to() {
+    let service = Service::new();
+    let s = serve("back", &service, &[]);
+    let own = format!("{}/Sign-In/oidc.callback", s.url);
+    let id = s.begins("book", json!({"person": "u-7", "title": "Lunch"}));
+    let link = s.links(&id, 1)[0].1.clone();
+    let mut ana = Browser::default();
+    let to = ana.leaves(&link);
+    let back = service.yes(&to, "ana");
+    assert!(back.starts_with(&format!("{own}?")), "{back}");
+    assert_eq!(service.held().names[0]["redirect_uris"], json!([own]));
+    // Not where those of the other service come back to, and nowhere else.
+    let elsewhere = back.replace("/Sign-In/oidc.callback", "/connected");
+    assert_eq!(ana.goes(&elsewhere).status, 400);
+    let small = back.replace("/Sign-In/", "/sign-in/");
+    assert!(ana.goes(&small).status >= 401);
+    assert_eq!(service.sent("authorization_code"), 0);
+    let done = ana.goes(&back);
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(s.over(&id)["output"], json!(["Lunch"]));
+    // The other one, as ever.
+    let id = s.begins("post", json!({"person": "u-7"}));
+    let link = s.links(&id, 1)[0].1.clone();
+    assert_eq!(ana.signs_in(&service, &link, "ana").status, 200);
+    assert_eq!(s.over(&id)["output"], json!(["Lunch"]));
+    let connected = format!("{}/connected", s.url);
+    assert_eq!(service.held().names[1]["redirect_uris"], json!([connected]));
+    // Who reads them somewhere finds both.
+    let (_, who) = s.asks("GET", "/connect/client.json", "", None);
+    assert_eq!(who["redirect_uris"], json!([own, connected]));
+    let out = std::fs::read_to_string(s.dir.join("out.txt")).unwrap();
+    for (to, at) in [("calendar", &own), ("mail", &connected)] {
+        let line = out
+            .lines()
+            .find(|l| l.contains(&format!("sign in to {to} at")));
+        assert!(line.is_some_and(|l| l.ends_with(at)), "{to}: {out}");
+    }
+    let dir = written("back-here", &service);
+    let (said, code) = connects_at(&dir, &service, "ben", "/Sign-In/oidc.callback");
+    assert_eq!(code, 0, "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two programs of one server share its address: where the people of the one
+/// come back to is no door of the other.
+#[test]
+fn programs_of_one_server_leave_each_other_that_place() {
+    let service = Service::new();
+    let dir = std::env::temp_dir().join(format!("leash-accounts-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for m in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(m)).unwrap();
+    }
+    let other = |path: &str| {
+        format!("use roles {{ owner }}\nworkflow look(id: Text) -> Text {{\n  access {{ run: [owner] }}\n  route get \"{path}\" as owner {{ key: BOOK_KEY }}\n  return id\n}}\n")
+    };
+    let its = PROGRAM
+        .replace(
+            "client: register",
+            "client: register  redirect: \"/oauth/back\"",
+        )
+        .replace("PLACE", &service.url);
+    std::fs::write(dir.join("a/main.leash"), its).unwrap();
+    std::fs::write(dir.join("b/main.leash"), other("/oauth/{id}")).unwrap();
+    let whole = "workspace two { goal: \"Two.\"  members: [\"a\", \"b\"] }\n";
+    std::fs::write(dir.join("workspace.leash"), whole).unwrap();
+    let port = support_port::free_port().to_string();
+    let o = command(&dir, &service, &["serve", ".", "--port", &port])
+        .output()
+        .unwrap();
+    let said = String::from_utf8(o.stderr).unwrap();
+    let why = "`/oauth/{id}`: people come back there from signing in to `calendar`";
+    assert!(!o.status.success() && said.contains(why), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A place that does not check the proof of who asks: nobody is sent there

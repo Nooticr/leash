@@ -1,8 +1,8 @@
 //! Where people sign in to the services that agents use for them
 //! (`accounts.rs`): `/connect/<ticket>` says who asks for what, and sends
-//! them there; `/connected` is where they come back to. Both are at the root
-//! of a server, whatever program or tenant of it a person is asked by, so
-//! that a service is told of one address.
+//! them there; `/connected`, or the `redirect` of the set, is where they come
+//! back to. Both are at the root of a server, whatever program or tenant of
+//! it a person is asked by, so that a service is told of one address.
 
 use super::*;
 use crate::accounts::{self, Ticket};
@@ -12,7 +12,6 @@ use crate::markup::escaped;
 use crate::page_sign_in::Not;
 
 const CONNECT: &str = "connect";
-const CONNECTED: &str = "connected";
 /// How long a link lasts that is made for no run, in minutes, if whoever
 /// makes it does not say.
 const LINK_MINUTES: u64 = 60;
@@ -39,16 +38,27 @@ pub(super) fn known(server: &Server, addr: &str) {
             "" => String::new(),
             me => format!("[{me}] "),
         };
-        let to = accounts::names(&server.program.file);
-        println!(
-            "leash: {tag}people sign in to {} at {base}: the address they come back to, which each service is to be told, is {base}{}",
-            to.join(", "),
-            accounts::BACK
-        );
+        for (back, to) in accounts::backs(&server.program.file) {
+            println!(
+                "leash: {tag}people sign in to {} at {base}: the address they come back to, which each service is to be told, is {base}{back}",
+                to.join(", ")
+            );
+        }
     }
 }
 
-/// These two addresses, where a program of the server has people sign in.
+/// Whether the programs of a server leave each other the places where people
+/// come back to: they share its address.
+pub(super) fn apart(programs: &[&Program]) -> Result<(), String> {
+    for p in programs.iter().filter(|p| has(&p.file)) {
+        for path in programs.iter().flat_map(|q| endpoint::doors(&q.file)) {
+            accounts::path_ok(&p.file, path).map_err(|m| format!("`{path}`: {m}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// These addresses, where a program of the server has people sign in.
 pub(super) fn door(
     all: &[Arc<Server>],
     member: &Members,
@@ -56,7 +66,12 @@ pub(super) fn door(
     req: &Request,
 ) -> Option<std::io::Result<()>> {
     let segs: Vec<&str> = req.path.trim_matches('/').split('/').collect();
-    if !matches!(segs[..], [CONNECT, _] | [CONNECTED]) {
+    let is_back = |s: &Arc<Server>| {
+        let mut all = accounts::sets(&s.program.file);
+        all.any(|(_, o)| o.back() == req.path)
+    };
+    let back_here = all.iter().any(is_back);
+    if !matches!(segs[..], [CONNECT, _]) && !back_here {
         return None;
     }
     if !all.iter().any(|s| has(&s.program.file)) {
@@ -69,14 +84,20 @@ pub(super) fn door(
     // Who this program is, for a sign-in that comes to read it.
     if req.method == "GET" && format!("/{}", segs.join("/")) == accounts::WHO {
         let its = all.iter().find(|s| has(&s.program.file))?;
-        let said = accounts::who(&public_base(req), &program(its));
+        let mut backs: Vec<&str> = (all.iter())
+            .flat_map(|s| accounts::backs(&s.program.file))
+            .map(|(at, _)| at)
+            .collect();
+        backs.sort_unstable();
+        backs.dedup();
+        let said = accounts::who(&public_base(req), &program(its), &backs);
         let whole = [("cache-control", "public, max-age=300".to_string())];
         return Some(respond_with(stream, 200, &said, &whole));
     }
     let done = match (req.method.as_str(), &segs[..]) {
         ("GET", [CONNECT, ticket]) => asks(member, req, ticket),
         ("POST", [CONNECT, ticket]) => sends(member, req, ticket),
-        ("GET", [CONNECTED]) => back(member, req),
+        ("GET", _) if back_here => back(member, req),
         _ => return Some(respond(stream, 405, &json!({"error": "no such route"}))),
     };
     Some(match done {
@@ -369,7 +390,7 @@ fn sends(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
         let told = "This page was open for too long, or your browser keeps no cookies from it.";
         return Err((not(400, told), Some(ticket.to_string())));
     }
-    let back = format!("{}{}", public_base(req), accounts::BACK);
+    let back = format!("{}{}", public_base(req), a.o.back());
     let way = Way {
         runs: std::path::Path::new(&a.server.runs),
         back: &back,
@@ -383,7 +404,8 @@ fn sends(member: &Members, req: &Request, ticket: &str) -> Result<Go, No> {
     ))
 }
 
-/// `GET /connected?code=…&state=…`: they come back.
+/// `GET /connected?code=…&state=…`, or another path that the program says:
+/// they come back.
 fn back(member: &Members, req: &Request) -> Result<Go, No> {
     let (_, cookie) = cookie_names(req);
     let kept = page_sign_in::sent(req.headers.get("cookie"), &cookie);
@@ -402,7 +424,8 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
     // does not come along with somebody whom another site sends here.
     let a = asked_back(member, req, &begun.ticket)?;
     let again = || Some(begun.ticket.clone());
-    if !begun.is_from(query("iss").as_deref()) {
+    // Each service sends people back to its own place, where it has one.
+    if !begun.is_from(query("iss").as_deref()) || req.path != a.o.back() {
         return Err((late().0, again()));
     }
     if let Some(why) = query("error") {
@@ -413,7 +436,7 @@ fn back(member: &Members, req: &Request) -> Result<Go, No> {
         return Err((not(403, &told), again()));
     }
     let code = query("code").ok_or_else(late)?;
-    let back = format!("{}{}", public_base(req), accounts::BACK);
+    let back = format!("{}{}", public_base(req), a.o.back());
     let way = Way {
         runs: std::path::Path::new(&a.server.runs),
         back: &back,

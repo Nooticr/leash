@@ -6632,6 +6632,9 @@ pub struct OAuth {
     /// `renew: "https://..."`: where a refresh token is given for another
     /// token, where that is not where the first one was asked for.
     pub renew: Option<Told>,
+    /// `redirect: "/oauth/callback"`: where at the server a person comes back
+    /// to, for a service that was told of another place than `/connected`.
+    pub redirect: Option<String>,
     /// `credentials: GOOGLE_CREDENTIALS`: the file that Google gives with an
     /// account says who asks and where, or the path of it.
     pub file: Option<KeyVar>,
@@ -6686,6 +6689,11 @@ impl OAuth {
     /// The same as it is now: empty where its variable is not set.
     pub fn place(&self) -> String {
         self.at().now().unwrap_or_default()
+    }
+
+    /// Where a person comes back to, at the address of the server.
+    pub fn back(&self) -> &str {
+        self.redirect.as_deref().unwrap_or(crate::accounts::BACK)
     }
 
     /// The addresses that are said.

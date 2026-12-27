@@ -1429,7 +1429,7 @@ main() -> Text {
 | `GET /memory`, `GET`, `DELETE /memory/{name}/{subject}` | what a [memory](ch12-01-memory.md) holds of somebody |
 | `GET /once`, `DELETE /once/{tool}[/{value}]` | what is done [once by](ch08-01-declaring.md#done-once-across-attempts-and-across-runs) an input |
 | `GET /accounts`, `POST /accounts/{tools}` `{"for", "minutes"}`, `DELETE /accounts/{tools}/{person}` | who signed in to which service [on their own account](ch08-06-accounts.md); a link for one to do so; and taken away, here and at the service |
-| `/connect/{ticket}`, `/connected` | where a person signs in to a service, and where they come back to |
+| `/connect/{ticket}`, `/connected` | where a person signs in to a service, and where they come back to (or the [`redirect`](ch08-06-accounts.md#what-the-service-has-to-know) of the sign-in) |
 | `GET /follows` | the [watches](ch11-03-watchers.md) under way |
 | `GET /locks` | the locks held and waited for: by which run, since when |
 | `POST /locks/{name}/release` | `{key}`: lets go of one whose run is gone |

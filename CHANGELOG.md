@@ -2263,6 +2263,10 @@ collector learned of a step only once it was over. With `--trace-words yes`, eac
 run what it was given, and the run says what it holds each time it stops to wait. A model's turn has the names of the tools it was offered, and a wait for a signal is a
 span, which it was not. The journal has what a workflow within the run was given and gave (long texts and lists cut). ([Traces](docs/src/ch15-02-serving.md#traces).)
 
+**Where people come back to from a sign-in.** `redirect: "/oauth/callback"`, beside `account: per person`, is the path at the server that a service sends people back to, where it was told of
+another than `/connected`. Each service may have one of its own; an answer that comes to the place of another is not taken.
+([What the service has to know](docs/src/ch08-06-accounts.md#what-the-service-has-to-know).)
+
 **What the twenty-first round's readers found.**
 - *Keys.* A key or a password that opens two services is cut out of what each of them says back, not the first one's only. So is a header of any name whose variable is called `*KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD`.
 - *Sign-ins.* One turned down by the service is a failure of the kind `auth`. `issuer: discover` works in a program with an `egress allow`. The private key of `oauth signs` and `oci` may be the path of its file.

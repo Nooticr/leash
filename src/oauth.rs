@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// What an `oauth { ... }` may say.
-pub const HOLDS: [&str; 28] = [
+pub const HOLDS: [&str; 29] = [
     "credentials",
     "identity",
     "token",
@@ -44,6 +44,7 @@ pub const HOLDS: [&str; 28] = [
     "revoke",
     "register",
     "renew",
+    "redirect",
     "assertion",
     "body",
     "issued_by",

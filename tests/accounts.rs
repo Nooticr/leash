@@ -449,6 +449,63 @@ fn the_servers_own_addresses_are_kept_free() {
     accepted(&format!("workflow {}", door("/accounting")));
 }
 
+/// `redirect: "/oauth/callback"`: a path of the server, which no door has.
+#[test]
+fn a_person_comes_back_where_the_program_says() {
+    let mail = |redirect: &str| {
+        format!("api mail {{\n  url: \"https://mail.example.com\"\n  oauth {{ issuer: \"https://login.example.com\"  client: MAIL_ID  account: per person  redirect: {redirect} }}\n  tool all() -> List<Slot> reads get \"/all\" \"What came.\"\n}}\n")
+    };
+    for path in [
+        "/connected",
+        "/oauth/callback",
+        "/Auth/v2.0/signin-oidc",
+        "/cb",
+    ] {
+        accepted(&mail(&format!("\"{path}\"")));
+    }
+    for (path, why) in [
+        (
+            "\"https://agents.example.com/oauth/callback\"",
+            "write the path alone, `redirect: \"/oauth/callback\"`",
+        ),
+        (
+            "\"https://agents.example.com\"",
+            "write the path alone, `redirect: \"/oauth/callback\"`",
+        ),
+        ("\"oauth/callback\"", "it is a path at the server's address"),
+        ("\"/\"", "it is a path at the server's address"),
+        ("\"/oauth/\"", "each part of a path is made of letters"),
+        ("\"/oauth/{id}\"", "each part of a path is made of letters"),
+        (
+            "\"/oauth/../runs\"",
+            "each part of a path is made of letters",
+        ),
+        ("\"/runs/back\"", "`/runs` is the server's own"),
+        ("\"/Accounts/back\"", "`/accounts` is the server's own"),
+        ("\"/desk/runs\"", "a path does not end with `runs`"),
+        ("MAIL_BACK", "written in the program"),
+    ] {
+        refused(&mail(path), why);
+    }
+    let alone = "api mail {\n  url: \"https://mail.example.com\"\n  oauth { issuer: \"https://login.example.com\"  client: MAIL_ID  secret: MAIL_SECRET  redirect: \"/back\" }\n  tool all() -> List<Slot> reads get \"/all\" \"What came.\"\n}\n";
+    refused(alone, "only a person comes back from a sign-in");
+    // A door is somewhere else, whatever a part of it may be.
+    let door = |how: &str| {
+        format!("{}workflow one(id: Text = \"\") -> Int {{ access {{ run: [desk] }} {how} as desk {{ key: K }} return 1 }}", mail("\"/oauth/back\""))
+    };
+    for how in [
+        "expose \"/oauth/back\"",
+        "route get \"/oauth/back\"",
+        "route get \"/oauth/{id}\"",
+    ] {
+        refused(
+            &door(how),
+            "people come back there from signing in to `mail` (its `redirect`)",
+        );
+    }
+    accepted(&door("route get \"/oauth/{id}/more\""));
+}
+
 /// Two services of one company are signed in to with one `oauth google`: a
 /// person signs in once, and both are theirs.
 #[test]

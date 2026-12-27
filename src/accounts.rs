@@ -10,7 +10,8 @@
 //!
 //! The way there and back is OAuth's code flow (RFC 6749) with PKCE
 //! (RFC 7636): a `state` that only the browser it was given to brings back,
-//! and one address to come back to, `/connected`.
+//! and one address to come back to, `/connected` unless the program says
+//! another.
 
 use crate::ast::{Endpoint, File, OAuth, Told};
 use crate::oauth::{Answer, Asks, Behalf, Given};
@@ -42,6 +43,18 @@ const OWN: [&str; 3] = ["accounts", "connect", "connected"];
 /// Whether a door of the program may be at this path.
 pub fn path_ok(f: &File, path: &str) -> Result<(), String> {
     let first = path.split('/').nth(1).unwrap_or("");
+    // One part of a route may be anything: `/oauth/{id}`.
+    let at = |back: &str| {
+        let same = |(a, b): (&str, &str)| a == b || a.starts_with('{');
+        let (a, b) = (path.split('/'), back.split('/'));
+        a.clone().count() == b.clone().count() && a.zip(b).all(same)
+    };
+    if let Some((e, _)) = sets(f).find(|(_, o)| o.redirect.as_deref().is_some_and(at)) {
+        return Err(format!(
+            "people come back there from signing in to `{}` (its `redirect`): give one of the two another path",
+            e.name
+        ));
+    }
     match OWN.contains(&first).then(|| sets(f).next()).flatten() {
         None => Ok(()),
         Some((e, _)) => Err(format!(
@@ -99,6 +112,21 @@ pub fn of<'f>(file: &'f File, set_: &str) -> Option<&'f str> {
 /// run says whose.
 pub fn is_own(e: &Endpoint) -> bool {
     e.per_run() || e.oauth.as_ref().is_some_and(|o| o.each)
+}
+
+/// Where people come back to, each place once, with the names of the accounts
+/// that they come back from.
+pub fn backs(file: &File) -> Vec<(&str, Vec<&str>)> {
+    let mut all: Vec<(&str, Vec<&str>)> = vec![];
+    for (e, o) in sets(file) {
+        let name = e.account();
+        match all.iter_mut().find(|(at, _)| *at == o.back()) {
+            Some((_, of)) if of.contains(&name) => {}
+            Some((_, of)) => of.push(name),
+            None => all.push((o.back(), vec![name])),
+        }
+    }
+    all
 }
 
 /// Each name of accounts once.
@@ -520,11 +548,13 @@ pub struct Client {
     pub secret: Option<String>,
 }
 
-/// What the server says of this program at `WHO`: `base` is its address.
-pub fn who(base: &str, program: &str) -> Value {
+/// What the server says of this program at `WHO`: `base` is its address, and
+/// `backs` where at it people come back to.
+pub fn who(base: &str, program: &str, backs: &[&str]) -> Value {
+    let backs: Vec<String> = backs.iter().map(|b| format!("{base}{b}")).collect();
     json!({
         "client_id": format!("{base}{WHO}"), "client_name": program, "client_uri": base,
-        "redirect_uris": [format!("{base}{BACK}")], "application_type": "web",
+        "redirect_uris": backs, "application_type": "web",
         "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
         "token_endpoint_auth_method": "none",
     })
@@ -542,7 +572,7 @@ pub fn registered(
     get: &Get,
     post: &dyn Fn(&str, &Value) -> Answer,
 ) -> Result<Client, String> {
-    let base = back.strip_suffix(BACK).unwrap_or("");
+    let base = back.strip_suffix(o.back()).unwrap_or("");
     let said = match o.issuer {
         Some(_) => described(&crate::oauth::address(o.at(), "a sign-in")?, get)?,
         // The program says all the addresses itself.

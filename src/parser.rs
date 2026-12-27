@@ -5569,6 +5569,7 @@ impl<'s> Parser<'s> {
             (o.revoke.is_some(), "revoke"),
             (o.register.is_some(), "register"),
             (o.renew.is_some(), "renew"),
+            (o.redirect.is_some(), "redirect"),
             (o.given.is_some(), "assertion"),
             (o.json, "body"),
             (!o.issued_by.is_empty(), "issued_by"),
@@ -5653,7 +5654,7 @@ impl<'s> Parser<'s> {
             };
             if !crate::oauth::HOLDS.contains(&key.as_str()) {
                 return Err(format!(
-                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `credentials: GOOGLE_CREDENTIALS` is the file Google gives with an account, and `identity: google` or `azure` the account of the machine, in place of all these; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, and `register` and `renew` addresses where those are of their own"
+                    "line {at}: `oauth` holds `token` (the sign-in address) or `issuer` (the place that says where it is; `discover`: the MCP server says who that is), `client` and `secret` (the variables that hold them), and may hold `refresh` (a variable), `user` and `password`, `subject` and `actor`, `signs` and `kid`, or an `assertion` (a variable), `secret_in`, `grant`, `body: json`, `scopes: [\"...\"]`, `audience`, `resource` and `issued_by`; `credentials: GOOGLE_CREDENTIALS` is the file Google gives with an account, and `identity: google` or `azure` the account of the machine, in place of all these; `account: per person` has each person sign in on their own, at the `authorize` address where no `issuer` says it, `pkce: required` where that must say it proves who asks, `register` and `renew` addresses where those are of their own, and `redirect: \"/oauth/callback\"` where the service sends people back to another path than `/connected`"
                 ));
             }
             self.bump();
@@ -5674,6 +5675,15 @@ impl<'s> Parser<'s> {
                 "revoke" => o.revoke = Some(place(self)?),
                 "register" => o.register = Some(place(self)?),
                 "renew" => o.renew = Some(place(self)?),
+                "redirect" => {
+                    if !matches!(self.peek(), Tok::Str(_)) {
+                        return self.stop("`redirect` is the path at the server that people come back to, written in the program: `redirect: \"/oauth/callback\"`");
+                    }
+                    let path = self.string()?;
+                    crate::endpoint::back_ok(&path)
+                        .map_err(|m| format!("line {at}: `redirect: \"{path}\"`: {m}"))?;
+                    o.redirect = Some(path);
+                }
                 "issued_by" => {
                     o.issued_by = match self.peek() {
                         Tok::Str(_) => vec![self.string()?],
@@ -5928,6 +5938,10 @@ impl<'s> Parser<'s> {
             (
                 o.revoke.is_some() && !o.each,
                 "has a `revoke` address and no `account: per person`: what is taken back there is what a person's sign-in gave",
+            ),
+            (
+                o.redirect.is_some() && !o.each,
+                "has a `redirect` and no `account: per person`: only a person comes back from a sign-in",
             ),
             (
                 o.pkce && !o.each,

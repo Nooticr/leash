@@ -2341,7 +2341,8 @@ their own browser.
 - **Whose it is stays whose it is.** Agents' tools, `ensure check`, `undo`, a call in a queue for a yes and one that is sent again after a crash are made on the account the run acted for as they were
   begun. The question put to an approver names it. `once`, `once by` and `reuse` count for each person apart. `tool.called` says `account`.
 - **Where they sign in.** At the server that serves the run: `GET /connect/{ticket}` is a page that says the program, the person, the reason, the host they are sent to, the host of the service if that is another, the scopes, and with `client: register` that the program gave itself its name there, with a button; it sends the browser to
-  the service (OAuth's code flow, PKCE, a `state` tied to that browser), which sends it back to `<the server's address>/connected`: register that address there. They have fifteen minutes from the button on.
+  the service (OAuth's code flow, PKCE, a `state` tied to that browser), which sends it back to `<the server's address>/connected`: register that address there. `redirect: "/oauth/callback"` in the block is another path at the same address, for a service that was told of one already, or one of its own for
+  each service; no door of a program that the server serves is there. The address is the one the server is asked at, or `LEASH_PUBLIC_URL`. They have fifteen minutes from the button on.
   The proof (PKCE, `S256`) is what makes a code that somebody else caught worthless, where the service checks it. A place whose `issuer` lists what it checks (`code_challenge_methods_supported`) without `S256` is
   sent nobody: the sign-in is refused, and says so. One that lists nothing is taken at that, unless the block says `pkce: required`. The pages people sign in to (`signed_in`) are held to the same.
   The link lasts as long as the wait. Whoever began the run is given it: `connects: [{to, for, why, url, until}]` in what an endpoint answers, a card on its page, the state `auth-required` over
@@ -2349,7 +2350,7 @@ their own browser.
   `POST /accounts/{set}` `{"for", "minutes"?}` (an hour when unsaid, a week at most, good for one sign-in). On a page where people sign in (`page: yes` with `signed_in`), it
   opens for the person who began the run alone, and is given only where `for` is their `sub`, or a claim that the endpoint's `claims` reads.
   A link that names no session is a key to that one place: send it to the person it is for, and over HTTPS.
-- **With no server**: `leash connect <program> calendar --for u-7` prints the address to open in a browser of this machine, and waits until they are back at `http://localhost:7700/connected` (`--port`).
+- **With no server**: `leash connect <program> calendar --for u-7` prints the address to open in a browser of this machine, and waits until they are back at `http://localhost:7700/connected` (`--port`; the path is that of the `redirect`, where the set has one).
 - **The server says who signs people in**: `issuer: discover`, for an MCP server (`tools` with a `url`), as the protocol's authorization has it. The server is asked once without a token; the document that its refusal names
   (`resource_metadata`, or `/.well-known/oauth-protected-resource`; RFC 9728) names the `issuer`, what the token is for, and the scopes, where the program has no `scopes:` of its own (`offline_access` is added where the
   issuer lists it). What it says is the word of whoever runs the server, and is held to this:
@@ -2366,7 +2367,7 @@ their own browser.
 - **Taken away**: `leash accounts <program> drop calendar u-7`, or `DELETE /accounts/calendar/u-7`, forgets it and tells the service, where its `issuer` says how (`revocation_endpoint`), or the
   program does: `revoke: "https://…/revoke"`.
 - **On record**: `until.waiting` with `account.asked` (the person, the set, why), then `until.held` or `until.timeout`. No token, code or secret is.
-- **The addresses** `/connect/…`, `/connected` and `/accounts` are the server's own in a program that has such a set: no `expose` or `webhook` is there.
+- **The addresses** `/connect/…`, `/connected` and `/accounts` are the server's own in a program that has such a set, and so is each `redirect`: no `expose`, `route` or `webhook` is there.
 - **Tests**: everybody is signed in. `given calendar not connected`, or `given calendar for "u-7" not connected`, says who is not, and a later line `connect calendar for "u-7"` signs them in.
 - **What is not done**: a person's no is told to them, and not to the run, which waits until its time is over. One account for each person and set, or [sign-in with a name](#a-sign-in-with-a-name). The `account` of a set is the person's alone: nothing acts for two at once.
 

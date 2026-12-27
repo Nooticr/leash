@@ -116,6 +116,7 @@ service gives you a name for the program (`client:`) and, most often, a secret (
 | lets a program register itself, as many MCP servers do | `client: register`, and no variable at all |
 | does so at an address that no `issuer` says | `register: "https://…/register"` beside it |
 | renews a token at another address | `renew: "https://…/refresh"` |
+| was told of another path to send people back to | `redirect: "/oauth/callback"`: the server answers there too |
 | must prove that it checks who comes back with the code | `pkce: required`, beside `issuer:` |
 
 A code that somebody else caught on its way back is worthless to them if the service checks a proof that only your server has (PKCE). Leash always sends it. A service that says it does not
@@ -193,7 +194,7 @@ To sign u-7 in to `calendar`, open this address in a browser of this machine:
   https://login.calendar.example.com/authorize?response_type=code&client_id=diary&redirect_uri=http%3A%2F%2Flocalhost%3A7700%2Fconnected&scope=events&state=316bb0ff65f9d1baef3e8e541d2875ed&code_challenge=yOGmZM-1UZTgviI3FumIdYhmEx8tZvCAcjy7B9mU89k&code_challenge_method=S256
 ```
 
-The command waits until they are back. The service has to know `http://localhost:7700/connected` for this; `--port` takes another.
+The command waits until they are back. The service has to know `http://localhost:7700/connected` for this; `--port` takes another port, and `redirect:` says another path.
 
 **Show a link to the person it is for, and to nobody else.** Whoever opens it signs in with an account of *theirs*, and what the agent then writes
 "for u-7" lands there. On a page where people sign in themselves, the server sees to that: the link opens for the person who began the

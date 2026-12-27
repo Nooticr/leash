@@ -245,6 +245,51 @@ pub fn route_path_ok(r: &Route) -> Result<(), String> {
     }
 }
 
+/// `/oauth/callback`: where a person comes back to from a sign-in. Services
+/// keep such a path letter by letter, so it may have capitals and dots.
+pub fn back_ok(path: &str) -> Result<(), String> {
+    if let Some((_, rest)) = path.split_once("://") {
+        let own = rest.find('/').map_or("/oauth/callback", |at| &rest[at..]);
+        return Err(format!(
+            "people come back to the address of the server, which `LEASH_PUBLIC_URL` says where it has a name: write the path alone, `redirect: \"{own}\"`"
+        ));
+    }
+    let Some(rest) = path.strip_prefix('/').filter(|r| !r.is_empty()) else {
+        return Err("it is a path at the server's address: `redirect: \"/oauth/callback\"`".into());
+    };
+    let segs: Vec<&str> = rest.split('/').collect();
+    let plain = |s: &&str| {
+        let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        !s.is_empty() && !s.starts_with('.') && !s.ends_with('.') && s.chars().all(of)
+    };
+    if let Some(s) = segs.iter().find(|s| !plain(s)) {
+        return Err(format!(
+            "each part of a path is made of letters, digits, `-`, `_` and, inside it, `.`: `{s}` is not"
+        ));
+    }
+    let first = segs[0].to_ascii_lowercase();
+    let taken = [&RESERVED[..], &ANSWERED].concat();
+    if taken.contains(&first.as_str()) || matches!(first.as_str(), "accounts" | "connect") {
+        return Err(format!(
+            "`/{first}` is the server's own: `redirect: \"/oauth/callback\"` is not"
+        ));
+    }
+    match segs.last().filter(|s| OWN.contains(s)) {
+        Some(last) => Err(format!(
+            "a path does not end with `{last}`: that is what an endpoint answers under its own path"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The path of every door of a program: endpoints, routes and webhooks.
+pub fn doors(file: &File) -> impl Iterator<Item = &str> {
+    let exposed = all(file).into_iter().map(|(_, e)| e.path.as_str());
+    let routed = routes(file).into_iter().map(|(_, r)| r.path.as_str());
+    let hooks = file.webhooks.iter().map(|h| h.path.as_str());
+    exposed.chain(routed).chain(hooks)
+}
+
 /// Every route of a program, with the workflow it begins.
 pub fn routes(file: &File) -> Vec<(&Workflow, &Route)> {
     file.workflows
